@@ -44,7 +44,7 @@
     input:focus, textarea:focus { outline: 2px solid #b9cbff; border-color: var(--brand); }
     textarea { min-height: 76px; resize: vertical; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
-    .btn { border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; background: #eef1f7; color: var(--ink); font-weight: 600; }
+    .btn { border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; background: #eef1f7; color: var(--ink); font-weight: 600; white-space: nowrap; flex: 0 0 auto; }
     .btn.primary { background: var(--brand); color: #fff; }
     .btn.ghost { background: transparent; border-color: var(--line); color: var(--muted); font-weight: 500; }
     .btn.danger { background: var(--bad-soft); color: var(--bad); }
@@ -108,7 +108,8 @@
     .msg.agent .bubble { background: #f2f5ff; border-color: #dbe4fb; }
     .msg.system .bubble { background: #f4f4f6; color: #5a6478; font-size: 13px; }
     .composer { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; align-items: flex-end; background: #fff; }
-    .composer textarea { min-height: 44px; max-height: 140px; padding: 11px 12px; }
+    .composer textarea { min-height: 44px; max-height: 140px; padding: 11px 12px; flex: 1; }
+    .composer .btn { padding: 12px 18px; }
     .task-bar { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #fbfcff; }
     .empty { color: var(--muted); font-size: 13px; padding: 18px; text-align: center; }
     .deliveries { border-top: 1px solid var(--line); background: #fff; }
