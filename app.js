@@ -169,6 +169,7 @@ function subscribe() {
     .channel("lab-studio-messenger")
     .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, scheduleRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "agents" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_snapshots" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
