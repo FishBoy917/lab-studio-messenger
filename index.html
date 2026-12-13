@@ -75,8 +75,9 @@
 
     /* ---------- 탭 1: 가상 사무실 ---------- */
     .office { padding: 10px 16px 0; }
-    .office-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
-    .office-head h2 { font-size: 12px; margin: 0; color: var(--muted); letter-spacing: .02em; }
+    .office-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; min-width: 0; }
+    .office-head h2 { font-size: 12px; margin: 0; color: var(--muted); letter-spacing: .02em; white-space: nowrap; }
+    .office-head .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .desks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
     .desk { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 9px 10px; display: grid; gap: 6px; min-width: 0; box-shadow: var(--shadow); }
     .desk .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -202,8 +203,13 @@
     .iot-empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
 
     @media (max-width: 780px) {
+      header.top { gap: 8px; padding: 10px 10px 6px; }
+      header.top .title { font-size: 14px; white-space: nowrap; }
+      .live { font-size: 11px; padding: 4px 8px; white-space: nowrap; }
+      header.top .user { display: none; }
+      .linkish { font-size: 11px; white-space: nowrap; }
       .tabs { padding: 6px 10px 0; }
-      .tab { padding: 8px 12px; font-size: 12.5px; }
+      .tab { padding: 8px 10px; font-size: 12px; }
       .office { padding: 8px 10px 0; }
       .desks { grid-template-columns: repeat(5, 168px); overflow-x: auto; padding-bottom: 4px; }
       .daybar { margin: 8px 10px 0; grid-template-columns: repeat(3, 1fr); padding: 8px 10px; }
