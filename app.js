@@ -307,7 +307,7 @@ function shortWhen(iso) {
 
 // 사무실 말풍선은 '잘리지 않는 1~2줄 요약'으로 보여 준다.
 // CSS로 잘라내면 말줄임(...)이 생기므로, 문장부호·띄어쓰기 경계에서 미리 줄여 넣는다.
-function summarize(text, max = 64) {
+function summarize(text, max = 52) {
   const s = String(text || "").replace(/\s+/g, " ").trim();
   if (!s) return "";
   if (s.length <= max) return s;
@@ -358,11 +358,15 @@ function renderOffice() {
     : Object.keys(AGENT_META).map((key) => ({ agent_key: key, display_name: AGENT_META[key].name || key, last_body: null, last_at: null, today_count: 0 }));
 
   let todayTotal = 0;
+  const byStatus = { working: 0, always: 0, idle: 0 };
   for (const row of rows) {
     const meta = AGENT_META[row.agent_key] ?? { role: "직원", color: "#475569" };
     const st = agentStatus(row);
     const count = Number(row.today_count || 0);
     todayTotal += count;
+    if (st.label === "작업 중") byStatus.working += 1;
+    else if (st.label === "가동 중") byStatus.always += 1;
+    else byStatus.idle += 1;
 
     const card = document.createElement("div");
     card.className = "desk" + (state.agentFilter === row.agent_key ? " active" : "");
@@ -385,14 +389,25 @@ function renderOffice() {
     box.style.minWidth = "0";
     const nm = document.createElement("div");
     nm.className = "nm";
-    const dot = document.createElement("span");
-    dot.className = `dot ${st.cls}`;
-    nm.append(dot, document.createTextNode(row.display_name || ""));
+    nm.textContent = row.display_name || "";
     const role = document.createElement("div");
     role.className = "role";
     role.textContent = meta.role;
     box.append(nm, role);
-    who.append(av, box);
+
+    const stateAt = st.cls === "working" && row.status_at ? row.status_at : row.last_at;
+    const stBox = document.createElement("div");
+    stBox.className = "st";
+    const stRow = document.createElement("b");
+    stRow.className = st.cls === "working" ? "st-working" : (st.cls === "away" ? "st-away" : "");
+    const dot = document.createElement("span");
+    dot.className = `dot ${st.cls}`;
+    stRow.append(dot, document.createTextNode(st.label));
+    const stMeta = document.createElement("em");
+    stMeta.textContent = count ? `오늘 ${count}건${stateAt ? ` · ${shortWhen(stateAt).replace("오늘 ", "")}` : ""}` : (stateAt ? shortWhen(stateAt) : "");
+    stBox.append(stRow, stMeta);
+
+    who.append(av, box, stBox);
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
@@ -400,20 +415,45 @@ function renderOffice() {
     bubble.textContent = summarize(speech) || "아직 남긴 말이 없습니다.";
     if (speech) bubble.title = speech;
 
-    const when = document.createElement("div");
-    when.className = "when";
-    const stText = document.createElement("span");
-    stText.className = st.cls === "working" ? "st-working" : (st.cls === "away" ? "st-away" : "");
-    stText.textContent = count ? `${st.label} · 오늘 ${count}건` : st.label;
-    const timeText = document.createElement("span");
-    timeText.className = "count";
-    const stateAt = st.cls === "working" && row.status_at ? row.status_at : row.last_at;
-    timeText.textContent = stateAt ? shortWhen(stateAt) : "";
-    when.append(stText, timeText);
-
-    card.append(who, bubble, when);
+    card.append(who, bubble);
     root.append(card);
   }
+
+  // 마지막 칸: 사무실 요약 타일 (빈 칸을 매워 5명이 정갈하게 보이도록)
+  const tile = document.createElement("div");
+  tile.className = "desk-summary";
+  const th = document.createElement("h3");
+  th.textContent = "오늘 사무실";
+  tile.append(th);
+  const lines = [
+    ["작업 중", byStatus.working, "working"],
+    ["가동 중", byStatus.always, "working"],
+    ["대기", byStatus.idle, ""]
+  ];
+  for (const [label, value, cls] of lines) {
+    const line = document.createElement("div");
+    line.className = "line";
+    const left = document.createElement("span");
+    left.className = "d";
+    const d = document.createElement("span");
+    d.className = `dot ${cls}`;
+    left.append(d, document.createTextNode(label));
+    const val = document.createElement("b");
+    val.textContent = `${value}명`;
+    line.append(left, val);
+    tile.append(line);
+  }
+  if (todayTotal) {
+    const line = document.createElement("div");
+    line.className = "line";
+    const left = document.createElement("span");
+    left.textContent = "직원 메시지";
+    const val = document.createElement("b");
+    val.textContent = `${todayTotal}건`;
+    line.append(left, val);
+    tile.append(line);
+  }
+  root.append(tile);
 
   const bits = [];
   if (todayTotal) bits.push(`직원 메시지 오늘 ${todayTotal}건`);
