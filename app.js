@@ -822,8 +822,9 @@ function renderChat() {
   pill.textContent = task ? (statusLabels[task.status] ?? task.status) : "";
   $("task-bar").classList.toggle("hidden", !task);
   $("chat-meta").textContent = task
-    ? `${task.assignee ? "담당 " + task.assignee + " · " : ""}갱신 ${new Date(task.updated_at).toLocaleString("ko-KR")}`
+    ? `${task.assignee ? task.assignee + " · " : ""}${new Date(task.updated_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 갱신`
     : "";
+  $("chat-meta").title = task ? `담당 ${task.assignee || "-"} · 갱신 ${new Date(task.updated_at).toLocaleString("ko-KR")}` : "";
 
   const root = $("msgs");
   root.replaceChildren();
