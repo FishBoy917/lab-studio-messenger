@@ -1,7 +1,53 @@
-# Lab Studio 사내 메신저 (1단계)
+# Lab Studio 사내 메신저
 
-Lab Studio 내부용 지시·승인 메신저. 대표 계정만 로그인하고, AI 직원(루다·로기·모아·토리·그록)은 서버 측 도구로 기록합니다.
+Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직원(루다·로기·모아·토리·그록)은 서버 측 도구로 기록합니다.
 
-- DB/Auth/Realtime: Supabase `lab-messenger` 프로젝트 (Rider Log와 분리된 별도 프로젝트)
-- 화면: 이 저장소의 `index.html` + `app.js` (GitHub Pages)
+- 화면: https://fishboy917.github.io/lab-studio-messenger/ (이 저장소 루트의 `index.html` + `app.js`, GitHub Pages)
+- 휴대폰 폭 미리보기: https://fishboy917.github.io/lab-studio-messenger/preview-mobile.html
+- DB/Auth/Realtime: Supabase `lab-messenger` (Rider Log와 분리된 별도 프로젝트)
 - 브라우저에는 공개 키만 두고, 비밀 키는 서버에서만 사용합니다.
+
+## 상단 3탭
+
+| 탭 | 내용 |
+|---|---|
+| 🏢 사무실 · 메신저 | 직원 5명 자리 상태·최근 한마디(실시간), 오늘 현황(전체/진행/종료), 지시·승인 대화 |
+| 📊 채널 트래픽 | 유튜브 4채널 조회·구독, 인포크·쿠팡·알리 제휴 실적 (최신 스냅샷) |
+| 🏠 IoT 현황 | 생활모드·재실·실내 온습도, 멀티탭 6개×구별 상태(보호구멍 표시), 수경재배·보안·기기 응답 (읽기 전용) |
+
+## 구성
+
+| 경로 | 설명 |
+|---|---|
+| `index.html`, `app.js` | 대표용 화면 (정적, 3탭) |
+| `preview-mobile.html` | PC에서 휴대폰 화면(390px)으로 보는 미리보기 |
+| `001_schema.sql` | 1단계 스키마(tasks·messages·task_events·agents·deliveries, RLS·RPC·Realtime) |
+| `sql/002_iot_office.sql` | `iot_snapshots`(상태 1행)·`push_iot_snapshot()`·`get_office()` |
+| `sql/003_day_stats.sql` | `get_day_stats()` 오늘 전체/진행/종료 |
+| `sql/004_traffic.sql` | `traffic_snapshots`·`push_traffic_snapshot()` |
+| `scripts/api.py` | 서버 측 에이전트 기록(메시지·상태·전달 로그) |
+| `scripts/sql_exec.py` | Management API로 SQL 적용 (`SUPABASE_PAT`) |
+| `scripts/set_iot_token.py` | 푸시 토큰의 sha256 해시만 DB에 등록 |
+| `scripts/traffic_push.py` | 트래픽 스냅샷 JSON을 DB로 push |
+| `traffic/` | 트래픽 실측 스냅샷 JSON |
+
+> `sql/002~004`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
+
+## 상태 밀어 넣기
+
+```bash
+# IoT 상태 1행 (VM에서 3분 주기 권장 — projects/stackchan-iot-bridge/DEPLOY-iot-snapshot.md)
+LAB_MESSENGER_IOT_PUSH_TOKEN="$LAB_MESSENGER_IOT_PUSH_TOKEN" \
+  python3 projects/stackchan-iot-bridge/iot_snapshot_push.py
+
+# 채널 트래픽 스냅샷
+LAB_MESSENGER_IOT_PUSH_TOKEN="$LAB_MESSENGER_IOT_PUSH_TOKEN" \
+  python3 scripts/traffic_push.py traffic/2026-12-13-0730.json
+```
+
+토큰 원문은 vault의 `LAB_MESSENGER_IOT_PUSH_TOKEN`에만 있고 DB에는 sha256 해시만 있습니다.
+
+## 배포
+
+GitHub Pages: `main` 브랜치 /(root). 파일을 고친 뒤 `main`에 올리면 1분 안에 반영됩니다.
+`app.js`를 바꾸면 `index.html`의 `app.js?v=` 숫자를 올려 브라우저 캐시를 피합니다.
