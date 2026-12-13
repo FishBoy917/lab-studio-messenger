@@ -666,7 +666,7 @@ function renderIot() {
   let onTotal = 0;
   for (const strip of strips) {
     const card = document.createElement("div");
-    card.className = "strip" + (strip.online === false ? " offline" : "");
+    card.className = "strip-card" + (strip.online === false ? " offline" : "");
 
     const hd = document.createElement("div");
     hd.className = "hd";
@@ -775,7 +775,7 @@ function renderThreads() {
   const tasks = visibleTasks();
   if (!tasks.length) {
     const empty = document.createElement("span");
-    empty.className = "strip-empty";
+    empty.className = "chips-empty";
     const name = state.agentFilter
       ? (state.office.find((r) => r.agent_key === state.agentFilter)?.display_name || state.agentFilter)
       : null;
