@@ -286,6 +286,45 @@
     #tr-snap { font: inherit; font-size: 11.5px; padding: 3px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
     .iot-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
 
+    /* ===== 탭 4 — 제휴 카드 생성기 ===== */
+    .aff-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 12px; align-items: start; max-width: 1240px; margin: 0 auto; width: 100%; }
+    .aff-form { display: block; padding: 14px 16px 16px; overflow: visible; }
+    .aff-form label { display: block; font-size: 12px; color: var(--muted); margin: 13px 0 5px; font-weight: 600; }
+    .aff-form label:first-of-type { margin-top: 2px; }
+    .aff-form label .meta { font-weight: 500; font-size: 10.5px; }
+    .aff-form input, .aff-form select { width: 100%; padding: 9px 11px; border: 1px solid #cdd5e4; border-radius: 10px; background: #fff; color: var(--ink); font-size: 13px; }
+    .aff-form input.offscreen { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; left: -9999px; }
+    .aff-form input:focus, .aff-form select:focus { outline: 2px solid #c3d3ff; border-color: var(--brand); }
+    .aff-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    .aff-row2 > div { min-width: 0; }
+    .aff-hint { font-size: 11px; color: var(--muted); margin: 5px 0 0; line-height: 1.45; }
+    .aff-drop { position: relative; border: 1.5px dashed #c7d2e4; border-radius: 12px; padding: 14px 12px; text-align: center; color: var(--muted); font-size: 12px; background: #f8fafd; cursor: pointer; line-height: 1.5; }
+    .aff-drop:hover, .aff-drop.over { border-color: var(--brand); background: var(--brand-soft); }
+    .aff-drop img { max-width: 100%; max-height: 150px; border-radius: 9px; display: block; margin: 0 auto 8px; }
+    .aff-drop .btn { margin-top: 2px; }
+    .aff-flag { background: var(--bad-soft); border: 1px solid #f1bcc2; color: #8d1620; border-radius: 12px; padding: 10px 12px; font-size: 12px; line-height: 1.55; margin: 0 0 10px; }
+    .aff-flag b { display: block; font-size: 12.5px; margin-bottom: 2px; }
+    .aff-warn { background: var(--warn-soft); border: 1px solid #efd8ae; color: #7a4a00; border-radius: 12px; padding: 10px 12px; font-size: 12px; line-height: 1.55; margin: 0 0 10px; }
+    .aff-counter { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+    .aff-count { font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: #f1f4f9; color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+    .aff-count.now { background: var(--brand-soft); color: var(--brand-ink); border-color: #d6e1ff; }
+    .aff-count.full { background: var(--bad-soft); color: var(--bad); border-color: #f1bcc2; }
+    .aff-out { display: flex; flex-direction: column; padding: 0; }
+    .aff-canvas-wrap { padding: 12px; background: #0c1424; }
+    #aff-canvas { width: 100%; height: auto; display: block; border-radius: 10px; background: #0c1424; }
+    .aff-actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 14px 0; }
+    .aff-actions .btn { flex: 1 1 auto; }
+    .aff-cap { padding: 10px 14px 14px; min-width: 0; }
+    .aff-cap-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 6px; }
+    .aff-cap-head b { font-size: 12.5px; }
+    .badge.lock { background: var(--brand-soft); color: var(--brand-ink); }
+    .aff-caption { width: 100%; min-height: 148px; font-size: 12px; line-height: 1.55; background: #f8fafd; border: 1px solid var(--line); border-radius: 10px; resize: vertical; color: var(--ink-2); padding: 10px 11px; }
+    #aff-caplen { margin-left: auto; }
+    #aff-caplen.over { color: var(--bad); font-weight: 700; }
+    .aff-status { font-size: 12px; color: var(--ok); background: var(--ok-soft); border: 1px solid #c3ecd4; border-radius: 10px; padding: 8px 11px; margin: 10px 14px 0; line-height: 1.5; }
+    .aff-status.bad { color: var(--bad); background: var(--bad-soft); border-color: #f1bcc2; }
+    .aff-note { padding: 0 14px 12px; }
+
     /* ===== 좁은 화면 (모바일·세로) ===== */
     @media (max-width: 899px) {
       header.top { padding: 0 11px; min-height: 46px; gap: 8px; }
@@ -293,8 +332,14 @@
       header.top .title small { display: none; }
       header.top .user { display: none; }
       .live { font-size: 10.5px; padding: 4px 8px; }
-      .tabs { padding: 5px 10px 0; gap: 3px; }
-      .tab { padding: 7px 11px; font-size: 12px; }
+      .tabs { padding: 5px 10px 0; gap: 3px; overflow-x: auto; scrollbar-width: none; }
+      .tabs::-webkit-scrollbar { display: none; }
+      .tab { padding: 6px 9px; font-size: 11.5px; white-space: nowrap; flex: 0 0 auto; }
+      .aff-wrap { grid-template-columns: 1fr; }
+      .aff-form { padding: 12px 12px 14px; }
+      .aff-canvas-wrap { padding: 10px; }
+      .aff-status { margin: 10px 12px 0; }
+      .aff-note { padding: 0 12px 12px; }
       .office-wrap { padding: 8px 10px 10px; gap: 8px; }
       .kpi { height: 42px; padding: 0 8px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
       .kpi-title { display: none; }
@@ -360,6 +405,7 @@
       <button id="tab-btn-office" class="tab active" type="button" role="tab" aria-selected="true" data-tab="office">🏢 사무실</button>
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
+      <button id="tab-btn-affiliate" class="tab" type="button" role="tab" aria-selected="false" data-tab="affiliate">🛒 제휴 카드<span class="n" id="tab-affiliate-badge"></span></button>
     </nav>
 
     <!-- 탭 1: 사무실 + 메신저 -->
@@ -497,8 +543,99 @@
         <p class="meta" id="iot-foot">켜고 끄기는 토리·생활모드로 합니다. 이 화면은 상태만 보여 줍니다.</p>
       </div>
     </section>
+
+    <!-- 탭 4: 제휴 카드 생성기 (100% 브라우저 · 서버 저장 없음) -->
+    <section id="tab-affiliate" class="tabpane hidden">
+      <div class="page">
+        <div class="page-bar">
+          <h2>🛒 제휴 카드 생성기</h2>
+          <span class="badge">정책 안전 · 브라우저 전용</span>
+          <span class="meta" id="aff-headmeta"></span>
+        </div>
+
+        <div class="aff-wrap">
+          <!-- 입력 -->
+          <div class="panel aff-form">
+            <div id="aff-flag" class="aff-flag hidden" role="alert"></div>
+            <div id="aff-warn" class="aff-warn hidden"></div>
+
+            <label for="aff-name">상품명 <span class="meta">필수 · 카드에 그대로 들어갑니다</span></label>
+            <input id="aff-name" maxlength="60" autocomplete="off" placeholder="예: 접이식 캠핑 체어">
+
+            <div class="aff-row2">
+              <div>
+                <label for="aff-price">가격</label>
+                <input id="aff-price" maxlength="20" inputmode="numeric" autocomplete="off" placeholder="12,900원">
+              </div>
+              <div>
+                <label for="aff-platform">대상 플랫폼</label>
+                <select id="aff-platform">
+                  <option value="threads">스레드</option>
+                  <option value="instagram">인스타그램</option>
+                  <option value="youtube">유튜브 게시물</option>
+                </select>
+              </div>
+            </div>
+
+            <label>특장점 <span class="meta">최대 3줄 · 카드에는 세 줄까지만</span></label>
+            <input id="aff-f1" maxlength="40" autocomplete="off" placeholder="① 예: 3단 접이식, 트렁크에 쏙">
+            <input id="aff-f2" maxlength="40" autocomplete="off" placeholder="② 예: 하중 120kg">
+            <input id="aff-f3" maxlength="40" autocomplete="off" placeholder="③ 예: 컵홀더 포함">
+
+            <label for="aff-link">제휴 원본 링크 <span class="meta">붙여넣기만 · 자동 접속/수집 없음</span></label>
+            <input id="aff-link" type="url" maxlength="500" inputmode="url" autocomplete="off" placeholder="https://link.coupang.com/a/...">
+            <p class="aff-hint">단축 URL로 바꾸거나 UTM을 붙이면 추적이 끊겨 정책 위반입니다. 받은 링크를 그대로 붙여넣으세요.</p>
+
+            <label>상품 이미지 <span class="meta">선택 · 업로드/끌어다 놓기</span></label>
+            <div id="aff-drop" class="aff-drop" tabindex="0" role="button" aria-label="상품 이미지 올리기">
+              <input id="aff-file" type="file" accept="image/*" class="offscreen">
+              <img id="aff-thumb" class="hidden" alt="상품 이미지 미리보기">
+              <div id="aff-drop-msg">여기를 누르거나 이미지를 끌어다 놓으세요<br><span class="meta">JPG·PNG · 긴 변 1440px로 자동 축소</span></div>
+              <button id="aff-img-clear" class="btn ghost small hidden" type="button">이미지 빼기</button>
+            </div>
+
+            <div id="aff-counter" class="aff-counter" aria-label="오늘 채널별 생성 건수"></div>
+
+            <div class="row">
+              <button id="aff-gen" class="btn primary" type="button">🎨 카드 생성 (변주 자동)</button>
+              <button id="aff-reroll" class="btn ghost" type="button">🔀 변주 다시</button>
+            </div>
+            <p class="aff-hint" style="margin-top:8px">레이아웃 5 · 배색 4 · 카피 톤 3을 돌려 쓰고, 직전 조합은 다시 쓰지 않습니다. 쿠팡 로고·로켓배송 배지는 넣지 않습니다.</p>
+          </div>
+
+          <!-- 출력 -->
+          <div class="panel aff-out">
+            <div class="panel-head">
+              <h2>카드 미리보기</h2>
+              <span class="badge" id="aff-combo">1080×1080</span>
+            </div>
+            <div class="aff-canvas-wrap">
+              <canvas id="aff-canvas" width="1080" height="1080" aria-label="제휴 카드 미리보기"></canvas>
+            </div>
+
+            <div id="aff-status" class="aff-status hidden" role="status" aria-live="polite"></div>
+
+            <div class="aff-actions">
+              <button id="aff-png" class="btn primary" type="button" disabled>📥 PNG 저장</button>
+              <button id="aff-copy" class="btn" type="button" disabled>📋 첫 줄 문구 포함 캡션 복사</button>
+            </div>
+
+            <div class="aff-cap">
+              <div class="aff-cap-head">
+                <b>캡션 미리보기</b>
+                <span class="badge lock">🔒 첫 줄 고정 · 수정 불가</span>
+                <span class="meta" id="aff-caplen"></span>
+              </div>
+              <textarea id="aff-caption" class="aff-caption" readonly aria-readonly="true" placeholder="카드를 만들면 대가성 문구가 맨 첫 줄에 붙은 캡션이 여기에 나옵니다."></textarea>
+            </div>
+
+            <p class="aff-note meta">대가성 문구는 공정위 기준 ‘제목 또는 첫 부분’ 표기를 따라 본문 첫 줄에 고정했습니다. 끝 줄·댓글·더보기 뒤 표기는 인정되지 않습니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
-  <script type="module" src="./app.js?v=19"></script>
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>

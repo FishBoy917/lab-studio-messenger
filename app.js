@@ -1,4 +1,5 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import { initAffiliate, renderAffiliate } from "./affiliate.js?v=1";
 
 // 매직링크를 눌러 돌아왔을 때의 결과는 supabase 클라이언트가 주소에서 지워 버리므로 먼저 담아 둔다.
 const initialHash = window.location.hash;
@@ -300,11 +301,12 @@ function renderStats() {
 
 /* ---------- 탭 ---------- */
 function setTab(name, { updateHash = true } = {}) {
-  const tabs = ["office", "traffic", "iot"];
+  const tabs = ["office", "traffic", "iot", "affiliate"];
   state.tab = tabs.includes(name) ? name : "office";
   $("tab-office").classList.toggle("hidden", state.tab !== "office");
   $("tab-traffic").classList.toggle("hidden", state.tab !== "traffic");
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
+  $("tab-affiliate")?.classList.toggle("hidden", state.tab !== "affiliate");
   for (const btn of document.querySelectorAll(".tab")) {
     const on = btn.dataset.tab === state.tab;
     btn.classList.toggle("active", on);
@@ -313,11 +315,15 @@ function setTab(name, { updateHash = true } = {}) {
   if (updateHash) history.replaceState(null, "", `#${state.tab}`);
   if (state.tab === "iot") renderIot();
   if (state.tab === "traffic") renderTraffic();
+  if (state.tab === "affiliate") renderAffiliate();
 }
 
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 }
+
+// 제휴 카드 생성기 — 로그인과 무관하게 브라우저에서만 동작한다(서버 저장 없음).
+initAffiliate();
 
 /* ---------- 가상 사무실 ---------- */
 function minutesSince(iso) {
