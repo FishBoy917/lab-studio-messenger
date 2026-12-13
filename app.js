@@ -821,10 +821,10 @@ function renderChat() {
   pill.className = task ? `pill ${task.status}` : "";
   pill.textContent = task ? (statusLabels[task.status] ?? task.status) : "";
   $("task-bar").classList.toggle("hidden", !task);
-  $("chat-meta").textContent = task
-    ? `${task.assignee ? task.assignee + " · " : ""}${new Date(task.updated_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 갱신`
-    : "";
+  const upd = new Date(task?.updated_at ?? Date.now()).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  $("chat-meta").textContent = task ? `${task.assignee ? task.assignee + " · " : ""}${upd}` : "";
   $("chat-meta").title = task ? `담당 ${task.assignee || "-"} · 갱신 ${new Date(task.updated_at).toLocaleString("ko-KR")}` : "";
+  $("chat-title").title = task ? task.title : "전체 채널";
 
   const root = $("msgs");
   root.replaceChildren();
