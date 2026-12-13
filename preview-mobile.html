@@ -15,8 +15,12 @@
 </head>
 <body>
   <div class="wrap">
-    <div class="phone"><iframe src="./" title="Lab Studio 휴대폰 화면"></iframe></div>
+    <div class="phone"><iframe id="phone" src="./" title="Lab Studio 휴대폰 화면"></iframe></div>
     <p>PC에서 보는 휴대폰 화면(390px) 미리보기 · <a href="./">실제 화면 열기</a></p>
   </div>
+  <script>
+    // 항상 최신 화면을 보도록 캐시를 피해 다시 불러온다.
+    document.getElementById("phone").src = "./?preview=" + Date.now();
+  </script>
 </body>
 </html>
