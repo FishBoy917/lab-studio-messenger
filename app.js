@@ -276,8 +276,16 @@ function minutesSince(iso) {
   return (Date.now() - new Date(iso).getTime()) / 60000;
 }
 
-function agentStatus(lastAt) {
-  const diff = minutesSince(lastAt);
+// 상태는 DB(agents.status)가 정답이다. '작업 중'은 DB가 30분 뒤 자동으로 '대기'로 내린다.
+// status 값이 없는 옛 응답일 때만 마지막 메시지 시각으로 짐작한다.
+function agentStatus(row) {
+  const st = row && row.status;
+  if (st === "working") return { cls: "working", label: "작업 중" };
+  if (st === "always") return { cls: "working", label: "가동 중" };
+  if (st === "offline") return { cls: "away", label: "오프라인" };
+  if (st === "idle") return { cls: "", label: "대기" };
+
+  const diff = minutesSince(row && row.last_at);
   if (!Number.isFinite(diff)) return { cls: "", label: "대기" };
   if (diff <= 20) return { cls: "working", label: "작업 중" };
   if (diff <= 240) return { cls: "away", label: "자리 비움" };
@@ -306,7 +314,7 @@ function renderOffice() {
   let todayTotal = 0;
   for (const row of rows) {
     const meta = AGENT_META[row.agent_key] ?? { role: "직원", color: "#475569" };
-    const st = agentStatus(row.last_at);
+    const st = agentStatus(row);
     todayTotal += Number(row.today_count || 0);
 
     const card = document.createElement("div");
@@ -333,7 +341,7 @@ function renderOffice() {
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = row.last_body || "아직 남긴 말이 없습니다.";
+    bubble.textContent = row.status_note || row.last_body || "아직 남긴 말이 없습니다.";
 
     const when = document.createElement("div");
     when.className = "when";
@@ -341,7 +349,8 @@ function renderOffice() {
     stText.className = st.cls === "working" ? "st-working" : (st.cls === "away" ? "st-away" : "");
     stText.textContent = st.label;
     const timeText = document.createElement("span");
-    timeText.textContent = row.last_at ? shortWhen(row.last_at) : "";
+    const stateAt = st.cls === "working" && row.status_at ? row.status_at : row.last_at;
+    timeText.textContent = stateAt ? shortWhen(stateAt) : "";
     when.append(stText, timeText);
 
     card.append(who, bubble, when);
