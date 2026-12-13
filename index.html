@@ -154,17 +154,18 @@
     .m-head .back { display: none; }
 
     /* 지시 목록 — 칩 한 줄 */
-    .strip { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line-soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-    .strip::-webkit-scrollbar { height: 5px; }
-    .strip::-webkit-scrollbar-thumb { background: #d7deec; border-radius: 999px; }
-    .strip-label { flex: 0 0 auto; font-size: 10.5px; color: var(--muted); letter-spacing: .04em; padding-right: 2px; }
+    .chips { flex: 0 0 auto; position: relative; display: flex; align-items: center; gap: 6px; padding: 7px 10px 9px; background: var(--panel-2); border-bottom: 1px solid var(--line-soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scroll-behavior: smooth; }
+    .chips::-webkit-scrollbar { height: 4px; }
+    .chips::-webkit-scrollbar-thumb { background: #dbe2ee; border-radius: 999px; }
+    .chips::-webkit-scrollbar-track { background: transparent; }
+    .chips-label { flex: 0 0 auto; font-size: 10.5px; color: var(--muted); letter-spacing: .04em; padding-right: 2px; }
     .thread { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
     .thread:hover { border-color: #c6d4f6; color: var(--ink); }
     .thread.active { background: var(--brand-soft); border-color: #bed0ff; color: var(--brand-ink); }
     .thread .t { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .thread .t > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .thread .p { display: none; }
-    .strip-empty { font-size: 11.5px; color: var(--muted); padding: 2px 0; }
+    .chips-empty { font-size: 11.5px; color: var(--muted); padding: 2px 0; }
 
     .pill { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; flex: 0 0 auto; }
     .pill.pending { background: var(--warn-soft); color: var(--warn); }
@@ -247,8 +248,8 @@
     .ch-subs b { color: var(--ink); font-size: 16px; margin-left: 3px; }
     .ch-video { display: grid; gap: 5px; }
     .vrow { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; }
-    .vtitle { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .vviews { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .vtitle { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .vviews { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }
     .bar { height: 5px; background: #edf1f8; border-radius: 999px; overflow: hidden; }
     .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2f5ad7, #6f9bff); }
     .ch-total { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); border-top: 1px dashed var(--line-soft); padding-top: 7px; }
@@ -379,8 +380,8 @@
               </div>
             </form>
 
-            <div class="strip">
-              <span class="strip-label">지시</span>
+            <div class="chips">
+              <span class="chips-label">지시</span>
               <div id="threads" style="display:contents"></div>
             </div>
 
@@ -463,6 +464,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>
