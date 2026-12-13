@@ -257,6 +257,17 @@
     .bar { height: 5px; background: #edf1f8; border-radius: 999px; overflow: hidden; }
     .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2f5ad7, #6f9bff); }
     .ch-total { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); border-top: 1px dashed var(--line-soft); padding-top: 7px; }
+    /* 전일 대비 증감 — ▲ / ▼ / — */
+    .delta { display: inline-flex; align-items: baseline; gap: 5px; font-variant-numeric: tabular-nums; }
+    .delta b { font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .delta em { font-style: normal; font-size: 10px; color: var(--muted); white-space: nowrap; }
+    .delta.up b { color: #15803d; }
+    .delta.down b { color: #b91c1c; }
+    .delta.flat b { color: #64748b; }
+    .delta.new b { color: #0e7490; font-weight: 600; }
+    .ch-delta { margin-left: auto; }
+    .delta-line { margin-top: 3px; }
+    #tr-snap { font: inherit; font-size: 11.5px; padding: 3px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
     .iot-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
 
     /* ===== 좁은 화면 (모바일·세로) ===== */
@@ -419,11 +430,12 @@
         <div class="page-bar">
           <h2>📊 채널 트래픽</h2>
           <span class="badge">읽기 전용</span>
+          <select id="tr-snap" class="hidden" aria-label="기준 시간 선택"></select>
           <span class="meta" id="tr-headmeta"></span>
         </div>
 
         <div class="stat-grid">
-          <div class="stat"><span>채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em></div>
+          <div class="stat"><span>채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em><div id="tr-views-delta" class="delta-line"></div></div>
           <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em></div>
           <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em></div>
           <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em></div>
@@ -469,6 +481,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=14"></script>
+  <script type="module" src="./app.js?v=15"></script>
 </body>
 </html>

@@ -34,6 +34,8 @@ const state = {
   dayStats: null,
   iot: null,
   traffic: null,
+  trafficList: [],
+  trafficSelected: null,
   activeId: null,       // null = 전체 채널
   agentFilter: null,    // 사무실 카드 클릭 필터 (agent_key)
   channel: null,
@@ -41,6 +43,14 @@ const state = {
   refreshTimer: null,
   tab: "office"
 };
+
+// 트래픽 탭 기준 시간 선택 — 드롭다운을 바꾸면 그 스냅샷 기준으로 다시 그린다.
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "tr-snap") {
+    state.trafficSelected = e.target.value;
+    renderTraffic();
+  }
+});
 
 /* ---------- 로그인 ---------- */
 const EMAIL_COOLDOWN_SEC = 60;
@@ -199,7 +209,7 @@ async function refreshAll() {
     supabase.from("iot_snapshots").select("captured_at,life_mode,presence,payload,updated_at").maybeSingle(),
     supabase.from("traffic_snapshots")
       .select("id,captured_at,day_kst,source,note,payload")
-      .order("captured_at", { ascending: false }).limit(1).maybeSingle()
+      .order("captured_at", { ascending: false }).limit(60)
   ]);
   if (seq !== state.seq) return;
 
@@ -210,7 +220,13 @@ async function refreshAll() {
   state.office = office.error ? state.office : (office.data ?? []);
   state.dayStats = day.error ? state.dayStats : ((day.data ?? [])[0] ?? null);
   state.iot = iot.error ? state.iot : (iot.data ?? null);
-  state.traffic = traffic.error ? state.traffic : (traffic.data ?? null);
+  if (!traffic.error) {
+    state.trafficList = traffic.data ?? [];
+    state.traffic = state.trafficList[0] ?? null;
+    if (state.trafficSelected && !state.trafficList.some((r) => r.id === state.trafficSelected)) {
+      state.trafficSelected = null;   // 새 스냅샷이 들어와 선택한 기준이 사라지면 최신으로 되돌린다
+    }
+  }
 
   renderStats();
   renderDayStats();
@@ -468,8 +484,95 @@ function renderOffice() {
 /* ---------- 채널 트래픽 ---------- */
 const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed", nyunkkambbak: "#0e7490" };
 
+// 스냅샷 시각을 KST 날짜·분으로 바꿔 '전일 같은 시간대'를 찾는 데 쓴다.
+function kstInfo(iso) {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return null;
+  const k = new Date(t.getTime() + 9 * 3600 * 1000);
+  return {
+    key: k.toISOString().slice(0, 10),
+    minutes: k.getUTCHours() * 60 + k.getUTCMinutes(),
+    month: k.getUTCMonth() + 1,
+    day: k.getUTCDate()
+  };
+}
+
+function kstLabel(iso) {
+  const k = kstInfo(iso);
+  if (!k) return "-";
+  return `${k.month}/${k.day} ${String(Math.floor(k.minutes / 60)).padStart(2, "0")}:${String(k.minutes % 60).padStart(2, "0")}`;
+}
+
+function hhmm(iso) {
+  const k = kstInfo(iso);
+  return k ? String(Math.floor(k.minutes / 60)).padStart(2, "0") + ":" + String(k.minutes % 60).padStart(2, "0") : "-";
+}
+
+// 비교 기준 — 전일(어제) 같은 시간대(±3시간)에서 가장 가까운 스냅샷을 먼저 찾고,
+// 없으면 같은 날 직전 스냅샷으로 대신한다(라벨에 '전일'/'직전'을 그대로 적어 오해가 없게).
+function pickBaseRow(rows, selected) {
+  const cur = kstInfo(selected.captured_at);
+  if (!cur) return null;
+  const dayMs = 86400000;
+  const prevKey = new Date(new Date(`${cur.key}T00:00:00Z`).getTime() - dayMs).toISOString().slice(0, 10);
+  let prevDay = null;
+  const sameDay = [];
+  for (const row of rows) {
+    if (row.id === selected.id) continue;
+    const info = kstInfo(row.captured_at);
+    if (!info) continue;
+    if (info.key === prevKey && Math.abs(info.minutes - cur.minutes) <= 180) {
+      if (!prevDay || Math.abs(info.minutes - cur.minutes) < Math.abs(prevDay.info.minutes - cur.minutes)) {
+        prevDay = { row, info };
+      }
+    } else if (info.key === cur.key && info.minutes < cur.minutes) {
+      sameDay.push({ row, info });
+    }
+  }
+  if (prevDay) return { row: prevDay.row, label: `전일 ${hhmm(prevDay.row.captured_at)}` };
+  if (sameDay.length) {
+    sameDay.sort((a, b) => b.info.minutes - a.info.minutes);
+    return { row: sameDay[0].row, label: `직전 ${hhmm(sameDay[0].row.captured_at)}` };
+  }
+  return null;
+}
+
+function channelViews(payload) {
+  const map = new Map();
+  for (const ch of payload?.channels || []) {
+    map.set(ch.key, (ch.videos || []).reduce((a, v) => a + Number(v.views || 0), 0));
+  }
+  return map;
+}
+
+function viewsTotal(payload) {
+  let sum = 0;
+  for (const v of channelViews(payload).values()) sum += v;
+  return sum;
+}
+
+// ▲ +123 / ▼ -12 / — 0 / 신규
+function deltaChip(diff, baseLabel, noneText = "신규") {
+  const box = document.createElement("span");
+  const kind = diff === null ? "new" : diff > 0 ? "up" : diff < 0 ? "down" : "flat";
+  box.className = `delta ${kind}`;
+  const mark = document.createElement("b");
+  if (diff === null) mark.textContent = noneText;
+  else if (diff > 0) mark.textContent = `▲ +${diff.toLocaleString("ko-KR")}`;
+  else if (diff < 0) mark.textContent = `▼ ${diff.toLocaleString("ko-KR")}`;
+  else mark.textContent = "— 0";
+  box.append(mark);
+  if (baseLabel) {
+    const e = document.createElement("em");
+    e.textContent = baseLabel;
+    box.append(e);
+  }
+  return box;
+}
+
 function renderTraffic() {
-  const snap = state.traffic;
+  const rows = state.trafficList.length ? state.trafficList : (state.traffic ? [state.traffic] : []);
+  const snap = rows.find((r) => r.id === state.trafficSelected) || rows[0] || state.traffic;
   const payload = snap?.payload ?? null;
   const root = $("tr-channels");
   const num = (v) => Number(v || 0);
@@ -481,6 +584,8 @@ function renderTraffic() {
     $("tr-inpock-sub").textContent = "-";
     $("tr-coupang-sub").textContent = "-";
     $("tr-ali-sub").textContent = "-";
+    $("tr-views-delta")?.replaceChildren();
+    $("tr-snap")?.classList.add("hidden");
     root.replaceChildren();
     const empty = document.createElement("div");
     empty.className = "iot-empty";
@@ -498,6 +603,30 @@ function renderTraffic() {
 
   $("tr-views").textContent = totalViews.toLocaleString("ko-KR");
   $("tr-views-sub").textContent = `${channels.length}채널 조회 · 구독자 합계 ${subsTotal}명`;
+
+  // 기준 시간 선택 칸 (스냅샷이 2건 이상일 때만 보인다)
+  const sel = $("tr-snap");
+  if (sel) {
+    sel.replaceChildren(...rows.map((r) => {
+      const o = document.createElement("option");
+      o.value = r.id;
+      o.textContent = kstLabel(r.captured_at);
+      return o;
+    }));
+    sel.value = snap.id;
+    sel.classList.toggle("hidden", rows.length < 2);
+  }
+
+  // 전일 같은 시간대(없으면 같은 날 직전) 대비 증감
+  const base = pickBaseRow(rows, snap);
+  const baseViews = base ? channelViews(base.row.payload) : null;
+  const baseLabel = base ? base.label : "";
+  const deltaBox = $("tr-views-delta");
+  if (deltaBox) {
+    deltaBox.replaceChildren(base
+      ? deltaChip(totalViews - viewsTotal(base.row.payload), baseLabel)
+      : deltaChip(null, "이전 스냅샷 없음", "—"));
+  }
 
   const partners = payload.partners || {};
   const ip = partners.inpock || {};
@@ -527,6 +656,14 @@ function renderTraffic() {
     const hd = document.createElement("span");
     hd.textContent = ch.handle || "";
     head.append(nm, hd);
+    const chTotalNow = (ch.videos || []).reduce((a, v) => a + num(v.views), 0);
+    const chip = deltaChip(
+      base ? (baseViews.has(ch.key) ? chTotalNow - baseViews.get(ch.key) : null) : null,
+      baseLabel,
+      base ? "신규" : "—"
+    );
+    chip.classList.add("ch-delta");
+    head.append(chip);
 
     const subs = document.createElement("div");
     subs.className = "ch-subs";
