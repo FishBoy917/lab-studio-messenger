@@ -3,6 +3,7 @@
 Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직원(루다·로기·모아·토리·그록)은 서버 측 도구로 기록합니다.
 
 - 화면: https://fishboy917.github.io/lab-studio-messenger/ (이 저장소 루트의 `index.html` + `app.js`, GitHub Pages)
+- 화면 크기 미리보기: https://fishboy917.github.io/lab-studio-messenger/preview-size.html?w=1100&h=640 (폴드6 펼침) · `?w=390&h=780` (휴대폰)
 - 휴대폰 폭 미리보기: https://fishboy917.github.io/lab-studio-messenger/preview-mobile.html
 - DB/Auth/Realtime: Supabase `lab-messenger` (Rider Log와 분리된 별도 프로젝트)
 - 브라우저에는 공개 키만 두고, 비밀 키는 서버에서만 사용합니다.
@@ -11,7 +12,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 
 | 탭 | 내용 |
 |---|---|
-| 🏢 사무실 | 직원 5명 자리 상태·최근 한마디(실시간), 오늘 현황(전체/진행/종료), 지시·승인 대화 |
+| 🏢 사무실 | 상단 KPI 1줄(전체·대기·진행·종료·전달실패) + 좌측 직원 5명 카드(상태 점·최근 한마디, 누르면 그 직원 지시만) + 우측 실시간 메신저(지시 목록·대화·입력) |
 | 📊 채널 트래픽 | 유튜브 4채널 조회·구독, 인포크·쿠팡·알리 제휴 실적 (최신 스냅샷) |
 | 🏠 IoT 현황 | 생활모드·재실·실내 온습도, 멀티탭 6개×구별 상태(보호구멍 표시), 수경재배·보안·기기 응답 (읽기 전용) |
 
@@ -19,8 +20,9 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 
 | 경로 | 설명 |
 |---|---|
-| `index.html`, `app.js` | 대표용 화면 (정적, 3탭) |
+| `index.html`, `app.js` | 대표용 화면 (정적, 3탭). 사무실 탭은 900px 이상에서 좌 사무실(60%)·우 메신저(40%) 2단, 그 아래는 1열 |
 | `preview-mobile.html` | PC에서 휴대폰 화면(390px)으로 보는 미리보기 |
+| `preview-size.html` | `?w=1100&h=640&tab=office\|traffic\|iot` 로 원하는 크기·탭을 그대로 미리보기 |
 | `001_schema.sql` | 1단계 스키마(tasks·messages·task_events·agents·deliveries, RLS·RPC·Realtime) |
 | `002_iot_office.sql` | `iot_snapshots`(상태 1행)·`push_iot_snapshot()`·`get_office()` |
 | `003_day_stats.sql` | `get_day_stats()` 오늘 전체/진행/종료 |
