@@ -152,9 +152,9 @@
     /* 우측 — 메신저 */
     .messenger { min-width: 0; }
     .m-head { flex: 0 0 auto; padding: 9px 12px; border-bottom: 1px solid var(--line-soft); display: flex; align-items: center; gap: 7px; min-height: 42px; }
-    .m-head h2 { font-size: 13.5px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -.01em; }
-    .m-head .spacer { flex: 1; }
-    .m-head .meta { white-space: nowrap; font-size: 10.5px; }
+    .m-head h2 { flex: 1 1 auto; font-size: 13.5px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -.01em; }
+    .m-head .spacer { flex: 0 0 0; }
+    .m-head .meta { flex: 0 0 auto; white-space: nowrap; font-size: 10.5px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
     .m-head .back { display: none; }
 
     /* 지시 목록 — 칩 한 줄 */
@@ -468,6 +468,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </body>
 </html>
