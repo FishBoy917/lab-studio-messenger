@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lab Studio · 화면 크기 미리보기</title>
+  <style>
+    body { margin: 0; min-height: 100vh; background: #0b1220; display: grid; place-items: center; gap: 12px; padding: 14px; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; color: #c8d3ea; }
+    .wrap { display: grid; gap: 8px; justify-items: center; }
+    .frame { border: 9px solid #060b16; border-radius: 26px; overflow: hidden; background: #eef1f7; box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
+    iframe { border: 0; display: block; }
+    p { margin: 0; font-size: 12.5px; color: #93a2bf; }
+    a { color: #9dc0ff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="frame"><iframe id="screen" title="Lab Studio 화면" src="./"></iframe></div>
+    <p id="caption"></p>
+  </div>
+  <script>
+    // ?w=1100&h=640 처럼 크기를 지정하면 그 크기의 화면을 그대로 보여 준다.
+    const q = new URLSearchParams(location.search);
+    const w = Math.max(320, Math.min(2000, Number(q.get("w")) || 1100));
+    const h = Math.max(400, Math.min(1600, Number(q.get("h")) || 640));
+    const frame = document.getElementById("screen");
+    frame.style.width = w + "px";
+    frame.style.height = h + "px";
+    document.getElementById("caption").textContent = `${w} × ${h} 미리보기 · `;
+    const a = document.createElement("a");
+    a.href = "./?preview=" + Date.now();
+    a.textContent = "실제 화면 열기";
+    document.getElementById("caption").append(a);
+    // 항상 최신 화면을 보도록 캐시를 피해 다시 불러온다.
+    frame.src = "./?preview=" + Date.now() + "#" + (q.get("tab") || "office");
+  </script>
+</body>
+</html>
