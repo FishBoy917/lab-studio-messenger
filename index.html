@@ -277,7 +277,8 @@
       .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
       .studio { max-height: 38vh; }
       .studio .panel-head { padding: 7px 11px; min-height: 34px; }
-      .desks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(196px, 72%); grid-template-columns: none; overflow-x: auto; overflow-y: hidden; padding: 9px 10px; gap: 8px; }
+      .desks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(196px, 72%); grid-template-columns: none; overflow-x: auto; overflow-y: hidden; padding: 9px 10px; gap: 8px; scrollbar-width: none; }
+      .desks::-webkit-scrollbar { display: none; }
       .desk { padding: 9px 10px; }
       .desk .st em { display: none; }
       .desk .bubble { font-size: 11.5px; }
@@ -468,6 +469,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=11"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>
