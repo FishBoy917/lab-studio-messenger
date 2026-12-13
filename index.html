@@ -244,8 +244,8 @@
     .note-grid .bad { color: var(--bad); }
 
     /* 화면 폭에 맞춰 열 수가 스스로 바뀌는 카드 그리드 (폴드6 접힘·펼침·PC·APK 공통) */
-    .ch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 10px; }
-    .ch-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; overflow: hidden; }
+    .ch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 10px; align-items: start; }
+    .ch-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; overflow: hidden; }
     .ch-head { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; min-width: 0; }
     .ch-head strong { font-size: 13.5px; letter-spacing: -.01em; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ch-head > span:not(.delta) { font-size: 10.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -255,6 +255,9 @@
     .ch-video { display: grid; gap: 5px; min-width: 0; }
     .vrow { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11.5px; min-width: 0; }
     .vtitle { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
+    /* 게시 경과일 배지 — 말줄임(.vtitle)과 상관없이 절대 잘리지 않게 flex-shrink:0 */
+    .vage { flex: 0 0 auto; align-self: center; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 15px; padding: 0 4px; border-radius: 6px; color: #3f5aa6; background: #eef2fb; border: 1px solid #dbe3f6; white-space: nowrap; }
+    .vage.fresh { color: #0f766e; background: #e7f6f3; border-color: #c4e9e2; }
     .vviews { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }
     .bar { height: 5px; background: #edf1f8; border-radius: 999px; overflow: hidden; }
     .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2f5ad7, #6f9bff); }
@@ -485,6 +488,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=16"></script>
+  <script type="module" src="./app.js?v=17"></script>
 </body>
 </html>

@@ -508,6 +508,23 @@ function hhmm(iso) {
   return k ? String(Math.floor(k.minutes / 60)).padStart(2, "0") + ":" + String(k.minutes % 60).padStart(2, "0") : "-";
 }
 
+// 영상 게시 경과일 — 기준일은 선택한 스냅샷의 KST 날짜(스냅샷이 없으면 KST 오늘).
+// 예) 12/13 게시 · 12/14 기준 = D+1, 당일 게시 = D+0
+function kstTodayKey() {
+  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function publishedAge(publishedAt, baseKey) {
+  const pub = String(publishedAt || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(pub) || !baseKey) return null;
+  const from = Date.parse(`${pub}T00:00:00Z`);
+  const to = Date.parse(`${baseKey}T00:00:00Z`);
+  if (Number.isNaN(from) || Number.isNaN(to)) return null;
+  const days = Math.round((to - from) / 86400000);
+  if (days < 0) return null;   // 기준일보다 나중에 올라간 영상이면 배지를 달지 않는다
+  return { pub, days, label: `D+${days}` };
+}
+
 // 비교 기준 — 전일(어제) 같은 시간대(±3시간)에서 가장 가까운 스냅샷을 먼저 찾고,
 // 없으면 같은 날 직전 스냅샷으로 대신한다(라벨에 '전일'/'직전'을 그대로 적어 오해가 없게).
 function pickBaseRow(rows, selected) {
@@ -596,6 +613,8 @@ function renderTraffic() {
   }
 
   const channels = payload.channels || [];
+  // D+N 배지의 기준일 = 지금 보고 있는 스냅샷 날짜 (없을 때만 오늘)
+  const baseKey = kstInfo(snap?.captured_at)?.key || kstTodayKey();
   const allViews = channels.flatMap((c) => (c.videos || []).map((v) => num(v.views)));
   const maxViews = Math.max(1, ...allViews);
   const totalViews = allViews.reduce((a, b) => a + b, 0);
@@ -688,6 +707,14 @@ function renderTraffic() {
       const vv = document.createElement("span");
       vv.className = "vviews";
       vv.textContent = `${num(v.views).toLocaleString("ko-KR")}회`;
+      const age = publishedAge(v.published_at, baseKey);
+      if (age) {
+        const badge = document.createElement("span");
+        badge.className = `vage${age.days === 0 ? " fresh" : ""}`;
+        badge.textContent = age.label;
+        badge.title = `게시 ${age.pub} · 기준 ${baseKey}`;
+        row.append(badge);
+      }
       row.append(t, vv);
       const bar = document.createElement("div");
       bar.className = "bar";
@@ -700,14 +727,17 @@ function renderTraffic() {
       card.append(box);
     }
 
-    const total = document.createElement("div");
-    total.className = "ch-total";
-    const l = document.createElement("span");
-    l.textContent = vids.length > 1 ? `영상 ${vids.length}편 합계` : "영상 조회";
-    const r = document.createElement("b");
-    r.textContent = `${chTotal.toLocaleString("ko-KR")}회`;
-    total.append(l, r);
-    card.append(total);
+    // 1편뿐인 채널은 위 '영상 조회'와 합계가 똑같아 중복 줄이 되므로 2편 이상일 때만 보여 준다.
+    if (vids.length >= 2) {
+      const total = document.createElement("div");
+      total.className = "ch-total";
+      const l = document.createElement("span");
+      l.textContent = `영상 ${vids.length}편 합계`;
+      const r = document.createElement("b");
+      r.textContent = `${chTotal.toLocaleString("ko-KR")}회`;
+      total.append(l, r);
+      card.append(total);
+    }
     root.append(card);
   }
 }
