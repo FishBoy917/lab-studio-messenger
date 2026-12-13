@@ -16,15 +16,27 @@ const statusLabels = {
   on_hold: "보류", rejected: "반려"
 };
 
+// 직원 자리 — DB(agents)에 없는 경우에도 자리는 보이게 한다.
+const AGENT_META = {
+  ruda: { role: "비서실장", color: "#2b5bd7" },
+  rogi: { role: "전산팀 · 인턴", color: "#0f766e" },
+  moa: { role: "채널관리 · 소싱", color: "#7c3aed" },
+  tori: { role: "인프라 · IoT 대리", color: "#c2410c" },
+  grok: { role: "보조 · 해외 트렌드", color: "#334155" }
+};
+
 const state = {
   session: null,
   tasks: [],
   messages: [],
   deliveries: [],
+  office: [],
+  iot: null,
   activeId: null,       // null = 전체 채널
   channel: null,
   seq: 0,
-  refreshTimer: null
+  refreshTimer: null,
+  tab: "office"
 };
 
 /* ---------- 로그인 ---------- */
@@ -102,6 +114,7 @@ function setSignedIn(session) {
   }
   $("account").textContent = session.user.email;
   if (!state.channel) subscribe();
+  setTab(initialHash === "#iot" ? "iot" : "office", { updateHash: false });
   refreshAll();
 }
 
@@ -154,6 +167,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, scheduleRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "iot_snapshots" }, scheduleRefresh)
     .subscribe((status) => {
       if (status === "SUBSCRIBED") setLive("on", "실시간 연결됨");
       else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLive("err", "재연결 중");
@@ -169,12 +183,14 @@ function scheduleRefresh() {
 /* ---------- 데이터 ---------- */
 async function refreshAll() {
   const seq = ++state.seq;
-  const [tasks, feed, failed] = await Promise.all([
+  const [tasks, feed, failed, office, iot] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(100),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
     supabase.from("deliveries").select("id,task_id,status,attempt_count,last_http_status,last_error,updated_at")
-      .in("status", ["failed", "retrying"]).order("updated_at", { ascending: false }).limit(20)
+      .in("status", ["failed", "retrying"]).order("updated_at", { ascending: false }).limit(20),
+    supabase.rpc("get_office"),
+    supabase.from("iot_snapshots").select("captured_at,life_mode,presence,payload,updated_at").maybeSingle()
   ]);
   if (seq !== state.seq) return;
 
@@ -182,11 +198,15 @@ async function refreshAll() {
   state.tasks = tasks.data ?? [];
   state.messages = feed.error ? [] : (feed.data ?? []);
   state.deliveries = failed.error ? [] : (failed.data ?? []);
+  state.office = office.error ? state.office : (office.data ?? []);
+  state.iot = iot.error ? state.iot : (iot.data ?? null);
 
   renderStats();
+  renderOffice();
   renderThreads();
   renderChat();
   renderDeliveries();
+  renderIot();
 }
 
 function renderStats() {
@@ -198,6 +218,287 @@ function renderStats() {
   $("d-count").textContent = state.deliveries.length ? `(${state.deliveries.length})` : "";
 }
 
+/* ---------- 탭 ---------- */
+function setTab(name, { updateHash = true } = {}) {
+  state.tab = name === "iot" ? "iot" : "office";
+  $("tab-office").classList.toggle("hidden", state.tab !== "office");
+  $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
+  for (const btn of document.querySelectorAll(".tab")) {
+    const on = btn.dataset.tab === state.tab;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  if (updateHash) history.replaceState(null, "", state.tab === "iot" ? "#iot" : "#office");
+  if (state.tab === "iot") renderIot();
+}
+
+for (const btn of document.querySelectorAll(".tab")) {
+  btn.addEventListener("click", () => setTab(btn.dataset.tab));
+}
+
+/* ---------- 가상 사무실 ---------- */
+function minutesSince(iso) {
+  if (!iso) return Infinity;
+  return (Date.now() - new Date(iso).getTime()) / 60000;
+}
+
+function agentStatus(lastAt) {
+  const diff = minutesSince(lastAt);
+  if (!Number.isFinite(diff)) return { cls: "", label: "대기" };
+  if (diff <= 20) return { cls: "working", label: "작업 중" };
+  if (diff <= 240) return { cls: "away", label: "자리 비움" };
+  return { cls: "", label: "대기" };
+}
+
+function shortWhen(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const time = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return `오늘 ${time}`;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `어제 ${time}`;
+  return d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" }) + " " + time;
+}
+
+function renderOffice() {
+  const root = $("desks");
+  root.replaceChildren();
+  const rows = state.office.length
+    ? state.office
+    : Object.keys(AGENT_META).map((key) => ({ agent_key: key, display_name: key, last_body: null, last_at: null, today_count: 0 }));
+
+  let todayTotal = 0;
+  for (const row of rows) {
+    const meta = AGENT_META[row.agent_key] ?? { role: "직원", color: "#475569" };
+    const st = agentStatus(row.last_at);
+    todayTotal += Number(row.today_count || 0);
+
+    const card = document.createElement("div");
+    card.className = "desk";
+
+    const who = document.createElement("div");
+    who.className = "who";
+    const av = document.createElement("div");
+    av.className = "avatar";
+    av.style.background = `linear-gradient(140deg, ${meta.color}, ${meta.color}cc)`;
+    av.textContent = (row.display_name || "?").slice(0, 1);
+    const box = document.createElement("div");
+    box.style.minWidth = "0";
+    const nm = document.createElement("div");
+    nm.className = "nm";
+    const dot = document.createElement("span");
+    dot.className = `dot ${st.cls}`;
+    nm.append(dot, document.createTextNode(row.display_name || ""));
+    const role = document.createElement("div");
+    role.className = "role";
+    role.textContent = meta.role;
+    box.append(nm, role);
+    who.append(av, box);
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = row.last_body || "아직 남긴 말이 없습니다.";
+
+    const when = document.createElement("div");
+    when.className = "when";
+    const stText = document.createElement("span");
+    stText.className = st.cls === "working" ? "st-working" : (st.cls === "away" ? "st-away" : "");
+    stText.textContent = st.label;
+    const timeText = document.createElement("span");
+    timeText.textContent = row.last_at ? shortWhen(row.last_at) : "";
+    when.append(stText, timeText);
+
+    card.append(who, bubble, when);
+    root.append(card);
+  }
+
+  $("office-meta").textContent = todayTotal
+    ? `오늘 직원 메시지 ${todayTotal}건 · 새 메시지는 새로고침 없이 갱신`
+    : "새 메시지는 새로고침 없이 갱신";
+}
+
+/* ---------- IoT 현황 ---------- */
+function fmtNum(v, unit = "") {
+  return v === null || v === undefined || Number.isNaN(Number(v)) ? "-" : `${v}${unit}`;
+}
+
+function presenceLabel(v) {
+  if (v === "present") return { main: "재실", sub: "집에 있습니다" };
+  if (v === "not present") return { main: "외출", sub: "부재중" };
+  return { main: "모름", sub: "SmartThings 응답 없음" };
+}
+
+function renderIot() {
+  const snap = state.iot;
+  const payload = snap?.payload ?? null;
+
+  if (!payload) {
+    $("iot-headmeta").textContent = "";
+    $("iot-alert").classList.add("hidden");
+    $("iot-mode").textContent = "-";
+    $("iot-mode-sub").textContent = "아직 받은 상태가 없습니다";
+    $("iot-presence").textContent = "-";
+    $("iot-presence-sub").textContent = "-";
+    $("iot-indoor").textContent = "-";
+    $("iot-indoor-sub").textContent = "-";
+    $("iot-updated").textContent = "-";
+    $("iot-updated-sub").textContent = "-";
+    $("iot-stripmeta").textContent = "";
+    $("iot-strips").replaceChildren();
+    const empty = document.createElement("div");
+    empty.className = "iot-empty";
+    empty.textContent = "VM에서 상태를 밀어 넣으면 여기에 표시됩니다.";
+    $("iot-strips").append(empty);
+    $("note-hydro").replaceChildren();
+    $("note-plugs").replaceChildren();
+    $("note-security").replaceChildren();
+    $("tab-iot-badge").textContent = "";
+    return;
+  }
+
+  // 1) 요약
+  const modeLabel = payload.life_mode_label || payload.life_mode || "모름";
+  const modeSrc = payload.life_mode_source;
+  $("iot-mode").textContent = modeLabel;
+  $("iot-mode-sub").textContent =
+    payload.ventilation?.active ? `환기 남은 ${Math.ceil((payload.ventilation.remaining_seconds || 0) / 60)}분`
+      : modeSrc === "presence" ? "기기 기록 없음 · 재실로 추정"
+      : modeSrc === "wifi" ? "Wi-Fi 웹훅 기록"
+      : modeSrc === "mode" ? "생활모드 실행 기록"
+      : "-";
+
+  const pr = presenceLabel(payload.presence);
+  $("iot-presence").textContent = pr.main;
+  $("iot-presence-sub").textContent = pr.sub;
+
+  const temp = payload.indoor?.temp_c;
+  const hum = payload.indoor?.humidity_pct;
+  $("iot-indoor").textContent = temp === null || temp === undefined ? "-" : `${temp}°C`;
+  $("iot-indoor-sub").textContent = hum === null || hum === undefined ? "습도 -" : `습도 ${hum}%`;
+
+  const captured = payload.captured_at || snap?.captured_at;
+  const mins = minutesSince(captured);
+  $("iot-updated").textContent = captured ? shortWhen(captured).replace("오늘 ", "") : "-";
+  $("iot-updated-sub").textContent =
+    !Number.isFinite(mins) ? "-" : mins < 1 ? "방금" : `${Math.round(mins)}분 전`;
+
+  // 2) 경보
+  const alerts = [];
+  const offline = payload.offline || [];
+  if (offline.length) alerts.push("응답 없음: " + offline.map((d) => d.name).join(", "));
+  const downStrips = (payload.strips || []).filter((s) => s.online === false).map((s) => `${s.strip}번 멀티탭`);
+  if (downStrips.length) alerts.push("상태를 읽지 못한 멀티탭: " + downStrips.join(", "));
+  if (Number.isFinite(mins) && mins > 15) alerts.push(`상태가 ${Math.round(mins)}분째 갱신되지 않았습니다. VM 푸시를 확인해 주세요.`);
+  const alertEl = $("iot-alert");
+  alertEl.textContent = alerts.join(" · ");
+  alertEl.classList.toggle("hidden", alerts.length === 0);
+
+  $("tab-iot-badge").textContent = alerts.length ? ` ⚠︎${alerts.length}` : "";
+  $("iot-headmeta").textContent = "VM 3분 주기 갱신";
+
+  // 3) 멀티탭 6개 가로 1줄
+  const stripsRoot = $("iot-strips");
+  stripsRoot.replaceChildren();
+  const strips = payload.strips || [];
+  if (!strips.length) {
+    const empty = document.createElement("div");
+    empty.className = "iot-empty";
+    empty.textContent = "멀티탭 상태가 없습니다.";
+    stripsRoot.append(empty);
+  }
+  let onTotal = 0;
+  for (const strip of strips) {
+    const card = document.createElement("div");
+    card.className = "strip" + (strip.online === false ? " offline" : "");
+
+    const hd = document.createElement("div");
+    hd.className = "hd";
+    const name = document.createElement("span");
+    name.textContent = `${strip.strip}번`;
+    const st = document.createElement("span");
+    st.className = "st";
+    const d = document.createElement("span");
+    d.className = `dot ${strip.online === false ? "" : "working"}`;
+    st.append(d, document.createTextNode(strip.online === false ? "읽기 실패" : `${strip.on_count ?? 0} ON`));
+    hd.append(name, st);
+
+    card.append(hd);
+    for (const o of strip.outlets || []) {
+      const row = document.createElement("div");
+      row.className = "outlet" + (o.on === true ? " on" : "") + (o.disabled ? " disabled" : "");
+      const seat = document.createElement("span");
+      seat.className = "seat";
+      seat.textContent = o.usb ? "USB" : o.seat;
+      const nm = document.createElement("span");
+      nm.className = "name";
+      nm.textContent = o.name;
+      const sw = document.createElement("span");
+      sw.className = "sw";
+      sw.textContent = o.on === true ? "ON" : (o.on === false ? "OFF" : "?");
+      row.append(seat, nm);
+      if (o.protected) {
+        const lk = document.createElement("span");
+        lk.className = "lk";
+        lk.textContent = "🔒";
+        lk.title = "외출·취침에도 끄지 않는 구멍";
+        row.append(lk);
+      }
+      row.append(sw);
+      card.append(row);
+      if (o.on === true) onTotal += 1;
+    }
+    stripsRoot.append(card);
+  }
+  $("iot-stripmeta").textContent = strips.length ? `켜짐 ${onTotal}구` : "";
+
+  // 4) 수경재배 · 식물장
+  const hydro = $("note-hydro");
+  hydro.replaceChildren();
+  const plant = payload.plant || {};
+  addKv(hydro, "식물장 온도", fmtNum(plant.temp_c, "°C"), plant.temp_c !== null && plant.temp_c < 12 ? "bad" : "");
+  addKv(hydro, "식물장 습도", fmtNum(plant.humidity_pct, "%"));
+  addKv(hydro, "식물장 배터리", fmtNum(plant.battery_pct, "%"), plant.battery_pct !== null && plant.battery_pct < 20 ? "warn" : "");
+  addKv(hydro, "외기 온도", fmtNum(payload.outside_temp_c, "°C"));
+  addKv(hydro, "오늘 일출", payload.sunrise_hhmm || "-");
+
+  // 5) 온열·환기 플러그
+  const plugs = $("note-plugs");
+  plugs.replaceChildren();
+  for (const p of payload.plugs || []) {
+    addKv(plugs, p.name,
+      p.ok ? `${p.state === "on" ? "켜짐" : "꺼짐"}${p.power_w ? ` · ${p.power_w}W` : ""}` : "응답 없음",
+      p.ok ? "" : "warn");
+  }
+  addKv(plugs, "환기", payload.ventilation?.active ? "진행 중" : "없음", payload.ventilation?.active ? "warn" : "");
+
+  // 6) 보안 · 기기 응답
+  const sec = $("note-security");
+  sec.replaceChildren();
+  const door = payload.door_battery_pct;
+  addKv(sec, "현관열쇠 배터리", fmtNum(door, "%"), door !== null && door !== undefined && door < 20 ? "warn" : "");
+  const devs = payload.devices || [];
+  const onlineCount = devs.filter((x) => x.online === true).length;
+  addKv(sec, "핵심 기기 응답", devs.length ? `${onlineCount}/${devs.length}` : "확인 전");
+  addKv(sec, "응답 없음", offline.length ? offline.map((x) => x.name).join(", ") : "없음", offline.length ? "bad" : "");
+
+  $("iot-foot").textContent = "읽기 전용 1차 — 켜고 끄기는 토리·생활모드로 합니다. VM이 3분마다 갱신합니다.";
+}
+
+function addKv(root, label, value, cls = "") {
+  const row = document.createElement("div");
+  row.className = "kv";
+  const l = document.createElement("span");
+  l.textContent = label;
+  const v = document.createElement("b");
+  v.textContent = value;
+  if (cls) v.className = cls;
+  row.append(l, v);
+  root.append(row);
+}
+
+/* ---------- 스레드 ---------- */
 function renderThreads() {
   const root = $("threads");
   root.replaceChildren();
@@ -263,7 +564,6 @@ function renderChat() {
     root.append(empty);
     return;
   }
-  const me = state.session?.user?.id;
   const chars = [];
 
   for (const m of state.messages) {
@@ -374,3 +674,14 @@ supabase.auth.onAuthStateChange((_event, session) => {
 const { data: sessionData } = await supabase.auth.getSession();
 setSignedIn(sessionData?.session ?? null);
 if (!sessionData?.session) showLinkResult();
+
+// 1분마다 '몇 분 전' 표시만 갱신한다(데이터 요청 없음).
+setInterval(() => {
+  if (state.session && !$("app").classList.contains("hidden")) {
+    renderOffice();
+    if (state.tab === "iot") {
+      const mins = minutesSince(state.iot?.payload?.captured_at);
+      if (Number.isFinite(mins)) $("iot-updated-sub").textContent = mins < 1 ? "방금" : `${Math.round(mins)}분 전`;
+    }
+  }
+}, 60000);
