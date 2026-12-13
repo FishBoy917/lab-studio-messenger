@@ -31,7 +31,9 @@ const state = {
   messages: [],
   deliveries: [],
   office: [],
+  dayStats: null,
   iot: null,
+  traffic: null,
   activeId: null,       // null = 전체 채널
   channel: null,
   seq: 0,
@@ -114,7 +116,7 @@ function setSignedIn(session) {
   }
   $("account").textContent = session.user.email;
   if (!state.channel) subscribe();
-  setTab(initialHash === "#iot" ? "iot" : "office", { updateHash: false });
+  setTab(initialHash.replace(/^#/, "") || "office", { updateHash: false });
   refreshAll();
 }
 
@@ -168,6 +170,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_snapshots" }, scheduleRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
     .subscribe((status) => {
       if (status === "SUBSCRIBED") setLive("on", "실시간 연결됨");
       else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLive("err", "재연결 중");
@@ -183,14 +186,18 @@ function scheduleRefresh() {
 /* ---------- 데이터 ---------- */
 async function refreshAll() {
   const seq = ++state.seq;
-  const [tasks, feed, failed, office, iot] = await Promise.all([
+  const [tasks, feed, failed, office, day, iot, traffic] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(100),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
     supabase.from("deliveries").select("id,task_id,status,attempt_count,last_http_status,last_error,updated_at")
       .in("status", ["failed", "retrying"]).order("updated_at", { ascending: false }).limit(20),
     supabase.rpc("get_office"),
-    supabase.from("iot_snapshots").select("captured_at,life_mode,presence,payload,updated_at").maybeSingle()
+    supabase.rpc("get_day_stats"),
+    supabase.from("iot_snapshots").select("captured_at,life_mode,presence,payload,updated_at").maybeSingle(),
+    supabase.from("traffic_snapshots")
+      .select("id,captured_at,day_kst,source,note,payload")
+      .order("captured_at", { ascending: false }).limit(1).maybeSingle()
   ]);
   if (seq !== state.seq) return;
 
@@ -199,14 +206,38 @@ async function refreshAll() {
   state.messages = feed.error ? [] : (feed.data ?? []);
   state.deliveries = failed.error ? [] : (failed.data ?? []);
   state.office = office.error ? state.office : (office.data ?? []);
+  state.dayStats = day.error ? state.dayStats : ((day.data ?? [])[0] ?? null);
   state.iot = iot.error ? state.iot : (iot.data ?? null);
+  state.traffic = traffic.error ? state.traffic : (traffic.data ?? null);
 
   renderStats();
+  renderDayStats();
   renderOffice();
   renderThreads();
   renderChat();
   renderDeliveries();
   renderIot();
+  renderTraffic();
+}
+
+function renderDayStats() {
+  const s = state.dayStats;
+  const dateEl = $("day-date");
+  if (!s) {
+    dateEl.textContent = "KST";
+    $("d-created").textContent = "-";
+    $("d-progress").textContent = "-";
+    $("d-closed").textContent = "-";
+    $("d-closed-sub").textContent = "완료·반려";
+    return;
+  }
+  const d = new Date(`${s.day_kst}T00:00:00+09:00`);
+  dateEl.textContent = `${d.getMonth() + 1}/${d.getDate()} (${'일월화수목금토'[d.getDay()]}) KST`;
+  $("d-created").textContent = s.created ?? 0;
+  $("d-progress").textContent = s.in_progress ?? 0;
+  $("d-closed").textContent = s.closed ?? 0;
+  const any = s.closed_any ?? 0;
+  $("d-closed-sub").textContent = any > (s.closed ?? 0) ? `오늘 완료 처리 ${any}건` : "완료·반려";
 }
 
 function renderStats() {
@@ -220,16 +251,19 @@ function renderStats() {
 
 /* ---------- 탭 ---------- */
 function setTab(name, { updateHash = true } = {}) {
-  state.tab = name === "iot" ? "iot" : "office";
+  const tabs = ["office", "traffic", "iot"];
+  state.tab = tabs.includes(name) ? name : "office";
   $("tab-office").classList.toggle("hidden", state.tab !== "office");
+  $("tab-traffic").classList.toggle("hidden", state.tab !== "traffic");
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
   for (const btn of document.querySelectorAll(".tab")) {
     const on = btn.dataset.tab === state.tab;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-selected", on ? "true" : "false");
   }
-  if (updateHash) history.replaceState(null, "", state.tab === "iot" ? "#iot" : "#office");
+  if (updateHash) history.replaceState(null, "", `#${state.tab}`);
   if (state.tab === "iot") renderIot();
+  if (state.tab === "traffic") renderTraffic();
 }
 
 for (const btn of document.querySelectorAll(".tab")) {
@@ -317,6 +351,116 @@ function renderOffice() {
   $("office-meta").textContent = todayTotal
     ? `오늘 직원 메시지 ${todayTotal}건 · 새 메시지는 새로고침 없이 갱신`
     : "새 메시지는 새로고침 없이 갱신";
+}
+
+/* ---------- 채널 트래픽 ---------- */
+const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed" };
+
+function renderTraffic() {
+  const snap = state.traffic;
+  const payload = snap?.payload ?? null;
+  const root = $("tr-channels");
+  const num = (v) => Number(v || 0);
+
+  if (!payload) {
+    $("tr-headmeta").textContent = "";
+    for (const [id, v] of [["tr-views", "-"], ["tr-inpock", "-"], ["tr-coupang", "-"], ["tr-ali", "-"]]) $(id).textContent = v;
+    $("tr-views-sub").textContent = "-";
+    $("tr-inpock-sub").textContent = "-";
+    $("tr-coupang-sub").textContent = "-";
+    $("tr-ali-sub").textContent = "-";
+    root.replaceChildren();
+    const empty = document.createElement("div");
+    empty.className = "iot-empty";
+    empty.textContent = "아직 트래픽 스냅샷이 없습니다.";
+    root.append(empty);
+    $("tab-traffic-badge").textContent = "";
+    return;
+  }
+
+  const channels = payload.channels || [];
+  const allViews = channels.flatMap((c) => (c.videos || []).map((v) => num(v.views)));
+  const maxViews = Math.max(1, ...allViews);
+  const totalViews = allViews.reduce((a, b) => a + b, 0);
+  const subsTotal = channels.reduce((a, c) => a + num(c.subs_total), 0);
+
+  $("tr-views").textContent = totalViews.toLocaleString("ko-KR");
+  $("tr-views-sub").textContent = `4채널 조회 · 구독자 합계 ${subsTotal}명`;
+
+  const partners = payload.partners || {};
+  const ip = partners.inpock || {};
+  const cp = partners.coupang || {};
+  const al = partners.aliexpress || {};
+  $("tr-inpock").textContent = `${num(ip.total).toLocaleString("ko-KR")}회`;
+  $("tr-inpock-sub").textContent = `클릭 ${num(ip.clicks)}`;
+  $("tr-coupang").textContent = `${num(cp.revenue_krw).toLocaleString("ko-KR")}원`;
+  $("tr-coupang-sub").textContent = `클릭 ${num(cp.clicks)}`;
+  $("tr-ali").textContent = `$${num(al.est_usd).toFixed(2)}`;
+  $("tr-ali-sub").textContent = `외부클릭 ${num(al.external_clicks)}${al.note ? ` · ${al.note}` : ""}`;
+
+  const captured = payload.captured_at || snap?.captured_at;
+  $("tr-headmeta").textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${payload.source}` : ""}` : "";
+  $("tr-foot").textContent = payload.note || "유튜브 스튜디오·인포크·쿠팡·알리 실측값을 스냅샷으로 쌓아 보여 줍니다.";
+  $("tab-traffic-badge").textContent = "";
+
+  root.replaceChildren();
+  for (const ch of channels) {
+    const card = document.createElement("div");
+    card.className = "ch-card";
+
+    const head = document.createElement("div");
+    head.className = "ch-head";
+    const nm = document.createElement("strong");
+    nm.textContent = ch.name;
+    const hd = document.createElement("span");
+    hd.textContent = ch.handle || "";
+    head.append(nm, hd);
+
+    const subs = document.createElement("div");
+    subs.className = "ch-subs";
+    subs.textContent = "구독자";
+    const b = document.createElement("b");
+    b.textContent = `${num(ch.subs_total)}명`;
+    subs.append(b);
+
+    card.append(head, subs);
+
+    const vids = ch.videos || [];
+    const chTotal = vids.reduce((a, v) => a + num(v.views), 0);
+    for (const v of vids) {
+      const box = document.createElement("div");
+      box.className = "ch-video";
+      const row = document.createElement("div");
+      row.className = "vrow";
+      const t = document.createElement("span");
+      t.className = "vtitle";
+      t.textContent = v.title || "영상";
+      t.title = v.title || "";
+      const vv = document.createElement("span");
+      vv.className = "vviews";
+      vv.textContent = `${num(v.views).toLocaleString("ko-KR")}회`;
+      row.append(t, vv);
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("i");
+      const pct = Math.max(3, Math.round((num(v.views) / maxViews) * 100));
+      fill.style.width = `${pct}%`;
+      fill.style.background = `linear-gradient(90deg, ${CHANNEL_COLORS[ch.key] || "#2b5bd7"}, ${CHANNEL_COLORS[ch.key] || "#2b5bd7"}99)`;
+      bar.append(fill);
+      box.append(row, bar);
+      card.append(box);
+    }
+
+    const total = document.createElement("div");
+    total.className = "ch-total";
+    const l = document.createElement("span");
+    l.textContent = vids.length > 1 ? `영상 ${vids.length}편 합계` : "영상 조회";
+    const r = document.createElement("b");
+    r.textContent = `${chTotal.toLocaleString("ko-KR")}회`;
+    total.append(l, r);
+    card.append(total);
+    root.append(card);
+  }
 }
 
 /* ---------- IoT 현황 ---------- */
@@ -433,7 +577,7 @@ function renderIot() {
       seat.textContent = o.usb ? "USB" : o.seat;
       const nm = document.createElement("span");
       nm.className = "name";
-      nm.textContent = o.name;
+      nm.textContent = o.usb ? "포트" : o.name;
       const sw = document.createElement("span");
       sw.className = "sw";
       sw.textContent = o.on === true ? "ON" : (o.on === false ? "OFF" : "?");
