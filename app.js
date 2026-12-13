@@ -18,11 +18,11 @@ const statusLabels = {
 
 // 직원 자리 — DB(agents)에 없는 경우에도 자리는 보이게 한다.
 const AGENT_META = {
-  ruda: { role: "비서실장", color: "#2b5bd7" },
-  rogi: { role: "전산팀 · 인턴", color: "#0f766e" },
-  moa: { role: "채널관리 · 소싱", color: "#7c3aed" },
-  tori: { role: "인프라 · IoT 대리", color: "#c2410c" },
-  grok: { role: "보조 · 해외 트렌드", color: "#334155" }
+  ruda: { name: "루다", role: "비서실장", color: "#2b5bd7" },
+  rogi: { name: "로기", role: "전산팀 · 인턴", color: "#0f766e" },
+  moa: { name: "모아", role: "채널관리 · 소싱", color: "#7c3aed" },
+  tori: { name: "토리", role: "인프라 · IoT 대리", color: "#c2410c" },
+  grok: { name: "그록", role: "보조 · 해외 트렌드", color: "#334155" }
 };
 
 const state = {
@@ -35,6 +35,7 @@ const state = {
   iot: null,
   traffic: null,
   activeId: null,       // null = 전체 채널
+  agentFilter: null,    // 사무실 카드 클릭 필터 (agent_key)
   channel: null,
   seq: 0,
   refreshTimer: null,
@@ -304,21 +305,75 @@ function shortWhen(iso) {
   return d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" }) + " " + time;
 }
 
+// 사무실 말풍선은 '잘리지 않는 1~2줄 요약'으로 보여 준다.
+// CSS로 잘라내면 말줄임(...)이 생기므로, 문장부호·띄어쓰기 경계에서 미리 줄여 넣는다.
+function summarize(text, max = 64) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const at = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("."), cut.lastIndexOf(","), cut.lastIndexOf("·"));
+  const base = at > max * 0.6 ? cut.slice(0, at) : cut;
+  return base.replace(/[.,·]+$/, "") + "…";
+}
+
+function normName(v) {
+  return String(v || "").replace(/\s+/g, "").toLowerCase();
+}
+
+// 지시의 담당(assignee)이 이 직원인지 — 이름·에이전트 키 어느 쪽으로 적혀도 잡는다.
+function taskOfAgent(task, row) {
+  const who = normName(task.assignee);
+  if (!who) return false;
+  const names = [row.display_name, AGENT_META[row.agent_key]?.name, row.agent_key].map(normName).filter(Boolean);
+  return names.some((n) => who === n || who.includes(n) || n.includes(who));
+}
+
+function visibleTasks() {
+  if (!state.agentFilter) return state.tasks;
+  const row = state.office.find((r) => r.agent_key === state.agentFilter)
+    ?? { agent_key: state.agentFilter, display_name: AGENT_META[state.agentFilter]?.name || state.agentFilter };
+  return state.tasks.filter((t) => taskOfAgent(t, row));
+}
+
+function toggleAgentFilter(row) {
+  state.agentFilter = state.agentFilter === row.agent_key ? null : row.agent_key;
+  $("desk-clear").classList.toggle("hidden", !state.agentFilter);
+  renderOffice();
+  renderThreads();
+}
+
+$("desk-clear").addEventListener("click", () => {
+  state.agentFilter = null;
+  $("desk-clear").classList.add("hidden");
+  renderOffice();
+  renderThreads();
+});
+
 function renderOffice() {
   const root = $("desks");
   root.replaceChildren();
   const rows = state.office.length
     ? state.office
-    : Object.keys(AGENT_META).map((key) => ({ agent_key: key, display_name: key, last_body: null, last_at: null, today_count: 0 }));
+    : Object.keys(AGENT_META).map((key) => ({ agent_key: key, display_name: AGENT_META[key].name || key, last_body: null, last_at: null, today_count: 0 }));
 
   let todayTotal = 0;
   for (const row of rows) {
     const meta = AGENT_META[row.agent_key] ?? { role: "직원", color: "#475569" };
     const st = agentStatus(row);
-    todayTotal += Number(row.today_count || 0);
+    const count = Number(row.today_count || 0);
+    todayTotal += count;
 
     const card = document.createElement("div");
-    card.className = "desk";
+    card.className = "desk" + (state.agentFilter === row.agent_key ? " active" : "");
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-pressed", state.agentFilter === row.agent_key ? "true" : "false");
+    card.title = `${row.display_name} — 눌러서 이 직원 지시만 보기`;
+    card.addEventListener("click", () => toggleAgentFilter(row));
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleAgentFilter(row); }
+    });
 
     const who = document.createElement("div");
     who.className = "who";
@@ -341,14 +396,17 @@ function renderOffice() {
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = row.status_note || row.last_body || "아직 남긴 말이 없습니다.";
+    const speech = row.status_note || row.last_body || "";
+    bubble.textContent = summarize(speech) || "아직 남긴 말이 없습니다.";
+    if (speech) bubble.title = speech;
 
     const when = document.createElement("div");
     when.className = "when";
     const stText = document.createElement("span");
     stText.className = st.cls === "working" ? "st-working" : (st.cls === "away" ? "st-away" : "");
-    stText.textContent = st.label;
+    stText.textContent = count ? `${st.label} · 오늘 ${count}건` : st.label;
     const timeText = document.createElement("span");
+    timeText.className = "count";
     const stateAt = st.cls === "working" && row.status_at ? row.status_at : row.last_at;
     timeText.textContent = stateAt ? shortWhen(stateAt) : "";
     when.append(stText, timeText);
@@ -357,9 +415,13 @@ function renderOffice() {
     root.append(card);
   }
 
-  $("office-meta").textContent = todayTotal
-    ? `오늘 직원 메시지 ${todayTotal}건 · 새 메시지는 새로고침 없이 갱신`
-    : "새 메시지는 새로고침 없이 갱신";
+  const bits = [];
+  if (todayTotal) bits.push(`직원 메시지 오늘 ${todayTotal}건`);
+  if (state.agentFilter) {
+    const name = rows.find((r) => r.agent_key === state.agentFilter)?.display_name || state.agentFilter;
+    bits.push(`${name} 지시 ${visibleTasks().length}건만 보는 중`);
+  }
+  $("office-meta").textContent = bits.join(" · ") || "새 메시지는 새로고침 없이 갱신";
 }
 
 /* ---------- 채널 트래픽 ---------- */
@@ -666,10 +728,23 @@ function renderThreads() {
   sub.className = "p";
   sub.textContent = "모두에게 보내는 메시지";
   allBtn.append(title, sub);
+  allBtn.title = "모두에게 보내는 메시지";
   allBtn.addEventListener("click", () => selectThread(null));
   root.append(allBtn);
 
-  for (const task of state.tasks) {
+  const tasks = visibleTasks();
+  if (!tasks.length) {
+    const empty = document.createElement("span");
+    empty.className = "strip-empty";
+    const name = state.agentFilter
+      ? (state.office.find((r) => r.agent_key === state.agentFilter)?.display_name || state.agentFilter)
+      : null;
+    empty.textContent = name ? `${name} 님에게 배정된 지시가 없습니다` : "등록된 지시가 없습니다";
+    root.append(empty);
+    return;
+  }
+
+  for (const task of tasks) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "thread" + (state.activeId === task.id ? " active" : "");
@@ -686,6 +761,8 @@ function renderThreads() {
     p.textContent = (task.assignee ? `담당 ${task.assignee} · ` : "") +
       new Date(task.updated_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     btn.append(t, p);
+    btn.title = `${task.title}
+${p.textContent}`;
     btn.addEventListener("click", () => selectThread(task.id));
     root.append(btn);
   }
