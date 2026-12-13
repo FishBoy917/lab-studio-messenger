@@ -274,6 +274,13 @@
     .delta.new b { color: #0e7490; font-weight: 600; }
     .ch-delta { margin-left: auto; flex: 0 0 auto; }
     .delta-line { margin-top: 3px; }
+    /* 제휴 카드 보조 지표(클릭·수익) 변동 — 주 증감(▲/▼) 옆에 작게 붙는다 */
+    .delta-sub { font-style: normal; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: 7px; }
+    .delta-sub.up { color: #15803d; }
+    .delta-sub.down { color: #b91c1c; }
+    /* 비교 기준(전일·직전) — 카드마다 반복하지 않고 상단에 한 번만 */
+    .base-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid #d6e1ff; border-radius: 999px; padding: 2px 9px; white-space: nowrap; letter-spacing: -.01em; }
+    .base-chip.off { color: var(--muted); background: #f1f4f9; border-color: var(--line); font-weight: 500; }
     #tr-snap { font: inherit; font-size: 11.5px; padding: 3px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
     .iot-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
 
@@ -438,14 +445,15 @@
           <h2>📊 채널 트래픽</h2>
           <span class="badge">읽기 전용</span>
           <select id="tr-snap" class="hidden" aria-label="기준 시간 선택"></select>
+          <span id="tr-baseline" class="base-chip hidden"></span>
           <span class="meta" id="tr-headmeta"></span>
         </div>
 
         <div class="stat-grid">
           <div class="stat"><span>채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em><div id="tr-views-delta" class="delta-line"></div></div>
-          <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em></div>
-          <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em></div>
-          <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em></div>
+          <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em><div id="tr-inpock-delta" class="delta-line"></div></div>
+          <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em><div id="tr-coupang-delta" class="delta-line"></div></div>
+          <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div></div>
         </div>
 
         <div class="ch-grid" id="tr-channels"></div>
@@ -488,6 +496,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=17"></script>
+  <script type="module" src="./app.js?v=18"></script>
 </body>
 </html>

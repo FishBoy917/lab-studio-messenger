@@ -602,6 +602,11 @@ function renderTraffic() {
     $("tr-coupang-sub").textContent = "-";
     $("tr-ali-sub").textContent = "-";
     $("tr-views-delta")?.replaceChildren();
+    $("tr-inpock-delta")?.replaceChildren();
+    $("tr-coupang-delta")?.replaceChildren();
+    $("tr-ali-delta")?.replaceChildren();
+    const noBase = $("tr-baseline");
+    if (noBase) { noBase.textContent = ""; noBase.classList.add("hidden"); }
     $("tr-snap")?.classList.add("hidden");
     root.replaceChildren();
     const empty = document.createElement("div");
@@ -640,11 +645,18 @@ function renderTraffic() {
   const base = pickBaseRow(rows, snap);
   const baseViews = base ? channelViews(base.row.payload) : null;
   const baseLabel = base ? base.label : "";
+  // 비교 기준은 카드마다 반복하지 않고 상단 바에 한 번만 적는다(카드 안엔 ▲/▼/신규만).
+  const baseChipEl = $("tr-baseline");
+  if (baseChipEl) {
+    baseChipEl.textContent = base ? `vs ${baseLabel}` : "vs 비교 스냅샷 없음";
+    baseChipEl.classList.toggle("off", !base);
+    baseChipEl.classList.remove("hidden");
+  }
   const deltaBox = $("tr-views-delta");
   if (deltaBox) {
     deltaBox.replaceChildren(base
-      ? deltaChip(totalViews - viewsTotal(base.row.payload), baseLabel)
-      : deltaChip(null, "이전 스냅샷 없음", "—"));
+      ? deltaChip(totalViews - viewsTotal(base.row.payload))
+      : deltaChip(null, "", "—"));
   }
 
   const partners = payload.partners || {};
@@ -657,6 +669,44 @@ function renderTraffic() {
   $("tr-coupang-sub").textContent = `클릭 ${num(cp.clicks)}`;
   $("tr-ali").textContent = `$${num(al.est_usd).toFixed(2)}`;
   $("tr-ali-sub").textContent = `외부클릭 ${num(al.external_clicks)}${al.note ? ` · ${al.note}` : ""}`;
+
+  // 제휴 3카드도 위 '채널 조회 합계'와 같은 방법으로 증감을 붙인다.
+  // 기준은 같은 비교 스냅샷(전일 같은 시간대 → 없으면 직전)이고, 보조 지표(클릭·수익)는 실제로 움직였을 때만 덧붙인다.
+  const prevPartners = base ? (base.row.payload?.partners || null) : null;
+  const signed = (n, unit = "") => `${n > 0 ? "+" : n < 0 ? "-" : ""}${Math.abs(n).toLocaleString("ko-KR")}${unit}`;
+  const subNote = (label, nowVal, prevVal, fmt) => {
+    const diff = num(nowVal) - num(prevVal);
+    if (!diff) return null;
+    const i = document.createElement("i");
+    i.className = `delta-sub ${diff > 0 ? "up" : "down"}`;
+    i.textContent = `${label} ${diff > 0 ? "▲" : "▼"} ${fmt(diff)}`;
+    return i;
+  };
+  const paintPartner = (id, nowRow, prevRow, field, subs) => {
+    const el = $(id);
+    if (!el) return;
+    if (!base) { el.replaceChildren(deltaChip(null, "", "—")); return; }
+    if (!prevRow) { el.replaceChildren(deltaChip(null, "", "—")); return; }
+    const chip = deltaChip(num(nowRow[field]) - num(prevRow[field]));
+    for (const sub of subs) if (sub) chip.append(sub);   // 보조 지표는 같은 줄에 작게 붙인다
+    el.replaceChildren(chip);
+  };
+
+  // 인포크 — 방문 수 증감 + 클릭 수 변동
+  paintPartner("tr-inpock-delta", ip, prevPartners?.inpock, "total", [
+    prevPartners?.inpock && subNote("클릭", ip.clicks, prevPartners.inpock.clicks, (d) => signed(d))
+  ]);
+  // 쿠팡 파트너스 — 클릭 수 증감 + 수익 변동(0원이 아닐 때만)
+  paintPartner("tr-coupang-delta", cp, prevPartners?.coupang, "clicks", [
+    prevPartners?.coupang && (num(cp.revenue_krw) || num(prevPartners.coupang.revenue_krw))
+      ? subNote("수익", cp.revenue_krw, prevPartners.coupang.revenue_krw, (d) => signed(d, "원"))
+      : null
+  ]);
+  // 알리 제휴 — 외부클릭 수 증감 + 예상 수익 변동
+  paintPartner("tr-ali-delta", al, prevPartners?.aliexpress, "external_clicks", [
+    prevPartners?.aliexpress && subNote("예상수익", al.est_usd, prevPartners.aliexpress.est_usd,
+      (d) => `${d > 0 ? "+" : "-"}$${Math.abs(d).toFixed(2)}`)
+  ]);
 
   const captured = payload.captured_at || snap?.captured_at;
   $("tr-headmeta").textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${payload.source}` : ""}` : "";
@@ -678,7 +728,7 @@ function renderTraffic() {
     const chTotalNow = (ch.videos || []).reduce((a, v) => a + num(v.views), 0);
     const chip = deltaChip(
       base ? (baseViews.has(ch.key) ? chTotalNow - baseViews.get(ch.key) : null) : null,
-      baseLabel,
+      "",
       base ? "신규" : "—"
     );
     chip.classList.add("ch-delta");
