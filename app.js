@@ -466,7 +466,7 @@ function renderOffice() {
 }
 
 /* ---------- 채널 트래픽 ---------- */
-const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed" };
+const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed", nyunkkambbak: "#0e7490" };
 
 function renderTraffic() {
   const snap = state.traffic;
@@ -497,7 +497,7 @@ function renderTraffic() {
   const subsTotal = channels.reduce((a, c) => a + num(c.subs_total), 0);
 
   $("tr-views").textContent = totalViews.toLocaleString("ko-KR");
-  $("tr-views-sub").textContent = `4채널 조회 · 구독자 합계 ${subsTotal}명`;
+  $("tr-views-sub").textContent = `${channels.length}채널 조회 · 구독자 합계 ${subsTotal}명`;
 
   const partners = payload.partners || {};
   const ip = partners.inpock || {};
