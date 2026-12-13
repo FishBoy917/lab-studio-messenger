@@ -103,6 +103,8 @@
     .kpi-item strong { font-size: 17px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
     .kpi-item.warn strong { color: var(--warn); }
     .kpi-item.bad strong { color: var(--bad); }
+    .kpi-sub { font-style: normal; font-size: 10px; font-weight: 500; color: var(--muted); opacity: .75; letter-spacing: -.01em; white-space: nowrap; }
+    .kpi-sub[hidden] { display: none; }
     .kpi-note { display: none; }
     .kpi-note-live { display: none; }
 
@@ -299,6 +301,7 @@
       .kpi-item { padding: 0 4px; gap: 4px; flex-direction: column; align-items: center; justify-content: center; }
       .kpi-item span { font-size: 10px; }
       .kpi-item strong { font-size: 15px; line-height: 1.1; }
+      .kpi-sub { display: none; }
       .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
       .studio { max-height: 38vh; }
       .studio .panel-head { padding: 7px 11px; min-height: 34px; }
@@ -366,7 +369,7 @@
         <div class="kpi" role="group" aria-label="오늘 현황">
           <div class="kpi-title"><b>오늘 현황</b><span id="day-date">KST</span></div>
           <div class="kpi-item"><span>전체</span><strong id="d-created">-</strong></div>
-          <div class="kpi-item"><span>대기</span><strong id="c-pending">-</strong></div>
+          <div class="kpi-item"><span>대기</span><strong id="c-pending">-</strong><em class="kpi-sub" id="c-pending-carry" hidden></em></div>
           <div class="kpi-item"><span>진행</span><strong id="c-active">-</strong></div>
           <div class="kpi-item"><span>종료</span><strong id="d-closed">-</strong></div>
           <div class="kpi-item bad"><span>전달실패</span><strong id="c-failed">-</strong></div>
@@ -496,6 +499,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=18"></script>
+  <script type="module" src="./app.js?v=19"></script>
 </body>
 </html>

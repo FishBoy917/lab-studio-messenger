@@ -33,6 +33,7 @@ const state = {
   office: [],
   dayStats: null,
   iot: null,
+  carry: 0,             // 오늘 이전에 등록돼 아직 대기·진행인 업무 수(전광판 보조 표기용)
   traffic: null,
   trafficList: [],
   trafficSelected: null,
@@ -195,10 +196,17 @@ function scheduleRefresh() {
   state.refreshTimer = setTimeout(() => refreshAll(), 120);
 }
 
+// 오늘(KST) 0시를 UTC ISO 문자열로 — 서버 get_day_stats 와 같은 하루 경계(자정~현재)를 쓴다.
+function kstDayStartIso() {
+  const kst = new Date(Date.now() + 9 * 3600 * 1000);
+  const start = new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate()) - 9 * 3600 * 1000);
+  return start.toISOString();
+}
+
 /* ---------- 데이터 ---------- */
 async function refreshAll() {
   const seq = ++state.seq;
-  const [tasks, feed, failed, office, day, iot, traffic] = await Promise.all([
+  const [tasks, feed, failed, office, day, iot, traffic, carry] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(100),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
@@ -209,7 +217,10 @@ async function refreshAll() {
     supabase.from("iot_snapshots").select("captured_at,life_mode,presence,payload,updated_at").maybeSingle(),
     supabase.from("traffic_snapshots")
       .select("id,captured_at,day_kst,source,note,payload")
-      .order("captured_at", { ascending: false }).limit(60)
+      .order("captured_at", { ascending: false }).limit(60),
+    // 전날 이월된 대기·진행 업무 — 전광판 큰 숫자는 오늘 기준으로 두고, 보조 글씨로만 알린다.
+    supabase.from("tasks").select("id", { count: "exact", head: true })
+      .in("status", ["pending", "in_progress"]).lt("created_at", kstDayStartIso())
   ]);
   if (seq !== state.seq) return;
 
@@ -220,6 +231,7 @@ async function refreshAll() {
   state.office = office.error ? state.office : (office.data ?? []);
   state.dayStats = day.error ? state.dayStats : ((day.data ?? [])[0] ?? null);
   state.iot = iot.error ? state.iot : (iot.data ?? null);
+  state.carry = carry.error ? state.carry : (carry.count ?? 0);
   if (!traffic.error) {
     state.trafficList = traffic.data ?? [];
     state.traffic = state.trafficList[0] ?? null;
@@ -243,26 +255,45 @@ function renderDayStats() {
   const dateEl = $("day-date");
   if (!s) {
     dateEl.textContent = "KST";
-    $("d-created").textContent = "-";
     $("d-progress").textContent = "-";
-    $("d-closed").textContent = "-";
     $("d-closed-sub").textContent = "완료·반려";
     return;
   }
   const d = new Date(`${s.day_kst}T00:00:00+09:00`);
   dateEl.textContent = `${d.getMonth() + 1}/${d.getDate()} (${'일월화수목금토'[d.getDay()]}) KST`;
-  $("d-created").textContent = s.created ?? 0;
   $("d-progress").textContent = s.in_progress ?? 0;
-  $("d-closed").textContent = s.closed ?? 0;
   const any = s.closed_any ?? 0;
   $("d-closed-sub").textContent = any > (s.closed ?? 0) ? `오늘 완료 처리 ${any}건` : "완료·반려";
 }
 
+// '오늘 현황' 전광판 — 네 숫자 모두 오늘(KST) 등록된 지시 기준으로 맞춘다.
+// 전체·진행·종료는 서버(get_day_stats) 값을 그대로 쓰고, 대기는 '전체 - 진행 - 종료'로 계산한다.
+// 상태는 pending/in_progress/completed/rejected/on_hold 다섯 가지뿐이라 보류(on_hold)까지 대기에 묶여
+// 대기 + 진행 + 종료 = 전체 가 어떤 상태가 섞여도 정확히 맞는다.
 function renderStats() {
-  const pending = state.tasks.filter((t) => t.status === "pending").length;
-  const active = state.tasks.filter((t) => t.status === "in_progress").length;
+  const s = state.dayStats;
+  const start = Date.parse(kstDayStartIso());
+  const today = state.tasks.filter((t) => Date.parse(t.created_at) >= start);
+
+  const created = s ? Number(s.created ?? 0) : today.length;
+  const active = s ? Number(s.in_progress ?? 0) : today.filter((t) => t.status === "in_progress").length;
+  const closed = s
+    ? Number(s.closed ?? 0)
+    : today.filter((t) => t.status === "completed" || t.status === "rejected").length;
+  const pending = Math.max(0, created - active - closed);
+
+  $("d-created").textContent = created;
   $("c-pending").textContent = pending;
   $("c-active").textContent = active;
+  $("d-closed").textContent = closed;
+
+  // 전날 이월된 대기·진행은 큰 숫자를 흔들지 않고 옅은 보조 글씨로만 알린다(0이면 표기 없음).
+  const carryEl = $("c-pending-carry");
+  if (carryEl) {
+    const carry = Number(state.carry ?? 0);
+    carryEl.textContent = carry > 0 ? `이월 +${carry}` : "";
+    carryEl.hidden = carry <= 0;
+  }
   $("c-failed").textContent = state.deliveries.length;
   $("d-count").textContent = state.deliveries.length ? `(${state.deliveries.length})` : "";
 }
