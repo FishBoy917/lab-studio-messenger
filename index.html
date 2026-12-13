@@ -91,8 +91,16 @@
     .st-working { color: var(--ok); }
     .st-away { color: var(--warn); }
 
-    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px 16px 0; }
-    .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; min-width: 0; }
+    /* 오늘 현황 (일 단위 카운터) */
+    .daybar { margin: 10px 16px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); display: grid; grid-template-columns: 1.1fr repeat(3, 1fr); align-items: center; gap: 8px; padding: 8px 14px; }
+    .daybar-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .daybar-title h2 { font-size: 12px; margin: 0; color: var(--muted); letter-spacing: .02em; white-space: nowrap; }
+    .daycell { display: grid; gap: 1px; border-left: 1px solid #eef1f6; padding-left: 12px; }
+    .daycell span { font-size: 11px; color: var(--muted); }
+    .daycell strong { font-size: 20px; letter-spacing: -.02em; }
+    .daycell em { font-style: normal; font-size: 10.5px; color: var(--muted); }
+
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px 16px 0; }    .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; min-width: 0; }
     .stat span { display: block; font-size: 12px; color: var(--muted); }
     .stat strong { font-size: 20px; letter-spacing: -.02em; }
     .stat em { font-style: normal; font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
@@ -175,6 +183,22 @@
     .iot-notes .kv b { font-weight: 700; }
     .iot-notes .warn { color: var(--warn); }
     .iot-notes .bad { color: var(--bad); }
+
+    /* ---------- 탭 2: 채널 트래픽 ---------- */
+    .ch-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .ch-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
+    .ch-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+    .ch-head strong { font-size: 14px; }
+    .ch-head span { font-size: 11px; color: var(--muted); }
+    .ch-subs { font-size: 12px; color: var(--muted); }
+    .ch-subs b { color: var(--ink); font-size: 16px; margin-left: 3px; }
+    .ch-video { display: grid; gap: 5px; }
+    .vrow { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+    .vtitle { color: #47526b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vviews { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .bar { height: 6px; background: #eef1f7; border-radius: 999px; overflow: hidden; }
+    .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2b5bd7, #6f9bff); }
+    .ch-total { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); border-top: 1px dashed #eef1f6; padding-top: 6px; }
     .iot-empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
 
     @media (max-width: 780px) {
@@ -182,6 +206,10 @@
       .tab { padding: 8px 12px; font-size: 12.5px; }
       .office { padding: 8px 10px 0; }
       .desks { grid-template-columns: repeat(5, 168px); overflow-x: auto; padding-bottom: 4px; }
+      .daybar { margin: 8px 10px 0; grid-template-columns: repeat(3, 1fr); padding: 8px 10px; }
+      .daybar-title { grid-column: 1 / -1; }
+      .daycell { border-left: 0; padding-left: 0; }
+      .daycell strong { font-size: 18px; }
       .stats { grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px 10px 0; }
       .body { grid-template-columns: 1fr; padding: 10px; }
       .body.show-chat .col.list { display: none; }
@@ -190,6 +218,7 @@
       .msg { max-width: 94%; }
       .iot { padding: 10px 10px 16px; }
       .iot-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .ch-grid { grid-template-columns: 1fr 1fr; gap: 6px; }
       .iot-summary .stat strong { font-size: 17px; }
       .strips { grid-template-columns: repeat(6, 148px); overflow-x: auto; padding-bottom: 4px; }
       .iot-notes { grid-template-columns: 1fr; }
@@ -231,6 +260,7 @@
 
     <nav class="tabs" role="tablist" aria-label="Lab Studio 화면">
       <button id="tab-btn-office" class="tab active" type="button" role="tab" aria-selected="true" data-tab="office">🏢 사무실 · 메신저</button>
+      <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
     </nav>
 
@@ -242,6 +272,13 @@
           <span class="meta" id="office-meta"></span>
         </div>
         <div class="desks" id="desks"></div>
+      </div>
+
+      <div class="daybar">
+        <div class="daybar-title"><h2>오늘 현황</h2><span class="meta" id="day-date">KST</span></div>
+        <div class="daycell"><span>오늘 전체</span><strong id="d-created">-</strong><em>오늘 등록한 지시</em></div>
+        <div class="daycell"><span>오늘 진행</span><strong id="d-progress">-</strong><em>진행 중</em></div>
+        <div class="daycell"><span>오늘 종료</span><strong id="d-closed">-</strong><em id="d-closed-sub">완료·반려</em></div>
       </div>
 
       <div class="stats">
@@ -299,7 +336,29 @@
       </div>
     </section>
 
-    <!-- 탭 2 -->
+    <!-- 탭 2: 채널 트래픽 -->
+    <section id="tab-traffic" class="tabpane hidden">
+      <div class="iot">
+        <div class="iot-bar">
+          <h2>📊 채널 트래픽</h2>
+          <span class="badge">읽기 전용</span>
+          <span class="meta" id="tr-headmeta"></span>
+        </div>
+
+        <div class="iot-summary">
+          <div class="stat"><span>4채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em></div>
+          <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em></div>
+          <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em></div>
+          <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em></div>
+        </div>
+
+        <div class="ch-grid" id="tr-channels"></div>
+
+        <p class="meta" id="tr-foot">유튜브 스튜디오·인포크·쿠팡·알리 실측값을 스냅샷으로 쌓아 보여 줍니다.</p>
+      </div>
+    </section>
+
+    <!-- 탭 3: IoT 현황 -->
     <section id="tab-iot" class="tabpane hidden">
       <div class="iot">
         <div class="iot-bar">
