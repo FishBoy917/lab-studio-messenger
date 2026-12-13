@@ -22,16 +22,16 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 | `index.html`, `app.js` | 대표용 화면 (정적, 3탭) |
 | `preview-mobile.html` | PC에서 휴대폰 화면(390px)으로 보는 미리보기 |
 | `001_schema.sql` | 1단계 스키마(tasks·messages·task_events·agents·deliveries, RLS·RPC·Realtime) |
-| `sql/002_iot_office.sql` | `iot_snapshots`(상태 1행)·`push_iot_snapshot()`·`get_office()` |
-| `sql/003_day_stats.sql` | `get_day_stats()` 오늘 전체/진행/종료 |
-| `sql/004_traffic.sql` | `traffic_snapshots`·`push_traffic_snapshot()` |
+| `002_iot_office.sql` | `iot_snapshots`(상태 1행)·`push_iot_snapshot()`·`get_office()` |
+| `003_day_stats.sql` | `get_day_stats()` 오늘 전체/진행/종료 |
+| `004_traffic.sql` | `traffic_snapshots`·`push_traffic_snapshot()` |
 | `scripts/api.py` | 서버 측 에이전트 기록(메시지·상태·전달 로그) |
 | `scripts/sql_exec.py` | Management API로 SQL 적용 (`SUPABASE_PAT`) |
 | `scripts/set_iot_token.py` | 푸시 토큰의 sha256 해시만 DB에 등록 |
 | `scripts/traffic_push.py` | 트래픽 스냅샷 JSON을 DB로 push |
 | `traffic/` | 트래픽 실측 스냅샷 JSON |
 
-> `sql/002~004`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
+> `002~004`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
 
 ## 상태 밀어 넣기
 
