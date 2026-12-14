@@ -37,6 +37,9 @@ const state = {
   traffic: null,
   trafficList: [],
   trafficSelected: null,
+  iotCommands: [],        // 최근 원격 제어 8건
+  iotSendBusy: false,
+  iotVolume: 45,          // 빅스비 볼륨 슬라이더 값
   activeId: null,       // null = 전체 채널
   agentFilter: null,    // 사무실 카드 클릭 필터 (agent_key)
   channel: null,
@@ -131,6 +134,7 @@ function setSignedIn(session) {
   // 3탭 밖의 해시(옛 #affiliate 링크 등)는 사무실로 열고 주소도 #office 로 정리한다.
   setTab(initialHash.replace(/^#/, "") || "office");
   refreshAll();
+  loadIotCommands();
 }
 
 $("login-form").addEventListener("submit", async (e) => {
@@ -184,6 +188,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "agents" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_snapshots" }, scheduleRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "iot_commands" }, () => loadIotCommands())
     .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
     .subscribe((status) => {
       if (status === "SUBSCRIBED") setLive("on", "실시간 연결됨");
@@ -317,13 +322,51 @@ function setTab(name, { updateHash = true } = {}) {
   // 탭 바는 어떤 경우에도 감추지 않는다(예전 #affiliate 숨김 로직 제거).
   document.querySelector(".tabs")?.classList.remove("hidden");
   if (updateHash) history.replaceState(null, "", `#${state.tab}`);
-  if (state.tab === "iot") renderIot();
+  if (state.tab === "iot") {
+    renderIot();
+    if (!state.iotCommands.length) loadIotCommands();
+  }
   if (state.tab === "traffic") renderTraffic();
 }
 
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 }
+
+/* ---------- IoT 원격 제어 입력기 ---------- */
+$("life-btns").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-mode]");
+  if (!btn || btn.disabled || state.iotSendBusy) return;
+  const mode = IOT_LIFE_MODES.find((m) => m.key === btn.dataset.mode);
+  if (!mode) return;
+  sendIotCommand("life_mode", { mode: mode.key, label: mode.label }, `${mode.label} 모드`);
+});
+
+$("spk-presets").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-vol]");
+  if (!btn || btn.disabled || state.iotSendBusy) return;
+  state.iotVolume = Number(btn.dataset.vol);
+  renderIotControls();
+  sendIotCommand("speaker_volume", { volume: state.iotVolume, label: `볼륨 ${state.iotVolume}%` }, `빅스비 볼륨 ${state.iotVolume}%`);
+});
+
+$("spk-range").addEventListener("input", (e) => {
+  state.iotVolume = Number(e.target.value);
+  $("spk-val").textContent = `${state.iotVolume}%`;
+  for (const btn of document.querySelectorAll("#spk-presets button")) {
+    btn.classList.toggle("on", Number(btn.dataset.vol) === state.iotVolume);
+  }
+});
+
+$("spk-apply").addEventListener("click", () => {
+  if (state.iotSendBusy) return;
+  sendIotCommand("speaker_volume", { volume: state.iotVolume, label: `볼륨 ${state.iotVolume}%` }, `빅스비 볼륨 ${state.iotVolume}%`);
+});
+
+$("spk-stop").addEventListener("click", () => {
+  if (state.iotSendBusy) return;
+  sendIotCommand("speaker_stop", { label: "재생 정지" }, "빅스비 재생 정지");
+});
 
 // 주소의 #해시로도 화면을 바꾼다. 3탭 밖의 해시(옛 #affiliate 포함)는 사무실로 보내고 주소도 #office 로 정리한다.
 window.addEventListener("hashchange", () => {
@@ -983,21 +1026,245 @@ function presenceLabel(v) {
   return { main: "모름", sub: "SmartThings 응답 없음" };
 }
 
+/* ---------- IoT 원격 제어 (2026-12-14) ----------
+   브라우저는 기기를 직접 부르지 않는다. enqueue_iot_command()로 큐에 넣으면
+   집 VM의 iot_command_worker.py가 3초 안에 집어 실행하고, 끝나면 스냅샷을 바로 밀어 넣는다.
+   잠근 구멍(1-2·3-4·3-3)은 DB RPC·VM 워커·이 화면 세 곳에서 모두 막는다. */
+const IOT_LOCKED_SEATS = {
+  "1-2": "공유기 전원입니다. 끊기면 집 전체 인터넷과 IoT 제어가 함께 끊겨서 잠갔습니다.",
+  "3-4": "로봇청소기 충전 도크입니다. 끊기면 청소기가 충전되지 않아 잠갔습니다.",
+  "3-3": "접속불량으로 사용을 중지한 구멍입니다."
+};
+
+const IOT_LIFE_MODES = [
+  { key: "home", label: "귀가" },
+  { key: "away", label: "외출", quiet: true },
+  { key: "sleep", label: "취침", quiet: true },
+  { key: "morning", label: "굿모닝" },
+  { key: "rest", label: "휴식" },
+  { key: "ventilation", label: "환기 20분" },
+  { key: "ventilation_end", label: "환기 끝", slim: true }
+];
+
+const IOT_KIND_LABELS = {
+  outlet: "구별 전원", life_mode: "생활모드", speaker_volume: "빅스비 볼륨", speaker_stop: "빅스비 정지"
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function iotCmdTitle(cmd) {
+  const label = (cmd.payload && cmd.payload.label) || "";
+  return label || IOT_KIND_LABELS[cmd.kind] || cmd.kind || "명령";
+}
+
+function setIotStatus(kind, text) {
+  const el = $("ctrl-status");
+  if (!el) return;
+  el.className = "ctrl-status" + (text ? " show" : "") + (kind === "ok" ? " ok" : kind === "bad" ? " bad" : "");
+  el.textContent = text || "";
+}
+
+function setIotBusy(busy) {
+  state.iotSendBusy = Boolean(busy);
+  for (const btn of document.querySelectorAll("#life-btns button, #spk-presets button, #spk-apply, #spk-stop")) {
+    btn.disabled = state.iotSendBusy;
+  }
+  for (const btn of document.querySelectorAll("#iot-strips .seat-tile")) {
+    if (!btn.dataset.locked) btn.disabled = state.iotSendBusy;
+  }
+}
+
+// 명령 1건을 큐에 넣고 완료/실패가 될 때까지 1초 간격으로 지켜본다(최대 45초).
+async function sendIotCommand(kind, payload, title) {
+  if (state.iotSendBusy) return;
+  setIotBusy(true);
+  setIotStatus("pending", `${title} — 실행 중…`);
+  try {
+    const { data: id, error } = await supabase.rpc("enqueue_iot_command", { p_kind: kind, p_payload: payload });
+    if (error) {
+      setIotStatus("bad", `${title} — 보내지 못했습니다: ${error.message}`);
+      return;
+    }
+    const started = Date.now();
+    while (Date.now() - started < 45000) {
+      await sleep(1000);
+      const { data: row, error: qErr } = await supabase
+        .from("iot_commands").select("id,status,result_text").eq("id", id).maybeSingle();
+      if (qErr) {
+        setIotStatus("bad", `${title} — 상태를 읽지 못했습니다: ${qErr.message}`);
+        return;
+      }
+      if (!row) continue;
+      if (row.status === "done" || row.status === "failed") {
+        setIotStatus(row.status === "done" ? "ok" : "bad", row.result_text || `${title} ${row.status === "done" ? "완" : "실패"}`);
+        loadIotCommands();
+        scheduleRefresh();
+        // 스냅샷 push는 명령 직후 2~6초 걸린다 — 한 번 더 늦게 상태를 맞춘다.
+        setTimeout(() => { if (state.tab === "iot") refreshAll(); }, 6000);
+        return;
+      }
+      setIotStatus("pending", `${title} — ${row.status === "running" ? "집 VM이 실행 중…" : "대기열에 있음…"}`);
+    }
+    setIotStatus("bad", `${title} — 45초 안에 응답이 없습니다. VM 워커(iot-command-worker) 상태를 확인해 주세요.`);
+  } finally {
+    setIotBusy(false);
+  }
+}
+
+function toggleIotOutlet(stripNum, outlet) {
+  const lock = IOT_LOCKED_SEATS[outlet.seat];
+  if (lock) return;
+  const isOn = outlet.on === true;
+  const label = `${outlet.seat} ${outlet.name}`;
+  // 수경재배(6번)는 끄면 물이 마르니 한 번 더 확인한다.
+  if (String(stripNum) === "6" && isOn && !window.confirm(`${label} — 수경재배 전원입니다.\n정말 끌까요?`)) return;
+  sendIotCommand(
+    "outlet",
+    { strip: String(stripNum), code: outlet.code, on: !isOn, label },
+    `${label} ${isOn ? "끄기" : "켜기"}`
+  );
+}
+
+function renderIotControls() {
+  const lifeWrap = $("life-btns");
+  if (lifeWrap && !lifeWrap.childElementCount) {
+    for (const mode of IOT_LIFE_MODES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "life-btn" + (mode.quiet ? " quiet" : "") + (mode.slim ? " slim" : "");
+      btn.dataset.mode = mode.key;
+      btn.textContent = mode.label;
+      btn.title = mode.quiet ? "집 전체 기기가 바뀝니다" : "누르면 3초 안에 실행됩니다";
+      lifeWrap.append(btn);
+    }
+  }
+  const range = $("spk-range");
+  if (range) {
+    range.value = String(state.iotVolume);
+    $("spk-val").textContent = `${state.iotVolume}%`;
+  }
+  for (const btn of document.querySelectorAll("#spk-presets button")) {
+    btn.classList.toggle("on", Number(btn.dataset.vol) === state.iotVolume);
+  }
+  renderIotCommandLog();
+}
+
+function renderIotAutomation(auto) {
+  const list = $("auto-list");
+  const meta = $("auto-meta");
+  const foot = $("auto-foot");
+  if (!list) return;
+  list.replaceChildren();
+  foot.replaceChildren();
+  if (!auto || !Array.isArray(auto.rules) || !auto.rules.length) {
+    meta.textContent = "";
+    const empty = document.createElement("div");
+    empty.className = "iot-empty";
+    empty.textContent = "자동화 상태를 아직 받지 못했습니다. VM이 3분마다 상태를 밀어 넣으면 여기에 9종이 나옵니다.";
+    list.append(empty);
+    return;
+  }
+  const stateText = { active: "가동 중", inactive: "멈춤", failed: "오류", unknown: "상태 모름" };
+  const active = auto.service_state === "active";
+  meta.textContent = `${active ? "🟢" : "⚪"} ${stateText[auto.service_state] || auto.service_state || "상태 모름"} · ${auto.summary || `${auto.rules.length}종`}`;
+  for (const rule of auto.rules) {
+    const chip = document.createElement("div");
+    chip.className = "rule-chip" + (rule.status === "동작" ? " run" : rule.status === "오류" ? " err" : "");
+    const dot = document.createElement("i");
+    dot.className = "sdot";
+    const name = document.createElement("b");
+    name.textContent = rule.label || rule.key;
+    const iv = document.createElement("span");
+    iv.className = "iv";
+    const when = rule.minutes_ago === null || rule.minutes_ago === undefined
+      ? ""
+      : rule.minutes_ago < 1 ? "방금" : `${Math.round(rule.minutes_ago)}분 전`;
+    iv.textContent = [rule.interval_text ? `주기 ${rule.interval_text}` : "", when].filter(Boolean).join(" · ");
+    const detail = document.createElement("span");
+    detail.className = "d";
+    detail.textContent = `${rule.status || "대기"} · ${rule.detail || ""}`.replace(/ · $/, "");
+    chip.title = `${rule.label || rule.key} — ${rule.status || "대기"}${rule.detail ? ` · ${rule.detail}` : ""}${when ? ` (최근 ${when})` : ""}`;
+    chip.append(dot, name, iv, detail);
+    list.append(chip);
+  }
+  const parts = [];
+  if (auto.essentials_last_on) parts.push(`필수 전원 마지막 ON ${auto.essentials_last_on}`);
+  if (auto.manual_timers_active) parts.push(`수동 자동 OFF 타이머 ${auto.manual_timers_active}건 진행`);
+  parts.push("주기는 VM iot-automation.service 기준");
+  for (const p of parts) {
+    const span = document.createElement("span");
+    span.textContent = p;
+    foot.append(span);
+  }
+}
+
+function renderIotCommandLog() {
+  const root = $("ctrl-log");
+  if (!root) return;
+  root.replaceChildren();
+  const rows = state.iotCommands || [];
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "meta";
+    empty.textContent = "아직 원격 제어 기록이 없습니다.";
+    root.append(empty);
+    return;
+  }
+  const statusText = { pending: "대기", running: "실행 중", done: "완료", failed: "실패" };
+  for (const cmd of rows) {
+    const line = document.createElement("div");
+    line.className = "line";
+    const when = document.createElement("span");
+    when.className = "w";
+    const d = cmd.created_at ? new Date(cmd.created_at) : null;
+    when.textContent = d ? shortWhen(d.toISOString()).replace("오늘 ", "") : "-";
+    const kind = document.createElement("span");
+    kind.className = "k";
+    kind.textContent = IOT_KIND_LABELS[cmd.kind] || cmd.kind;
+    const result = document.createElement("span");
+    result.className = "r";
+    result.textContent = cmd.result_text || iotCmdTitle(cmd);
+    result.title = result.textContent;
+    const st = document.createElement("span");
+    st.className = `s ${cmd.status}`;
+    st.textContent = statusText[cmd.status] || cmd.status;
+    line.append(when, kind, result, st);
+    root.append(line);
+  }
+}
+
+async function loadIotCommands() {
+  const { data, error } = await supabase.rpc("get_recent_iot_commands", { p_limit: 8 });
+  if (error) return;   // 대표 계정이 아니면 조용히 넘어간다
+  state.iotCommands = data ?? [];
+  renderIotCommandLog();
+}
+
 function renderIot() {
   const snap = state.iot;
   const payload = snap?.payload ?? null;
 
+  renderIotControls();
+
   if (!payload) {
     $("iot-headmeta").textContent = "";
     $("iot-alert").classList.add("hidden");
-    $("iot-mode").textContent = "-";
-    $("iot-mode-sub").textContent = "아직 받은 상태가 없습니다";
-    $("iot-presence").textContent = "-";
-    $("iot-presence-sub").textContent = "-";
-    $("iot-indoor").textContent = "-";
-    $("iot-indoor-sub").textContent = "-";
-    $("iot-updated").textContent = "-";
-    $("iot-updated-sub").textContent = "-";
+    $("board-mode").textContent = "-";
+    $("board-mode-sub").textContent = "아직 받은 상태가 없습니다";
+    $("board-presence").querySelector("span").textContent = "재실 -";
+    $("board-auto").textContent = "자동화 -";
+    $("board-on").textContent = "0";
+    $("board-online").textContent = "온라인 기기 -";
+    $("board-bar").style.width = "0%";
+    $("board-dots").replaceChildren();
+    $("board-temp").textContent = "-";
+    $("board-hum").textContent = "습도 -";
+    $("board-plant").textContent = "-";
+    $("board-out").textContent = "-";
+    $("board-alert").textContent = "-";
+    $("board-alert-sub").textContent = "-";
+    $("board-vent").textContent = "-";
+    $("board-door").textContent = "-";
     $("iot-stripmeta").textContent = "";
     $("iot-strips").replaceChildren();
     const empty = document.createElement("div");
@@ -1008,115 +1275,189 @@ function renderIot() {
     $("note-plugs").replaceChildren();
     $("note-security").replaceChildren();
     $("tab-iot-badge").textContent = "";
+    renderIotAutomation(null);
     return;
   }
 
-  // 1) 요약
+  const strips = payload.strips || [];
+  const allSeats = strips.flatMap((s) => s.outlets || []);
+  const onSeats = allSeats.filter((o) => !o.usb && o.on === true).length;
+  const usbOn = allSeats.filter((o) => o.usb && o.on === true).length;
+
+  /* 1) 전광판 — 지금 전략 */
   const modeLabel = payload.life_mode_label || payload.life_mode || "모름";
   const modeSrc = payload.life_mode_source;
-  $("iot-mode").textContent = modeLabel;
-  $("iot-mode-sub").textContent =
-    payload.ventilation?.active ? `환기 남은 ${Math.ceil((payload.ventilation.remaining_seconds || 0) / 60)}분`
+  const ventLeft = payload.ventilation?.active
+    ? Math.max(0, Math.ceil((payload.ventilation.remaining_seconds || 0) / 60))
+    : null;
+  $("board-mode").textContent = modeLabel;
+  $("board-mode-sub").textContent =
+    ventLeft !== null ? `환기 남은 ${ventLeft}분 · 창문 열어 두세요`
       : modeSrc === "presence" ? "기기 기록 없음 · 재실로 추정"
       : modeSrc === "wifi" ? "Wi-Fi 웹훅 기록"
       : modeSrc === "mode" ? "생활모드 실행 기록"
-      : "-";
+      : "기록 없음";
 
   const pr = presenceLabel(payload.presence);
-  $("iot-presence").textContent = pr.main;
-  $("iot-presence-sub").textContent = pr.sub;
+  const pchip = $("board-presence");
+  pchip.querySelector("span").textContent = `${pr.main} · ${pr.sub}`;
+  pchip.querySelector("i").className = payload.presence === "present" ? "on" : (payload.presence === "not present" ? "no" : "");
 
+  const auto = payload.automation_rules;
+  const autoChip = $("board-auto");
+  if (auto && Array.isArray(auto.rules) && auto.rules.length) {
+    const running = auto.service_state === "active";
+    autoChip.className = "bchip auto" + (running ? "" : " off");
+    autoChip.textContent = running ? `자동화 ${auto.rules.length}종 가동 중` : `자동화 멈춤(${auto.service_state || "?"})`;
+  } else {
+    autoChip.className = "bchip auto off";
+    autoChip.textContent = "자동화 상태 없음";
+  }
+
+  /* 2) 전광판 — 전체 가동 */
+  $("board-on").textContent = String(onSeats);
+  $("board-online").textContent = (() => {
+    const devs = payload.devices || [];
+    const on = devs.filter((x) => x.online === true).length;
+    const base = devs.length ? `온라인 기기 ${on}/${devs.length}대` : "기기 응답 확인 전";
+    return usbOn ? `${base} · USB ${usbOn}구 ON` : base;
+  })();
+  $("board-bar").style.width = `${Math.round((onSeats / 24) * 100)}%`;
+  const dots = $("board-dots");
+  dots.replaceChildren();
+  for (const o of allSeats) {
+    const d = document.createElement("i");
+    if (IOT_LOCKED_SEATS[o.seat]) d.className = "lk";
+    else if (o.disabled) d.className = "dis";
+    else if (o.on === true) d.className = "on";
+    d.title = `${o.seat} ${o.name} ${o.on === true ? "ON" : o.on === false ? "OFF" : "?"}`;
+    dots.append(d);
+  }
+
+  /* 3) 전광판 — 실내 환경 */
   const temp = payload.indoor?.temp_c;
   const hum = payload.indoor?.humidity_pct;
-  $("iot-indoor").textContent = temp === null || temp === undefined ? "-" : `${temp}°C`;
-  $("iot-indoor-sub").textContent = hum === null || hum === undefined ? "습도 -" : `습도 ${hum}%`;
+  const plant = payload.plant || {};
+  $("board-temp").textContent = temp === null || temp === undefined ? "온도 -" : `${temp}°C`;
+  $("board-hum").textContent = hum === null || hum === undefined ? "습도 -" : `습도 ${hum}%`;
+  $("board-plant").textContent = plant.temp_c === null || plant.temp_c === undefined
+    ? "-" : `${plant.temp_c}°C / ${plant.humidity_pct ?? "-"}%`;
+  $("board-out").textContent = payload.outside_temp_c === null || payload.outside_temp_c === undefined
+    ? "-" : `${payload.outside_temp_c}°C`;
 
-  const captured = payload.captured_at || snap?.captured_at;
-  const mins = minutesSince(captured);
-  $("iot-updated").textContent = captured ? shortWhen(captured).replace("오늘 ", "") : "-";
-  $("iot-updated-sub").textContent =
-    !Number.isFinite(mins) ? "-" : mins < 1 ? "방금" : `${Math.round(mins)}분 전`;
-
-  // 2) 경보
+  /* 4) 경보 */
   const alerts = [];
   const offline = payload.offline || [];
   if (offline.length) alerts.push("응답 없음: " + offline.map((d) => d.name).join(", "));
-  const downStrips = (payload.strips || []).filter((s) => s.online === false).map((s) => `${s.strip}번 멀티탭`);
+  const downStrips = strips.filter((s) => s.online === false).map((s) => `${s.strip}번 멀티탭`);
   if (downStrips.length) alerts.push("상태를 읽지 못한 멀티탭: " + downStrips.join(", "));
+  if (plant.temp_c !== null && plant.temp_c !== undefined && plant.temp_c < 12) alerts.push(`식물장 ${plant.temp_c}°C — 냉해 주의`);
+  const captured = payload.captured_at || snap?.captured_at;
+  const mins = minutesSince(captured);
   if (Number.isFinite(mins) && mins > 15) alerts.push(`상태가 ${Math.round(mins)}분째 갱신되지 않았습니다. VM 푸시를 확인해 주세요.`);
+  const health = $("board-health");
+  health.classList.toggle("ok", alerts.length === 0);
+  health.classList.toggle("bad", alerts.length > 0);
+  $("board-alert").textContent = alerts.length ? `경보 ${alerts.length}건` : "이상 없음";
+  $("board-alert-sub").textContent = alerts.length ? alerts[0] : "응답 없음 · 냉해 · 지연 없음";
+  $("board-vent").textContent = ventLeft !== null ? `${ventLeft}분 남음` : "없음";
+  const door = payload.door_battery_pct;
+  $("board-door").textContent = door === null || door === undefined ? "-" : `${door}%`;
+
   const alertEl = $("iot-alert");
   alertEl.textContent = alerts.join(" · ");
   alertEl.classList.toggle("hidden", alerts.length === 0);
-
   $("tab-iot-badge").textContent = alerts.length ? ` ⚠︎${alerts.length}` : "";
-  $("iot-headmeta").textContent = "VM 3분 주기 갱신";
+  const updated = captured ? shortWhen(captured).replace("오늘 ", "") : "-";
+  $("iot-headmeta").textContent = Number.isFinite(mins)
+    ? `${updated} 갱신 · ${mins < 1 ? "방금" : `${Math.round(mins)}분 전`} · VM 3분 주기`
+    : "VM 3분 주기 갱신";
 
-  // 3) 멀티탭 6개 가로 1줄
+  /* 5) 멀티탭 구멍 타일 */
   const stripsRoot = $("iot-strips");
   stripsRoot.replaceChildren();
-  const strips = payload.strips || [];
   if (!strips.length) {
     const empty = document.createElement("div");
     empty.className = "iot-empty";
     empty.textContent = "멀티탭 상태가 없습니다.";
     stripsRoot.append(empty);
   }
-  let onTotal = 0;
   for (const strip of strips) {
     const card = document.createElement("div");
     card.className = "strip-card" + (strip.online === false ? " offline" : "");
-
     const hd = document.createElement("div");
     hd.className = "hd";
     const name = document.createElement("span");
     name.textContent = `${strip.strip}번`;
     const st = document.createElement("span");
     st.className = "st";
-    const d = document.createElement("span");
-    d.className = `dot ${strip.online === false ? "" : "working"}`;
-    st.append(d, document.createTextNode(strip.online === false ? "읽기 실패" : `${strip.on_count ?? 0} ON`));
+    const dot = document.createElement("i");
+    dot.className = `sdot ${strip.online === false ? "" : "on"}`;
+    st.append(dot, document.createTextNode(strip.online === false ? "읽기 실패" : `${strip.on_count ?? 0} ON`));
     hd.append(name, st);
-
     card.append(hd);
+
+    const seats = document.createElement("div");
+    seats.className = "seats";
     for (const o of strip.outlets || []) {
-      const row = document.createElement("div");
-      row.className = "outlet" + (o.on === true ? " on" : "") + (o.disabled ? " disabled" : "");
-      const seat = document.createElement("span");
-      seat.className = "seat";
-      seat.textContent = o.usb ? "USB" : o.seat;
+      const lockReason = IOT_LOCKED_SEATS[o.seat];
+      const unreadable = strip.online === false;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seat-tile"
+        + (o.on === true ? " on" : "")
+        + (lockReason ? " locked" : "")
+        + (o.disabled || unreadable ? " unusable" : "");
+      btn.setAttribute("role", "switch");
+      btn.setAttribute("aria-checked", o.on === true ? "true" : "false");
+      btn.setAttribute("aria-label", `${o.seat} ${o.name} ${o.on === true ? "끄기" : "켜기"}`);
+      const d = document.createElement("i");
+      d.className = "sdot" + (o.on === true ? " on" : "");
       const nm = document.createElement("span");
-      nm.className = "name";
-      nm.textContent = o.usb ? "포트" : o.name;
-      const sw = document.createElement("span");
-      sw.className = "sw";
-      sw.textContent = o.on === true ? "ON" : (o.on === false ? "OFF" : "?");
-      row.append(seat, nm);
-      if (o.protected) {
-        const lk = document.createElement("span");
-        lk.className = "lk";
-        lk.textContent = "🔒";
-        lk.title = "외출·취침에도 끄지 않는 구멍";
-        row.append(lk);
+      nm.className = "n";
+      nm.textContent = `${o.seat} ${o.name}`;
+      const v = document.createElement("span");
+      v.className = "v";
+      v.textContent = lockReason ? "🔒 잠금" : o.disabled ? "⛔ 중지" : unreadable ? "?" : (o.on === true ? "ON" : "OFF");
+      btn.append(d, nm, v);
+      if (lockReason) {
+        btn.disabled = true;
+        btn.dataset.locked = "1";
+        btn.title = lockReason;
+      } else if (o.disabled) {
+        btn.disabled = true;
+        btn.title = "접속불량으로 사용을 중지한 구멍입니다";
+      } else if (unreadable) {
+        btn.disabled = true;
+        btn.title = "멀티탭 상태를 읽지 못해 잠시 막았습니다";
+      } else {
+        btn.title = o.on === true ? "누르면 끕니다" : "누르면 켭니다";
+        btn.disabled = state.iotSendBusy;
+        const stripNum = strip.strip;
+        btn.addEventListener("click", () => toggleIotOutlet(stripNum, o));
       }
-      row.append(sw);
-      card.append(row);
-      if (o.on === true) onTotal += 1;
+      seats.append(btn);
     }
+    card.append(seats);
     stripsRoot.append(card);
   }
-  $("iot-stripmeta").textContent = strips.length ? `켜짐 ${onTotal}구` : "";
+  $("iot-stripmeta").textContent = strips.length
+    ? `켜짐 ${onSeats}구${usbOn ? ` + USB ${usbOn}` : ""} / 24구`
+    : "";
 
-  // 4) 수경재배 · 식물장
+  /* 6) ⚙️ 자동화 규칙 현황 */
+  renderIotAutomation(auto);
+
+  /* 7) 수경재배 · 식물장 */
   const hydro = $("note-hydro");
   hydro.replaceChildren();
-  const plant = payload.plant || {};
   addKv(hydro, "식물장 온도", fmtNum(plant.temp_c, "°C"), plant.temp_c !== null && plant.temp_c < 12 ? "bad" : "");
   addKv(hydro, "식물장 습도", fmtNum(plant.humidity_pct, "%"));
   addKv(hydro, "식물장 배터리", fmtNum(plant.battery_pct, "%"), plant.battery_pct !== null && plant.battery_pct < 20 ? "warn" : "");
   addKv(hydro, "외기 온도", fmtNum(payload.outside_temp_c, "°C"));
   addKv(hydro, "오늘 일출", payload.sunrise_hhmm || "-");
 
-  // 5) 온열·환기 플러그
+  /* 8) 온열·환기 플러그 */
   const plugs = $("note-plugs");
   plugs.replaceChildren();
   for (const p of payload.plugs || []) {
@@ -1124,19 +1465,18 @@ function renderIot() {
       p.ok ? `${p.state === "on" ? "켜짐" : "꺼짐"}${p.power_w ? ` · ${p.power_w}W` : ""}` : "응답 없음",
       p.ok ? "" : "warn");
   }
-  addKv(plugs, "환기", payload.ventilation?.active ? "진행 중" : "없음", payload.ventilation?.active ? "warn" : "");
+  addKv(plugs, "환기", ventLeft !== null ? `${ventLeft}분 남음` : "없음", ventLeft !== null ? "warn" : "");
 
-  // 6) 보안 · 기기 응답
+  /* 9) 보안 · 기기 응답 */
   const sec = $("note-security");
   sec.replaceChildren();
-  const door = payload.door_battery_pct;
   addKv(sec, "현관열쇠 배터리", fmtNum(door, "%"), door !== null && door !== undefined && door < 20 ? "warn" : "");
   const devs = payload.devices || [];
   const onlineCount = devs.filter((x) => x.online === true).length;
   addKv(sec, "핵심 기기 응답", devs.length ? `${onlineCount}/${devs.length}` : "확인 전");
   addKv(sec, "응답 없음", offline.length ? offline.map((x) => x.name).join(", ") : "없음", offline.length ? "bad" : "");
 
-  $("iot-foot").textContent = "읽기 전용 1차 — 켜고 끄기는 토리·생활모드로 합니다. VM이 3분마다 갱신합니다.";
+  $("iot-foot").textContent = "생활모드·구별 전원·빅스비 볼륨을 여기서 바로 제어합니다. 명령은 집 VM이 3초 안에 실행하고 끝나면 상태를 즉시 한 번 더 밀어 넣습니다.";
 }
 
 function addKv(root, label, value, cls = "") {
@@ -1349,8 +1689,12 @@ setInterval(() => {
   if (state.session && !$("app").classList.contains("hidden")) {
     renderOffice();
     if (state.tab === "iot") {
+      // '몇 분 전'만 다시 계산해 상단 메타를 갱신한다(데이터 요청 없음).
       const mins = minutesSince(state.iot?.payload?.captured_at);
-      if (Number.isFinite(mins)) $("iot-updated-sub").textContent = mins < 1 ? "방금" : `${Math.round(mins)}분 전`;
+      if (Number.isFinite(mins)) {
+        const updated = shortWhen(state.iot?.payload?.captured_at).replace("오늘 ", "");
+        $("iot-headmeta").textContent = `${updated} 갱신 · ${mins < 1 ? "방금" : `${Math.round(mins)}분 전`} · VM 3분 주기`;
+      }
     }
   }
 }, 60000);
