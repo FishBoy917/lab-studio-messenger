@@ -763,6 +763,9 @@ function renderTraffic() {
   }
 
   const channels = payload.channels || [];
+  // 채널 카드는 구독자 수 내림차순, 같으면 채널 총 조회수(영상 조회 합) 내림차순으로 놓는다.
+  const chViewSum = (c) => (c.videos || []).reduce((a, v) => a + num(v.views), 0);
+  channels.sort((a, b) => (num(b.subs_total) - num(a.subs_total)) || (chViewSum(b) - chViewSum(a)));
   // D+N 배지의 기준일 = 지금 보고 있는 스냅샷 날짜 (없을 때만 오늘)
   const baseKey = kstInfo(snap?.captured_at)?.key || kstTodayKey();
   const allViews = channels.flatMap((c) => (c.videos || []).map((v) => num(v.views)));
