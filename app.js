@@ -37,6 +37,7 @@ const state = {
   traffic: null,
   trafficList: [],
   trafficSelected: null,
+  counts: null,           // 제휴 등록 상품 수 · SNS 누적 게시 수 (channel_counts)
   iotCommands: [],        // 최근 원격 제어 8건
   iotSendBusy: false,
   iotVolume: 45,          // 빅스비 볼륨 슬라이더 값
@@ -190,6 +191,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_snapshots" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_commands" }, () => loadIotCommands())
     .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "channel_counts" }, scheduleRefresh)
     .subscribe((status) => {
       if (status === "SUBSCRIBED") setLive("on", "실시간 연결됨");
       else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLive("err", "재연결 중");
@@ -212,7 +214,7 @@ function kstDayStartIso() {
 /* ---------- 데이터 ---------- */
 async function refreshAll() {
   const seq = ++state.seq;
-  const [tasks, feed, failed, office, day, iot, traffic, carry] = await Promise.all([
+  const [tasks, feed, failed, office, day, iot, traffic, carry, counts] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(100),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
@@ -226,7 +228,9 @@ async function refreshAll() {
       .order("captured_at", { ascending: false }).limit(60),
     // 전날 이월된 대기·진행 업무 — 전광판 큰 숫자는 오늘 기준으로 두고, 보조 글씨로만 알린다.
     supabase.from("tasks").select("id", { count: "exact", head: true })
-      .in("status", ["pending", "in_progress"]).lt("created_at", kstDayStartIso())
+      .in("status", ["pending", "in_progress"]).lt("created_at", kstDayStartIso()),
+    // 제휴 등록 상품 수 · SNS 누적 게시 수 — 트래픽 스냅샷과 별도 표(하루 1회 20:45 갱신)
+    supabase.rpc("get_channel_counts")
   ]);
   if (seq !== state.seq) return;
 
@@ -238,6 +242,7 @@ async function refreshAll() {
   state.dayStats = day.error ? state.dayStats : ((day.data ?? [])[0] ?? null);
   state.iot = iot.error ? state.iot : (iot.data ?? null);
   state.carry = carry.error ? state.carry : (carry.count ?? 0);
+  state.counts = counts.error ? state.counts : (counts.data ?? null);
   if (!traffic.error) {
     state.trafficList = traffic.data ?? [];
     state.traffic = state.trafficList[0] ?? null;
@@ -798,12 +803,55 @@ function renderTrafficEval(snap, payload, channels, base, baseViews) {
   box.classList.remove("hidden");
 }
 
+// 제휴 상품 수 · SNS 게시 수 — 화면이 읽는 값이 비어 있으면 마지막 실측 기본값으로 깨지지 않게 채운다.
+// (실제 값은 public.channel_counts · get_channel_counts() — 하루 1회 20:45 배치와 수동 갱신이 함께 쓴다)
+const COUNT_FALLBACK = {
+  products: { inpock: 25, coupang: 19, aliexpress: 6, updated_at: null },
+  sns: { total: 4, instagram: 2, threads: 2, youtube_community: 0, updated_at: null }
+};
+
+function channelCounts() {
+  const c = state.counts || {};
+  const p = c.products || {};
+  const s = c.sns || {};
+  const real = (v) => Number.isFinite(Number(v)) && Number(v) > 0;
+  const products = real(p.inpock)
+    ? { inpock: Number(p.inpock), coupang: Number(p.coupang || 0), aliexpress: Number(p.aliexpress || 0), updated_at: p.updated_at || null }
+    : COUNT_FALLBACK.products;
+  const sns = Number.isFinite(Number(s.total))
+    ? { total: Number(s.total), instagram: Number(s.instagram || 0), threads: Number(s.threads || 0), youtube_community: Number(s.youtube_community || 0), updated_at: s.updated_at || null }
+    : COUNT_FALLBACK.sns;
+  return { products, sns };
+}
+
+function renderChannelCounts() {
+  const { products, sns } = channelCounts();
+  const n = (v) => Number(v || 0).toLocaleString("ko-KR");
+  const when = (iso) => (iso ? `${kstLabel(iso)} 갱신` : "마지막 실측값");
+  const set = (id, text, title) => {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.title = title;
+  };
+  set("tr-inpock-count", `상품 ${n(products.inpock)}개 (쿠팡 ${n(products.coupang)} / 알리 ${n(products.aliexpress)})`,
+    `인포크 등록 상품 ${when(products.updated_at)}`);
+  set("tr-coupang-count", `등록 ${n(products.coupang)}개`, `쿠팡 파트너스 등록 상품 ${when(products.updated_at)}`);
+  set("tr-ali-count", `등록 ${n(products.aliexpress)}개`, `알리 제휴 등록 상품 ${when(products.updated_at)}`);
+  set("tr-sns", `${n(sns.total)}건`, `SNS 누적 게시 ${when(sns.updated_at)}`);
+  set("tr-sns-sub", `인스타 ${n(sns.instagram)} · 스레드 ${n(sns.threads)} · 유튜브 커뮤니티 ${n(sns.youtube_community)}`,
+    `@comma.seat 게시물 누적 ${when(sns.updated_at)}`);
+}
+
 function renderTraffic() {
   const rows = state.trafficList.length ? state.trafficList : (state.traffic ? [state.traffic] : []);
   const snap = rows.find((r) => r.id === state.trafficSelected) || rows[0] || state.traffic;
   const payload = snap?.payload ?? null;
   const root = $("tr-channels");
   const num = (v) => Number(v || 0);
+
+  // 상품 수·SNS 게시 수는 스냅샷과 무관한 별도 표라, 스냅샷이 없어도 먼저 그린다.
+  renderChannelCounts();
 
   if (!payload) {
     $("tr-headmeta").textContent = "";

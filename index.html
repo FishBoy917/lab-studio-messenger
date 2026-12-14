@@ -261,6 +261,7 @@
     .stat span { display: block; font-size: 11.5px; color: var(--muted); }
     .stat strong { font-size: 19px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
     .stat em { font-style: normal; font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+    .stat em.stat-count { font-size: 10.5px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
     .iot-alert { background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad); border-radius: var(--r-md); padding: 10px 12px; font-size: 12.5px; line-height: 1.5; }
     .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; min-width: 0; }
     .card h3 { font-size: 12.5px; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; letter-spacing: -.01em; }
@@ -799,9 +800,10 @@
 
         <div class="stat-grid">
           <div class="stat"><span>채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em><div id="tr-views-delta" class="delta-line"></div></div>
-          <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em><div id="tr-inpock-delta" class="delta-line"></div></div>
-          <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em><div id="tr-coupang-delta" class="delta-line"></div></div>
-          <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div></div>
+          <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em><div id="tr-inpock-delta" class="delta-line"></div><em id="tr-inpock-count" class="stat-count">-</em></div>
+          <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em><div id="tr-coupang-delta" class="delta-line"></div><em id="tr-coupang-count" class="stat-count">-</em></div>
+          <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div><em id="tr-ali-count" class="stat-count">-</em></div>
+          <div class="stat"><span>SNS 활동</span><strong id="tr-sns">-</strong><em id="tr-sns-sub">-</em><div id="tr-sns-delta" class="delta-line"></div></div>
         </div>
 
         <div class="ch-grid" id="tr-channels"></div>
@@ -940,7 +942,7 @@
     })();
   </script>
 
-  <script type="module" src="./app.js?v=28"></script>
+  <script type="module" src="./app.js?v=29"></script>
   <script>
     // 헤더 우측 🌙/☀️ 전환 — 선택은 localStorage('ls-theme')에 남는다.
     (function () {
