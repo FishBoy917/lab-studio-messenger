@@ -1,5 +1,4 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
-import { initAffiliate, renderAffiliate } from "./affiliate.js?v=1";
 
 // 매직링크를 눌러 돌아왔을 때의 결과는 supabase 클라이언트가 주소에서 지워 버리므로 먼저 담아 둔다.
 const initialHash = window.location.hash;
@@ -129,7 +128,8 @@ function setSignedIn(session) {
   }
   $("account").textContent = session.user.email;
   if (!state.channel) subscribe();
-  setTab(initialHash.replace(/^#/, "") || "office", { updateHash: false });
+  // 3탭 밖의 해시(옛 #affiliate 링크 등)는 사무실로 열고 주소도 #office 로 정리한다.
+  setTab(initialHash.replace(/^#/, "") || "office");
   refreshAll();
 }
 
@@ -300,39 +300,37 @@ function renderStats() {
 }
 
 /* ---------- 탭 ---------- */
+// 관제실은 3탭뿐이다. 제휴 카드 생성기는 affiliate.html 로 완전히 분리했다.
+// 그래서 어떤 해시(#affiliate 포함)로 들어와도 3탭이 그대로 보이고, 모르는 해시는 사무실로 떨어진다.
+const TABS = ["office", "traffic", "iot"];
+
 function setTab(name, { updateHash = true } = {}) {
-  const tabs = ["office", "traffic", "iot", "affiliate"];
-  state.tab = tabs.includes(name) ? name : "office";
+  state.tab = TABS.includes(name) ? name : "office";
   $("tab-office").classList.toggle("hidden", state.tab !== "office");
   $("tab-traffic").classList.toggle("hidden", state.tab !== "traffic");
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
-  $("tab-affiliate")?.classList.toggle("hidden", state.tab !== "affiliate");
   for (const btn of document.querySelectorAll(".tab")) {
     const on = btn.dataset.tab === state.tab;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-selected", on ? "true" : "false");
   }
-  // 🛒 제휴 카드 생성기는 내부 전용 도구라 상단 탭 바에 없다 — 그 화면일 때만 탭 바를 감추고,
-  // 화면 안의 '← 관제실' 로 돌아오면 다시 3탭이 보인다.
-  document.querySelector(".tabs")?.classList.toggle("hidden", state.tab === "affiliate");
+  // 탭 바는 어떤 경우에도 감추지 않는다(예전 #affiliate 숨김 로직 제거).
+  document.querySelector(".tabs")?.classList.remove("hidden");
   if (updateHash) history.replaceState(null, "", `#${state.tab}`);
   if (state.tab === "iot") renderIot();
   if (state.tab === "traffic") renderTraffic();
-  if (state.tab === "affiliate") renderAffiliate();
 }
 
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 }
 
-// 주소의 #해시로도 화면을 바꾼다 — 내부 전용 #affiliate 직접 접근, '#office'·'← 관제실' 로 복귀.
+// 주소의 #해시로도 화면을 바꾼다. 3탭 밖의 해시(옛 #affiliate 포함)는 사무실로 보내고 주소도 #office 로 정리한다.
 window.addEventListener("hashchange", () => {
   const name = window.location.hash.replace(/^#/, "");
-  setTab(name || "office", { updateHash: false });
+  const known = TABS.includes(name);
+  setTab(known ? name : "office", { updateHash: !known });
 });
-
-// 제휴 카드 생성기 — 로그인과 무관하게 브라우저에서만 동작한다(서버 저장 없음).
-initAffiliate();
 
 /* ---------- 가상 사무실 ---------- */
 function minutesSince(iso) {

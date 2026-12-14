@@ -19,7 +19,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 ## 내부 전용 도구 (탭 바에 없음)
 
 - **🛒 제휴 카드 생성기** — 정책 안전 제휴 카드·캡션 생성기. 수동 입력 → 1080×1080 카드(변주 5×4×3) + 대가성 문구 첫 줄 고정 캡션. 100% 브라우저(Canvas+localStorage), 서버·크롤링·자동 게시 없음
-- **들어가는 주소(로그인 후)**: https://fishboy917.github.io/lab-studio-messenger/#affiliate ← 상단 탭 바에는 일부러 두지 않는다. 내부에서만 주소로 연다(`affiliate.html` 로 들어와도 같은 화면)
+- **들어가는 주소**: https://fishboy917.github.io/lab-studio-messenger/affiliate.html ← 관제실과 완전히 분리된 별도 화면(로그인 불필요). 관제실(`/`)은 어떤 해시로 들어와도 3탭만 보여 주고, 옛 `#affiliate` 링크는 사무실로 열린다
 - 화면 안 `← 관제실` 을 누르면 `#office` 로 돌아오고 3탭이 다시 보인다
 
 ### 🛒 제휴 카드 생성기 안전장치 (2026-12-14)
@@ -34,10 +34,10 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 
 | 경로 | 설명 |
 |---|---|
-| `index.html`, `app.js`, `affiliate.js` | 대표용 화면 (정적, 3탭 + 내부 전용 `#affiliate`). 사무실 탭은 900px 이상에서 좌 사무실(60%)·우 메신저(40%) 2단, 그 아래는 1열. `affiliate.js`는 제휴 카드 생성기 전용(Canvas 그리기·검증·localStorage 이력) |
-| `affiliate.html` | 제휴 카드 생성기 내부 전용 입구 → `index.html#affiliate` 로 넘긴다 |
+| `index.html`, `app.js` | 대표용 화면 (정적, 3탭). 사무실 탭은 900px 이상에서 좌 사무실(60%)·우 메신저(40%) 2단, 그 아래는 1열. 제휴 카드 생성기는 들어 있지 않다 |
+| `affiliate.html`, `affiliate.js` | 제휴 카드 생성기 **독립 화면**(내부 전용, 관제실 로그인과 무관). `affiliate.js`는 Canvas 그리기·검증·localStorage 이력 |
 | `preview-mobile.html` | PC에서 휴대폰 화면(390px)으로 보는 미리보기 |
-| `preview-size.html` | `?w=1100&h=640&tab=office\|traffic\|iot\|affiliate` 로 원하는 크기·탭을 그대로 미리보기 |
+| `preview-size.html` | `?w=1100&h=640&tab=office\|traffic\|iot` 로 원하는 크기·탭을 그대로 미리보기 |
 | `001_schema.sql` | 1단계 스키마(tasks·messages·task_events·agents·deliveries, RLS·RPC·Realtime) |
 | `002_iot_office.sql` | `iot_snapshots`(상태 1행)·`push_iot_snapshot()`·`get_office()` |
 | `003_day_stats.sql` | `get_day_stats()` 오늘 전체/진행/종료 |
