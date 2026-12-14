@@ -223,7 +223,7 @@
     .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; min-width: 0; }
     .card h3 { font-size: 12.5px; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; letter-spacing: -.01em; }
     .card h3 .meta { font-weight: 400; margin-left: auto; }
-    .strips { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+    .strips { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr)); gap: 8px; }
     .strip-card { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px; min-width: 0; background: #fcfdff; }
     .strip-card .hd { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 700; margin-bottom: 6px; }
     .strip-card .hd .st { font-size: 10px; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 3px; }
@@ -317,6 +317,116 @@
     }
     .iot-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
 
+    /* ===== IoT 전광판 · 구멍 타일 · 자동화 칩 (2026-12-14) ===== */
+    .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 10px; }
+    .btile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 11px 14px; display: grid; gap: 2px; align-content: start; min-width: 0; }
+    .btile .bk { font-size: 10.5px; font-weight: 700; color: var(--muted); letter-spacing: .02em; }
+    .btile strong { font-size: 21px; letter-spacing: -.03em; line-height: 1.2; display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+    .btile strong small { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+    .btile em { font-style: normal; font-size: 11.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .btile.mode { background: linear-gradient(155deg, #10294f 0%, #1d4f96 100%); border-color: #1d4f96; color: #fff; }
+    .btile.mode .bk { color: #a9c3ea; }
+    .btile.mode em { color: #cfdff7; }
+    .btile.mode strong { font-size: 23px; }
+    .bchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .bchip { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .12); color: #e8f0ff; white-space: nowrap; }
+    .bchip i { width: 6px; height: 6px; border-radius: 50%; background: #8aa2c6; flex: 0 0 auto; }
+    .bchip i.on { background: #46d38a; box-shadow: 0 0 0 3px rgba(70, 211, 138, .18); }
+    .bchip i.no { background: #ff9d9d; }
+    .bchip.auto { background: rgba(70, 211, 138, .18); color: #bcf5d6; }
+    .bchip.auto.off { background: rgba(255, 140, 140, .18); color: #ffd7d7; }
+    .bbar { height: 6px; border-radius: 999px; background: #edf1f8; overflow: hidden; margin: 7px 0 3px; }
+    .bbar > i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #86efac); transition: width .35s ease; }
+    .bdots { display: flex; flex-wrap: wrap; gap: 3px; }
+    .bdots i { width: 7px; height: 7px; border-radius: 2px; background: #e2e8f4; }
+    .bdots i.on { background: #22c55e; }
+    .bdots i.lk { background: #f59e0b; }
+    .bdots i.dis { background: #dbe2ee; box-shadow: inset 0 0 0 1px #bcc7d8; }
+    .bkvs { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .bkvs b { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .btile.health.ok strong { color: var(--ok); }
+    .btile.health.bad strong { color: var(--bad); }
+
+    .seats { display: grid; gap: 4px; }
+    .seat-tile { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; text-align: left; border: 1px solid var(--line-soft); background: #f7f9fd; color: var(--ink-2); border-radius: 9px; padding: 5px 7px; font-size: 11px; transition: border-color .12s, background .12s; }
+    .seat-tile .sdot { width: 8px; height: 8px; border-radius: 50%; background: #d5dbe7; flex: 0 0 auto; }
+    .seat-tile .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .seat-tile .v { font-size: 9px; font-weight: 800; color: #94a0b7; letter-spacing: -.02em; }
+    .seat-tile:hover { border-color: #c3d3ff; }
+    .seat-tile.on { background: #e9f9ef; border-color: #bfe8cf; color: #14532d; }
+    .seat-tile.on .sdot { background: #22c55e; box-shadow: 0 0 0 2px rgba(34, 197, 94, .16); }
+    .seat-tile.on .v { color: #15803d; }
+    .seat-tile.locked { background: #fff8e8; border-color: #f2dfb3; color: #8a5a00; cursor: not-allowed; }
+    .seat-tile.locked .sdot { background: #f59e0b; }
+    .seat-tile.unusable { background: #f4f5f8; color: #98a1b3; cursor: not-allowed; }
+    .seat-tile.unusable .sdot { background: #cbd5e1; }
+    .seat-tile:disabled { cursor: not-allowed; }
+    .seat-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 9px; font-size: 10.5px; color: var(--muted); }
+    .seat-legend span { display: inline-flex; align-items: center; gap: 4px; }
+    .seat-legend .tap { margin-left: auto; color: var(--brand-ink); font-weight: 600; }
+    .sdot.lock { background: #f59e0b !important; }
+    .sdot.dis { background: #cbd5e1 !important; }
+
+    .auto-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rule-chip { display: inline-grid; grid-template-columns: auto auto; align-items: center; gap: 0 7px; border: 1px solid var(--line); background: var(--panel-2); border-radius: 12px; padding: 6px 10px; min-width: 0; }
+    .rule-chip .sdot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; grid-column: 1; grid-row: 1; }
+    .rule-chip b { font-size: 11.5px; grid-column: 2; grid-row: 1; white-space: nowrap; }
+    .rule-chip .iv { grid-column: 2; grid-row: 2; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .rule-chip .d { grid-column: 1 / -1; font-size: 10px; color: var(--muted); max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rule-chip.run { border-color: #bfe8cf; background: #f2fcf6; }
+    .rule-chip.run .sdot { background: #22c55e; box-shadow: 0 0 0 2px rgba(34, 197, 94, .14); }
+    .rule-chip.err { border-color: #f3c9ce; background: #fdf1f2; }
+    .rule-chip.err .sdot { background: #e11d48; }
+
+    /* 원격 제어 */
+    .ctrl-card { display: grid; gap: 11px; }
+    .ctrl-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0; }
+    .ctrl-k { font-size: 11.5px; font-weight: 700; color: var(--muted); flex: 0 0 auto; min-width: 68px; }
+    .life-btns { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .life-btn { border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); border-radius: 999px; padding: 7px 15px; font-size: 12.5px; font-weight: 600; letter-spacing: -.01em; }
+    .life-btn:hover { border-color: #c3d3ff; background: var(--brand-soft); color: var(--brand-ink); }
+    .life-btn.quiet { color: var(--warn); }
+    .life-btn.slim { padding: 5px 11px; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+    .life-btn:disabled { opacity: .5; cursor: progress; }
+    .spk-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .spk-presets { display: inline-flex; gap: 4px; }
+    .spk-presets button { border: 1px solid var(--line); background: var(--panel-2); color: var(--ink-2); border-radius: 8px; padding: 5px 10px; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .spk-presets button.on { background: var(--brand-soft); border-color: #c3d3ff; color: var(--brand-ink); }
+    .spk-range { width: min(210px, 40vw); accent-color: var(--brand); }
+    .spk-val { font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 36px; }
+    .ctrl-status { display: none; font-size: 12.5px; line-height: 1.5; padding: 8px 11px; border-radius: var(--r-sm); background: var(--brand-soft); color: var(--brand-ink); border: 1px solid #d6e1ff; }
+    .ctrl-status.show { display: block; }
+    .ctrl-status.ok { background: var(--ok-soft); color: var(--ok); border-color: #c8ead6; }
+    .ctrl-status.bad { background: var(--bad-soft); color: var(--bad); border-color: #f3c9ce; }
+    .ctrl-log > summary { cursor: pointer; font-size: 11.5px; color: var(--muted); list-style: none; }
+    .ctrl-log > summary::-webkit-details-marker { display: none; }
+    .ctrl-log > summary::before { content: "▸ "; }
+    .ctrl-log[open] > summary::before { content: "▾ "; }
+    .ctrl-log .line { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; padding: 4px 0; border-bottom: 1px dashed var(--line-soft); min-width: 0; }
+    .ctrl-log .line:last-child { border-bottom: 0; }
+    .ctrl-log .line .w { color: var(--muted); white-space: nowrap; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+    .ctrl-log .line .k { color: var(--ink-2); flex: 0 0 auto; }
+    .ctrl-log .line .r { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ctrl-log .line .s { flex: 0 0 auto; font-weight: 700; }
+    .ctrl-log .s.done { color: var(--ok); }
+    .ctrl-log .s.failed { color: var(--bad); }
+    .ctrl-log .s.pending, .ctrl-log .s.running { color: var(--warn); }
+    .outlet .tgl { flex: 0 0 auto; border: 1px solid #cfd8ea; background: #fff; color: #7b8499; border-radius: 999px; padding: 0 7px; font-size: 9.5px; font-weight: 800; line-height: 16px; letter-spacing: -.02em; }
+    .outlet .tgl[aria-checked="true"] { background: var(--ok); border-color: var(--ok); color: #fff; }
+    .outlet .tgl:disabled { background: #f1f4f9; color: #9aa3b5; border-style: dashed; cursor: not-allowed; }
+    .outlet .tgl.busy { background: var(--warn-soft); border-color: #efd8ae; color: var(--warn); }
+    /* ⚙️ 자동화 규칙 현황 */
+    .auto-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 6px 10px; }
+    .auto-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; padding: 6px 9px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel-2); min-width: 0; }
+    .auto-row .n { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .auto-row .iv { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .auto-row .st { font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+    .auto-row .st.run { color: var(--ok); background: var(--ok-soft); }
+    .auto-row .st.idle { color: var(--muted); background: #eef1f7; }
+    .auto-row .st.err { color: var(--bad); background: var(--bad-soft); }
+    .auto-row .d { grid-column: 1 / -1; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .auto-foot { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); }
+
     /* ===== 탭 4 — 제휴 카드 생성기 ===== */
     .aff-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 12px; align-items: start; max-width: 1240px; margin: 0 auto; width: 100%; }
     .aff-form { display: block; padding: 14px 16px 16px; overflow: visible; }
@@ -393,7 +503,16 @@
       .stat-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 6px; }
       .stat strong { font-size: 16px; }
       .ch-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 6px; }
-      .strips { grid-template-columns: repeat(6, 148px); overflow-x: auto; padding-bottom: 4px; }
+      .strips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .board { grid-template-columns: 1fr 1fr; gap: 8px; }
+      .btile { padding: 9px 11px; }
+      .btile.mode, .btile.health { grid-column: 1 / -1; }
+      .btile strong { font-size: 18px; }
+      .rule-chip .d { max-width: 150px; }
+      .seat-legend .tap { margin-left: 0; flex: 1 1 100%; }
+      .ctrl-k { flex: 1 1 100%; min-width: 0; }
+      .life-btn { padding: 7px 12px; font-size: 12px; }
+      .spk-range { width: min(150px, 38vw); }
       .note-grid { grid-template-columns: 1fr; }
     }
   </style>
@@ -556,22 +675,95 @@
       <div class="page">
         <div class="page-bar">
           <h2>🏠 집안 IoT 현황</h2>
-          <span class="badge">읽기 전용</span>
+          <span class="badge">원격 제어</span>
           <span class="meta" id="iot-headmeta"></span>
         </div>
 
         <div id="iot-alert" class="iot-alert hidden"></div>
 
-        <div class="stat-grid">
-          <div class="stat"><span>생활모드</span><strong id="iot-mode">-</strong><em id="iot-mode-sub">-</em></div>
-          <div class="stat"><span>재실</span><strong id="iot-presence">-</strong><em id="iot-presence-sub">-</em></div>
-          <div class="stat"><span>실내 온습도</span><strong id="iot-indoor">-</strong><em id="iot-indoor-sub">-</em></div>
-          <div class="stat"><span>갱신 시각</span><strong id="iot-updated">-</strong><em id="iot-updated-sub">-</em></div>
+        <!-- 한눈에 보는 IoT 전략·가동 전광판 -->
+        <div class="board">
+          <div class="btile mode">
+            <span class="bk">지금 전략</span>
+            <strong id="board-mode">-</strong>
+            <em id="board-mode-sub">-</em>
+            <div class="bchips">
+              <span class="bchip" id="board-presence"><i></i><span>재실 -</span></span>
+              <span class="bchip auto off" id="board-auto">자동화 -</span>
+            </div>
+          </div>
+          <div class="btile">
+            <span class="bk">전체 가동</span>
+            <strong><span id="board-on">0</span><small>/24구 ON</small></strong>
+            <em id="board-online">온라인 기기 -</em>
+            <div class="bbar"><i id="board-bar"></i></div>
+            <div class="bdots" id="board-dots"></div>
+          </div>
+          <div class="btile">
+            <span class="bk">실내 환경</span>
+            <strong id="board-temp">-</strong>
+            <em id="board-hum">습도 -</em>
+            <div class="bkvs">
+              <span>식물장 <b id="board-plant">-</b></span>
+              <span>외기 <b id="board-out">-</b></span>
+            </div>
+          </div>
+          <div class="btile health" id="board-health">
+            <span class="bk">경보 · 부수 상태</span>
+            <strong id="board-alert">-</strong>
+            <em id="board-alert-sub">-</em>
+            <div class="bkvs">
+              <span>환기 <b id="board-vent">-</b></span>
+              <span>현관열쇠 <b id="board-door">-</b></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card ctrl-card">
+          <h3>🎛️ 원격으로 제어 <span class="meta" id="ctrl-meta">누르면 집 VM이 3초 안에 실행합니다</span></h3>
+
+          <div class="ctrl-row">
+            <span class="ctrl-k">생활모드</span>
+            <div class="life-btns" id="life-btns"></div>
+          </div>
+
+          <div class="ctrl-row">
+            <span class="ctrl-k">빅스비 스피커</span>
+            <div class="spk-box">
+              <div class="spk-presets" id="spk-presets">
+                <button type="button" data-vol="18">18%</button>
+                <button type="button" data-vol="45">45%</button>
+                <button type="button" data-vol="65">65%</button>
+              </div>
+              <input id="spk-range" class="spk-range" type="range" min="0" max="100" step="5" value="45" aria-label="빅스비 스피커 볼륨">
+              <b class="spk-val" id="spk-val">45%</b>
+              <button id="spk-apply" class="btn small primary" type="button">볼륨 적용</button>
+              <button id="spk-stop" class="btn small danger" type="button">⏹ 재생 정지</button>
+            </div>
+          </div>
+
+          <div id="ctrl-status" class="ctrl-status" role="status" aria-live="polite"></div>
+
+          <details class="ctrl-log" id="ctrl-log-box">
+            <summary>최근 원격 제어</summary>
+            <div id="ctrl-log"></div>
+          </details>
         </div>
 
         <div class="card">
-          <h3>🔌 멀티탭 6개 · 구별 상태 <span class="meta" id="iot-stripmeta"></span></h3>
+          <h3>🔌 멀티탭 6개 · 구별 제어 <span class="meta" id="iot-stripmeta"></span></h3>
           <div class="strips" id="iot-strips"></div>
+          <div class="seat-legend">
+            <span><i class="sdot on"></i> 켜짐</span><span><i class="sdot"></i> 꺼짐</span>
+            <span><i class="sdot lock"></i> 상시 ON 잠금</span><span><i class="sdot dis"></i> 사용중지 · 읽기 실패</span>
+            <span class="tap">구멍을 누르면 바로 켜고 끕니다</span>
+          </div>
+        </div>
+
+        <div class="card auto-card">
+          <h3>⚙️ 자동화 규칙 현황 <span class="meta" id="auto-meta"></span></h3>
+          <div class="auto-grid" id="auto-list"></div>
+          <div class="auto-foot" id="auto-foot"></div>
         </div>
 
         <div class="note-grid">
@@ -580,12 +772,12 @@
           <div class="card"><h3>🔐 보안 · 기기 응답</h3><div id="note-security"></div></div>
         </div>
 
-        <p class="meta" id="iot-foot">켜고 끄기는 토리·생활모드로 합니다. 이 화면은 상태만 보여 줍니다.</p>
+        <p class="meta" id="iot-foot">생활모드·구별 전원·빅스비 볼륨을 여기서 바로 제어합니다. 켜고 끈 결과는 3분 자동 갱신에 더해 즉시 한 번 더 밀어 넣습니다.</p>
       </div>
     </section>
 
   </div>
 
-  <script type="module" src="./app.js?v=25"></script>
+  <script type="module" src="./app.js?v=26"></script>
 </body>
 </html>
