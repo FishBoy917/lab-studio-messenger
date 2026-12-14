@@ -334,7 +334,14 @@ for (const btn of document.querySelectorAll(".tab")) {
 }
 
 /* ---------- IoT 원격 제어 입력기 ---------- */
-$("life-btns").addEventListener("click", (e) => {
+// 옛 HTML이 브라우저 캐시에 남아 있는 동안에도 이 스크립트가 죽지 않도록, 요소가 있을 때만 건다.
+function onEl(id, event, handler) {
+  const el = $(id);
+  if (el) el.addEventListener(event, handler);
+  return el;
+}
+
+onEl("life-btns", "click", (e) => {
   const btn = e.target.closest("button[data-mode]");
   if (!btn || btn.disabled || state.iotSendBusy) return;
   const mode = IOT_LIFE_MODES.find((m) => m.key === btn.dataset.mode);
@@ -342,7 +349,7 @@ $("life-btns").addEventListener("click", (e) => {
   sendIotCommand("life_mode", { mode: mode.key, label: mode.label }, `${mode.label} 모드`);
 });
 
-$("spk-presets").addEventListener("click", (e) => {
+onEl("spk-presets", "click", (e) => {
   const btn = e.target.closest("button[data-vol]");
   if (!btn || btn.disabled || state.iotSendBusy) return;
   state.iotVolume = Number(btn.dataset.vol);
@@ -350,29 +357,23 @@ $("spk-presets").addEventListener("click", (e) => {
   sendIotCommand("speaker_volume", { volume: state.iotVolume, label: `볼륨 ${state.iotVolume}%` }, `빅스비 볼륨 ${state.iotVolume}%`);
 });
 
-$("spk-range").addEventListener("input", (e) => {
+onEl("spk-range", "input", (e) => {
   state.iotVolume = Number(e.target.value);
-  $("spk-val").textContent = `${state.iotVolume}%`;
+  const label = $("spk-val");
+  if (label) label.textContent = `${state.iotVolume}%`;
   for (const btn of document.querySelectorAll("#spk-presets button")) {
     btn.classList.toggle("on", Number(btn.dataset.vol) === state.iotVolume);
   }
 });
 
-$("spk-apply").addEventListener("click", () => {
+onEl("spk-apply", "click", () => {
   if (state.iotSendBusy) return;
   sendIotCommand("speaker_volume", { volume: state.iotVolume, label: `볼륨 ${state.iotVolume}%` }, `빅스비 볼륨 ${state.iotVolume}%`);
 });
 
-$("spk-stop").addEventListener("click", () => {
+onEl("spk-stop", "click", () => {
   if (state.iotSendBusy) return;
   sendIotCommand("speaker_stop", { label: "재생 정지" }, "빅스비 재생 정지");
-});
-
-// 주소의 #해시로도 화면을 바꾼다. 3탭 밖의 해시(옛 #affiliate 포함)는 사무실로 보내고 주소도 #office 로 정리한다.
-window.addEventListener("hashchange", () => {
-  const name = window.location.hash.replace(/^#/, "");
-  const known = TABS.includes(name);
-  setTab(known ? name : "office", { updateHash: !known });
 });
 
 /* ---------- 가상 사무실 ---------- */
@@ -1141,7 +1142,8 @@ function renderIotControls() {
   const range = $("spk-range");
   if (range) {
     range.value = String(state.iotVolume);
-    $("spk-val").textContent = `${state.iotVolume}%`;
+    const label = $("spk-val");
+    if (label) label.textContent = `${state.iotVolume}%`;
   }
   for (const btn of document.querySelectorAll("#spk-presets button")) {
     btn.classList.toggle("on", Number(btn.dataset.vol) === state.iotVolume);
@@ -1244,6 +1246,7 @@ function renderIot() {
   const snap = state.iot;
   const payload = snap?.payload ?? null;
 
+  if (!$("board-mode")) return;   // 옛 HTML(전광판 이전) 캐시로 열린 경우 — 조용히 넘어간다
   renderIotControls();
 
   if (!payload) {
