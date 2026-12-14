@@ -624,6 +624,105 @@ function deltaChip(diff, baseLabel, noneText = "신규") {
   return box;
 }
 
+/* ---------- 📊 채널 운영 평가 ----------
+   스냅샷 payload.eval_summary 에 담긴 간결한 운영 평가(흐름·주의·진행)를 그대로 읽어 보여 준다.
+   eval_summary 가 없는 옛 스냅샷은 숫자만으로 '상승·주의' 두 줄을 자동 생성한다. */
+const EVAL_KIND_LABEL = { up: "▲ 상승", warn: "⚠ 주의", next: "▶ 진행", info: "· 메모" };
+
+function evalKindOf(name) {
+  const k = String(name ?? "").trim().toLowerCase();
+  if (["up", "rise", "best", "good", "상승", "베스트"].includes(k)) return "up";
+  if (["warn", "warning", "risk", "caution", "주의", "병목"].includes(k)) return "warn";
+  if (["next", "action", "todo", "progress", "다음", "액션", "진행"].includes(k)) return "next";
+  return "info";
+}
+
+// eval_summary 는 문자열 / 문자열 배열 / {up,warn,next} / {lines:[{kind,text}]} 모두 받는다.
+function readEvalSummary(payload) {
+  const ev = payload?.eval_summary;
+  const lines = [];
+  const add = (kind, text) => {
+    const t = String(text ?? "").replace(/\s+/g, " ").trim();
+    if (t) lines.push({ kind: ["up", "warn", "next", "info"].includes(kind) ? kind : evalKindOf(kind), text: t });
+  };
+  const walk = (node, kind) => {
+    if (node == null) return;
+    if (typeof node === "string") { node.split(/\n+/).forEach((s) => add(kind || "info", s)); return; }
+    if (Array.isArray(node)) { node.forEach((it) => walk(it, kind)); return; }
+    if (typeof node === "object") {
+      if (typeof node.text === "string") { add(node.kind || node.type || kind || "info", node.text); return; }
+      for (const [k, v] of Object.entries(node)) {
+        if (["when", "as_of", "auto"].includes(k)) continue;
+        walk(v, k);
+      }
+    }
+  };
+  if (ev && typeof ev === "object" && !Array.isArray(ev)) walk(ev.lines ?? ev.items ?? ev, null);
+  else walk(ev, null);
+  // jsonb는 키 순서를 보존하지 않으므로 상승 → 주의 → 다음 순서를 여기서 고정한다.
+  const order = { up: 0, warn: 1, next: 2, info: 3 };
+  lines.sort((a, b) => order[a.kind] - order[b.kind]);
+  return { lines: lines.slice(0, 3) };
+}
+
+// eval_summary 가 없을 때 — 숫자만으로 상승·주의 두 줄
+function autoEvalLines(channels, base, baseViews, payload) {
+  const num = (v) => Number(v || 0);
+  const out = [];
+  if (channels.length) {
+    const stat = channels.map((ch) => {
+      const now = (ch.videos || []).reduce((a, v) => a + num(v.views), 0);
+      const before = base && baseViews && baseViews.has(ch.key) ? baseViews.get(ch.key) : null;
+      return { ch, now, diff: before === null ? null : now - before };
+    });
+    const ranked = stat.filter((r) => r.diff !== null);
+    if (ranked.length) ranked.sort((a, b) => b.diff - a.diff);
+    else stat.sort((a, b) => b.now - a.now);
+    const top = (ranked.length ? ranked : stat)[0];
+    if (top) {
+      const move = top.diff === null ? "신규"
+        : top.diff > 0 ? `▲+${top.diff.toLocaleString("ko-KR")}`
+        : top.diff < 0 ? `▼${top.diff.toLocaleString("ko-KR")}` : "— 0";
+      out.push({ kind: "up", text: `${top.ch.name} ${top.now.toLocaleString("ko-KR")}회(${move})` });
+    }
+  }
+  const p = payload?.partners || {};
+  const revenue = num(p.coupang?.revenue_krw) + num(p.aliexpress?.est_usd) * 1000;
+  if (!revenue) out.push({ kind: "warn", text: "제휴 수익 0원 — 인포크 클릭·쿠팡 구매 확인" });
+  return out;
+}
+
+function renderTrafficEval(snap, payload, channels, base, baseViews) {
+  const box = $("tr-eval");
+  const list = $("tr-eval-list");
+  const whenEl = $("tr-eval-when");
+  if (!box || !list) return;
+  const manual = readEvalSummary(payload);
+  const lines = manual.lines.length ? manual.lines : autoEvalLines(channels, base, baseViews, payload);
+  list.replaceChildren();
+  if (!lines.length) { box.classList.add("hidden"); if (whenEl) whenEl.textContent = "-"; return; }
+  for (const line of lines) {
+    const row = document.createElement("div");
+    row.className = "eval-line";
+    const k = document.createElement("span");
+    k.className = `eval-k ${line.kind}`;
+    k.textContent = EVAL_KIND_LABEL[line.kind] || EVAL_KIND_LABEL.info;
+    const t = document.createElement("span");
+    t.className = "eval-t";
+    t.textContent = line.text;
+    row.append(k, t);
+    list.append(row);
+  }
+  if (whenEl) {
+    const captured = payload?.captured_at || snap?.captured_at;
+    const stamp = captured ? kstLabel(captured) : "";
+    const auto = manual.lines.length ? "" : "자동 요약";
+    whenEl.textContent = [stamp ? `${stamp} 기준` : "", auto].filter(Boolean).join(" · ") || "-";
+    whenEl.classList.toggle("auto", !manual.lines.length);
+  }
+  box.classList.remove("hidden");
+}
+
 function renderTraffic() {
   const rows = state.trafficList.length ? state.trafficList : (state.traffic ? [state.traffic] : []);
   const snap = rows.find((r) => r.id === state.trafficSelected) || rows[0] || state.traffic;
@@ -645,6 +744,8 @@ function renderTraffic() {
     const noBase = $("tr-baseline");
     if (noBase) { noBase.textContent = ""; noBase.classList.add("hidden"); }
     $("tr-snap")?.classList.add("hidden");
+    $("tr-eval")?.classList.add("hidden");
+    $("tr-note")?.classList.add("hidden");
     root.replaceChildren();
     const empty = document.createElement("div");
     empty.className = "iot-empty";
@@ -747,7 +848,20 @@ function renderTraffic() {
 
   const captured = payload.captured_at || snap?.captured_at;
   $("tr-headmeta").textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${payload.source}` : ""}` : "";
-  $("tr-foot").textContent = payload.note || "유튜브 스튜디오·인포크·쿠팡·알리 실측값을 스냅샷으로 쌓아 보여 줍니다.";
+
+  // 상단 평가 박스 — 긴 note는 아래 '집계 기준·비고'로 접어 중복을 없앤다.
+  renderTrafficEval(snap, payload, channels, base, baseViews);
+  const noteText = String(payload.note || "").trim();
+  const noteEl = $("tr-note");
+  const noteBody = $("tr-note-body");
+  if (noteEl && noteBody) {
+    noteBody.textContent = noteText;
+    noteEl.classList.toggle("hidden", !noteText);
+    noteEl.open = false;
+  }
+  $("tr-foot").textContent = noteText
+    ? "실측 스냅샷 — 집계 기준·비고는 위에서 펼쳐 볼 수 있습니다."
+    : "유튜브 스튜디오·인포크·쿠팡·알리 실측값을 스냅샷으로 쌓아 보여 줍니다.";
   $("tab-traffic-badge").textContent = "";
 
   root.replaceChildren();

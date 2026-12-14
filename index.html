@@ -284,6 +284,37 @@
     .base-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid #d6e1ff; border-radius: 999px; padding: 2px 9px; white-space: nowrap; letter-spacing: -.01em; }
     .base-chip.off { color: var(--muted); background: #f1f4f9; border-color: var(--line); font-weight: 500; }
     #tr-snap { font: inherit; font-size: 11.5px; padding: 3px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+
+    /* ===== 📊 채널 운영 평가 — 사무실 '오늘 현황'과 같은 결의 한 줄 평가 =====
+       스냅샷 payload.eval_summary(운영 흐름·주의·진행 3줄)를 그대로 읽어 보여 준다. */
+    .eval-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--brand); border-radius: var(--r-md); box-shadow: var(--sh-1); min-width: 0; }
+    .eval-head { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; flex: 0 0 auto; }
+    .eval-head b { font-size: 12.5px; letter-spacing: -.01em; }
+    .eval-head span { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .eval-head span.auto { color: var(--muted); opacity: .8; }
+    .eval-list { flex: 1 1 300px; display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+    .eval-line { flex: 1 1 210px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 6px; padding: 1px 10px; border-left: 1px solid var(--line-soft); min-width: 0; }
+    .eval-line:first-child { border-left: 0; padding-left: 0; }
+    .eval-k { font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; white-space: nowrap; letter-spacing: -.01em; }
+    .eval-k.up { color: #15803d; background: #e9f7ef; border: 1px solid #c8ead6; }
+    .eval-k.warn { color: var(--warn); background: var(--warn-soft); border: 1px solid #efd8ae; }
+    .eval-k.next { color: var(--brand-ink); background: var(--brand-soft); border: 1px solid #d6e1ff; }
+    .eval-k.info { color: var(--muted); background: #f1f4f9; border: 1px solid var(--line); }
+    .eval-t { font-size: 12px; line-height: 1.45; color: var(--ink-2); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
+    /* 카드·스탯 아래 비고 — 평가 박스와 중복되지 않게 접어 둔다 */
+    .tr-note { margin: 0; font-size: 11.5px; color: var(--muted); }
+    .tr-note > summary { cursor: pointer; font-size: 11.5px; color: var(--muted); list-style: none; }
+    .tr-note > summary::-webkit-details-marker { display: none; }
+    .tr-note > summary::before { content: "▸ "; }
+    .tr-note[open] > summary::before { content: "▾ "; }
+    .tr-note > p { margin: 5px 0 0; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+    @media (max-width: 899px) {
+      .eval-box { padding: 8px 10px; gap: 3px; }
+      .eval-head { flex: 1 1 100%; justify-content: space-between; }
+      .eval-list { flex: 1 1 100%; display: grid; gap: 3px; }
+      .eval-line { flex: none; padding: 3px 0; border-left: 0; }
+      .eval-t { font-size: 11.5px; }
+    }
     .iot-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
 
     /* ===== 탭 4 — 제휴 카드 생성기 ===== */
@@ -498,6 +529,12 @@
           <span class="meta" id="tr-headmeta"></span>
         </div>
 
+        <!-- 📊 채널 운영 평가 — 스냅샷 eval_summary 3줄(흐름·주의·진행) -->
+        <div class="eval-box hidden" id="tr-eval" role="status" aria-live="polite">
+          <div class="eval-head"><b>📊 채널 운영 평가</b><span id="tr-eval-when">-</span></div>
+          <div class="eval-list" id="tr-eval-list"></div>
+        </div>
+
         <div class="stat-grid">
           <div class="stat"><span>채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em><div id="tr-views-delta" class="delta-line"></div></div>
           <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em><div id="tr-inpock-delta" class="delta-line"></div></div>
@@ -507,6 +544,10 @@
 
         <div class="ch-grid" id="tr-channels"></div>
 
+        <details class="tr-note hidden" id="tr-note">
+          <summary>집계 기준 · 비고</summary>
+          <p id="tr-note-body"></p>
+        </details>
         <p class="meta" id="tr-foot">유튜브 스튜디오·인포크·쿠팡·알리 실측값을 스냅샷으로 쌓아 보여 줍니다.</p>
       </div>
     </section>
@@ -636,6 +677,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=20"></script>
+  <script type="module" src="./app.js?v=21"></script>
 </body>
 </html>
