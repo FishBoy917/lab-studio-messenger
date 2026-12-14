@@ -9,11 +9,13 @@ GitHub Actions(`.github/workflows/youtube-traffic-sync.yml`)가 30분마다 이 
 
 동작
   1) 채널별 구독자·채널 총조회·영상 수(channels.list) — 구독=채널 전체
-  2) 업로드 재생목록 최신 8편(videos.list) — 제목·공개일·조회수
-  3) 직전 스냅샷(get_latest_traffic_payload)에서 '추적 중인 영상'을 이어받아 조회수만 새로 받고,
-     그 뒤에 공개된 새 영상은 최대 2편까지 덧붙인다(카드의 ▲/▼ 비교가 흔들리지 않게).
+  2) 업로드 재생목록 최신 15편(videos.list, contentDetails 포함) — 제목·공개일·조회수·길이
+  3) 길이 180초 이하 = 쇼츠, 그보다 길면 롱폼으로 나눠
+     쇼츠는 공개 D+7 이내 최신 3편, 롱폼은 D+15 이내 최신 2편만 남긴다(라이브·예약 제외).
+     기간 안에 한 편도 없으면 빈 카드가 되지 않도록 가장 최근 1편을 fallback 으로 남긴다.
   4) 제휴 3사(인포크·쿠팡·알리) 수치는 API로 못 받으므로 직전 스냅샷 값을 그대로 이어받는다.
   5) eval_summary 3줄(상승·주의·진행)을 숫자로 자동 작성해 push_traffic_snapshot 으로 insert.
+     증감은 '지금 추적 중인 영상'만으로 센다(같은 영상 증가분 + 새 영상 조회수).
 
 환경변수
   YOUTUBE_API_KEY                 (필수) YouTube Data API v3 키 — GitHub Secrets
@@ -30,7 +32,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 YT = "https://www.googleapis.com/youtube/v3/"
@@ -45,7 +47,10 @@ CHANNELS = [
     {"key": "comma", "name": "쉼표의자리", "handle": "@쉼표의자리"},
     {"key": "nyunkkambbak", "name": "눈깜빡", "handle": "@눈깜빡"},
 ]
-MAX_TRACKED_VIDEOS = 2   # 채널 카드에 남기는 영상 수(직전 추적분 우선, 새 영상은 그 뒤에)
+PLAYLIST_CANDIDATES = 15   # 채널당 후보(최근 업로드) 수 — 쇼츠 3 + 롱폼 2를 D+15 안에서 고르는 폭
+SHORTS_MAX_SECONDS = 180   # 180초 이하 = 쇼츠(YouTube Data API 에 쇼츠 플래그가 없어 길이로 판별)
+SHORTS_MAX, SHORTS_WINDOW_DAYS = 3, 7
+LONG_MAX, LONG_WINDOW_DAYS = 2, 15
 
 PARTNER_FALLBACK = {   # 직전 스냅샷을 못 읽었을 때만 쓰는 마지막 확인값(2026-12-13 21:00 실측)
     "inpock": {"total": 102, "clicks": 0},
@@ -74,27 +79,38 @@ def channel_info(handle: str) -> dict:
     return items[0]
 
 
-def latest_videos(uploads_playlist: str, limit: int = 8) -> list[dict]:
+def duration_seconds(iso: str) -> int:
+    """ISO8601 길이(PT45S / PT1M3S / PT1H2M3S) → 초."""
+    import re
+    return sum(int(n) * {"D": 86400, "H": 3600, "M": 60, "S": 1}[u]
+               for n, u in re.findall(r"(\d+)([DHMS])", iso or ""))
+
+
+def latest_videos(uploads_playlist: str, limit: int = PLAYLIST_CANDIDATES) -> list[dict]:
     pl = yt("playlistItems", part="contentDetails", playlistId=uploads_playlist, maxResults=limit)
     ids = [it["contentDetails"]["videoId"] for it in (pl.get("items") or []) if it.get("contentDetails")]
     if not ids:
         return []
-    data = yt("videos", part="snippet,statistics", id=",".join(ids))
+    data = yt("videos", part="snippet,statistics,contentDetails", id=",".join(ids))
     out = []
     for v in data.get("items") or []:
         sn = v.get("snippet") or {}
         st = v.get("statistics") or {}
+        if sn.get("liveBroadcastContent") in ("live", "upcoming"):
+            continue   # 라이브·예약 방송은 추적 영상에서 뺀다
         published = sn.get("publishedAt", "")
         try:
             published_kst = datetime.fromisoformat(published.replace("Z", "+00:00")).astimezone(KST).date().isoformat()
         except ValueError:
             published_kst = ""
+        seconds = duration_seconds((v.get("contentDetails") or {}).get("duration", ""))
         out.append({
             "id": v["id"],
             "published_at": published_kst,
             "published_ts": published,
             "views": int(st.get("viewCount", 0) or 0),
-            "raw_title": sn.get("title", ""),
+            "duration_sec": seconds,
+            "kind": "shorts" if seconds <= SHORTS_MAX_SECONDS else "long",
             "title": clean_title(sn.get("title", "")),
         })
     out.sort(key=lambda v: v.get("published_ts", ""), reverse=True)
@@ -138,7 +154,7 @@ def prev_payload() -> dict:
         return {}
 
 
-# ---------- 제목 매칭(옛 스냅샷에는 영상 ID가 없다) ----------
+# ---------- 직전 스냅샷 값 정리 ----------
 def clean_partner_notes(partners: dict) -> dict:
     """이월 표시('(12-13 21:00 값 이월)' 등)는 다음 스냅샷에도 계속 붙으므로 걷어 낸다."""
     out = json.loads(json.dumps(partners, ensure_ascii=False))
@@ -157,32 +173,29 @@ def clean_partner_notes(partners: dict) -> dict:
     return out
 
 
-def title_key(text: str) -> str:
-    keep = "".join(ch for ch in str(text or "") if ch.isalnum())
-    return keep[:18]
+def age_days(video: dict, today: date) -> int:
+    try:
+        return (today - date.fromisoformat(video.get("published_at", ""))).days
+    except ValueError:
+        return -1
 
 
-def same_video(prev_video: dict, video: dict) -> bool:
-    if prev_video.get("id") and video.get("id"):
-        return prev_video["id"] == video["id"]
-    a, b = title_key(prev_video.get("title")), title_key(video.get("raw_title") or video.get("title"))
-    return bool(a) and bool(b) and (a.startswith(b[:14]) or b.startswith(a[:14]))
+def select_tracked(latest: list[dict], today: date | None = None) -> list[dict]:
+    """쇼츠 D+7 이내 최신 3편 → 롱폼 D+15 이내 최신 2편. 둘 다 없으면 최근 1편(fallback).
 
-
-def pick_tracked(prev_videos: list[dict], latest: list[dict]) -> list[dict]:
-    """직전 추적 영상은 이어받고, 그 뒤에 공개된 새 영상은 남는 자리에만 넣는다."""
-    tracked = []
-    for pv in (prev_videos or [])[:MAX_TRACKED_VIDEOS]:
-        for v in latest:
-            if same_video(pv, v) and v["id"] not in {t["id"] for t in tracked}:
-                tracked.append(v)
-                break
-    if not tracked:
-        return latest[:1]        # 처음 보는 채널은 최신 1편만
-    newest = max(v.get("published_ts", "") for v in tracked)
-    fresh = [v for v in latest if v["id"] not in {t["id"] for t in tracked} and v.get("published_ts", "") > newest]
-    tracked = fresh[: MAX_TRACKED_VIDEOS - len(tracked)] + tracked   # 새 영상은 앞(최신)에 오게
-    return tracked[:MAX_TRACKED_VIDEOS]
+    Supabase pg_cron 쪽 app_private.yt_pick_videos() 와 같은 규칙이다.
+    """
+    today = today or datetime.now(KST).date()
+    def pick(kind: str, cap: int, window: int) -> list[dict]:
+        pool = [v for v in latest if v.get("kind") == kind and 0 <= age_days(v, today) <= window]
+        pool.sort(key=lambda v: v.get("published_ts", ""), reverse=True)
+        return pool[:cap]
+    tracked = pick("shorts", SHORTS_MAX, SHORTS_WINDOW_DAYS) + pick("long", LONG_MAX, LONG_WINDOW_DAYS)
+    if not tracked and latest:
+        fallback = dict(sorted(latest, key=lambda v: v.get("published_ts", ""), reverse=True)[0])
+        fallback["fallback"] = True
+        tracked = [fallback]
+    return tracked
 
 
 # ---------- 요약 ----------
@@ -190,13 +203,21 @@ def fmt(n: int) -> str:
     return f"{int(n):,}"
 
 
+def gained_views(channel: dict, prev_channel: dict | None) -> int | None:
+    """지금 추적 중인 영상이 직전 스냅샷 이후 얻은 조회수(같은 영상 증가분 + 새 영상 전체)."""
+    if prev_channel is None:
+        return None
+    before = {v.get("id"): int(v.get("views", 0) or 0) for v in (prev_channel.get("videos") or [])}
+    return sum(int(v.get("views", 0) or 0) - before.get(v.get("id"), 0) for v in channel["videos"])
+
+
 def build_eval(channels: list[dict], prev: dict, partners: dict) -> dict:
-    prev_sum = {c.get("key"): sum(int(v.get("views", 0) or 0) for v in (c.get("videos") or [])) for c in prev.get("channels", [])}
+    prev_channels = {c.get("key"): c for c in prev.get("channels", [])}
     moves = []
     for ch in channels:
         now = sum(v["views"] for v in ch["videos"])
-        before = prev_sum.get(ch["key"])
-        moves.append({"ch": ch, "now": now, "diff": None if before is None else now - before})
+        diff = gained_views(ch, prev_channels.get(ch["key"]))
+        moves.append({"ch": ch, "now": now, "diff": diff})
     ranked = [m for m in moves if m["diff"] is not None]
     ranked.sort(key=lambda m: m["diff"], reverse=True)
     top = (ranked or sorted(moves, key=lambda m: m["now"], reverse=True) or [None])[0]
@@ -227,7 +248,6 @@ def build_eval(channels: list[dict], prev: dict, partners: dict) -> dict:
 # ---------- main ----------
 def build_payload() -> dict:
     prev = prev_payload()
-    prev_channels = {c.get("key"): c for c in (prev.get("channels") or [])}
     partners = prev.get("partners") if isinstance(prev.get("partners"), dict) and prev.get("partners") else PARTNER_FALLBACK
     partners = clean_partner_notes(partners)
 
@@ -237,7 +257,7 @@ def build_payload() -> dict:
         st = info.get("statistics") or {}
         uploads = (info.get("contentDetails") or {}).get("relatedPlaylists", {}).get("uploads", "")
         latest = latest_videos(uploads) if uploads else []
-        tracked = pick_tracked((prev_channels.get(cfg["key"]) or {}).get("videos") or [], latest)
+        tracked = select_tracked(latest)
         channels.append({
             "key": cfg["key"],
             "name": cfg["name"],
@@ -246,7 +266,11 @@ def build_payload() -> dict:
             "subs_total": int(st.get("subscriberCount", 0) or 0),
             "views_total": int(st.get("viewCount", 0) or 0),
             "video_count": int(st.get("videoCount", 0) or 0),
-            "videos": [{"id": v["id"], "title": v["title"], "published_at": v["published_at"], "views": v["views"]} for v in tracked],
+            "videos": [{
+                "id": v["id"], "title": v["title"], "published_at": v["published_at"], "views": v["views"],
+                "published_ts": v["published_ts"], "duration_sec": v["duration_sec"], "kind": v["kind"],
+                **({"fallback": True} if v.get("fallback") else {}),
+            } for v in tracked],
         })
 
     now = datetime.now(KST)
@@ -255,8 +279,11 @@ def build_payload() -> dict:
         "day_kst": now.date().isoformat(),
         "source": "YouTube Data API v3 자동 · GitHub Actions(30분)",
         "note": ("YouTube Data API v3 공개 통계를 30분마다 자동 수집합니다. 조회수는 API 값(스튜디오와 수 분 차이 가능), "
-                 "구독·영상 수는 채널 전체 기준입니다. 추적 영상은 직전 스냅샷에서 이어받고 새로 공개된 영상만 덧붙입니다. "
+                 "구독·영상 수는 채널 전체 기준입니다. 추적 영상은 쇼츠 최대 3편(공개 D+7 이내)·롱폼 최대 2편(D+15 이내)을 "
+                 "최신순으로 보여 주고, 기간 안에 영상이 없으면 가장 최근 1편을 남깁니다(쇼츠 = 180초 이하). "
                  "제휴 3사(인포크·쿠팡·알리) 수치는 API로 받을 수 없어 직전 스냅샷 값을 이어받습니다."),
+        "tracking": {"shorts": {"max": SHORTS_MAX, "days": SHORTS_WINDOW_DAYS, "max_seconds": SHORTS_MAX_SECONDS},
+                      "long": {"max": LONG_MAX, "days": LONG_WINDOW_DAYS}},
         "channels": channels,
         "partners": partners,
         "eval_summary": build_eval(channels, prev, partners),
