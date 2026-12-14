@@ -436,7 +436,6 @@
       <button id="tab-btn-office" class="tab active" type="button" role="tab" aria-selected="true" data-tab="office">🏢 사무실</button>
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
-      <button id="tab-btn-affiliate" class="tab" type="button" role="tab" aria-selected="false" data-tab="affiliate">🛒 제휴 카드<span class="n" id="tab-affiliate-badge"></span></button>
     </nav>
 
     <!-- 탭 1: 사무실 + 메신저 -->
@@ -585,12 +584,14 @@
       </div>
     </section>
 
-    <!-- 탭 4: 제휴 카드 생성기 (100% 브라우저 · 서버 저장 없음) -->
+    <!-- 내부 전용 도구: 제휴 카드 생성기 (100% 브라우저 · 서버 저장 없음)
+         상단 탭 바에는 두지 않는다. 주소 끝에 #affiliate 를 붙여 직접 들어온다. -->
     <section id="tab-affiliate" class="tabpane hidden">
       <div class="page">
         <div class="page-bar">
+          <a class="btn ghost small" id="aff-back" href="#office">← 관제실</a>
           <h2>🛒 제휴 카드 생성기</h2>
-          <span class="badge">정책 안전 · 브라우저 전용</span>
+          <span class="badge">내부 전용 · 정책 안전 · 브라우저 전용</span>
           <span class="meta" id="aff-headmeta"></span>
         </div>
 
@@ -677,6 +678,6 @@
     </section>
   </div>
 
-  <script type="module" src="./app.js?v=21"></script>
+  <script type="module" src="./app.js?v=22"></script>
 </body>
 </html>

@@ -312,6 +312,9 @@ function setTab(name, { updateHash = true } = {}) {
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-selected", on ? "true" : "false");
   }
+  // 🛒 제휴 카드 생성기는 내부 전용 도구라 상단 탭 바에 없다 — 그 화면일 때만 탭 바를 감추고,
+  // 화면 안의 '← 관제실' 로 돌아오면 다시 3탭이 보인다.
+  document.querySelector(".tabs")?.classList.toggle("hidden", state.tab === "affiliate");
   if (updateHash) history.replaceState(null, "", `#${state.tab}`);
   if (state.tab === "iot") renderIot();
   if (state.tab === "traffic") renderTraffic();
@@ -321,6 +324,12 @@ function setTab(name, { updateHash = true } = {}) {
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 }
+
+// 주소의 #해시로도 화면을 바꾼다 — 내부 전용 #affiliate 직접 접근, '#office'·'← 관제실' 로 복귀.
+window.addEventListener("hashchange", () => {
+  const name = window.location.hash.replace(/^#/, "");
+  setTab(name || "office", { updateHash: false });
+});
 
 // 제휴 카드 생성기 — 로그인과 무관하게 브라우저에서만 동작한다(서버 저장 없음).
 initAffiliate();
