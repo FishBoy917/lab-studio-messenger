@@ -14,7 +14,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 |---|---|
 | 🏢 사무실 | 상단 KPI 1줄(전체·대기·진행·종료·전달실패) + 좌측 직원 5명 카드(상태 점·최근 한마디, 누르면 그 직원 지시만) + 우측 실시간 메신저(지시 목록·대화·입력) |
 | 📊 채널 트래픽 | 유튜브 5채널(4채널+@눈깜빡) 조회·구독, 인포크·쿠팡·알리 제휴 실적 (최신 스냅샷) + 상단 `📊 채널 운영 평가` 박스 |
-| 🏠 IoT 현황 | 생활모드·재실·실내 온습도, 멀티탭 6개×구별 상태(보호구멍 표시), 수경재배·보안·기기 응답 (읽기 전용) |
+| 🏠 IoT 현황 | 생활모드·재실·실내 온습도, **원격 제어**(생활모드 7버튼 · 멀티탭 구별 ON/OFF · 빅스비 볼륨/정지), 멀티탭 6개×구별 상태, 수경재배·보안·기기 응답 |
 
 ## 내부 전용 도구 (탭 바에 없음)
 
@@ -47,7 +47,9 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 | `scripts/sql_exec.py` | Management API로 SQL 적용 (`SUPABASE_PAT`) |
 | `scripts/set_iot_token.py` | 푸시 토큰의 sha256 해시만 DB에 등록 |
 | `scripts/traffic_push.py` | 트래픽 스냅샷 JSON을 DB로 push |
-| `traffic/` | 트래픽 실측 스냅샷 JSON |
+| `006_traffic_read.sql` | `get_latest_traffic_payload()` — 자동 수집이 직전 추적 영상·제휴 수치를 이어받는 읽기 함수 |
+| `008_traffic_cron_phases.sql` | 트래픽 자동 수집 3단계(pg_cron·pg_net) |
+| `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 |
 
 > `002~005`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
 
@@ -66,6 +68,26 @@ LAB_MESSENGER_IOT_PUSH_TOKEN="$LAB_MESSENGER_IOT_PUSH_TOKEN" \
 ```
 
 토큰 원문은 vault의 `LAB_MESSENGER_IOT_PUSH_TOKEN`에만 있고 DB에는 sha256 해시만 있습니다.
+
+## IoT 원격 제어 (2026-12-14)
+
+🏠 IoT 현황 탭에서 버튼을 누르면 집 GCP VM이 3초 안에 실행하고, 결과를 화면에 남깁니다.
+
+```
+브라우저(대표 로그인) ──enqueue_iot_command()──▶ iot_commands (pending)
+                                                     │  집 VM: iot-command-worker.service (3초 폴링)
+                                                     ▼
+                                   claim_iot_commands() → running
+                                   iot_mcp_server 함수 실행(Tuya·SmartThings)
+                                   complete_iot_command() → done / failed
+                                   iot_snapshot_push.py 1회 → iot_snapshots 갱신 → 화면 즉시 반영
+```
+
+- **생활모드**: 귀가 · 외출 · 취침 · 굿모닝 · 휴식 · 환기 20분 · 환기 끝
+- **멀티탭 1~6번 구별 ON/OFF**: 이미 켜짐/꺼짐은 건너뛰고, 전자레인지 20분·전기포트 10분 같은 기존 자동 OFF 규칙을 그대로 탑니다. 6번(수경재배)을 끌 때는 한 번 더 확인합니다.
+- **잠근 구멍**: `1-2`(공유기)·`3-4`(로보락 충전)·`3-3`(접속불량)은 DB RPC·VM 워커·화면 세 곳에서 모두 막습니다.
+- **빅스비 스피커**: 볼륨 18/45/65% 프리셋 + 슬라이더 + 재생 정지. 볼륨은 보낸 뒤 실제 값을 다시 읽어 `실제 %`로 보여 줍니다.
+- VM 설치·확인: `projects/stackchan-iot-bridge/install_iot_command_worker.sh`, `journalctl -u iot-command-worker.service`
 
 ## 배포
 
