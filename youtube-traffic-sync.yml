@@ -1,0 +1,45 @@
+name: YouTube traffic sync (30분)
+
+# 📊 채널 트래픽 탭용 스냅샷을 30분마다 자동 수집한다.
+# YouTube Data API v3 로 5채널 조회·구독·최신 영상 조회수를 받아 traffic_snapshots 에 새 행으로 넣는다.
+# 비용 0원(무료 일일 할당량 10,000 units, 실행 1회 약 15 units → 하루 720 units 미만).
+# 준비: Settings → Secrets and variables → Actions 에 YOUTUBE_API_KEY / LAB_MESSENGER_IOT_PUSH_TOKEN.
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'   # 매시 0·30분 (UTC 기준, GitHub 사정으로 수 분 늦을 수 있음)
+  workflow_dispatch:          # Actions 탭에서 수동 1회 실행
+
+permissions:
+  contents: read
+
+concurrency:
+  group: youtube-traffic-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check secrets
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          LAB_MESSENGER_IOT_PUSH_TOKEN: ${{ secrets.LAB_MESSENGER_IOT_PUSH_TOKEN }}
+        run: |
+          missing=0
+          [ -n "$YOUTUBE_API_KEY" ] || { echo "::error::YOUTUBE_API_KEY 시크릿이 없습니다"; missing=1; }
+          [ -n "$LAB_MESSENGER_IOT_PUSH_TOKEN" ] || { echo "::error::LAB_MESSENGER_IOT_PUSH_TOKEN 시크릿이 없습니다"; missing=1; }
+          exit $missing
+
+      - name: Sync YouTube traffic → Supabase
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          LAB_MESSENGER_IOT_PUSH_TOKEN: ${{ secrets.LAB_MESSENGER_IOT_PUSH_TOKEN }}
+        run: python3 scripts/sync_youtube_traffic.py
