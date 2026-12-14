@@ -24,13 +24,18 @@ create table if not exists public.iot_commands (
   claimed_at timestamptz,
   finished_at timestamptz,
   constraint iot_commands_kind_chk
-    check (kind in ('outlet', 'life_mode', 'speaker_volume', 'speaker_stop')),
+    check (kind in ('outlet', 'life_mode', 'speaker_volume', 'speaker_stop', 'device_seq')),
   constraint iot_commands_status_chk
     check (status in ('pending', 'running', 'done', 'failed'))
 );
 
 comment on table public.iot_commands is
   '대표 화면 IoT 탭에서 누른 원격 제어 1건. VM 워커(iot_command_worker.py)가 3초 주기로 집어 실행한다.';
+
+-- 이미 만들어진 테이블이면 kind 목록만 다시 맞춘다 (2026-12-14 device_seq 추가)
+alter table public.iot_commands drop constraint if exists iot_commands_kind_chk;
+alter table public.iot_commands add constraint iot_commands_kind_chk
+  check (kind in ('outlet', 'life_mode', 'speaker_volume', 'speaker_stop', 'device_seq'));
 
 create index if not exists iot_commands_pending_idx
   on public.iot_commands (created_at) where status = 'pending';
@@ -81,6 +86,7 @@ declare
   v_code text;
   v_on boolean;
   v_mode text;
+  v_target text;
   v_volume integer;
   v_lock text;
 begin
@@ -124,6 +130,17 @@ begin
         ('home', 'away', 'sleep', 'rest', 'morning', 'rest_end', 'ventilation', 'ventilation_end') then
       raise exception '생활모드는 home·away·sleep·rest·morning·rest_end·ventilation·ventilation_end 중 하나입니다'
         using errcode = '22023';
+    end if;
+  elsif p_kind = 'device_seq' then
+    -- 순차 제어(멀티탭 전원 + IR 리모컨 + 회전 등)는 워커가 iot_mcp_server 함수 1개로 실행한다.
+    v_target := nullif(p_payload->>'target', '');
+    if v_target is null or v_target not in
+        ('sub_fan', 'main_fan', 'heater', 'room_light', 'bath_fan', 'blanket') then
+      raise exception '기기는 sub_fan·main_fan·heater·room_light·bath_fan·blanket 중 하나입니다'
+        using errcode = '22023';
+    end if;
+    if jsonb_typeof(p_payload->'power') is distinct from 'boolean' then
+      raise exception 'power 는 true/false 여야 합니다' using errcode = '22023';
     end if;
   elsif p_kind = 'speaker_volume' then
     if jsonb_typeof(p_payload->'volume') is distinct from 'number' then

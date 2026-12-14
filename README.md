@@ -14,7 +14,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 |---|---|
 | 🏢 사무실 | 상단 KPI 1줄(전체·대기·진행·종료·전달실패) + 좌측 직원 5명 카드(상태 점·최근 한마디, 누르면 그 직원 지시만) + 우측 실시간 메신저(지시 목록·대화·입력) |
 | 📊 채널 트래픽 | 유튜브 5채널(4채널+@눈깜빡) 조회·구독, 인포크·쿠팡·알리 제휴 실적 (최신 스냅샷) + 상단 `📊 채널 운영 평가` 박스 |
-| 🏠 IoT 현황 | 생활모드·재실·실내 온습도, **원격 제어**(생활모드 7버튼 · 멀티탭 구별 ON/OFF · 빅스비 볼륨/정지), 멀티탭 6개×구별 상태, 수경재배·보안·기기 응답 |
+| 🏠 IoT 현황 | 생활모드·재실·실내 온습도, **원격 제어**(생활모드 5버튼 · ⚡ 기기 순차 제어 6종 · 멀티탭 구별 ON/OFF · 빅스비 볼륨/정지), 멀티탭 6개×구별 상태, 수경재배·보안·기기 응답 |
 
 ## 🌙 다크 모드 (2026-12-14)
 
@@ -57,7 +57,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 | `scripts/traffic_push.py` | 트래픽 스냅샷 JSON을 DB로 push |
 | `006_traffic_read.sql` | `get_latest_traffic_payload()` — 자동 수집이 직전 추적 영상·제휴 수치를 이어받는 읽기 함수 |
 | `008_traffic_cron_phases.sql` | 트래픽 자동 수집 3단계(pg_cron·pg_net) |
-| `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 |
+| `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 + `device_seq`(기기 순차 제어) |
 
 > `002~005`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
 
@@ -91,7 +91,8 @@ LAB_MESSENGER_IOT_PUSH_TOKEN="$LAB_MESSENGER_IOT_PUSH_TOKEN" \
                                    iot_snapshot_push.py 1회 → iot_snapshots 갱신 → 화면 즉시 반영
 ```
 
-- **생활모드**: 귀가 · 외출 · 취침 · 굿모닝 · 휴식 · 환기 20분 · 환기 끝
+- **생활모드**: 취침 · 굿모닝 · 휴식 · 휴식 끝 · 환기 20분 — **귀가·외출은 재실(Wi-Fi) 자동 전환이 맡으므로 수동 버튼에서 뺐습니다**(2026-12-14).
+- **⚡ 기기 원클릭 순차 제어 6종**(2026-12-14): `device_seq` 명령 1건으로 워커가 `iot_mcp_server`의 순차 제어 함수를 그대로 부릅니다 — 보조 선풍기(`sub_fan`: 2-2 전원 → IR → 회전 4회 → 화장실 조명 Off) · 메인 선풍기(`main_fan`: 2-1 → IR → 회전) · 온풍기(`heater`: 플러그 → IR 모드·풍량) · 방 조명(`room_light`: 2-4, 끌 때 3-USB 리셋) · 화장실 선풍기(`bath_fan`: 헤이홈 IR) · 전기장판(`blanket`: SmartThings 플러그). 이미 그 상태면 기기를 다시 건드리지 않고 건너뜁니다.
 - **멀티탭 1~6번 구별 ON/OFF**: 이미 켜짐/꺼짐은 건너뛰고, 전자레인지 20분·전기포트 10분 같은 기존 자동 OFF 규칙을 그대로 탑니다. 6번(수경재배)을 끌 때는 한 번 더 확인합니다.
 - **잠근 구멍**: `1-2`(공유기)·`3-4`(로보락 충전)·`3-3`(접속불량)은 DB RPC·VM 워커·화면 세 곳에서 모두 막습니다.
 - **빅스비 스피커**: 볼륨 18/45/65% 프리셋 + 슬라이더 + 재생 정지. 볼륨은 보낸 뒤 실제 값을 다시 읽어 `실제 %`로 보여 줍니다.
