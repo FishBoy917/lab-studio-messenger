@@ -39,6 +39,8 @@ const state = {
   trafficSelected: null,
   counts: null,           // 제휴 등록 상품 수 · SNS 누적 게시 수 (channel_counts)
   iotCommands: [],        // 최근 원격 제어 8건
+  seasonals: null,        // 계절 가전 자동화 스위치 4종 (iot_seasonal_switches)
+  seasonBusy: false,
   iotSendBusy: false,
   iotVolume: 45,          // 빅스비 볼륨 슬라이더 값
   activeId: null,       // null = 전체 채널
@@ -190,6 +192,7 @@ function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_snapshots" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_commands" }, () => loadIotCommands())
+    .on("postgres_changes", { event: "*", schema: "public", table: "iot_seasonal_switches" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "channel_counts" }, scheduleRefresh)
     .subscribe((status) => {
@@ -214,7 +217,7 @@ function kstDayStartIso() {
 /* ---------- 데이터 ---------- */
 async function refreshAll() {
   const seq = ++state.seq;
-  const [tasks, feed, failed, office, day, iot, traffic, carry, counts] = await Promise.all([
+  const [tasks, feed, failed, office, day, iot, traffic, carry, counts, seasonRows] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(100),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
@@ -230,7 +233,10 @@ async function refreshAll() {
     supabase.from("tasks").select("id", { count: "exact", head: true })
       .in("status", ["pending", "in_progress"]).lt("created_at", kstDayStartIso()),
     // 제휴 등록 상품 수 · SNS 누적 게시 수 — 트래픽 스냅샷과 별도 표(하루 1회 20:45 갱신)
-    supabase.rpc("get_channel_counts")
+    supabase.rpc("get_channel_counts"),
+    // 계절 가전 자동화 스위치 — 대표 계정만 읽는다(RLS)
+    supabase.from("iot_seasonal_switches")
+      .select("key,label,seat,note,enabled,sort_order,updated_at").order("sort_order")
   ]);
   if (seq !== state.seq) return;
 
@@ -243,6 +249,7 @@ async function refreshAll() {
   state.iot = iot.error ? state.iot : (iot.data ?? null);
   state.carry = carry.error ? state.carry : (carry.count ?? 0);
   state.counts = counts.error ? state.counts : (counts.data ?? null);
+  state.seasonals = seasonRows.error ? state.seasonals : (seasonRows.data ?? []);
   if (!traffic.error) {
     state.trafficList = traffic.data ?? [];
     state.traffic = state.trafficList[0] ?? null;
@@ -358,6 +365,12 @@ onEl("seq-btns", "click", (e) => {
   const btn = e.target.closest("button[data-target]");
   if (!btn || btn.disabled || state.iotSendBusy) return;
   toggleIotDevice(btn.dataset.target, btn.dataset.power === "true");
+});
+
+onEl("season-list", "click", (e) => {
+  const btn = e.target.closest("button.season-row[data-key]");
+  if (!btn || btn.disabled || state.seasonBusy) return;
+  toggleIotSeasonal(btn.dataset.key, btn.getAttribute("aria-checked") !== "true");
 });
 
 onEl("spk-presets", "click", (e) => {
@@ -1303,6 +1316,118 @@ function renderIotAutomation(auto) {
   }
 }
 
+/* ---------- 🌡️ 계절 가전 자동화 스위치 (2026-12-14 대표님 지시) ----------
+   스위치 값은 Supabase 표(iot_seasonal_switches)에 남기고, 집 VM 데몬이 토큰 RPC로 60초 안에 읽어
+   그 가전을 자동 제어 대상에서 빼거나 다시 넣는다. 화면은 표를 직접 고치지 않고 RPC(set_iot_seasonal_switch)만 쓴다. */
+function seasonRows() {
+  const rows = Array.isArray(state.seasonals) ? state.seasonals : [];
+  return rows.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+}
+
+function renderIotSeasonals() {
+  const list = $("season-list");
+  const meta = $("season-meta");
+  const foot = $("season-foot");
+  if (!list) return;
+  list.replaceChildren();
+  foot.replaceChildren();
+  const rows = seasonRows();
+  const vm = state.iot?.payload?.seasonal_switches || null;
+
+  if (!rows.length) {
+    meta.textContent = "켜 둔 가전만 온습도 조건에 따라 자동 제어합니다";
+    const empty = document.createElement("div");
+    empty.className = "iot-empty";
+    empty.textContent = state.seasonals === null
+      ? "계절 스위치를 읽지 못했습니다. 대표 계정으로 로그인했는지 확인해 주세요."
+      : "계절 스위치가 아직 없습니다. 011_seasonal_switches.sql 을 적용해 주세요.";
+    list.append(empty);
+    return;
+  }
+
+  const onN = rows.filter((r) => r.enabled).length;
+  meta.textContent = `켜짐 ${onN} · 꺼 둠 ${rows.length - onN} — 끈 가전은 온습도 조건 판단에서 빠집니다`;
+
+  for (const row of rows) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "season-row";
+    btn.dataset.key = row.key;
+    btn.setAttribute("role", "switch");
+    btn.setAttribute("aria-checked", row.enabled ? "true" : "false");
+    btn.setAttribute("aria-label", `${row.label} 자동화 ${row.enabled ? "끄기" : "켜기"}`);
+    btn.title = `${row.label}${row.seat ? ` (${row.seat})` : ""} — ${row.note || ""}`;
+    if (state.seasonBusy) btn.disabled = true;
+
+    const keyBox = document.createElement("span");
+    keyBox.className = "sk";
+    const name = document.createElement("b");
+    name.textContent = row.label || row.key;
+    const sub = document.createElement("em");
+    sub.textContent = [row.seat, row.note || ""].filter(Boolean).join(" · ");
+    keyBox.append(name, sub);
+
+    const chip = document.createElement("span");
+    chip.className = "ss";
+    chip.textContent = row.enabled ? "자동 ON" : "꺼 둠";
+
+    const sw = document.createElement("span");
+    sw.className = "season-sw";
+    sw.append(document.createElement("i"));
+
+    btn.append(keyBox, chip, sw);
+    list.append(btn);
+  }
+
+  // VM이 지금 어떤 값으로 판단 중인지 — 표와 다르면 곧 따라간다고 알린다.
+  const parts = [];
+  if (vm && Array.isArray(vm.items) && vm.items.length) {
+    const vmMap = new Map(vm.items.map((i) => [i.key, Boolean(i.enabled)]));
+    const diff = rows.filter((r) => vmMap.has(r.key) && vmMap.get(r.key) !== Boolean(r.enabled));
+    const when = vm.checked_at ? shortWhen(vm.checked_at).replace("오늘 ", "") : "";
+    parts.push(`VM 확인 ${when || "-"}${vm.source ? ` (${vm.source === "supabase" ? "표 값" : vm.source})` : ""}`);
+    if (diff.length) parts.push(`VM 반영 대기: ${diff.map((r) => r.label).join(", ")} — 60초 안에 따라갑니다`);
+    if (vm.error) parts.push(`VM 읽기 경고: ${vm.error}`);
+  } else {
+    parts.push("VM 적용 상태는 다음 상태 푸시(3분)에 표시됩니다");
+  }
+  for (const p of parts) {
+    const span = document.createElement("span");
+    span.textContent = p;
+    if (p.startsWith("VM 반영 대기") || p.startsWith("VM 읽기 경고")) span.className = "bad";
+    foot.append(span);
+  }
+}
+
+// 스위치 1개 바꾸기 — 실패하면 화면을 되돌리고 이유를 그대로 보여 준다.
+async function toggleIotSeasonal(key, enabled) {
+  if (state.seasonBusy) return;
+  const row = seasonRows().find((r) => r.key === key);
+  const label = (row && row.label) || key;
+  state.seasonBusy = true;
+  const btn = document.querySelector(`#season-list .season-row[data-key="${key}"]`);
+  if (btn) { btn.disabled = true; btn.classList.add("busy"); }
+  setIotStatus("pending", `${label} 자동화를 ${enabled ? "켜는 중" : "끄는 중"}…`);
+  try {
+    const { data, error } = await supabase.rpc("set_iot_seasonal_switch", {
+      p_key: key, p_enabled: Boolean(enabled)
+    });
+    if (error) {
+      setIotStatus("bad", `${label} 자동화 — 바꾸지 못했습니다: ${error.message}`);
+      return;
+    }
+    const saved = Array.isArray(data) ? data[0] : data;
+    state.seasonals = seasonRows().map((r) => (r.key === key
+      ? { ...r, enabled: Boolean(saved && saved.enabled !== undefined ? saved.enabled : enabled),
+          updated_at: (saved && saved.updated_at) || r.updated_at }
+      : r));
+    setIotStatus("ok", `${label} 자동화를 ${enabled ? "켰습니다" : "껐습니다"} — 집 VM이 60초 안에 반영합니다.`);
+  } finally {
+    state.seasonBusy = false;
+    renderIotSeasonals();
+  }
+}
+
 function renderIotCommandLog() {
   const root = $("ctrl-log");
   if (!root) return;
@@ -1351,6 +1476,7 @@ function renderIot() {
 
   if (!$("board-mode")) return;   // 옛 HTML(전광판 이전) 캐시로 열린 경우 — 조용히 넘어간다
   renderIotControls();
+  renderIotSeasonals();
 
   if (!payload) {
     $("iot-headmeta").textContent = "";

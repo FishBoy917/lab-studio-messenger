@@ -89,6 +89,7 @@ python3 scripts/sync_partner_counts.py --instagram 2 --threads 2 --youtube-commu
 | `scripts/sync_partner_counts.py` | 인포크 페이지 제휴 링크를 세어 상품 수를 올리고, `--instagram/--threads/--youtube-community` 로 SNS 게시 수도 같은 쓰기로 갱신 (하루 1회 20:45) |
 | `008_traffic_cron_phases.sql` | 트래픽 자동 수집 3단계(pg_cron·pg_net) |
 | `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 + `device_seq`(기기 순차 제어) |
+| `011_seasonal_switches.sql` | `iot_seasonal_switches`(계절 가전 자동화 스위치 4종)·`set_iot_seasonal_switch()`(대표 계정)·`get_iot_seasonal_switches()`(VM 토큰) |
 
 > `002~005`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
 
@@ -128,6 +129,21 @@ LAB_MESSENGER_IOT_PUSH_TOKEN="$LAB_MESSENGER_IOT_PUSH_TOKEN" \
 - **잠근 구멍**: `1-2`(공유기)·`3-4`(로보락 충전)·`3-3`(접속불량)은 DB RPC·VM 워커·화면 세 곳에서 모두 막습니다.
 - **빅스비 스피커**: 볼륨 18/45/65% 프리셋 + 슬라이더 + 재생 정지. 볼륨은 보낸 뒤 실제 값을 다시 읽어 `실제 %`로 보여 줍니다.
 - VM 설치·확인: `projects/stackchan-iot-bridge/install_iot_command_worker.sh`, `journalctl -u iot-command-worker.service`
+
+## 🌡️ 계절 가전 자동화 스위치 (2026-12-14)
+
+IoT 현황 탭의 **🌡️ 계절 가전 자동화** 카드에서 가전 4종의 자동 제어를 켜고 끕니다.
+
+| 스위치 | 초기값 | 끄면 멈추는 것 |
+|---|---|---|
+| 가습기 (`5-3`) | **OFF** | 습도 45% 이하 ON / 55% 이상 OFF 자동 제어 |
+| 에어컨(냉방) | **OFF** | 여름 4단계 에어컨 자동 ON/OFF (선풍기 단계는 그대로) |
+| 온풍기 | **ON** | 시간대별 목표 온도 자동 켜기·끄기 |
+| 전기장판 | **ON** | 자동 켜기 + 취침 감지 판정의 전기장판 신호(끄는 정리는 그대로) |
+
+- **저장**: `public.iot_seasonal_switches` 1행/가전. 화면은 `set_iot_seasonal_switch(p_key, p_enabled)` RPC로만 바꾸고 표를 직접 UPDATE 하지 않는다.
+- **VM 반영**: 집 VM의 `iot_seasonal_switches.py`가 `get_iot_seasonal_switches(토큰 sha256)`를 60초 캐시로 읽고, `iot_automation_daemon.py` 규칙 4종과 `iot_mcp_server._life_blanket`이 그 값을 따른다. 표를 못 읽으면 마지막 값 → 초기값 순서로 판단한다.
+- **화면 표시**: 카드 아래 줄에 `VM 확인 시각`과 표·VM 값이 다를 때 `VM 반영 대기`를 보여 준다(상태 스냅샷 `payload.seasonal_switches`).
 
 ## 배포
 
