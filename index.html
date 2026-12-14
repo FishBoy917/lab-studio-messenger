@@ -69,6 +69,12 @@
       --age-new-ink: #0f766e;
       --age-new-bg: #e7f6f3;
       --age-new-line: #c4e9e2;
+      --kind-ink: #0f766e;
+      --kind-bg: #eef7f4;
+      --kind-line: #cbe8e1;
+      --kind-long-ink: #6d4bb0;
+      --kind-long-bg: #f3f0fb;
+      --kind-long-line: #ded5f4;
       --r-lg: 18px;
       --r-md: 14px;
       --r-sm: 10px;
@@ -304,6 +310,9 @@
     /* 게시 경과일 배지 — 말줄임(.vtitle)과 상관없이 절대 잘리지 않게 flex-shrink:0 */
     .vage { flex: 0 0 auto; align-self: center; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 15px; padding: 0 4px; border-radius: 6px; color: var(--age-ink); background: var(--age-bg); border: 1px solid var(--age-line); white-space: nowrap; }
     .vage.fresh { color: var(--age-new-ink); background: var(--age-new-bg); border-color: var(--age-new-line); }
+    /* 쇼츠/롱폼 구분 배지 — 추적 기준(쇼츠 3편 D+7 · 롱폼 2편 D+15)이 카드에서 바로 보이게 */
+    .vkind { flex: 0 0 auto; align-self: center; font-size: 9.5px; font-weight: 700; line-height: 15px; padding: 0 4px; border-radius: 6px; white-space: nowrap; color: var(--kind-ink); background: var(--kind-bg); border: 1px solid var(--kind-line); }
+    .vkind.long { color: var(--kind-long-ink); background: var(--kind-long-bg); border-color: var(--kind-long-line); }
     .vviews { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }
     .bar { height: 5px; background: var(--track); border-radius: 999px; overflow: hidden; }
     .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2f5ad7, #6f9bff); }
@@ -666,6 +675,12 @@
       --age-new-ink: #5eead4;
       --age-new-bg: #0f2b2a;
       --age-new-line: #1c4b46;
+      --kind-ink: #7fded0;
+      --kind-bg: #12332e;
+      --kind-line: #1e4a43;
+      --kind-long-ink: #c3b0f0;
+      --kind-long-bg: #241d3d;
+      --kind-long-line: #3a2f5c;
       color: var(--ink);
       background: var(--bg);
     }
@@ -972,7 +987,7 @@
     })();
   </script>
 
-  <script type="module" src="./app.js?v=31"></script>
+  <script type="module" src="./app.js?v=32"></script>
   <script>
     // 헤더 우측 🌙/☀️ 전환 — 선택은 localStorage('ls-theme')에 남는다.
     (function () {

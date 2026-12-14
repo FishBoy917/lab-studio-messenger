@@ -698,6 +698,31 @@ function viewsTotal(payload) {
   return sum;
 }
 
+/* 추적 영상 기준(쇼츠 3편 D+7 · 롱폼 2편 D+15)이 바뀌면서 스냅샷 사이에 영상이 빠질 수 있다.
+   단순히 합계를 빼면 '조회가 줄었다'로 잘못 보이므로, 지금 추적 중인 영상이 얻은 조회수만 센다.
+   = 같은 영상의 증가분 + 새 영상의 조회수 (기준 스냅샷에 채널이 없으면 null → '신규') */
+function gainedViews(ch, basePayload) {
+  if (!basePayload) return null;
+  const prevCh = (basePayload.channels || []).find((c) => c.key === ch.key);
+  if (!prevCh) return null;
+  const prev = new Map((prevCh.videos || []).map((v) => [v.id, num0(v.views)]));
+  return (ch.videos || []).reduce((a, v) => a + num0(v.views) - (prev.has(v.id) ? prev.get(v.id) : 0), 0);
+}
+
+function gainedTotal(payload, basePayload) {
+  if (!basePayload) return null;
+  let sum = 0;
+  for (const ch of payload?.channels || []) {
+    const g = gainedViews(ch, basePayload);
+    if (g !== null) sum += g;
+  }
+  return sum;
+}
+
+function num0(v) {
+  return Number(v || 0);
+}
+
 // ▲ +123 / ▼ -12 / — 0 / 신규
 function deltaChip(diff, baseLabel, noneText = "신규") {
   const box = document.createElement("span");
@@ -932,7 +957,7 @@ function renderTraffic() {
   const deltaBox = $("tr-views-delta");
   if (deltaBox) {
     deltaBox.replaceChildren(base
-      ? deltaChip(totalViews - viewsTotal(base.row.payload))
+      ? deltaChip(gainedTotal(payload, base.row.payload))
       : deltaChip(null, "", "—"));
   }
 
@@ -1015,9 +1040,8 @@ function renderTraffic() {
     const hd = document.createElement("span");
     hd.textContent = ch.handle || "";
     head.append(nm, hd);
-    const chTotalNow = (ch.videos || []).reduce((a, v) => a + num(v.views), 0);
     const chip = deltaChip(
-      base ? (baseViews.has(ch.key) ? chTotalNow - baseViews.get(ch.key) : null) : null,
+      base ? gainedViews(ch, base.row.payload) : null,
       "",
       base ? "신규" : "—"
     );
@@ -1047,6 +1071,15 @@ function renderTraffic() {
       const vv = document.createElement("span");
       vv.className = "vviews";
       vv.textContent = `${num(v.views).toLocaleString("ko-KR")}회`;
+      if (v.kind === "shorts" || v.kind === "long") {
+        const k = document.createElement("span");
+        k.className = `vkind ${v.kind}`;
+        k.textContent = v.kind === "shorts" ? "쇼츠" : "롱폼";
+        k.title = v.fallback
+          ? "D+7·D+15 안에 영상이 없어 가장 최근 1편을 표시합니다"
+          : `${v.duration_sec || 0}초 영상`;
+        row.append(k);
+      }
       const age = publishedAge(v.published_at, baseKey);
       if (age) {
         const badge = document.createElement("span");
@@ -1073,7 +1106,11 @@ function renderTraffic() {
       const total = document.createElement("div");
       total.className = "ch-total";
       const l = document.createElement("span");
-      l.textContent = `영상 ${vids.length}편 합계`;
+      const shortsN = vids.filter((v) => v.kind === "shorts").length;
+      const longN = vids.filter((v) => v.kind === "long").length;
+      l.textContent = shortsN + longN
+        ? `쇼츠 ${shortsN} · 롱폼 ${longN} 합계`
+        : `영상 ${vids.length}편 합계`;
       const r = document.createElement("b");
       r.textContent = `${chTotal.toLocaleString("ko-KR")}회`;
       total.append(l, r);
