@@ -807,7 +807,7 @@ function renderTrafficEval(snap, payload, channels, base, baseViews) {
 // (실제 값은 public.channel_counts · get_channel_counts() — 하루 1회 20:45 배치와 수동 갱신이 함께 쓴다)
 const COUNT_FALLBACK = {
   products: { inpock: 25, coupang: 19, aliexpress: 6, updated_at: null },
-  sns: { total: 4, instagram: 2, threads: 2, youtube_community: 0, updated_at: null }
+  sns: { total: 15, instagram: 2, threads: 2, youtube_community: 11, updated_at: null }
 };
 
 function channelCounts() {

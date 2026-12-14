@@ -13,7 +13,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 | 탭 | 내용 |
 |---|---|
 | 🏢 사무실 | 상단 KPI 1줄(전체·대기·진행·종료·전달실패) + 좌측 직원 5명 카드(상태 점·최근 한마디, 누르면 그 직원 지시만) + 우측 실시간 메신저(지시 목록·대화·입력) |
-| 📊 채널 트래픽 | 유튜브 5채널(4채널+@눈깜빡) 조회·구독, 인포크·쿠팡·알리 제휴 실적 (최신 스냅샷) + 상단 `📊 채널 운영 평가` 박스 |
+| 📊 채널 트래픽 | 유튜브 5채널(4채널+@눈깜빡) 조회·구독, 인포크·쿠팡·알리 제휴 실적 + **등록 상품 수**(제휴 3카드) + **SNS 활동**(인스타·스레드·유튜브 커뮤니티 누적 게시) (최신 스냅샷) + 상단 `📊 채널 운영 평가` 박스 |
 | 🏠 IoT 현황 | 생활모드·재실·실내 온습도, **원격 제어**(생활모드 5버튼 · ⚡ 기기 순차 제어 6종 · 멀티탭 구별 ON/OFF · 빅스비 볼륨/정지), 멀티탭 6개×구별 상태, 수경재배·보안·기기 응답 |
 
 ## 🌙 다크 모드 (2026-12-14)
@@ -23,6 +23,35 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 - **저장**: 선택은 `localStorage['ls-theme']`(`dark`/`light`)에 남고, 저장 전에는 `prefers-color-scheme`(시스템 설정)을 따릅니다. 첫 페인트 전에 `<head>` 인라인 스크립트가 테마를 정해 흰 화면이 번쩍이지 않습니다.
 - **구현**: `:root`의 표면·경계 토큰(`--surface*`·`--tint*`·`--track`·`--field-line`·`--line-strong`·`--on/--lock/--dim`·`--age*` 등)만 `[data-theme="dark"]`에서 갈아 끼우고, 그라데이션·모드 타일처럼 토큰으로 안 되는 곳만 개별로 덮습니다. 새 컴포넌트도 하드코딩 대신 이 토큰을 쓰면 두 테마에 자동으로 맞습니다.
 - **검증(2026-12-14 라이브)**: 3탭 × 1280px·390px에서 문서 `scrollWidth = clientWidth`(가로 넘침 0), 화면 밖으로 삐져나온 요소 0.
+
+## 🛒 트래픽 탭의 제휴 상품 수 · SNS 활동 (2026-12-14)
+
+트래픽 탭 stat 카드가 4장에서 5장이 됐고, 제휴 3카드에는 **등록 상품 수**가, 맨 끝에는 **SNS 활동** 카드가 붙었습니다.
+
+| 카드 | 큰 숫자 | 보조 줄 | 하단 상품 수 |
+|---|---|---|---|
+| 인포크 | 방문 102회 | 클릭 0 | `상품 25개 (쿠팡 19 / 알리 6)` |
+| 쿠팡 파트너스 | 수익 0원 | 클릭 6 | `등록 19개` |
+| 알리 제휴 | 예상 $16.14 | 외부클릭 15 · note | `등록 6개` |
+| SNS 활동 | 누적 15건 | `인스타 2 · 스레드 2 · 유튜브 커뮤니티 11` | — |
+
+- **데이터 위치**: `public.channel_counts`(플랫폼 1행) — 30분 트래픽 스냅샷(`traffic_snapshots`)과 완전히 분리. 화면은 `get_channel_counts()` 한 번으로 읽는다.
+- **인포크 상품 수** = 페이지의 고유 제휴 링크 수(쿠팡 + 알리). 인포크 자체 합계는 서버가 두 값을 더해 준다.
+- **SNS 활동** = `@comma.seat` 인스타·스레드 게시물 + 5채널 유튜브 커뮤니티 게시물 누적. 플랫폼 로그인이 필요해 자동 수집하지 않고, 배치 인자나 아래 스크립트로 갱신한다(2026-12-14 기준 인스타 2 · 스레드 2 · 커뮤니티 11 = 15).
+- **값이 없을 때**: 화면은 `COUNT_FALLBACK`(25/19/6 · 15/2/2/11)으로 채워 깨지지 않는다. `updated_at`은 카드 `title`에 `12/14 13:30 갱신`으로 보인다.
+
+### 🔄 하루 1회 20:45 배치
+
+```bash
+python3 scripts/sync_partner_counts.py --dry-run     # 저장 없이 파싱 결과만
+python3 scripts/sync_partner_counts.py               # 인포크 상품 수만 갱신(저장)
+python3 scripts/sync_partner_counts.py --instagram 2 --threads 2 --youtube-community 11   # SNS까지 함께
+```
+
+- 인포크 페이지 HTML에서 `link.coupang.com/...` · `s.click.aliexpress.com/e/...` 고유 링크를 센다. 페이지 카드(앵커) 수·중복 수·바이트도 `detail`에 남겨 나중에 검산할 수 있다.
+- 상품이 5개 미만으로 잡히면 **페이지 구조 변경으로 보고 저장하지 않고 종료 코드 1** — 기존 값을 0으로 덮지 않는다.
+- 저장 경로: `SUPABASE_PAT`(Management API SQL) → 없으면 `LAB_MESSENGER_IOT_PUSH_TOKEN`(`push_channel_counts` RPC).
+- 트래픽 보고서(20:55) 직전에 돌아 화면·보고서가 같은 숫자를 본다.
 
 ## 내부 전용 도구 (탭 바에 없음)
 
@@ -56,6 +85,8 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 | `scripts/set_iot_token.py` | 푸시 토큰의 sha256 해시만 DB에 등록 |
 | `scripts/traffic_push.py` | 트래픽 스냅샷 JSON을 DB로 push |
 | `006_traffic_read.sql` | `get_latest_traffic_payload()` — 자동 수집이 직전 추적 영상·제휴 수치를 이어받는 읽기 함수 |
+| `010_channel_counts.sql` | `channel_counts`(제휴 등록 상품 수·SNS 누적 게시 수 1행/플랫폼)·`push_channel_counts()`·`get_channel_counts()` |
+| `scripts/sync_partner_counts.py` | 인포크 페이지 제휴 링크를 세어 상품 수를 올리고, `--instagram/--threads/--youtube-community` 로 SNS 게시 수도 같은 쓰기로 갱신 (하루 1회 20:45) |
 | `008_traffic_cron_phases.sql` | 트래픽 자동 수집 3단계(pg_cron·pg_net) |
 | `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 + `device_seq`(기기 순차 제어) |
 
