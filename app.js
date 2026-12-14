@@ -528,6 +528,24 @@ function renderOffice() {
 /* ---------- 채널 트래픽 ---------- */
 const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed", nyunkkambbak: "#0e7490" };
 
+// 영상 막대 색은 채널이 아니라 '조회수가 어디까지 갔나'로 읽는다. 위에서부터 먼저 맞는 구간을 쓴다.
+const VIEW_BANDS = [
+  { key: "hit", min: 3000, from: "#dc2626", to: "#ef4444" }, // 폭발
+  { key: "up", min: 1000, from: "#ea580c", to: "#f59e0b" }, // 상승
+  { key: "good", min: 500, from: "#2563eb", to: "#60a5fa" }, // 좋음
+  { key: "start", min: 0, from: "#94a3b8", to: "#cbd5e1" }, // 시작
+];
+
+function viewBand(views) {
+  const n = Number(views || 0);
+  return VIEW_BANDS.find((b) => n >= b.min) || VIEW_BANDS[VIEW_BANDS.length - 1];
+}
+
+function viewBandBg(views) {
+  const band = viewBand(views);
+  return `linear-gradient(90deg, ${band.from}, ${band.to})`;
+}
+
 // 스냅샷 시각을 KST 날짜·분으로 바꿔 '전일 같은 시간대'를 찾는 데 쓴다.
 function kstInfo(iso) {
   const t = new Date(iso);
@@ -932,7 +950,8 @@ function renderTraffic() {
       const fill = document.createElement("i");
       const pct = Math.max(3, Math.round((num(v.views) / maxViews) * 100));
       fill.style.width = `${pct}%`;
-      fill.style.background = `linear-gradient(90deg, ${CHANNEL_COLORS[ch.key] || "#2b5bd7"}, ${CHANNEL_COLORS[ch.key] || "#2b5bd7"}99)`;
+      fill.style.background = viewBandBg(v.views);
+      fill.dataset.band = viewBand(v.views).key;
       bar.append(fill);
       box.append(row, bar);
       card.append(box);
