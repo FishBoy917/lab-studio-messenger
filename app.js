@@ -349,6 +349,12 @@ onEl("life-btns", "click", (e) => {
   sendIotCommand("life_mode", { mode: mode.key, label: mode.label }, `${mode.label} 모드`);
 });
 
+onEl("seq-btns", "click", (e) => {
+  const btn = e.target.closest("button[data-target]");
+  if (!btn || btn.disabled || state.iotSendBusy) return;
+  toggleIotDevice(btn.dataset.target, btn.dataset.power === "true");
+});
+
 onEl("spk-presets", "click", (e) => {
   const btn = e.target.closest("button[data-vol]");
   if (!btn || btn.disabled || state.iotSendBusy) return;
@@ -1038,17 +1044,26 @@ const IOT_LOCKED_SEATS = {
 };
 
 const IOT_LIFE_MODES = [
-  { key: "home", label: "귀가" },
-  { key: "away", label: "외출", quiet: true },
   { key: "sleep", label: "취침", quiet: true },
   { key: "morning", label: "굿모닝" },
   { key: "rest", label: "휴식" },
-  { key: "ventilation", label: "환기 20분" },
-  { key: "ventilation_end", label: "환기 끝", slim: true }
+  { key: "rest_end", label: "휴식 끝", slim: true },
+  { key: "ventilation", label: "환기 20분" }
+];
+
+// ⚡ 기기 원클릭 순차 제어 — 멀티탭 전원 + IR 리모컨 + 회전까지 VM이 한 번에 실행한다.
+const IOT_DEVICE_SEQS = [
+  { key: "sub_fan", label: "보조 선풍기", hint: "2-2 전원 → IR → 회전 4회" },
+  { key: "main_fan", label: "메인 선풍기", hint: "2-1 전원 → IR → 회전" },
+  { key: "heater", label: "온풍기", hint: "플러그 → IR 모드·풍량" },
+  { key: "room_light", label: "방 조명", hint: "2-4 조명 · 끌 때 3-USB 리셋" },
+  { key: "bath_fan", label: "화장실 선풍기", hint: "헤이홈 IR" },
+  { key: "blanket", label: "전기장판", hint: "SmartThings 플러그" }
 ];
 
 const IOT_KIND_LABELS = {
-  outlet: "구별 전원", life_mode: "생활모드", speaker_volume: "빅스비 볼륨", speaker_stop: "빅스비 정지"
+  outlet: "구별 전원", life_mode: "생활모드", device_seq: "기기 순차",
+  speaker_volume: "빅스비 볼륨", speaker_stop: "빅스비 정지"
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1067,7 +1082,7 @@ function setIotStatus(kind, text) {
 
 function setIotBusy(busy) {
   state.iotSendBusy = Boolean(busy);
-  for (const btn of document.querySelectorAll("#life-btns button, #spk-presets button, #spk-apply, #spk-stop")) {
+  for (const btn of document.querySelectorAll("#seq-btns button, #life-btns button, #spk-presets button, #spk-apply, #spk-stop")) {
     btn.disabled = state.iotSendBusy;
   }
   for (const btn of document.querySelectorAll("#iot-strips .seat-tile")) {
@@ -1126,6 +1141,45 @@ function toggleIotOutlet(stripNum, outlet) {
   );
 }
 
+function toggleIotDevice(target, power) {
+  const dev = IOT_DEVICE_SEQS.find((d) => d.key === target);
+  if (!dev) return;
+  sendIotCommand(
+    "device_seq",
+    { target: dev.key, power: Boolean(power), label: `${dev.label} ${power ? "켜기" : "끄기"}` },
+    `${dev.label} ${power ? "켜기" : "끄기"}`
+  );
+}
+
+function renderIotDeviceSeq() {
+  const wrap = $("seq-btns");
+  if (!wrap || wrap.childElementCount) return;
+  for (const dev of IOT_DEVICE_SEQS) {
+    const tile = document.createElement("div");
+    tile.className = "seq-tile";
+    const name = document.createElement("b");
+    name.className = "n";
+    name.textContent = dev.label;
+    const hint = document.createElement("span");
+    hint.className = "h";
+    hint.textContent = dev.hint;
+    const acts = document.createElement("div");
+    acts.className = "a";
+    for (const on of [true, false]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seq-btn " + (on ? "on" : "off");
+      btn.dataset.target = dev.key;
+      btn.dataset.power = on ? "true" : "false";
+      btn.textContent = on ? "켜기" : "끄기";
+      btn.title = `${dev.label} ${on ? "켜기" : "끄기"} — ${dev.hint}`;
+      acts.append(btn);
+    }
+    tile.append(name, hint, acts);
+    wrap.append(tile);
+  }
+}
+
 function renderIotControls() {
   const lifeWrap = $("life-btns");
   if (lifeWrap && !lifeWrap.childElementCount) {
@@ -1148,6 +1202,7 @@ function renderIotControls() {
   for (const btn of document.querySelectorAll("#spk-presets button")) {
     btn.classList.toggle("on", Number(btn.dataset.vol) === state.iotVolume);
   }
+  renderIotDeviceSeq();
   renderIotCommandLog();
 }
 

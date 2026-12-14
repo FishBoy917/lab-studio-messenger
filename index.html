@@ -454,6 +454,19 @@
     .ctrl-log .s.done { color: var(--ok); }
     .ctrl-log .s.failed { color: var(--bad); }
     .ctrl-log .s.pending, .ctrl-log .s.running { color: var(--warn); }
+    /* ⚡ 기기 원클릭 순차 제어 */
+    .seq-card { display: grid; gap: 9px; }
+    .seq-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr)); gap: 7px; }
+    .seq-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 8px 9px 7px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); min-width: 0; }
+    .seq-tile .n { font-size: 12.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .seq-tile .h { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .seq-tile .a { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 5px; }
+    .seq-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 8px; padding: 5px 0; font-size: 11.5px; font-weight: 700; letter-spacing: -.01em; }
+    .seq-btn.on { border-color: var(--on-line); background: var(--on-bg); color: var(--on-ink); }
+    .seq-btn.off { border-color: var(--field-line); color: var(--muted); }
+    .seq-btn:hover { border-color: var(--brand-line); background: var(--brand-soft); color: var(--brand-ink); }
+    .seq-btn:disabled { opacity: .5; cursor: progress; }
+    .seq-foot { margin: 0; font-size: 10.5px; line-height: 1.5; }
     .outlet .tgl { flex: 0 0 auto; border: 1px solid var(--field-line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 0 7px; font-size: 9.5px; font-weight: 800; line-height: 16px; letter-spacing: -.02em; }
     .outlet .tgl[aria-checked="true"] { background: var(--ok); border-color: var(--ok); color: #fff; }
     .outlet .tgl:disabled { background: var(--tint); color: var(--muted); border-style: dashed; cursor: not-allowed; }
@@ -881,6 +894,12 @@
           </details>
         </div>
 
+        <div class="card seq-card">
+          <h3>⚡ 기기 원클릭 순차 제어 <span class="meta">멀티탭 전원 · IR 리모컨 · 회전까지 한 번에</span></h3>
+          <div class="seq-grid" id="seq-btns"></div>
+          <p class="meta seq-foot">멀티탭 구멍을 하나씩 누르지 않아도 됩니다 — 이미 그 상태면 기기를 다시 건드리지 않고 건너뜁니다. 귀가·외출은 재실(Wi-Fi) 자동 전환이 맡습니다.</p>
+        </div>
+
         <div class="card">
           <h3>🔌 멀티탭 6개 · 구별 제어 <span class="meta" id="iot-stripmeta"></span></h3>
           <div class="strips" id="iot-strips"></div>
@@ -921,7 +940,7 @@
     })();
   </script>
 
-  <script type="module" src="./app.js?v=27"></script>
+  <script type="module" src="./app.js?v=28"></script>
   <script>
     // 헤더 우측 🌙/☀️ 전환 — 선택은 localStorage('ls-theme')에 남는다.
     (function () {
