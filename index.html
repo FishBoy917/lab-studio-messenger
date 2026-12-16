@@ -556,6 +556,61 @@
     .aff-status.bad { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
     .aff-note { padding: 0 14px 12px; }
 
+    /* ===== 탭 4 — 💻 개발현황 (임시 · 2026-12-17) =====
+       로기 작업·개발 이력 대장. 상태·제목은 Supabase tasks 실시간, 나머지는 dev-status.json 보완.
+       표(PC) ↔ 카드(모바일) 한 벌의 DOM으로 전환한다(td[data-label]). */
+    .dev-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+    .dev-fgroup { display: inline-flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 5px 3px 10px; box-shadow: var(--sh-1); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .dev-fgroup::-webkit-scrollbar { display: none; }
+    .dev-flabel { font-size: 10.5px; font-weight: 700; color: var(--muted); letter-spacing: .03em; margin-right: 4px; white-space: nowrap; }
+    .dev-f { border: 0; background: transparent; color: var(--ink-2); font-size: 11.5px; font-weight: 600; padding: 4px 9px; border-radius: 999px; white-space: nowrap; cursor: pointer; }
+    .dev-f:hover { background: var(--tint); }
+    .dev-f.on { background: var(--brand); color: #fff; }
+    .dev-f:focus-visible { outline: 2px solid var(--brand-line); outline-offset: 1px; }
+    .dev-f b { font-variant-numeric: tabular-nums; margin-left: 3px; opacity: .85; font-weight: 700; }
+    .dev-card { padding: 4px 6px 2px; overflow-x: auto; }
+    .dev-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .dev-table th { text-align: left; font-size: 10.5px; font-weight: 700; color: var(--muted); letter-spacing: .03em; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .dev-table td { padding: 9px 8px; border-bottom: 1px dashed var(--line-soft); vertical-align: top; line-height: 1.45; color: var(--ink-2); }
+    .dev-table td > .c { display: block; min-width: 0; }
+    .dev-table tbody tr:last-child td { border-bottom: 0; }
+    .dev-table tbody tr:hover { background: var(--surface-2); }
+    .dev-id .code { display: block; font-size: 11px; font-weight: 700; color: var(--brand-ink); white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+    .dev-id small { display: block; font-size: 9.5px; font-weight: 500; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .dev-name { font-size: 12.5px; font-weight: 700; color: var(--ink); line-height: 1.4; word-break: keep-all; min-width: 148px; }
+    .dev-name .pill { margin-left: 4px; vertical-align: 1px; }
+    .dev-purpose { min-width: 200px; max-width: 440px; word-break: keep-all; overflow-wrap: anywhere; }
+    .dev-note { display: block; margin-top: 3px; font-size: 10.5px; color: var(--warn); }
+    .dev-reviewer { white-space: nowrap; }
+    .dev-prog { min-width: 84px; }
+    .dev-prog b { display: block; font-size: 11px; font-variant-numeric: tabular-nums; margin-bottom: 3px; }
+    .dev-bar { display: block; height: 5px; background: var(--track); border-radius: 999px; overflow: hidden; }
+    .dev-bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2f5ad7, #6f9bff); }
+    .dev-bar.done > i { background: linear-gradient(90deg, #15803d, #4ade80); }
+    .dev-period { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .dev-scope { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--tint-2); color: var(--muted); white-space: nowrap; }
+    .dev-scope.s-all { background: var(--brand-soft); color: var(--brand-ink); }
+    .dev-scope.s-dept { background: var(--violet-soft); color: var(--violet-ink); }
+    .dev-scope.s-personal { background: var(--ok-soft); color: var(--ok); }
+    .dev-empty { padding: 18px 8px; text-align: center; }
+
+    /* 좁은 화면 — 표를 카드로 (열 이름은 data-label 로 붙는다) */
+    @media (max-width: 899px) {
+      .dev-card { padding: 0; background: transparent; border: 0; box-shadow: none; overflow: visible; }
+      .dev-table, .dev-table tbody, .dev-table tr, .dev-table td { display: block; width: 100%; }
+      .dev-table thead { display: none; }
+      .dev-table tr { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); box-shadow: var(--sh-1); padding: 9px 11px; margin: 0 0 8px; }
+      .dev-table tbody tr:hover { background: var(--panel); }
+      .dev-table td { border: 0; padding: 2px 0; display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 6px; align-items: start; }
+      .dev-table td::before { content: attr(data-label); font-size: 10.5px; font-weight: 700; color: var(--muted); letter-spacing: .02em; padding-top: 2px; }
+      .dev-id .code { display: inline; }
+      .dev-id small { display: inline; margin-left: 6px; }
+      .dev-name { min-width: 0; }
+      .dev-purpose { min-width: 0; max-width: none; }
+      .dev-prog { min-width: 0; }
+      .dev-period { white-space: normal; }
+    }
+
     /* ===== 좁은 화면 (모바일·세로) ===== */
     @media (max-width: 899px) {
       header.top { padding: 0 11px; min-height: 46px; gap: 8px; }
@@ -739,6 +794,7 @@
       <button id="tab-btn-office" class="tab active" type="button" role="tab" aria-selected="true" data-tab="office">🏢 사무실</button>
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
+      <button id="tab-btn-dev" class="tab" type="button" role="tab" aria-selected="false" data-tab="dev">💻 개발현황<span class="n" id="tab-dev-badge"></span></button>
     </nav>
 
     <!-- 탭 1: 사무실 + 메신저 -->
@@ -973,6 +1029,64 @@
       </div>
     </section>
 
+    <!-- 탭 4: 💻 개발현황 (임시) — 로기 작업·개발 이력 대장 -->
+    <section id="tab-dev" class="tabpane hidden">
+      <div class="page">
+        <div class="page-bar">
+          <h2>💻 개발현황</h2>
+          <span class="badge">임시 · 로기 작업대장</span>
+          <span class="meta" id="dev-headmeta">로기 담당 · Supabase 실시간</span>
+          <div class="spacer" style="flex:1"></div>
+          <button id="dev-refresh" class="btn ghost small" type="button">새로고침</button>
+        </div>
+
+        <div class="stat-grid" role="group" aria-label="개발현황 요약">
+          <div class="stat"><span>전체</span><strong id="dev-s-all">-</strong><em>로기 담당 개발건</em></div>
+          <div class="stat"><span>완료</span><strong id="dev-s-done">-</strong><em id="dev-s-done-sub">배포·검수까지 끝난 건</em></div>
+          <div class="stat"><span>진행 중</span><strong id="dev-s-ing">-</strong><em>지금 손대는 중</em></div>
+          <div class="stat"><span>대기</span><strong id="dev-s-wait">-</strong><em id="dev-s-wait-sub">12/22 미니PC 이후 포함</em></div>
+        </div>
+
+        <div class="dev-filters" id="dev-filters">
+          <div class="dev-fgroup" role="group" aria-label="상태 필터">
+            <span class="dev-flabel">상태</span>
+            <button class="dev-f on" type="button" data-kind="status" data-v="all" aria-pressed="true">전체<b id="dev-c-all">-</b></button>
+            <button class="dev-f" type="button" data-kind="status" data-v="completed" aria-pressed="false">완료<b id="dev-c-done">-</b></button>
+            <button class="dev-f" type="button" data-kind="status" data-v="in_progress" aria-pressed="false">진행 중<b id="dev-c-ing">-</b></button>
+            <button class="dev-f" type="button" data-kind="status" data-v="pending" aria-pressed="false">대기<b id="dev-c-wait">-</b></button>
+          </div>
+          <div class="dev-fgroup" role="group" aria-label="구분 필터">
+            <span class="dev-flabel">구분</span>
+            <button class="dev-f on" type="button" data-kind="scope" data-v="all" aria-pressed="true">모두</button>
+            <button class="dev-f" type="button" data-kind="scope" data-v="전체" aria-pressed="false">전체</button>
+            <button class="dev-f" type="button" data-kind="scope" data-v="부서" aria-pressed="false">부서</button>
+            <button class="dev-f" type="button" data-kind="scope" data-v="개인" aria-pressed="false">개인</button>
+          </div>
+          <span class="meta" id="dev-filter-meta"></span>
+        </div>
+
+        <div class="card dev-card">
+          <table class="dev-table" id="dev-table">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">프로그램 이름</th>
+                <th scope="col">구분</th>
+                <th scope="col">개발 목적</th>
+                <th scope="col">검수담당</th>
+                <th scope="col">진행률</th>
+                <th scope="col">기간</th>
+              </tr>
+            </thead>
+            <tbody id="dev-rows"></tbody>
+          </table>
+          <p class="meta dev-empty hidden" id="dev-empty">조건에 맞는 항목이 없습니다.</p>
+        </div>
+
+        <p class="meta" id="dev-foot">상태·제목은 Supabase 로기 작업에서 실시간으로 읽고, 구분·개발 목적·검수담당·진행률·기간은 이 화면의 대장(dev-status.json)으로 채웁니다. 진행률은 완료 100% · 대기 0% 기준이고, 기간 '2026-12-22 ~'는 미니PC 도착 이후 착수 예정입니다. 순서는 완료 → 진행 중 → 대기.</p>
+      </div>
+    </section>
+
   </div>
 
   <script>
@@ -987,7 +1101,7 @@
     })();
   </script>
 
-  <script type="module" src="./app.js?v=32"></script>
+  <script type="module" src="./app.js?v=33"></script>
   <script>
     // 헤더 우측 🌙/☀️ 전환 — 선택은 localStorage('ls-theme')에 남는다.
     (function () {
