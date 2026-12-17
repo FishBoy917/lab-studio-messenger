@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""유튜브 5채널 트래픽을 YouTube Data API v3 로 받아 lab-messenger(📊 채널 트래픽 탭)에 쌓는다.
+"""유튜브 6채널 트래픽을 YouTube Data API v3 로 받아 lab-messenger(📊 채널 트래픽 탭)에 쌓는다.
 
 GitHub Actions(`.github/workflows/youtube-traffic-sync.yml`)가 30분마다 이 스크립트를 돌린다.
 대표 화면은 최신 스냅샷 1건을 그리므로, 30분마다 새 행이 쌓이면 탭이 저절로 최신값이 된다.
