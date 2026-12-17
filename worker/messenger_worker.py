@@ -1,4 +1,4 @@
-﻿﻿#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """P1 — 사내 메신저 상시 워커 (Lab Studio 직원 방).
 
 대표님이 관제실 사내 메신저(public.messages, sender_type='representative')에 남긴 글을
