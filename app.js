@@ -416,14 +416,18 @@ async function sendGem() {
   let tries = 0;
   const poll = async () => {
     tries += 1;
-    const feed = await supabase.rpc("get_feed", { p_task_id: null, p_limit: 50 });
-    if (!feed.error && feed.data) {
-      const answers = feed.data.filter((m) => m.created_at > sent && m.sender_type === "agent" && (m.body || "").indexOf("[💎") < 0);
-      if (answers.length) {
-        gemLog(answers.map((m) => (m.sender_name || "직원") + ": " + m.body).join("\n"), "sys");
-        if (btn) btn.disabled = false;
-        return;
-      }
+    const res2 = await supabase
+      .from("messages")
+      .select("sender_type,created_at,body,agents(display_name)")
+      .is("task_id", null)
+      .gt("created_at", sent)
+      .order("created_at", { ascending: true })
+      .limit(20);
+    const answers = (res2.data || []).filter((m) => m.sender_type === "agent" && (m.body || "").indexOf("[💎") < 0);
+    if (answers.length) {
+      gemLog(answers.map((m) => ((m.agents && m.agents.display_name) || "직원") + ": " + m.body).join("\n"), "sys");
+      if (btn) btn.disabled = false;
+      return;
     }
     if (tries < 12) { setTimeout(poll, 3000); return; }
     gemLog("아직 답장이 없습니다. 관제실 대화창에서도 확인할 수 있습니다.", "sys");
