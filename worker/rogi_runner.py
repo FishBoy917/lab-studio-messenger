@@ -99,7 +99,8 @@ ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".css", ".html", ".json", ".md", ".txt
 DEV_STATUS_NAME = "dev-status.json"
 REVIEW_PROGRESS = 90          # 개발완료·검수대기 진행률
 DENY_NAMES = {".env", ".env.example", "state.json", "worker.log", "worker.log.1",
-              "worker.lock", STATE_NAME, LOG_NAME, "package-lock.json"}
+              "worker.lock", STATE_NAME, LOG_NAME, "package-lock.json",
+              "ops_job.py", "restart_worker.cmd", "restart_worker.ps1"}
 DENY_DIRS = {".git", "__pycache__", "node_modules", "backup", ".venv", "venv", "dist", "build"}
 
 REPO_KEYWORDS = re.compile(r"rider|라이더|장부|ledger|배달|일과표|정산")
@@ -976,6 +977,22 @@ def run_gemini_cli(repo: Path, repo_name: str, instruction: str, title: str) -> 
     return _run_cli_engine("gemini-cli", argv, repo, repo_name, CLI_TIMEOUT, result)
 
 
+def worktree_paths(repo: Path) -> set[str]:
+    """지금 git status 에 보이는 모든 경로(추적+미추적) — 실행 전후 비교용."""
+    code, out = git(repo, "status", "--porcelain")
+    if code != 0:
+        return set()
+    paths = set()
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        rel = line[3:].strip().strip('"')
+        if " -> " in rel:
+            rel = rel.split(" -> ")[-1].strip().strip('"')
+        paths.add(rel.replace("\\", "/"))
+    return paths
+
+
 def run_agy_cli(repo: Path, repo_name: str, instruction: str, title: str) -> dict:
     """Antigravity CLI(`agy`) 로 저장소를 직접 고친다. 실패해도 예외 없이 사유만 돌려준다."""
     result = {"ok": False, "note": "", "files": [], "output": "", "engine": "agy"}
@@ -1009,6 +1026,7 @@ def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, time
     """CLI 엔진 공통 실행·검증 — 워킹트리 변경만 남기고 금지 경로는 되돌린다."""
     result["engine"] = kind
     log("INFO", f"{kind} 실행 — {repo_name} (timeout {timeout}s)")
+    before = worktree_paths(repo)  # 실행 전부터 있던 잔파일은 로기 변경으로 치지 않는다
     try:
         proc = subprocess.run(argv, cwd=str(repo), capture_output=True, timeout=timeout,
                               env=_cli_engine_env(), **proc_flags())
@@ -1024,6 +1042,9 @@ def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, time
            + (proc.stderr or b"").decode("utf-8", "replace")).strip()
     result["output"] = out[-4000:]
     good, bad = cli_changed_files(repo)
+    if before:
+        good = [rel for rel in good if rel not in before]
+        bad = [rel for rel in bad if rel not in before]
     if bad:  # 엔진이 금지 경로·장난 파일을 건드렸으면 그것만 되돌리고 정상 변경은 살린다
         revert_tree(repo, sorted(set(bad)))
         log("WARN", f"금지 경로만 되돌림({kind}): {', '.join(bad[:4])}")
