@@ -1044,6 +1044,13 @@ def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
 # 15초마다 확인해 해시가 다른 파일만 내려받아 교체·구문검증하고, 필요하면 스스로 재기동한다.
 # 이제 원격에서 PowerShell 을 길게 칠 필요가 없다(테이블이 없으면 조용히 넘어간다).
 REPO_ROOT = Path(os.environ.get("LAB_REPO_ROOT") or BASE_DIR.parent)
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def proc_flags() -> dict:
+    """Windows 에서 subprocess 가 콘솔 창을 띄우지 않게 한다(서버 화면 깜빡임 방지)."""
+    return {"creationflags": CREATE_NO_WINDOW} if CREATE_NO_WINDOW else {}
+
 DEPLOY_ALLOW = {
     "worker/messenger_worker.py",
     "worker/rogi_runner.py",
@@ -1083,7 +1090,7 @@ def file_sha256(path: Path) -> str:
 def git_run(*args: str, timeout: int = 120) -> tuple[int, str]:
     try:
         proc = subprocess.run(["git", "-C", str(REPO_ROOT), *args],
-                              capture_output=True, timeout=timeout)
+                              capture_output=True, timeout=timeout, **proc_flags())
     except (OSError, subprocess.TimeoutExpired) as error:
         return 124, f"git 실행 실패: {error}"
     out = ((proc.stdout or b"").decode("utf-8", "replace")
@@ -1101,7 +1108,7 @@ def verify_deploy_text(target: str, text: str) -> str:
             tmp = tmpdir / Path(target).name
             tmp.write_text(text, encoding="utf-8")
             proc = subprocess.run([sys.executable, "-m", "py_compile", str(tmp)],
-                                  capture_output=True, timeout=90)
+                                  capture_output=True, timeout=90, **proc_flags())
         except (OSError, subprocess.TimeoutExpired) as error:
             return f"검증 실행 실패: {error}"
         if proc.returncode != 0:
@@ -1213,7 +1220,7 @@ def _spawn_restart_helper(delay: int = 8) -> bool:
               "-Arguments @{ CommandLine = " + quoted + " } | ForEach-Object { $_.ReturnValue }")
     try:
         proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, timeout=60)
+                              capture_output=True, timeout=60, **proc_flags())
         out = (proc.stdout or b"").decode("utf-8", "replace").strip()
         if proc.returncode == 0 and out.startswith("0"):
             return True
@@ -1234,10 +1241,10 @@ def restart_worker(reason: str) -> None:
     if os.name == "nt":
         try:
             probe = subprocess.run(["schtasks", "/Query", "/TN", RESTART_TASK],
-                                   capture_output=True, timeout=30)
+                                   capture_output=True, timeout=30, **proc_flags())
             if probe.returncode == 0:
                 run = subprocess.run(["schtasks", "/Run", "/TN", RESTART_TASK],
-                                     capture_output=True, timeout=30)
+                                     capture_output=True, timeout=30, **proc_flags())
                 if run.returncode == 0:
                     log("INFO", f"재기동 도우미({RESTART_TASK}) 실행 — 잠시 뒤 새 코드로 뜬다")
                     time.sleep(2)
@@ -1282,7 +1289,8 @@ def _run_ops_command(row: dict) -> tuple[str, str]:
     else:
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-Command", cmd]
-    proc = subprocess.run(argv, cwd=str(REPO_ROOT), capture_output=True, timeout=timeout_s)
+    proc = subprocess.run(argv, cwd=str(REPO_ROOT), capture_output=True, timeout=timeout_s,
+                          **proc_flags())
     out = (proc.stdout or b"").decode("utf-8", "replace")
     err = (proc.stderr or b"").decode("utf-8", "replace")
     text = out + ("\n[stderr]\n" + err if err.strip() else "")

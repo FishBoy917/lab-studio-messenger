@@ -87,6 +87,12 @@ MAX_OUTPUT_TOKENS = 4000
 DEFAULT_INTERVAL = 30
 DEFAULT_MAX_PER_HOUR = 6
 GIT_TIMEOUT = 120
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def proc_flags() -> dict:
+    """Windows 에서 subprocess 가 콘솔 창을 띄우지 않게 한다(서버 화면 깜빡임 방지)."""
+    return {"creationflags": CREATE_NO_WINDOW} if CREATE_NO_WINDOW else {}
 
 ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".css", ".html", ".json", ".md", ".txt",
              ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv"}
@@ -501,7 +507,7 @@ def mark_dev_status_review(repo: Path, task_id: str) -> tuple[str, str, str] | N
 def git(repo: Path, *args: str, timeout: int = GIT_TIMEOUT) -> tuple[int, str]:
     try:
         proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
-                              timeout=timeout)
+                              timeout=timeout, **proc_flags())
     except (OSError, subprocess.TimeoutExpired) as error:
         return 124, f"git 실행 실패: {error}"
     out = (proc.stdout or b"").decode("utf-8", "replace") + (proc.stderr or b"").decode("utf-8", "replace")
@@ -750,7 +756,7 @@ def verify(rel: str, text: str, tmpdir: Path) -> str:
         tmp = tmpdir / (Path(rel).name + ".py")
         tmp.write_text(text, encoding="utf-8")
         proc = subprocess.run([sys.executable, "-m", "py_compile", str(tmp)],
-                              capture_output=True, timeout=60)
+                              capture_output=True, timeout=60, **proc_flags())
         if proc.returncode != 0:
             return (proc.stderr or b"").decode("utf-8", "replace")[-500:]
         return "ok"
@@ -760,7 +766,8 @@ def verify(rel: str, text: str, tmpdir: Path) -> str:
             return "ok"
         tmp = tmpdir / Path(rel).name
         tmp.write_text(text, encoding="utf-8")
-        proc = subprocess.run([node, "--check", str(tmp)], capture_output=True, timeout=60)
+        proc = subprocess.run([node, "--check", str(tmp)], capture_output=True, timeout=60,
+                              **proc_flags())
         if proc.returncode != 0:
             return (proc.stderr or b"").decode("utf-8", "replace")[-500:]
         return "ok"
@@ -811,6 +818,187 @@ def commit_and_push(repo: Path, paths: list[str], message: str) -> tuple[bool, s
     return True, sha, out[-200:]
 
 
+# ---------------------------------------------------------------- CLI 엔진 (Antigravity agy → Gemini CLI)
+# 로기 1순위 엔진은 서버에 설치·로그인된 **Antigravity CLI(`agy -p ...`)** 다. 저장소에서 직접 파일을
+# 읽고 고치고 스스로 검사한다(무료 Antigravity Starter Quota). agy 가 없거나 변경 0건이면 Gemini CLI,
+# 그것도 안 되면 예전 무료 API 패치 방식으로 폴백한다.
+CLI_TIMEOUT = int(os.environ.get("ROGI_CLI_TIMEOUT", "240"))
+CLI_ENABLED = os.environ.get("ROGI_CLI", "1").strip().lower() not in ("0", "off", "false", "no")
+AGY_ENABLED = os.environ.get("ROGI_AGY", "1").strip().lower() not in ("0", "off", "false", "no")
+AGY_MODEL = os.environ.get("ROGI_AGY_MODEL", "").strip()
+
+
+def agy_path() -> str:
+    """Antigravity CLI 실행 파일 경로(미니PC 기본: %LOCALAPPDATA%\\agy\\bin\\agy.exe)."""
+    for name in ("agy.exe", "agy.cmd", "agy"):
+        found = shutil.which(name)
+        if found:
+            return found
+    local = os.environ.get("LOCALAPPDATA") or ""
+    candidates = [Path(local) / "agy" / "bin" / "agy.exe"] if local else []
+    candidates.append(Path.home() / ".local" / "bin" / "agy")
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
+def gemini_cli_path() -> str:
+    """미니PC에 설치된 Gemini CLI 실행 파일(.cmd) 경로."""
+    for name in ("gemini.cmd", "gemini.exe", "gemini"):
+        found = shutil.which(name)
+        if found:
+            return found
+    appdata = os.environ.get("APPDATA") or ""
+    candidates = [Path(appdata) / "npm" / "gemini.cmd"] if appdata else []
+    candidates.append(Path(os.environ.get("ProgramFiles") or r"C:\Program Files")
+                      / "nodejs" / "gemini.cmd")
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
+def cli_prompt(instruction: str, title: str, repo_name: str) -> str:
+    return (
+        "너는 Lab Studio 전산 직원 '로기'다. 아래 작업지시를 지금 이 저장소에서 직접 수행해라.\n"
+        f"[작업지시] {title}\n{instruction}\n\n"
+        "[지켜야 할 것]\n"
+        f"- 작업 디렉토리는 이 저장소({repo_name}) 하나다. 다른 폴더·다른 저장소는 건드리지 않는다.\n"
+        "- .env·비밀값·토큰·로그·state 파일, node_modules, .git, backup 폴더는 절대 수정하지 않는다.\n"
+        "- 파일을 삭제하지 않는다. 필요한 최소 파일만 고친다(최대 4개).\n"
+        "- 기존 코드 스타일과 구조를 유지하고, 요청 범위를 넘는 리팩터링은 하지 않는다.\n"
+        "- 고친 뒤에는 문법 검사(py_compile / node --check / JSON 파싱)로 스스로 확인한다.\n"
+        "- git 명령(커밋·푸시·체크아웃)은 하지 않는다. 그것은 실행기가 한다.\n"
+        "- 마지막 줄에 'CHANGED: <바뀐 파일 경로들>' 형식으로 한 줄만 남긴다.\n"
+    )
+
+
+def cli_changed_files(repo: Path) -> tuple[list[str], list[str]]:
+    """CLI 작업 뒤 워킹트리 변경을 (쓸 수 있는 파일, 금지된 파일) 로 나눈다."""
+    code, out = git(repo, "status", "--porcelain")
+    if code != 0:
+        return [], []
+    good: list[str] = []
+    bad: list[str] = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        rel = line[3:].strip().strip('"')
+        if " -> " in rel:  # rename
+            rel = rel.split(" -> ")[-1].strip().strip('"')
+        rel = rel.replace("\\", "/")
+        safe = safe_relpath(rel)
+        if (not safe or Path(safe).name in DENY_NAMES
+                or Path(safe).suffix.lower() not in ALLOW_EXT
+                or not (repo / safe).exists()):  # 금지 경로·삭제된 파일은 되돌린다
+            bad.append(rel)
+            continue
+        if safe not in good:
+            good.append(safe)
+    return good, bad
+
+
+def revert_tree(repo: Path, paths: list[str]) -> None:
+    """CLI 가 만진 파일을 원래대로(추적 중이면 checkout, 새 파일은 삭제)."""
+    if not paths:
+        return
+    git(repo, "checkout", "--", *paths)
+    code, tracked = git(repo, "ls-files", "--", *paths)
+    known = {line.strip() for line in tracked.splitlines() if line.strip()}
+    for rel in paths:
+        if rel not in known:
+            try:
+                (repo / rel).unlink()
+            except OSError:
+                pass
+    log("INFO", f"워킹트리 되돌림: {', '.join(paths)}")
+
+
+def run_gemini_cli(repo: Path, repo_name: str, instruction: str, title: str) -> dict:
+    """Gemini CLI 로 저장소를 직접 고친다. 실패해도 예외를 올리지 않고 사유만 돌려준다."""
+    result = {"ok": False, "note": "", "files": [], "output": "", "engine": "cli"}
+    if not CLI_ENABLED:
+        result["note"] = "ROGI_CLI=0"
+        return result
+    exe = gemini_cli_path()
+    if not exe:
+        result["note"] = "gemini CLI 미설치"
+        return result
+    argv = [exe, "-p", cli_prompt(instruction, title, repo_name),
+            "--approval-mode", "yolo", "--skip-trust", "--output-format", "text"]
+    model = os.environ.get("ROGI_CLI_MODEL", "").strip()
+    if model:
+        argv[1:1] = ["-m", model]
+    return _run_cli_engine("gemini-cli", argv, repo, repo_name, CLI_TIMEOUT, result)
+
+
+def run_agy_cli(repo: Path, repo_name: str, instruction: str, title: str) -> dict:
+    """Antigravity CLI(`agy`) 로 저장소를 직접 고친다. 실패해도 예외 없이 사유만 돌려준다."""
+    result = {"ok": False, "note": "", "files": [], "output": "", "engine": "agy"}
+    if not AGY_ENABLED:
+        result["note"] = "ROGI_AGY=0"
+        return result
+    exe = agy_path()
+    if not exe:
+        result["note"] = "agy(Antigravity CLI) 미설치"
+        return result
+    timeout = int(os.environ.get("ROGI_AGY_TIMEOUT", str(CLI_TIMEOUT)))
+    argv = [exe, "-p", cli_prompt(instruction, title, repo_name),
+            "--dangerously-skip-permissions",  # headless 는 권한을 물어볼 수 없다(명시 승인)
+            "--print-timeout", f"{max(30, timeout - 30)}s",
+            "--output-format", "text", "--no-server"]
+    if AGY_MODEL:
+        argv[1:1] = ["--model", AGY_MODEL]
+    return _run_cli_engine("agy", argv, repo, repo_name, timeout, result)
+
+
+def _cli_engine_env() -> dict:
+    env = dict(os.environ)
+    env.setdefault("NO_BROWSER", "true")
+    env.setdefault("GEMINI_CLI_NO_BROWSER", "true")
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    return env
+
+
+def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, timeout: int,
+                    result: dict) -> dict:
+    """CLI 엔진 공통 실행·검증 — 워킹트리 변경만 남기고 금지 경로는 되돌린다."""
+    result["engine"] = kind
+    log("INFO", f"{kind} 실행 — {repo_name} (timeout {timeout}s)")
+    try:
+        proc = subprocess.run(argv, cwd=str(repo), capture_output=True, timeout=timeout,
+                              env=_cli_engine_env(), errors="replace", **proc_flags())
+    except subprocess.TimeoutExpired:
+        result["note"] = f"{kind} 시간 초과({timeout}s)"
+        log("WARN", result["note"])
+        return result
+    except OSError as error:
+        result["note"] = f"{kind} 실행 실패: {error}"
+        log("WARN", result["note"])
+        return result
+    out = ((proc.stdout or b"").decode("utf-8", "replace")
+           + (proc.stderr or b"").decode("utf-8", "replace")).strip()
+    result["output"] = out[-4000:]
+    good, bad = cli_changed_files(repo)
+    if bad:
+        revert_tree(repo, sorted(set(good) | set(bad)))
+        result["note"] = "금지 경로를 건드려 되돌림: " + ", ".join(bad[:4])
+        log("WARN", result["note"])
+        return result
+    if not good:
+        result["note"] = f"변경 0건 (rc={proc.returncode})"
+        log("INFO", f"{kind} 변경 없음 — 다음 엔진으로 폴백 · {out[-200:]}")
+        return result
+    if len(good) > MAX_FILES + 1:
+        revert_tree(repo, good)
+        result["note"] = f"변경 파일 과다({len(good)}개) — 되돌림"
+        log("WARN", result["note"])
+        return result
+    result.update(ok=True, files=good)
+    return result
+
+
 def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     """지시 1건 처리. 돌려주는 값은 결과 상태(completed/on_hold/skipped)."""
     task_id = task["id"]
@@ -835,6 +1023,70 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
             set_status(db, task_id, "pending", {"reason": "repo dirty", "repo": str(repo)},
                        from_status="in_progress")
         return "skipped"
+
+    # ① CLI 엔진 — Antigravity(agy) → Gemini CLI 순서로 저장소를 직접 고친다(설치·인증돼 있을 때만)
+    if not dry_run:
+        for engine_name, engine_call in (("agy", run_agy_cli), ("gemini-cli", run_gemini_cli)):
+            cli = engine_call(repo, repo_name, instruction, title)
+            if not cli.get("ok"):
+                log("INFO", f"{engine_name} 경로 미사용 — {cli.get('note') or '사유 없음'} → 다음 엔진")
+                continue
+            engine_label = str(cli.get("engine") or engine_name)
+            changed = list(cli.get("files") or [])
+            log("INFO", f"{engine_label} 변경 {len(changed)}개: {', '.join(changed)}")
+            tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
+            tmpdir.mkdir(parents=True, exist_ok=True)
+            problems = []
+            for rel in changed:
+                try:
+                    text = (repo / rel).read_text(encoding="utf-8-sig")
+                except OSError as error:
+                    problems.append(f"{rel}: 읽기 실패 {error}")
+                    continue
+                check = verify(rel, text, tmpdir)
+                if check != "ok":
+                    problems.append(f"{rel}: {check}")
+            if problems:
+                revert_tree(repo, changed)
+                reason = f"{engine_label} 수정이 구문 검증 실패 — " + " | ".join(problems)[:400]
+                log("WARN", reason)
+                set_status(db, task_id, "on_hold", {"reason": reason, "model": engine_label,
+                                                    "repo": repo_name}, from_status="in_progress")
+                say(db, f"[{AGENT_NAME}] {engine_label} 수정본이 구문 검증을 통과하지 못해 되돌렸습니다. "
+                        f"{problems[0][:120]}", task_id)
+                return "on_hold"
+            ds_note = ""
+            marked = mark_dev_status_review(repo, task_id)
+            if marked:
+                ds_rel, ds_code, ds_text = marked
+                (repo / ds_rel).write_text(ds_text, encoding="utf-8", newline="")
+                if ds_rel not in changed:
+                    changed.append(ds_rel)
+                ds_note = f" · {ds_code} 검수대기"
+            message = (f"rogi({engine_name}): {title[:100]}"
+                       f"\n\n{engine_label} 자동 반영 · task #{task_id[:8]}")
+            ok, sha, detail = commit_and_push(repo, changed, message)
+            if not ok:
+                revert_tree(repo, changed)
+                log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
+                set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": engine_label,
+                                                    "repo": repo_name, "files": changed},
+                           from_status="in_progress")
+                say(db, f"[{AGENT_NAME}] 수정은 됐지만 커밋·푸시에서 막혔습니다 — "
+                        f"{detail[:140]}. 파일은 원래대로 되돌렸습니다.", task_id)
+                return "on_hold"
+            set_status(db, task_id, "in_progress", {"review": "검수대기", "commit": sha,
+                                                   "model": engine_label, "repo": repo_name,
+                                                   "files": changed,
+                                                   "summary": f"{engine_label} 직접 수정"},
+                       from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] 개발완료({engine_label}) — {title[:60]} · 커밋 {sha} · "
+                    f"{', '.join(changed)}{ds_note} | 루다 검수대기(로기는 다음 순위로 넘어감)", task_id)
+            touch_agent(db, "idle", f"개발완료·검수대기({engine_label}) — {sha} ({datetime.now(KST):%H:%M})")
+            state["last_commit"] = {"commit": sha, "files": changed, "at": now_iso(),
+                                    "engine": engine_label}
+            log("INFO", f"개발완료·검수대기({engine_label}) {task_id[:8]} → 커밋 {sha} ({', '.join(changed)})")
+            return "review"
 
     files = list_repo_files(repo)
     if not files:
