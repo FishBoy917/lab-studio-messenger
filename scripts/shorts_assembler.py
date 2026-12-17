@@ -65,10 +65,9 @@ SAFE_BOTTOM = 1650
 SAFE_LEFT = 84
 SAFE_RIGHT = 84
 
-FONT_CANDIDATES = [
+HANGUL_FONTS = [
     r"C:\Windows\Fonts\malgunbd.ttf",
     r"C:\Windows\Fonts\malgun.ttf",
-    r"C:\Windows\Fonts\arialbd.ttf",
     "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Bold.otf",
     "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
@@ -91,14 +90,22 @@ def need_tool(name: str) -> str:
 
 
 def pick_font(explicit: str | None) -> str:
+    """한글 자막용 폰트를 고른다.
+
+    라틴 전용 폰트(arial 등)로 넘어가면 한글이 네모(두부)로 굳어 버리는데
+    렌더는 '성공'한 것처럼 끝난다. 그래서 한글 폰트만 후보로 두고,
+    없으면 조용히 넘어가지 않고 크게 실패한다.
+    """
     if explicit:
         if not Path(explicit).exists():
             die(f"폰트 파일이 없습니다: {explicit}")
         return explicit
-    for c in FONT_CANDIDATES:
+    for c in HANGUL_FONTS:
         if Path(c).exists():
             return c
-    die("한글 폰트를 찾지 못했습니다. --font 로 ttf/otf 경로를 지정하세요.")
+    die("한글 폰트를 찾지 못했습니다. --font 로 ttf/otf 경로를 지정하세요.\n"
+        "  Windows: C:\\Windows\\Fonts\\malgun.ttf 가 없으면 한국어 언어 기능을 설치하거나,\n"
+        "  아무 한글 ttf(예: 나눔고딕)를 받아 --font 로 넘기세요.")
 
 
 def hex_rgb(v: str) -> tuple[int, int, int]:
@@ -548,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
         "duration_sec": round(dur, 2), "resolution": f"{args.width}x{args.height}",
         "fps": args.fps, "scenes": len(p.scenes), "voice": p.voice,
         "bgm": bool(p.bgm and Path(p.bgm).exists()),
+        "font": Path(font_path).name,
         "bytes": out.stat().st_size,
         "workdir": str(work) if args.keep else None,
     }
