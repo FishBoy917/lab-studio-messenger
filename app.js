@@ -357,7 +357,138 @@ const TABS = ["office", "traffic", "iot", "dev", "gems"];const KPI_MAP=[['d-crea
   }
   wrap.appendChild(box);
   document.body.appendChild(wrap);
-}for(const k of KPI_MAP){const el=$(k[0])&&$(k[0]).closest('.kpi-item');if(!el)continue;el.style.cursor='pointer';el.tabIndex=0;el.setAttribute('role','button');el.addEventListener('click',()=>openKpi(k[1],k[2]));}const GEMS=['👦 아들 상담','✉️ 이메일','🏠 가전·집안','🎣 낚시','🗓️ 데이 매니저','🎬 유튜브','🛒 커머스','⚖️ 법률·행정'];function ensureGemsTab(){if($('tab-gems'))return;const sec=document.createElement('section');sec.id='tab-gems';sec.className='tabpane hidden';const page=document.createElement('div');page.className='page';const bar=document.createElement('div');bar.className='page-bar';const h=document.createElement('h2');h.textContent='💎 내 Gems 8종';bar.appendChild(h);const grid=document.createElement('div');grid.className='gem-grid';grid.id='gems-cards';page.appendChild(bar);page.appendChild(grid);sec.appendChild(page);$('tab-dev').parentElement.appendChild(sec);const btn=document.createElement('button');btn.id='tab-btn-gems';btn.type='button';btn.className='tab';btn.dataset.tab='gems';btn.textContent='💎 Gems';btn.addEventListener('click',()=>{setTab('gems');sec.classList.remove('hidden');});const nav=document.querySelector('.tabs');if(nav)nav.appendChild(btn);for(const b of document.querySelectorAll('.tab')){if(b.dataset.tab!=='gems')b.addEventListener('click',()=>sec.classList.add('hidden'));}for(const g of GEMS){const c=document.createElement('button');c.type='button';c.className='card';c.style.cssText='text-align:left;padding:10px 12px';c.textContent=g;grid.appendChild(c);}}ensureGemsTab();
+}for(const k of KPI_MAP){const el=$(k[0])&&$(k[0]).closest('.kpi-item');if(!el)continue;el.style.cursor='pointer';el.tabIndex=0;el.setAttribute('role','button');el.addEventListener('click',()=>openKpi(k[1],k[2]));}
+
+const GEMS = ["👦 아들 상담", "✉️ 이메일", "🏠 가전·집안", "🎣 낚시", "🗓️ 데이 매니저", "🎬 유튜브", "🛒 커머스", "⚖️ 법률·행정"];
+let activeGem = "";
+
+function gemNode(tag, style, text) {
+  const el = document.createElement(tag);
+  if (style) el.style.cssText = style;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function gemLog(text, who) {
+  const log = $("gem-log");
+  if (!log) return;
+  const mine = who === "me";
+  const row = gemNode("div",
+    "padding:8px 10px;border-radius:10px;margin:6px 0;font-size:14px;line-height:1.5;max-width:92%;white-space:pre-wrap;" +
+    (mine ? "background:#2563eb;color:#fff;margin-left:auto"
+          : "background:#1e293b;color:#e2e8f0;border:1px solid #334155"), text);
+  log.appendChild(row);
+  log.scrollTop = log.scrollHeight;
+}
+
+function openGemChat(name) {
+  activeGem = name;
+  const card = $("gem-chat");
+  if (!card) return;
+  card.classList.remove("hidden");
+  const title = $("gem-chat-title");
+  if (title) title.textContent = "💎 " + name + " 대화";
+  const log = $("gem-log");
+  if (log && !log.childElementCount) {
+    gemLog(name + " Gem입니다. 질문을 적고 전송을 누르면 담당 직원이 답합니다.", "sys");
+  }
+  const input = $("gem-input");
+  if (input) { input.value = ""; input.focus(); }
+}
+
+async function sendGem() {
+  const input = $("gem-input");
+  if (!input || !activeGem) return;
+  const text = input.value.trim();
+  if (!text) return;
+  const btn = $("gem-send");
+  if (btn) btn.disabled = true;
+  gemLog(text, "me");
+  input.value = "";
+  const sent = new Date().toISOString();
+  const res = await supabase.rpc("send_message", { p_task_id: null, p_body: "[💎 " + activeGem + "] " + text });
+  if (res.error) {
+    gemLog("전송 실패: " + res.error.message, "sys");
+    if (btn) btn.disabled = false;
+    return;
+  }
+  gemLog("전송했습니다. 담당 직원 답장을 기다립니다…", "sys");
+  let tries = 0;
+  const poll = async () => {
+    tries += 1;
+    const feed = await supabase.rpc("get_feed", { p_task_id: null, p_limit: 50 });
+    if (!feed.error && feed.data) {
+      const answers = feed.data.filter((m) => m.created_at > sent && m.sender_type === "agent" && (m.body || "").indexOf("[💎") < 0);
+      if (answers.length) {
+        gemLog(answers.map((m) => (m.sender_name || "직원") + ": " + m.body).join("\n"), "sys");
+        if (btn) btn.disabled = false;
+        return;
+      }
+    }
+    if (tries < 12) { setTimeout(poll, 3000); return; }
+    gemLog("아직 답장이 없습니다. 관제실 대화창에서도 확인할 수 있습니다.", "sys");
+    if (btn) btn.disabled = false;
+  };
+  setTimeout(poll, 3000);
+}
+
+function ensureGemsTab() {
+  if ($("tab-gems")) return;
+  const sec = document.createElement("section");
+  sec.id = "tab-gems";
+  sec.className = "tabpane hidden";
+  const page = document.createElement("div");
+  page.className = "page";
+  const bar = document.createElement("div");
+  bar.className = "page-bar";
+  bar.appendChild(gemNode("h2", null, "💎 내 Gems 8종"));
+  const grid = gemNode("div", "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px");
+  grid.id = "gems-cards";
+  page.appendChild(bar);
+  page.appendChild(grid);
+  const chat = gemNode("div", "margin-top:14px;border:1px solid #334155;border-radius:12px;padding:10px;background:#0f172a");
+  chat.id = "gem-chat";
+  chat.className = "hidden";
+  const chatTitle = gemNode("div", "font-weight:700;font-size:14px;color:#e2e8f0;margin-bottom:6px");
+  chatTitle.id = "gem-chat-title";
+  chat.appendChild(chatTitle);
+  const log = gemNode("div", "max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:4px");
+  log.id = "gem-log";
+  chat.appendChild(log);
+  const row = gemNode("div", "display:flex;gap:6px;margin-top:8px");
+  const input = gemNode("input", "flex:1;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:14px");
+  input.id = "gem-input";
+  input.placeholder = "질문을 입력하세요";
+  const send = gemNode("button", null, "전송");
+  send.id = "gem-send";
+  send.type = "button";
+  send.style.cssText = "border:0;border-radius:8px;background:#2563eb;color:#fff;padding:8px 14px;font-size:14px;cursor:pointer";
+  send.addEventListener("click", sendGem);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendGem(); } });
+  row.appendChild(input);
+  row.appendChild(send);
+  chat.appendChild(row);
+  page.appendChild(chat);
+  sec.appendChild(page);
+  $("tab-dev").parentElement.appendChild(sec);
+  const btn = gemNode("button", null, "💎 Gems");
+  btn.id = "tab-btn-gems";
+  btn.type = "button";
+  btn.className = "tab";
+  btn.dataset.tab = "gems";
+  btn.addEventListener("click", () => setTab("gems"));
+  const nav = document.querySelector(".tabs");
+  if (nav) nav.appendChild(btn);
+  for (const g of GEMS) {
+    const c = gemNode("button", null, g);
+    c.type = "button";
+    c.className = "card";
+    c.style.cssText = "text-align:left;padding:10px 12px";
+    c.addEventListener("click", () => openGemChat(g));
+    grid.appendChild(c);
+  }
+}
+ensureGemsTab();
 
 function setTab(name, { updateHash = true } = {}) {
   state.tab = TABS.includes(name) ? name : "office";
@@ -365,6 +496,7 @@ function setTab(name, { updateHash = true } = {}) {
   $("tab-traffic").classList.toggle("hidden", state.tab !== "traffic");
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
   $("tab-dev")?.classList.toggle("hidden", state.tab !== "dev");
+  $("tab-gems")?.classList.toggle("hidden", state.tab !== "gems");
   for (const btn of document.querySelectorAll(".tab")) {
     const on = btn.dataset.tab === state.tab;
     btn.classList.toggle("active", on);
