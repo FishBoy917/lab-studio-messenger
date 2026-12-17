@@ -909,7 +909,7 @@ def cli_prompt(instruction: str, title: str, repo_name: str) -> str:
         "[지켜야 할 것]\n"
         f"- 작업 디렉토리는 이 저장소({repo_name}) 하나다. 다른 폴더·다른 저장소는 건드리지 않는다.\n"
         "- .env·비밀값·토큰·로그·state 파일, node_modules, .git, backup 폴더는 절대 수정하지 않는다.\n"
-        "- 파일을 삭제하지 않는다. 필요한 최소 파일만 고친다(최대 4개).\n"
+        "- 파일을 삭제하지 않는다. **새 파일도 만들지 않는다**(임시·테스트·메모 파일 금지). 이미 있는 파일만 고친다.\n"
         "- 기존 코드 스타일과 구조를 유지하고, 요청 범위를 넘는 리팩터링은 하지 않는다.\n"
         "- 고친 뒤에는 문법 검사(py_compile / node --check / JSON 파싱)로 스스로 확인한다.\n"
         "- git 명령(커밋·푸시·체크아웃)은 하지 않는다. 그것은 실행기가 한다.\n"
@@ -1024,14 +1024,13 @@ def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, time
            + (proc.stderr or b"").decode("utf-8", "replace")).strip()
     result["output"] = out[-4000:]
     good, bad = cli_changed_files(repo)
-    if bad:
-        revert_tree(repo, sorted(set(good) | set(bad)))
-        result["note"] = "금지 경로를 건드려 되돌림: " + ", ".join(bad[:4])
-        log("WARN", result["note"])
-        return result
+    if bad:  # 엔진이 금지 경로·장난 파일을 건드렸으면 그것만 되돌리고 정상 변경은 살린다
+        revert_tree(repo, sorted(set(bad)))
+        log("WARN", f"금지 경로만 되돌림({kind}): {', '.join(bad[:4])}")
+        good = [rel for rel in good if rel not in set(bad)]
     if not good:
-        result["note"] = f"변경 0건 (rc={proc.returncode})"
-        log("INFO", f"{kind} 변경 없음 — 다음 엔진으로 폴백 · {out[-200:]}")
+        result["note"] = f"변경 0건 (rc={proc.returncode})" + (f" · 금지경로 {len(bad)}개" if bad else "")
+        log("INFO", f"{kind} 쓸 만한 변경 없음 — 다음 엔진으로 폴백 · {out[-200:]}")
         return result
     if len(good) > MAX_FILES + 1:
         revert_tree(repo, good)
