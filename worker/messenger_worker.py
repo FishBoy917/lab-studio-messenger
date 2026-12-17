@@ -2,8 +2,12 @@
 """P1 — 사내 메신저 상시 워커 (Lab Studio 직원 방).
 
 대표님이 관제실 사내 메신저(public.messages, sender_type='representative')에 남긴 글을
-5초마다 폴링해서, 내용에 맞는 담당 직원(모아·로기·그록·마크·토리)이 **프로그램에서 직접**
+2초마다 폴링해서, 내용에 맞는 담당 직원(모아·로기·그록·마크·토리)이 **프로그램에서 직접**
 답장을 남긴다. 루다(피클)가 대신 답하지 않는다.
+
+같은 프로세스가 15초마다 Supabase `public.lab_deploy` 를 확인해 **최신 코드를 스스로 내려받아
+교체·검증·재기동**한다(자동 배포 동기화). 이제 원격에서 PowerShell 을 길게 칠 필요가 없다.
+직원 답장에 단계 표시(`[조사 완료]` 등)가 있으면 다음 직원에게 **한 단계씩 자동 릴레이**한다.
 
 동작
   1. 새 대표 메시지를 읽는다 (마지막 처리 시각은 state.json에 저장 → 중복 응답 방지).
@@ -14,6 +18,13 @@
      유튜브 링크는 마크가 Gemini에 영상(file_data file_uri)을 직접 넘겨 요약한다.
   5. public.messages에 sender_type='agent', sender_id=<직원> 로 INSERT 한다.
   6. 직원 상태(agents.status / status_note / last_seen_at)도 함께 갱신한다.
+  7. 답장에 릴레이 표시가 있으면 다음 직원이 이어받아 답한다(최대 6단계, 메시지당 1회씩).
+     `모아 [조사 완료] → 마크 [조사 검증 완료]/[조사 반려] → 로기 [조립 완료] →
+      마크 [검수 통과]/[수정 요청] → 로기 [업로드 완료] → 모아 [홍보 완료]`
+     유튜브 링크는 `마크 1차 분석 → 모아 적용안` 2단계로 이어진다.
+  8. 15초마다 `public.lab_deploy` 를 확인해 최신 파일을 자동 반영한다(해시 비교 → 구문 검증 →
+     git commit·push → 필요하면 프로세스 재기동). 테이블이 없으면 조용히 넘어간다.
+  9. 실시간 현황은 **그 직원 담당 건만** 요약해 넣는다(전체 100여 건 나열 없음).
 
 실행
   python messenger_worker.py                 # 상시 (5초 폴링)
@@ -29,18 +40,26 @@
   GEMINI_API_KEY      Google AI Studio 키
   GROQ_API_KEY        Groq 키 (없으면 Gemini만으로 동작)
   LAB_REF             Supabase 프로젝트 ref (기본 odqxvjmllpmpbqgrdeyv)
-  WORKER_INTERVAL     폴링 주기(초, 기본 5)
+  WORKER_INTERVAL     폴링 주기(초, 기본 2)
   ROGI_INTERVAL       로기 자동개발 점검 주기(초, 기본 30 — rogi_runner.py)
+  DEPLOY_SYNC_INTERVAL  자동 배포 확인 주기(초, 기본 15)
+  WORKER_DEPLOY_SYNC 0 이면 자동 배포를 끈다(기본 켜짐)
+  WORKER_TASK_NAME    작업 스케줄러 이름(기본 LabStudio_P1_MessengerWorker)
+  WORKER_RESTART_TASK 재기동 도우미 작업 이름(기본 LabStudio_P1_WorkerRestart)
 
 표준 라이브러리만 사용한다 (pythonw로 창 없이 실행 가능).
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import random
 import re
+import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -64,8 +83,9 @@ LOG_PATH = Path(os.environ.get("WORKER_LOG") or (STATE_DIR / "worker.log"))
 LOCK_PATH = STATE_DIR / "worker.lock"
 
 DEFAULT_REF = "odqxvjmllpmpbqgrdeyv"
-DEFAULT_INTERVAL = 5
+DEFAULT_INTERVAL = 2
 DEFAULT_ROGI_INTERVAL = 30
+DEFAULT_DEPLOY_SYNC = 15
 KST = timezone(timedelta(hours=9))
 UA = "lab-studio-messenger-worker/1.0 (+https://fishboy917.github.io/lab-studio-messenger/)"
 MAX_BODY = 900          # 모델에 넘길 대표 글 길이
@@ -285,7 +305,8 @@ def call_gemini_video(model: str, persona: str, user_text: str, video_url: str,
 
 # ---------------------------------------------------------------- 실시간 현황
 # 답장 직전에 읽는 값 — "조회 불가/못 받았다" 답을 없애기 위해 프롬프트에 그대로 넣는다.
-LIVE_CONTEXT_SQL = """
+# 담당 직원이 정해져 있으면 그 직원 담당 건만 골라 담는다(전체 100여 건을 나열하지 않는다).
+LIVE_CONTEXT_SQL_TMPL = """
 select json_build_object(
   'totals', (select json_build_object(
       'all', count(*),
@@ -293,19 +314,26 @@ select json_build_object(
       'in_progress', count(*) filter (where status = 'in_progress'),
       'completed', count(*) filter (where status = 'completed'),
       'on_hold', count(*) filter (where status = 'on_hold')) from public.tasks),
+  'mine', (select json_build_object(
+      'all', count(*),
+      'pending', count(*) filter (where status = 'pending'),
+      'in_progress', count(*) filter (where status = 'in_progress'),
+      'on_hold', count(*) filter (where status = 'on_hold'))
+      from public.tasks where assignee = {who}),
   'open', (select coalesce(json_agg(row_to_json(o) order by o.created_at desc), '[]'::json) from (
       select left(id::text, 8) as code, left(title, 70) as title, status,
              coalesce(assignee, '') as assignee, created_at::text as created_at
       from public.tasks
-      where status in ('pending', 'in_progress')
+      where status in ('pending', 'in_progress') and assignee = {who}
       order by created_at desc
-      limit 15) o),
+      limit 10) o),
   'recent', (select coalesce(json_agg(row_to_json(r) order by r.created_at desc), '[]'::json) from (
       select left(id::text, 8) as code, left(title, 60) as title, status,
              coalesce(assignee, '') as assignee, created_at::text as created_at
       from public.tasks
+      where assignee = {who}
       order by created_at desc
-      limit 8) r),
+      limit 6) r),
   'counts', (select coalesce(json_agg(row_to_json(c) order by c.platform), '[]'::json) from (
       select platform, count, updated_at::text as updated_at
       from public.channel_counts) c),
@@ -316,17 +344,19 @@ select json_build_object(
 """
 
 
-def fetch_live_context(db: DB) -> dict:
+def fetch_live_context(db: DB, agent_key: str = "") -> dict:
     """public.tasks · channel_counts · agents 를 한 번에 읽는다(실패해도 답장은 계속)."""
-    ctx = {"ok": False, "error": "", "totals": {}, "open": [], "recent": [],
-           "counts": [], "agents": []}
+    who = AGENTS.get(agent_key, {}).get("name", "") if agent_key else ""
+    ctx = {"ok": False, "error": "", "totals": {}, "mine": {}, "open": [], "recent": [],
+           "counts": [], "agents": [], "assignee": who}
     try:
-        rows = db.q(LIVE_CONTEXT_SQL)
+        rows = db.q(LIVE_CONTEXT_SQL_TMPL.format(who=lit(who)))
         data = rows[0].get("ctx") if isinstance(rows, list) and rows else None
         if isinstance(data, str):
             data = json.loads(data)
         if isinstance(data, dict):
             ctx.update(data)
+            ctx["assignee"] = who
             ctx["ok"] = True
         else:
             ctx["error"] = "응답 형식 이상"
@@ -364,8 +394,9 @@ def short_day(value: str) -> str:
         return ""
 
 
-def format_live_context(ctx: dict, dev: dict) -> str:
-    """프롬프트에 넣을 '지금 실제 현황' 블록."""
+def format_live_context(ctx: dict, dev: dict, agent_key: str = "") -> str:
+    """프롬프트에 넣을 '지금 실제 현황' 블록 — 담당 직원 건만 요약한다."""
+    who = ctx.get("assignee") or AGENTS.get(agent_key, {}).get("name", "")
     lines = ["[지금 실제 현황 — 답장 직전에 프로그램이 직접 읽은 값]"]
     if not ctx.get("ok"):
         lines.append("- 이번에는 현황 조회에 실패했다. 진행을 물으면 '지금 조회가 안 돼 확인 후 알려드리겠다'고 답한다.")
@@ -374,20 +405,24 @@ def format_live_context(ctx: dict, dev: dict) -> str:
     lines.append(
         f"- 메신저 지시(tasks) 합계 {totals.get('all', 0)}건 · 대기 {totals.get('pending', 0)} · "
         f"진행 {totals.get('in_progress', 0)} · 완료 {totals.get('completed', 0)} · 보류 {totals.get('on_hold', 0)}")
+    mine = ctx.get("mine") or {}
+    if who:
+        lines.append(f"- {who} 담당(내 일): 대기 {mine.get('pending', 0)}건 · 진행 {mine.get('in_progress', 0)}건 "
+                     f"· 보류 {mine.get('on_hold', 0)}건 · 전체 {mine.get('all', 0)}건")
     open_rows = ctx.get("open") or []
     if open_rows:
-        lines.append(f"- 아직 안 끝난 지시(최근 {len(open_rows)}건, #앞8자리):")
+        lines.append(f"- 내가 아직 끝내지 않은 건({len(open_rows)}건, #앞8자리):")
         for row in open_rows:
             lines.append(f"  · #{row.get('code')} [{STATUS_KR.get(row.get('status'), row.get('status'))}] "
-                         f"{row.get('assignee') or '-'} · {row.get('title')}")
-    else:
-        lines.append("- 아직 안 끝난 지시: 0건")
+                         f"{row.get('title')}")
+    elif who:
+        lines.append(f"- {who} 담당 중 미완료 건: 0건")
     recent = ctx.get("recent") or []
     if recent:
-        lines.append("- 최근 등록·변경 지시 8건:")
+        lines.append(f"- 내 담당 최근 {len(recent)}건(끝난 것 포함):")
         for row in recent:
             lines.append(f"  · #{row.get('code')} [{STATUS_KR.get(row.get('status'), row.get('status'))}] "
-                         f"{row.get('assignee') or '-'} · {row.get('title')} ({short_day(row.get('created_at', ''))})")
+                         f"{row.get('title')} ({short_day(row.get('created_at', ''))})")
     counts = ctx.get("counts") or []
     label = {"coupang": "쿠팡", "aliexpress": "알리", "instagram": "인스타", "threads": "스레드",
              "youtube_community": "유튜브 커뮤니티"}
@@ -405,13 +440,18 @@ def format_live_context(ctx: dict, dev: dict) -> str:
                         + (f"({note[:60]})" if note else ""))
         lines.append("- 직원 상태: " + " · ".join(bits))
     if dev.get("ok"):
-        lines.append(f"- 개발현황 대장(dev-status.json, 갱신 {dev.get('updated', '')}) — 대기 "
-                     f"{dev.get('pending_total', 0)}건 / 전체 {dev.get('total', 0)}건, 순위대로:")
+        # 로기의 공식 작업지시서 = 이 대기 목록. 순위는 파일 순서 그대로다(회사·수익화 먼저, 개인 뒤).
+        lines.append(f"- 로기 공식 작업지시서(dev-status.json, 갱신 {dev.get('updated', '')}) — "
+                     f"대기 {dev.get('pending_total', 0)}건 / 전체 {dev.get('total', 0)}건. "
+                     f"아래 번호가 곧 우선순위다(1번이 최우선):")
         for idx, item in enumerate(dev.get("pending", []), start=1):
             lines.append(f"  {idx}. {item.get('code')} {str(item.get('name') or '')[:60]}"
                          f" (진행 {item.get('progress', 0)}% · 검수 {item.get('reviewer', '-')})")
         if dev.get("pending_total", 0) > 10:
             lines.append(f"  … 그 외 대기 {dev.get('pending_total', 0) - 10}건")
+        lines.append("  (이 목록이 로기의 공식 작업지시서다. 경로는 "
+                     "D:\\LabStudio\\projects\\lab-studio-messenger\\dev-status.json — "
+                     "'작업지시서 확인했나요?'에는 경로·번호를 되묻지 말고 위 대기 건수와 1~3순위 코드·이름으로 답한다.)")
     lines.append("- 이 블록에 있는 것만 '기록에 있다'고 말한다. 없는 일은 '지금 목록에서는 확인되지 않는다'고 말한다.")
     lines.append("- 노션 문서 본문·상태창 내용은 이 워커가 읽지 못한다(위 목록이 전부다).")
     return "\n".join(lines)
@@ -435,12 +475,56 @@ FACT_LINES = (
     "7. 존댓말, 2~4문장, 이모지는 0~1개. 첫 문장에서 질문에 바로 답한다.\n"
     "8. 대표님 글이 실행·개발·제작·조사 '지시'로 판단되면 워커(프로그램)가 public.tasks에 pending 1건을 "
     "자동 등록한다. 답장 끝의 `[지시 등록: #앞8자리]`도 **프로그램이 자동으로 붙인다**. "
-    "너는 그 표시를 본문에 쓰지 않고, '#8f2a1c4e' 같은 번호를 만들어 쓰지도 않는다(지어내면 대표님이 그대로 믿는다).\n"
+    "너는 그 표시를 본문에 쓰지 않고, '#8f2a1c4e' 같은 번호를 만들어 쓰지도 않는다(지어내면 대표님이 그대로 믿는다). "
+    "'확인 했나요?'·'알고 있나요?'처럼 **묻는 글은 지시가 아니므로 등록되지 않는다** — 그럴 때는 등록 안내 대신 "
+    "아는 값으로 바로 답한다.\n"
     "9. 아래 '미니PC 공유 폴더' 경로는 안내용이다. 너는 파일을 직접 읽거나 쓰지 못하고, 실제 파일 작업은 "
     "로기(전산·개발)가 미니PC에서 한다. '폴더에 넣었다·옮겼다'처럼 하지 않은 파일 작업을 했다고 말하지 않는다.\n"
     "10. 진행·대기·지시를 묻는 글에는 '지금 실제 현황'의 구체 값(대기 N건·#번호·제목·순위)을 "
     "**최소 1개 인용**한다. '무엇을 확인해 드릴까요?'처럼 되묻기만 하는 답은 하지 않는다. "
-    "예: '로기 대기 지시는 19건 중 1순위 R-08 미니PC 패키지입니다.'"
+    "예: '로기 대기 지시는 19건 중 1순위 R-08 미니PC 패키지입니다.'\n"
+    "11. 아래 '지금 실제 현황'은 이미 읽힌 값이다. '경로를 알려주시면', '번호를 알려주시면', '저장 위치가 어디냐'처럼 "
+    "이미 아는 것을 되묻는 문장을 쓰지 않는다. 로기 작업지시서 경로는 "
+    "D:\\LabStudio\\projects\\lab-studio-messenger\\dev-status.json 하나이고, 그 안의 순서가 곱 순위다.\n"
+    "12. 사내 릴레이 순서는 `모아 [조사 완료] → 마크 [조사 검증 완료]/[조사 반려] → 로기 [조립 완료] → "
+    "마크 [검수 통과]/[수정 요청] → 로기 [업로드 완료] → 모아 [홍보 완료]`다. **그 단계의 일을 실제로 끝냈을 때만** "
+    "답장 마지막 줄에 해당 표시를 그대로 붙인다(붙이면 다음 직원이 자동으로 이어받는다). "
+    "끝내지 않았거나 그냥 질문에 답하는 것이면 붙이지 않는다. 홍보 단계는 A1 이관 전까지 모아가 겸임한다.\n"
+    "13. 회사 설립 취지와 업무 시간표는 아래 [Lab Studio 설립 취지]·[업무 시간표]에 적힌 것이 전부다. "
+    "거기에 없는 규정·일정·시간표를 만들어 쓰지 않는다."
+)
+
+# 전 직원 공통 — 설립 취지 · 업무 시간표(업무만, 개인 일상 제외)
+LAB_CHARTER = (
+    "[Lab Studio 설립 취지]\n"
+    "- Lab Studio는 대표님 혼자 돌리는 1인 회사다. 본업은 배달이고, 이 회사의 목적은 **커머스(상품 판매)로 수익을 내는 것**이다. "
+    "유튜브 6채널은 그 커머스로 손님을 보내는 유입로(깔때기)다.\n"
+    "- 원칙은 **0원 또는 최저 비용·최고 효율**이다. 새 유료 구독·유료 API·유료 툴을 전제로 한 제안은 한다. "
+    "비용이 드는 안은 예상 금액(월/건, 원)을 붙이고 무료 대안을 먼저 낸다.\n"
+    "- **직원은 내부에서 루다(피클)를 호출하지 않는다.** 루다는 토큰이 드는 자리라 실무는 직원이 한다. "
+    "예외는 A1(홍보팀 SNS 자동화) 이관 전까지 홍보팀 업무와 결재선(대표님 결재가 필요한 안)뿐이다.\n"
+    "- 보고는 결과부터. 지시 목록·과정 나열은 하지 않는다."
+)
+
+WORK_TIMETABLE = (
+    "[Lab Studio 업무 시간표 — 업무만, 개인 일상 제외]\n"
+    "- 01:00 쉼표의자리·쉼표 직구템 제작 · 03:00 비쇼핑 채널 제작 · 04:00 퇴출·소재 보충\n"
+    "- 08:30 합격본 업로드 · 09:00 아침 브리핑 · 09:15/13:00/20:15 뉴스·이슈\n"
+    "- 10:00/16:00 홍보 · 14:30(화·목·토) 노하우 탐사 · 19:30/20:55 트래픽 점검 · 21:10(일) 주간 점검"
+)
+
+# 모아 전용 — 큰 그림(수익화 순서 · 6채널 고정 타겟 · 비용 대비 효용 · 소재 캐비넷)
+MOA_LARGE = (
+    "[모아 전용 — 큰 그림]\n"
+    "- 수익화 순서: ① 쇼핑 2채널(쉼표의자리·쉼표 직구템) 클릭 유지 → ② 커머스 판매(상품 등록·판매) → ③ 그 밖의 확장. "
+    "소재·조사는 항상 ②에 도움이 되는지 먼저 따진다.\n"
+    "- 6채널 고정 타겟: 벡터 라이더 랩=배달 종사자 위주 / 등대지기=40~70대 시니어(복지·경제) / "
+    "쉼표의자리=20~40대 여성(생활 꿀템) / 쉼표 직구템=중국·국내 도매 직구(쇼핑 두 번째 채널) / "
+    "가끔,상추=특정 취미·4~50대 여성(수경재배) / 눈깜박=심심한 사람 누구나(착시·실험). 타겟을 벗어난 소재는 만들지 않는다.\n"
+    "- 비용 대비 효용 기준: 1편 제작에 드는 실제 비용(원)과 예상 효과(조회·클릭·판매)를 함께 적는다. "
+    "0원으로 할 수 있는 안을 먼저 쓰고, 유료는 '이 비용을 쓰면 무엇이 얼마나 좋아지는지' 숫자로 쓴다.\n"
+    "- 🗄️ 모아 소재 캐비넷 기준: 매일 채널 3일치(쉼표의자리 6편·쉼표 직구템 6편·눈깜박 3편) + "
+    "주 2회 채널 각 2편(벡터 2·등대지기 2·가끔,상추 2) = 총 21편분을 상시 비축한다. 04:00 퇴출 뒤 부족분을 즉시 보충한다."
 )
 
 # 직원 공통 시스템 컨텍스트 — 미니PC(K-Auto-Office) 공유 폴더 (모든 직원이 같은 경로를 안다)
@@ -455,7 +539,7 @@ SHARED_FOLDERS = (
     "새 파일을 만들거나 옮기는 일은 로기가 미니PC에서 한다고 말한다."
 )
 
-SYSTEM_RULES = FACT_LINES + "\n\n" + SHARED_FOLDERS
+SYSTEM_RULES = FACT_LINES + "\n\n" + SHARED_FOLDERS + "\n\n" + LAB_CHARTER + "\n\n" + WORK_TIMETABLE
 
 AGENTS = {
     "moa": {
@@ -480,7 +564,11 @@ AGENTS = {
             "Rider Log, 자동화 스크립트, GitHub 저장소, 서버·크론 작업이다. "
             "말투는 짧고 기술적이며, 원인 → 조치 → 다음 단계 순서로 말한다. "
             "확인한 사실과 추정을 구분하고, 아직 만들지 않은 기능을 만들었다고 말하지 않는다. "
-            "코드·설정 변경은 실제로 반영한 것만 반영했다고 말한다."
+            "코드·설정 변경은 실제로 반영한 것만 반영했다고 말한다. "
+            "너의 공식 작업지시서는 D:\\LabStudio\\projects\\lab-studio-messenger\\dev-status.json 의 "
+            "대기 목록이다(파일 순서가 곧 순위 — 회사·수익화 상위 1~12번이 최우선, 개인 13번 이후는 후순위). "
+            "'작업지시서 확인했나요?' 같은 질문을 받으면 경로·번호를 되묻지 말고, [지금 실제 현황]에 적힌 "
+            "실제 대기 건수와 상위 1~3순위 코드·이름을 첫 문장에서 바로 인용해 답한다."
         ),
         "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
     },
@@ -574,17 +662,32 @@ DIRECTIVE_RE = re.compile(
 SKIP_RE = re.compile(
     r"^\s*(안녕|하이|헬로|반가|고마|감사|수고|잘\s*하고|굿|오케이|오키|네|예|응|ㅇㅇ|맞아|그래|알겠|ㅋㅋ)"
 )
-# 질문형 어미 — 지시형 어미가 함께 있을 때만 지시로 본다
+# 질문형 어미 — 확인 질문(`~나요?`·`~인지?`)은 지시가 아니므로 tasks 에 등록하지 않는다.
 QUESTION_TAIL_RE = re.compile(
-    r"(나요|까요|가요|는데요|어때요|무엇|뭐야|뭔가요|누구|언제|얼마|어디)[\s?？]*$"
+    r"(나요|까요|가요|는데요|는지|는지요|시나요|신가요|을까요|실까요|을래요|을래|"
+    r"어때요|어때|무엇|뭐야|뭔가요|뭔지|누구|언제|얼마|어디|있나|있을까|되나|됐나|"
+    r"했나|하나|인가|인지요|인지|이야|냐|죠|지요|"
+    r"았나|었나|였나|되었나|됐는지|였는지|았는지|었는지|할까|될까|"
+    r"가능한지|가능한가|주시겠|되었는지)[\s?？.!~…]*$"
 )
+# 이미 끝난 일을 알리는 서술(과거·진행 보고) — 지시가 아니다
+DECLARATIVE_TAIL_RE = re.compile(
+    r"(했습니다|했음|했어요|했네요|되었습니다|됐습니다|되었음|완료했습니다|완료됨|"
+    r"합니다|중입니다|예정입니다)[\s.!~]*$"
+)
+# 끝에 붙는 꾸밈(따옴표·괄호·이모지 등)은 떼고 어미를 본다
+TAIL_TRIM = " \t\r\n.,!?？~…\"'”’)]}>」』】*^ㅋㅎ"
 DIRECTIVE_TAIL_RE = re.compile(r"해\s*줘|해\s*주세요|해라|하세요|하십시오|해\s*주기|부탁")
 # 모델이 스스로 적은 [지시 등록: #...] 표시를 걸러낸다
 TASK_MARKER_RE = re.compile(r"\[?\s*지시\s*등록\s*:\s*#[^\]\n)]*\]?")
 
 
 def is_directive(body: str) -> bool:
-    """대표님 글을 '일을 시키는 지시'로 볼지 판단한다(보수적으로 — 애매하면 지시 아님)."""
+    """대표님 글을 '일을 시키는 지시'로 볼지 판단한다(보수적으로 — 애매하면 지시 아님).
+
+    '확인 했나요?'·'알고 있나요?' 같은 확인 질문과, '확인 했습니다' 같은 끝난 일 보고는
+    지시가 아니므로 tasks 에 등록하지 않는다.
+    """
     text = (body or "").strip()
     if len(text) < 6:
         return False
@@ -592,9 +695,14 @@ def is_directive(body: str) -> bool:
         return False
     if not DIRECTIVE_RE.search(text):
         return False
+    tail = text.rstrip(TAIL_TRIM)
+    asked = text.rstrip().endswith(("?", "？")) or bool(QUESTION_TAIL_RE.search(tail))
+    # '나요?'·'인지?' 같은 확인 질문은 일을 시키는 지시가 아니다(오등록 방지).
+    if asked:
+        return False
     if DIRECTIVE_TAIL_RE.search(text):
         return True
-    if text.endswith(("?", "？")) or QUESTION_TAIL_RE.search(text):
+    if DECLARATIVE_TAIL_RE.search(tail):
         return False
     return True
 
@@ -691,20 +799,37 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
                      "진행·지시·대기 건수를 물으면 '지금 실제 현황'의 #번호·숫자를 그대로 인용해 답한다 "
                      "('확인하지 않았다'·'기록에서 확인해 알려드리겠다'·'무엇을 확인해 드릴까요'는 답하지 않는다). "
                      "'확인된 사실'과 '지금 실제 현황' 밖의 내용은 쓰지 않는다.")
+        if agent_key == "rogi":
+            lines.append("로기 답장은 경로·번호를 되묻지 않는다. 작업지시서는 이미 "
+                         "D:\\LabStudio\\projects\\lab-studio-messenger\\dev-status.json 으로 정해져 있고, "
+                         "위 대기 목록이 그 내용이다. '경로를 알려주시면', '번호를 알려주시면' 같은 문장을 쓰지 않고, "
+                         "대기 건수와 상위 1~3순위 코드·이름만으로 끝낸다. "
+                         "어말로 '점검 중입니다·반영 중입니다·진행하겠습니다'처럼 이미 일이 돌고 있다고 말하지 않는다 — "
+                         "실제 실행은 새 지시로 등록됐을 때만 시작된다.")
     return "\n".join(lines)
+
+
+def system_prompt(agent_key: str) -> str:
+    """직원 페르소나 + 공통 규칙(설립 취지·업무 시간표) + 모아 전용 큰 그림."""
+    agent = AGENTS[agent_key]
+    parts = [agent["persona"]]
+    if agent_key == "moa":
+        parts.append(MOA_LARGE)
+    parts.append(SYSTEM_RULES)
+    return "\n\n".join(parts)
 
 
 def generate(agent_key: str, prompt: str) -> tuple[str, str]:
     """(답장문, 사용한 모델 라벨). 선호 순서대로 시도하고 실패하면 다음 제공자."""
     agent = AGENTS[agent_key]
+    system = system_prompt(agent_key)
     errors = []
     for route in agent["prefer"]:
         try:
             if route == "groq":
-                return call_groq(agent["persona"] + "\n\n" + SYSTEM_RULES, prompt), f"groq:{GROQ_MODEL}"
+                return call_groq(system, prompt), f"groq:{GROQ_MODEL}"
             _, model = route.split(":", 1)
-            return (call_gemini(model, agent["persona"] + "\n\n" + SYSTEM_RULES, prompt),
-                    f"gemini:{model}")
+            return call_gemini(model, system, prompt), f"gemini:{model}"
         except Exception as error:  # 제공자별 실패는 다음 후보로
             errors.append(f"{route} → {error}")
             log("WARN", f"모델 실패 {agent_key}/{route}: {error}")
@@ -718,7 +843,7 @@ def generate_mark(prompt: str, video_urls: list[str]) -> tuple[str, str]:
     영상은 입력 토큰을 크게 쓰기 때문에 반복 호출이 다른 직원의 Gemini 사용까지 막는다.
     """
     agent = AGENTS["mark"]
-    system = agent["persona"] + "\n\n" + SYSTEM_RULES
+    system = system_prompt("mark")
     errors = []
     for route in agent["prefer"]:
         if route == "groq":
@@ -860,6 +985,421 @@ def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
         log("WARN", f"직원 상태 갱신 실패 {agent_key}: {error}")
 
 
+# ---------------------------------------------------------------- 자동 배포 동기화
+# Supabase `public.lab_deploy`(target_path·content_b64·sha256·restart_needed·note)를
+# 15초마다 확인해 해시가 다른 파일만 내려받아 교체·구문검증하고, 필요하면 스스로 재기동한다.
+# 이제 원격에서 PowerShell 을 길게 칠 필요가 없다(테이블이 없으면 조용히 넘어간다).
+REPO_ROOT = Path(os.environ.get("LAB_REPO_ROOT") or BASE_DIR.parent)
+DEPLOY_ALLOW = {
+    "worker/messenger_worker.py",
+    "worker/rogi_runner.py",
+    "worker/restart_helper.py",
+    "worker/deploy.ps1",
+    "worker/boot.ps1",
+    "dev-status.json",
+    ".env",
+}
+ENV_ALLOW_KEYS = {
+    "WORKER_INTERVAL", "ROGI_INTERVAL", "ROGI_SINCE", "ROGI_MAX_PER_HOUR",
+    "DEPLOY_SYNC_INTERVAL", "GROQ_MODEL", "ROGI_GEMINI_MODELS", "WORKER_DEPLOY_SYNC",
+}
+BACKUP_DIR = BASE_DIR / ".deploy_backup"
+WORKER_TASK = os.environ.get("WORKER_TASK_NAME", "LabStudio_P1_MessengerWorker")
+RESTART_TASK = os.environ.get("WORKER_RESTART_TASK", "LabStudio_P1_WorkerRestart")
+DEPLOY_LIST_SQL = """
+select coalesce(json_agg(row_to_json(d) order by d.target_path), '[]'::json) as rows from (
+  select target_path, sha256, restart_needed, coalesce(note, '') as note,
+         updated_at::text as updated_at
+  from public.lab_deploy) d
+"""
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_sha256(path: Path) -> str:
+    try:
+        return sha256_bytes(path.read_bytes())
+    except OSError:
+        return ""
+
+
+def git_run(*args: str, timeout: int = 120) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(["git", "-C", str(REPO_ROOT), *args],
+                              capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 124, f"git 실행 실패: {error}"
+    out = ((proc.stdout or b"").decode("utf-8", "replace")
+           + (proc.stderr or b"").decode("utf-8", "replace"))
+    return proc.returncode, out.strip()
+
+
+def verify_deploy_text(target: str, text: str) -> str:
+    """배포본 구문 검증. 문제 없으면 'ok'."""
+    lower = target.lower()
+    if lower.endswith(".py"):
+        tmpdir = Path(os.environ.get("TEMP") or "/tmp") / "worker_deploy"
+        try:
+            tmpdir.mkdir(parents=True, exist_ok=True)
+            tmp = tmpdir / Path(target).name
+            tmp.write_text(text, encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-m", "py_compile", str(tmp)],
+                                  capture_output=True, timeout=90)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return f"검증 실행 실패: {error}"
+        if proc.returncode != 0:
+            return (proc.stderr or b"").decode("utf-8", "replace")[-400:]
+        return "ok"
+    if lower.endswith(".json"):
+        try:
+            json.loads(text)
+        except ValueError as error:
+            return f"JSON 오류: {error}"
+        return "ok"
+    return "ok"
+
+
+def apply_env_patch(patch_text: str) -> tuple[bool, str]:
+    """.env 를 지우지 않고 허용된 키만 바꿔 쓴다(비밀값은 건드리지 않는다)."""
+    path = BASE_DIR / ".env"
+    try:
+        current = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    except OSError as error:
+        return False, f".env 읽기 실패: {error}"
+    wanted: dict[str, str] = {}
+    for raw in patch_text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key not in ENV_ALLOW_KEYS:
+            return False, f"허용되지 않은 .env 키: {key}"
+        wanted[key] = value
+    if not wanted:
+        return False, ".env 패치에 키가 없습니다"
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in current.splitlines():
+        line = raw.strip()
+        key = line.partition("=")[0].strip() if line and not line.startswith("#") and "=" in line else ""
+        if key and key in wanted:
+            out.append(f"{key}={wanted[key]}")
+            seen.add(key)
+        else:
+            out.append(raw)
+    for key, value in wanted.items():
+        if key not in seen:
+            out.append(f"{key}={value}")
+    try:
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            shutil.copy2(path, BACKUP_DIR / f"env.{datetime.now(KST):%Y%m%d-%H%M%S}")
+        path.write_text("\n".join(out).strip() + "\n", encoding="utf-8")
+    except OSError as error:
+        return False, f".env 쓰기 실패: {error}"
+    return True, ", ".join(f"{key}={value}" for key, value in wanted.items())
+
+
+def deploy_report(db: DB) -> dict:
+    """public.lab_deploy 와 로컬 파일 해시 비교(--deploy-check 점검용)."""
+    out = {"ok": True, "repo": str(REPO_ROOT), "rows": [], "error": ""}
+    try:
+        rows = db.q(DEPLOY_LIST_SQL)
+    except Exception as error:
+        out["ok"] = False
+        out["error"] = str(error)[:300]
+        return out
+    data = rows[0].get("rows") if isinstance(rows, list) and rows else []
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = []
+    for row in data or []:
+        if not isinstance(row, dict):
+            continue
+        target = str(row.get("target_path") or "")
+        want = str(row.get("sha256") or "")
+        local = "" if target == ".env" else file_sha256(REPO_ROOT / target)
+        out["rows"].append({
+            "target": target,
+            "remote": want[:12],
+            "local": local[:12],
+            "match": None if target == ".env" else (local == want),
+            "restart_needed": bool(row.get("restart_needed")),
+            "note": str(row.get("note") or ""),
+        })
+    return out
+
+
+def restart_worker(reason: str) -> None:
+    """새 코드로 프로세스를 다시 띄운다.
+
+    Windows 작업 스케줄러 안에서 돌고 있으면, 따로 등록된 재기동 도우미 작업을 깨워
+    작업을 내렸다 올린다(자식 프로세스가 작업 종료에 같이 죽지 않게).
+    도우미가 없으면 os.execv 로 현재 프로세스를 새 코드로 갈아끼면다.
+    """
+    log("INFO", f"프로세스 재기동 — {reason}")
+    if os.name == "nt":
+        try:
+            proc = subprocess.run(["schtasks", "/Run", "/TN", RESTART_TASK],
+                                  capture_output=True, timeout=30)
+            if proc.returncode == 0:
+                log("INFO", f"재기동 도우미({RESTART_TASK}) 실행 — 잡시 뒤 새 코드로 뜨다")
+                time.sleep(2)
+                os._exit(0)
+            log("WARN", f"재기동 도우미 실행 실패({proc.returncode}) — execv 로 대체")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log("WARN", f"재기동 도우미 오유: {error}")
+    try:
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
+    except Exception as error:  # noqa: BLE001 - 마지막 수단
+        log("ERROR", f"재기동 실패 — 수동 재시작 필요: {error}")
+
+
+def sync_deploy_files(db: DB, state: dict) -> str:
+    """public.lab_deploy 를 확인해 바뀐 파일만 반영한다. 'none'/'applied'/'failed'."""
+    if os.environ.get("WORKER_DEPLOY_SYNC", "1").strip().lower() in ("0", "false", "no", "off"):
+        return "off"
+    try:
+        interval = int(os.environ.get("DEPLOY_SYNC_INTERVAL", DEFAULT_DEPLOY_SYNC))
+    except ValueError:
+        interval = DEFAULT_DEPLOY_SYNC
+    now = time.time()
+    if now - float(state.get("deploy_checked_at") or 0) < interval:
+        return "skip"
+    state["deploy_checked_at"] = now
+    try:
+        rows = db.q(DEPLOY_LIST_SQL)
+    except Exception as error:  # 테이블이 없거나 권한이 없으면 배포 기능만 쉰다
+        message = str(error)
+        if "lab_deploy" not in message and "42P01" not in message:
+            log("WARN", f"배포 목록 조회 실패: {message[:160]}")
+        return "none"
+    data = rows[0].get("rows") if isinstance(rows, list) and rows else None
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = []
+    failed = state.setdefault("deploy_failed", {})
+    plan: list[tuple[str, bytes, dict]] = []
+    for row in data or []:
+        if not isinstance(row, dict):
+            continue
+        target = str(row.get("target_path") or "")
+        want = str(row.get("sha256") or "")
+        if target not in DEPLOY_ALLOW or not want:
+            continue
+        if target != ".env" and file_sha256(REPO_ROOT / target) == want:
+            continue  # 이미 같은 내용
+        if failed.get(target) == want:
+            continue  # 같은 판이 이미 검증 실패 — 다시 쓰지 않는다
+        try:
+            got = db.q("select content_b64 from public.lab_deploy where target_path = " + lit(target))
+            body = got[0].get("content_b64") if isinstance(got, list) and got else ""
+        except Exception as error:
+            log("WARN", f"배포 본문 조회 실패 {target}: {str(error)[:120]}")
+            continue
+        try:
+            blob = base64.b64decode(str(body or "").encode(), validate=False)
+        except (ValueError, TypeError):
+            failed[target] = want
+            log("WARN", f"배포 본문 base64 오류 — 건너뜀 {target}")
+            continue
+        if sha256_bytes(blob) != want:
+            failed[target] = want
+            log("WARN", f"배포 해시 불일치 — 건너뜀 {target}")
+            continue
+        plan.append((target, blob, row))
+    if not plan:
+        return "none"
+
+    applied: list[str] = []
+    notes: list[str] = []
+    need_restart = False
+    for target, blob, row in plan:
+        want = str(row.get("sha256") or "")
+        try:
+            text = blob.decode("utf-8")
+        except UnicodeDecodeError:
+            failed[target] = want
+            log("WARN", f"배포 본문이 UTF-8 이 아니다 — 건너뜀 {target}")
+            continue
+        if target == ".env":
+            ok, note = apply_env_patch(text)
+            if not ok:
+                failed[target] = want
+                log("WARN", f".env 패치 실패: {note}")
+                continue
+            applied.append(target)
+            notes.append(f".env({note})")
+            need_restart = True
+            continue
+        problem = verify_deploy_text(target, text)
+        if problem != "ok":
+            failed[target] = want
+            log("ERROR", f"배포 검증 실패 {target}: {problem[:200]}")
+            continue
+        path = REPO_ROOT / target
+        try:
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                shutil.copy2(path, BACKUP_DIR / f"{path.name}.{datetime.now(KST):%Y%m%d-%H%M%S}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="")
+        except OSError as error:
+            failed[target] = want
+            log("ERROR", f"배포 쓰기 실패 {target}: {error}")
+            continue
+        applied.append(target)
+        notes.append(f"{target}({len(blob)}B)")
+        if row.get("restart_needed") and target.endswith(".py"):
+            need_restart = True
+    if not applied:
+        return "failed"
+
+    repo_files = [item for item in applied if item != ".env"]
+    if repo_files and (REPO_ROOT / ".git").exists():
+        message = "deploy: lab_deploy sync - " + ", ".join(repo_files)
+        code, out = git_run("add", "--", *repo_files)
+        if code != 0:
+            log("WARN", f"배포 git add 실패: {out[:200]}")
+        else:
+            code, out = git_run("commit", "-m", message)
+            if code != 0:
+                log("WARN", f"배포 git commit 실패: {out[:200]}")
+            else:
+                code, out = git_run("push", "origin", "HEAD:main")
+                if code != 0:
+                    log("WARN", f"배포 git push 실패(로컬 반영은 완료): {out[-300:]}")
+    log("INFO", f"자동 배포 반영 — {', '.join(notes)}")
+    state["deploy_applied"] = {item: file_sha256(REPO_ROOT / item) for item in repo_files}
+    state["deploy_last"] = {"at": now_iso(), "files": applied}
+    write_state(state)
+    if need_restart:
+        restart_worker("자동 배포 반영: " + ", ".join(applied))
+    return "applied"
+
+
+# ---------------------------------------------------------------- 직원 릴레이 파이프라인
+# 답장에 붙은 단계 표시를 보고 다음 직원에게 한 단계씩 넘신다(메시지당 최대 MAX_RELAY 단계).
+MAX_RELAY = 6
+PIPELINE_MARKERS = (
+    ("moa", "[조사 완료]", "mark", "조사 검증"),
+    ("mark", "[조사 검증 완료]", "rogi", "조립"),
+    ("mark", "[조사 반려]", "moa", "재조사"),
+    ("rogi", "[조립 완료]", "mark", "최종 검수"),
+    ("mark", "[검수 통과]", "rogi", "업로드"),
+    ("mark", "[수정 요청]", "rogi", "수정"),
+    ("rogi", "[수정 완료]", "mark", "재검수"),
+    ("rogi", "[업로드 완료]", "moa", "홍보"),
+)
+RELAY_NEXT_HINT = {
+    "조사 검증": "`[조사 검증 완료]` 또는 `[조사 반려]`",
+    "조립": "`[조립 완료]`",
+    "재조사": "`[조사 완료]`",
+    "최종 검수": "`[검수 통과]` 또는 `[수정 요청]`",
+    "업로드": "`[업로드 완료]`",
+    "수정": "`[수정 완료]`",
+    "재검수": "`[검수 통과]` 또는 `[수정 요청]`",
+    "홍보": "`[홍보 완료]`",
+    "영상 적용안": "`[적용안 완료]`",
+}
+RELAY_STEP_TASK = {
+    "조사 검증": "넘겨받은 조사 결과의 사실·출처·수치를 확인하고, 통과면 통과 이유를, 부족하면 무엇이 빠졌는지 1~2줄로 적는다.",
+    "조사 반려": "넘겨받은 조사가 부족한 이유를 적고, 다시 조사할 부분만 짧게 지시한다.",
+    "조립": "넘겨받은 기획·검증 결과로 실제로 조립할 파일과 순서를 정하고, 지금 조립한 것과 남은 것을 적는다.",
+    "최종 검수": "넘겨받은 조립 결과를 공개 기준(6채널 타겟·길이·포멧)으로 보고, 통과 또는 수정 요청을 정한다.",
+    "업로드": "검수 통과본의 업로드 준비(제목·고정댓글·공개 시각)를 확인하고, 끝난 것과 남은 것을 적는다.",
+    "재검수": "수정된 결과를 다시 보고 통과 여부를 정한다.",
+    "수정": "검수에서 지적된 것만 고치고 무엇을 고쳤는지 적는다.",
+    "홍보": "업로드된 편의 홍보 문안(인스타·스레드·유튜브 고정댓글)을 준비한다. 실제 게시는 A1 이관 전까지 결재선을 거친다.",
+    "영상 적용안": "마크가 정리한 영상 분석으로 우리 6채널에 바로 적용할 소재·대본·0원 실행안을 정리한다.",
+}
+
+
+def relay_next(reply: str, agent_key: str) -> tuple[str, str, str] | None:
+    for src, marker, nxt, stage in PIPELINE_MARKERS:
+        if src == agent_key and marker in (reply or ""):
+            return marker, nxt, stage
+    return None
+
+
+def build_relay_prompt(agent_key: str, stage: str, from_key: str, prev_reply: str,
+                       message: dict) -> str:
+    agent = AGENTS[agent_key]
+    task_hint = RELAY_STEP_TASK.get(stage, "네 단계에서 할 일만 한다.")
+    return "\n".join([
+        f"너의 이름: {agent['name']} / 담당: {agent['role']}",
+        f"지금 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M')} (KST)",
+        "",
+        "[사내 릴레이 파이프라인]",
+        f"- 단계: {stage} · 앞 단계 담당: {AGENTS[from_key]['name']}",
+        f"- 대표님 원 지시: {(message.get('body') or '')[:600]}",
+        "",
+        f"[{AGENTS[from_key]['name']}가 남긴 결과]",
+        (prev_reply or "")[:1500],
+        "",
+        f"위 결과를 이어받아 '{task_hint}'를 한다.",
+        "실제로 하지 않은 일을 했다고 말하지 않는다. 인사·서론 없이 2~4문장, 전체 10줄 이내.",
+        f"답장 마지막 줄에 {RELAY_NEXT_HINT.get(stage, '해당 단계 표시')} 중 맞는 것을 그대로 붙인다.",
+        "해당 단계를 실제로 끝내지 않았으면 표시를 붙이지 않는다.",
+    ])
+
+
+def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
+              video_urls: list[str] | None = None) -> int:
+    """답장의 단계 표시를 보고 다음 직원에게 한 단계씩 넘긴다(메시지당 최대 MAX_RELAY).
+
+    무한 루프 방지: ① 단계 표시가 있을 때만 ② 앞 단계 담당·표시가 맞을 때만
+    ③ 한 메시지에서 최대 MAX_RELAY 단계 ④ 영상 2단계 릴레이는 메시지당 1회.
+    """
+    hops_map = state.get("relay") or {}
+    given = int(hops_map.get(message["id"]) or 0)
+    made = 0
+    agent, body = agent_key, reply
+    video_pending = bool(video_urls) and agent_key == "mark"
+    while made < MAX_RELAY and given < MAX_RELAY:
+        step = relay_next(body, agent)
+        if step:
+            _marker, nxt, stage = step
+        elif video_pending:
+            video_pending = False
+            nxt, stage = "moa", "영상 적용안"
+        else:
+            break
+        prompt = build_relay_prompt(nxt, stage, agent, body, message)
+        try:
+            new_reply, model = generate(nxt, prompt)
+        except Exception as error:
+            log("WARN", f"릴레이 중단 {stage} → {AGENTS[nxt]['name']}: {str(error)[:160]}")
+            break
+        new_reply = TASK_MARKER_RE.sub("", new_reply).strip()
+        if not new_reply:
+            break
+        head = f"[릴레이 {stage} · {AGENTS[agent]['name']}→{AGENTS[nxt]['name']}]"
+        try:
+            insert_reply(db, nxt, (head + "\n" + new_reply)[:4000], message.get("task_id"))
+        except Exception as error:
+            log("WARN", f"릴레이 답장 저장 실패 {stage}: {error}")
+            break
+        touch_agent(db, nxt, "idle", f"릴레이 {stage} — {datetime.now(KST):%H:%M} ({model})")
+        log("INFO", f"릴레이 {stage}: {AGENTS[agent]['name']}→{AGENTS[nxt]['name']} ({model})")
+        made += 1
+        given += 1
+        agent, body = nxt, new_reply
+    if made:
+        hops_map[message["id"]] = given
+        state["relay"] = dict(list(hops_map.items())[-200:])
+        write_state(state)
+    return made
+
+
 # ---------------------------------------------------------------- 한 건 처리
 def recent_quota(state: dict) -> bool:
     """마크가 무료 한도(429)에 걸린 지 MARK_COOLDOWN_MIN분 안인가."""
@@ -880,9 +1420,9 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     log("INFO", f"새 글 {message['id'][:8]} → {AGENTS[agent_key]['name']} ({reason}): {body[:60]!r}")
     history = [] if message.get("_no_history") else fetch_history(db, message["created_at"])
     # 답장 직전 실시간 현황 주입 — "조회 불가/못 받았다" 답을 없앤다
-    ctx = fetch_live_context(db)
+    ctx = fetch_live_context(db, agent_key)
     dev = read_dev_status()
-    live = format_live_context(ctx, dev)
+    live = format_live_context(ctx, dev, agent_key)
     video_urls = extract_youtube_urls(body) if agent_key == "mark" else []
     prompt = build_prompt(agent_key, message, history, live, video_urls or None)
     try:
@@ -959,6 +1499,14 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         return False
     touch_agent(db, agent_key, "idle", f"메신저 답장 완료 — {datetime.now(KST):%H:%M} ({model})")
     log("INFO", f"답장 저장 완료 {reply_id[:8] if reply_id else '(id 없음)'}")
+    # 단계 표시([조사 완료] 등)가 있으면 다음 직원이 이어받는다(영상 링크는 마크→모아 2단계)
+    if not model.startswith("gemini:quota"):
+        try:
+            hops = run_relay(db, message, agent_key, reply, state, video_urls or None)
+            if hops:
+                log("INFO", f"릴레이 {hops}단계 진행 — {message['id'][:8]}")
+        except Exception as error:
+            log("WARN", f"릴레이 실패(답장은 저장됨): {error}")
     retry = state.get("retry", {})
     retry.pop(message["id"], None)
     if retry:
@@ -1046,6 +1594,10 @@ def main() -> None:
                         help="로기 자동개발 점검 주기(초)")
     parser.add_argument("--rogi-once", action="store_true",
                         help="--once 와 함께 쓸 때 로기 지시 1건만 점검한다")
+    parser.add_argument("--deploy-check", action="store_true",
+                        help="public.lab_deploy 와 로컬 파일 해시만 비교하고 종료")
+    parser.add_argument("--sync-deploy", action="store_true",
+                        help="지금 한 번 자동 배포를 강제로 돌리고 종료")
     args = parser.parse_args()
 
     ref = os.environ.get("LAB_REF", DEFAULT_REF).strip()
@@ -1057,6 +1609,14 @@ def main() -> None:
     state = read_state()
     log("INFO", f"워커 시작 — ref={ref} interval={args.interval}s once={args.once} dry={args.dry_run} "
                 f"cursor={state.get('cursor', '(없음=지금부터)')}")
+
+    if args.deploy_check:
+        print(json.dumps(deploy_report(db), ensure_ascii=False, indent=1))
+        return
+    if args.sync_deploy:
+        state["deploy_checked_at"] = 0
+        print("sync_deploy:", sync_deploy_files(db, state))
+        return
 
     if args.once or args.dry_run:
         poll_once(db, args, state)
@@ -1084,6 +1644,8 @@ def main() -> None:
             try:
                 poll_once(db, args, state)
                 backoff = 0
+                if not args.once and not args.dry_run:
+                    sync_deploy_files(db, state)
             except Exception as error:
                 backoff = min(backoff * 2 or 10, 120)
                 log("ERROR", f"폴링 실패({backoff}s 뒤 재시도): {error}")

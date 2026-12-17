@@ -5,14 +5,18 @@
 `public.tasks` 의 **로기 새 지시**를 실제 코드 수정 → 구문 검증 → 커밋·푸시까지 이어 간다.
 
 흐름 (한 번에 지시 1건)
-  1. `public.tasks` 에서 `assignee='로기'` + `status='pending'` + **활성 시각 이후 생성** 1건을 고른다.
-     (활성 시각 = 처음 실행 때의 시각. 그 전에 쌓여 있던 12/22 대기 지시는 자동으로 건드리지 않는다.)
+  1. `public.tasks` 에서 `assignee='로기'` + `status='pending'` 건을 고른다.
+     **순서는 `dev-status.json` 대기 목록(회사·수익화 최우선 1~12번 → 개인 13~19번) 그대로**다.
+     목록에 없는새 지시(대표님이 방금 내린 것)는 먼저 처리한다. 활성 시각·`start_after` 차단은 없다.
   2. `in_progress` 로 원자적 전환(update ... where status='pending' returning) → 메신저에 착수 한 줄.
   3. 지시 내용으로 대상 저장소(lab-studio-messenger / rider-manager)를 고르고, 관련 파일 목록·본문을 읽는다.
   4. 무료 API 로 **JSON 수정안**(찾을 원문 → 바꿀 원문)을 만든다.
   5. 메모리에서 먼저 적용해 보고 구문 검증(py_compile / node --check / json.loads)을 통과한 것만 실제 파일에 쓴다.
-  6. `git add` → `git commit` → `git push origin main`.
-  7. `completed`(또는 실패 시 `on_hold`) 로 전환하고 메신저에 커밋 해시와 함께 결과 한 줄을 남긴다.
+  6. 이 지시를 가리키는 `dev-status.json` 항목(`task` 앞8자리)이 있으면 **`in_progress` · 90% ·**
+     **`note: "개발완료 · 루다 검수대기 (커밋해시)"`** 로 같이 바꿔 넣는다(검수 전에 혼자 닫지 않는다).
+  7. `git add` → `git commit` → `git push origin main`.
+  8. `public.tasks` 는 `in_progress` + `[검수대기]` 이력으로 남겨 같은 건을 다시 집지 않고,
+     다음 점검에서 **다음 순위 pending 건**으로 넘어간다. 최종 완료는 루다 검수 뒤에 닫는다.
 
 실행
   python worker/rogi_runner.py --once                # 새 지시 1건 처리 시도
@@ -26,7 +30,8 @@
   ROGI_REPO           관제실 저장소 경로 (기본: 이 폴더의 상위 = lab-studio-messenger)
   ROGI_RIDER_REPO     Rider Log 저장소 경로 (기본: 상위의 형제 폴더 rider-manager)
   ROGI_MAX_PER_HOUR   한 시간에 자동 커밋할 최대 건수 (기본 6)
-  ROGI_SINCE          활성 시각을 직접 지정(ISO). 비우면 처음 실행 시각이 기준.
+  ROGI_DEV_STATUS     우선순위를 읽을 dev-status.json 경로 (기본: 저장소의 dev-status.json)
+  ROGI_BLOCK_DEFERRED 1 이면 `start_after` 가 미래인 지시를 건너뛴다(기본: 건너뛰지 않음)
 
 안전장치
   - `.env`·비밀값·state/log/lock 파일은 수정 대상에서 제외한다. 파일 삭제는 하지 않는다.
@@ -83,6 +88,8 @@ GIT_TIMEOUT = 120
 
 ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".css", ".html", ".json", ".md", ".txt",
              ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv"}
+DEV_STATUS_NAME = "dev-status.json"
+REVIEW_PROGRESS = 90          # 개발완료·검수대기 진행률
 DENY_NAMES = {".env", ".env.example", "state.json", "worker.log", "worker.log.1",
               "worker.lock", STATE_NAME, LOG_NAME, "package-lock.json"}
 DENY_DIRS = {".git", "__pycache__", "node_modules", "backup", ".venv", "venv", "dist", "build"}
@@ -273,12 +280,51 @@ def write_state(state: dict) -> None:
 
 
 # ---------------------------------------------------------------- DB 조회/기록
-def select_task(db, since: str, task_hint: str = "") -> dict | None:
+def dev_status_paths() -> list[Path]:
+    """우선순위를 읽을 dev-status.json 후보(환경변수 → 저장소 → 워커 폴더 상위)."""
+    paths: list[Path] = []
+    env = os.environ.get("ROGI_DEV_STATUS", "").strip()
+    if env:
+        paths.append(Path(env))
+    for repo in repos_to_check():
+        paths.append(repo / DEV_STATUS_NAME)
+    paths.append(BASE_DIR.parent / DEV_STATUS_NAME)
+    return paths
+
+
+def dev_status_rank() -> dict[str, int]:
+    """dev-status.json 대기 목록 순서 → {task 앞8자리: 순위(0부터)}.
+
+    회사·수익화 상위 → 개인 후순위 순서가 파일 순서 그대로 들어 있다.
+    """
+    for path in dev_status_paths():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            continue
+        rank: dict[str, int] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            prefix = str(item.get("task") or "").strip()[:8]
+            if not prefix:
+                continue
+            if str(item.get("status") or "").lower() not in ("pending", ""):
+                continue
+            rank.setdefault(prefix, len(rank))
+        if rank:
+            return rank
+    return {}
+
+
+def select_task(db, task_hint: str = "", limit: int = 60) -> dict | None:
+    """로기 pending 지시 1건 — dev-status 대기 목록 순서대로, 목록에 없는새 지시는 먼저."""
     where = ["t.assignee in ('로기', 'rogi', 'Rogi')", "t.status = 'pending'"]
     if task_hint:
         where.append(f"t.id::text like {lit(task_hint.lower() + '%')}")
-    elif since:
-        where.append(f"t.created_at > {lit(since)}::timestamptz")
     sql = f"""
     select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
       select t.id::text as id, t.title, coalesce(t.description, '') as description,
@@ -288,21 +334,46 @@ def select_task(db, since: str, task_hint: str = "") -> dict | None:
       from public.tasks t
       where {' and '.join(where)}
       order by t.created_at
-      limit 5
+      limit {limit}
     ) as x
     """
     rows = db.q(sql)
     data = rows[0]["rows"] if isinstance(rows, list) and rows else []
-    for item in data or []:
-        if is_deferred(item):
-            log("INFO", f"건너뜀(시작 예정일 이후 지시) {item['id'][:8]}: {item['title'][:40]}")
-            continue
-        return item
-    return None
+    items = [item for item in (data or []) if isinstance(item, dict)]
+    if not items:
+        return None
+    if os.environ.get("ROGI_BLOCK_DEFERRED", "").strip().lower() in ("1", "true", "yes"):
+        kept = []
+        for item in items:
+            if is_deferred(item):
+                log("INFO", f"건너뜀(start_after 미래) {item['id'][:8]}: {(item.get('title') or '')[:40]}")
+                continue
+            kept.append(item)
+        items = kept
+        if not items:
+            return None
+    if task_hint:
+        return items[0]
+    rank = dev_status_rank()
+    if not rank:
+        return items[0]
+    unknown = [item for item in items if item["id"][:8] not in rank]
+    known = sorted((item for item in items if item["id"][:8] in rank),
+                   key=lambda item: rank[item["id"][:8]])
+    if unknown:  # 목록에 없는새 지시(대표님이 방금 내린 것)는 먼저
+        return unknown[0]
+    picked = known[0]
+    log("INFO", f"작업지시서 {rank[picked['id'][:8]] + 1}순위 선택 {picked['id'][:8]}: "
+                 f"{(picked.get('title') or '')[:50]}")
+    return picked
 
 
 def is_deferred(task: dict) -> bool:
-    """`start_after` 가 미래인 지시(예: 2026-12-22 미니PC 이후)는 자동 실행하지 않는다."""
+    """`start_after` 가 미래인 지시(예: 2026-12-22 미니PC 이후)인가.
+
+    대표님이 2026-12-18 에 `12/22` 기준을 전부 빼고 오늘부터 진행하라고 해서 **기본은 막지 않는다.**
+    ROGI_BLOCK_DEFERRED=1 을 주었을 때만 쓰는 옛 안전장치다.
+    """
     text = (task.get("description") or "") + " " + (task.get("created_details") or "")
     if "start_after" not in text:
         return False
@@ -313,7 +384,7 @@ def is_deferred(task: dict) -> bool:
         start = datetime.strptime(match.group(1), "%Y-%m-%d").replace(tzinfo=KST)
     except ValueError:
         return True
-    return start > datetime.now(KST)
+    return start > datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def claim_task(db, task_id: str) -> bool:
@@ -372,6 +443,56 @@ def touch_agent(db, status: str, note: str) -> None:
         db.q(sql)
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------- dev-status 동기화
+def mark_dev_status_review(repo: Path, task_id: str) -> tuple[str, str, str] | None:
+    """이 지시(task 앞8자리)를 가리키는 dev-status.json 항목을 'in_progress · 90% · 검수대기'로.
+
+    로기는 검수 전에 혼자 완료로 닫지 않는다(대표님 지시 — "개발완료 OR 검수예정 이등 상태만 변경").
+    화면(app.js)은 DB tasks 상태를 우선 쓰고 없을 때만 dev-status 상태를 쓰므로,
+    DB 상태를 in_progress 로 두고 여기서는 진행률·note 만 채운다(모르는 상태값을 만들지 않는다).
+    돌아오는 값: (저장소 안 상대경로, 코드, 새 파일 내용) — 해당 항목이 없으면 None.
+    """
+    prefix = (task_id or "")[:8]
+    if not prefix:
+        return None
+    target = None
+    for path in dev_status_paths():
+        try:
+            path.resolve().relative_to(repo.resolve())
+        except (ValueError, OSError):
+            continue
+        target = path
+        break
+    if target is None:
+        target = repo / DEV_STATUS_NAME
+    try:
+        data = json.loads(target.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        log("WARN", f"dev-status.json 읽기 실패 — 검수대기 기록 건너뜀: {error}")
+        return None
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return None
+    hit = None
+    for item in items:
+        if isinstance(item, dict) and str(item.get("task") or "").strip()[:8] == prefix:
+            hit = item
+            break
+    if hit is None:
+        return None
+    now = datetime.now(KST)
+    hit["status"] = "in_progress"
+    hit["progress"] = REVIEW_PROGRESS
+    hit["period"] = now.strftime("%Y-%m-%d")
+    hit["reviewer"] = hit.get("reviewer") or "루다"
+    hit.pop("statusOverride", None)
+    hit["note"] = "개발완료 · 루다 검수대기"
+    data["updated"] = now.isoformat(timespec="seconds")
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    rel = str(target.resolve().relative_to(repo.resolve())).replace("\\", "/")
+    return rel, str(hit.get("code") or ""), text
 
 
 # ---------------------------------------------------------------- git
@@ -768,6 +889,25 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
             say(db, f"[{AGENT_NAME}] 수정안이 구문 검증을 통과하지 못해 적용하지 않았습니다(롤백 완료). {problems[0][:120]}", task_id)
         return "on_hold"
 
+    # dev-status.json 대기 목록에 이 지시가 있으면 '개발완료 · 검수대기(90%)'를 같은 커밋에 담는다
+    ds_note = ""
+    if not dry_run:
+        marked = mark_dev_status_review(repo, task_id)
+        if marked:
+            ds_rel, ds_code, ds_text = marked
+            if ds_rel in updated:
+                updated[ds_rel] = ds_text
+            elif len(updated) < MAX_FILES:
+                try:
+                    originals[ds_rel] = (repo / ds_rel).read_text(encoding="utf-8-sig")
+                except OSError:
+                    originals[ds_rel] = None
+                updated[ds_rel] = ds_text
+            if ds_rel in updated:
+                notes.append(f"{ds_rel} ({ds_code} 개발완료·검수대기)")
+                ds_note = f" · {ds_code} 검수대기"
+                log("INFO", f"dev-status {ds_code} → 진행 90% · 루다 검수대기로 기록")
+
     preview = "\n".join(diff_preview(rel, originals.get(rel) or "", text) for rel, text in updated.items())
 
     if dry_run:
@@ -806,17 +946,18 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         say(db, f"[{AGENT_NAME}] 수정은 만들었지만 커밋·푸시에서 막혔습니다 — {detail[:140]}. 파일은 원래대로 되돌렸습니다.", task_id)
         return "on_hold"
 
-    set_status(db, task_id, "completed", {"commit": sha, "model": model, "repo": repo_name,
-                                         "files": list(updated), "summary": summary},
-               from_status="in_progress")
-    say(db, f"[{AGENT_NAME}] 완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}", task_id)
-    touch_agent(db, "idle", f"자동개발 완료 — {sha} ({datetime.now(KST):%H:%M})")
-    log("INFO", f"완료 {task_id[:8]} → 커밋 {sha} ({', '.join(updated)})")
-    return "completed"
+    set_status(db, task_id, "in_progress", {"review": "검수대기", "commit": sha, "model": model,
+                                             "repo": repo_name, "files": list(updated),
+                                             "summary": summary}, from_status="in_progress")
+    say(db, f"[{AGENT_NAME}] 개발완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}{ds_note} "
+            f"| 루다 검수대기(로기는 다음 순위로 넘어감)", task_id)
+    touch_agent(db, "idle", f"개발완료·검수대기 — {sha} ({datetime.now(KST):%H:%M})")
+    log("INFO", f"개발완료·검수대기 {task_id[:8]} → 커밋 {sha} ({', '.join(updated)})")
+    return "review"
 
 
 def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
-    """새 로기 지시 1건 처리. 'none' / 'completed' / 'on_hold' / 'skipped' / 'dry-run'."""
+    """새 로기 지시 1건 처리. 'none' / 'review' / 'completed' / 'on_hold' / 'skipped' / 'dry-run'."""
     load_env()
     token = os.environ.get("SUPABASE_PAT", "").strip()
     if db is None:
@@ -826,10 +967,9 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         db = make_db(token)
 
     state = read_state()
-    if not state.get("since") or os.environ.get("ROGI_SINCE"):
-        state["since"] = os.environ.get("ROGI_SINCE", "").strip() or now_iso()
+    if state.pop("since", None) is not None:  # 옛 '활성 시각' 차단값은 지운다(이제 막지 않는다)
         write_state(state)
-        log("INFO", f"활성 시각 설정: {state['since']} (이 시각 이후 만든 지시만 자동 실행)")
+        log("INFO", "옛 활성 시각(since) 차단 해제 — 오늘부터 12/22 대기 건도 자동 진행된다")
 
     runs = [item for item in state.get("runs", []) if item > (datetime.now(KST) - timedelta(hours=1)).isoformat()]
     state["runs"] = runs
@@ -846,7 +986,7 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
             write_state(state)
             return "none"
 
-    task = select_task(db, state.get("since", ""), task_hint)
+    task = select_task(db, task_hint)
     if not task:
         state["last_check"] = now_iso()
         write_state(state)
@@ -866,7 +1006,7 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         started = (started + [task["id"]])[-200:]
         state["started"] = started
     result = run_task(db, task, False, state)
-    if result == "completed":
+    if result in ("completed", "review"):
         runs.append(now_iso())
         state["runs"] = runs
         state.get("retry", {}).pop(task["id"], None)

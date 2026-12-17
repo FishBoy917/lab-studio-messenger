@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-17T21:25:00+09:00",
+  "updated": "2026-12-18T01:20:00+09:00",
   "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태·제목은 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
   "items": [
     {
@@ -106,6 +106,17 @@
       "note": "12-14 배포 완료(색상 토큰 방식) · Supabase 상태값만 '대기'로 남아 있음"
     },
     {
+      "code": "P1",
+      "name": "사내 메신저 Groq·Gemini 직원 방 연동",
+      "scope": "부서",
+      "purpose": "직원 방과 미니PC 워커에 무료 API 두 엔진을 붙여 자동 응답·중계",
+      "reviewer": "루다",
+      "progress": 0,
+      "period": "2026-12-18 ~",
+      "task": "72354477",
+      "status": "pending"
+    },
+    {
       "code": "R-08",
       "name": "미니PC 즉시 투입 패키지 (도구·조립기 완료)",
       "scope": "전체",
@@ -117,24 +128,13 @@
       "status": "pending"
     },
     {
-      "code": "P1",
-      "name": "사내 메신저 Groq·Gemini 직원 방 연동",
-      "scope": "부서",
-      "purpose": "직원 방과 미니PC 워커에 무료 API 두 엔진을 붙여 자동 응답·중계",
-      "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "72354477",
-      "status": "pending"
-    },
-    {
       "code": "P2",
       "name": "최종 MP4 검수·승인 결재 화면",
       "scope": "전체",
       "purpose": "승인·보류·수정 3상태로 나누고 승인된 영상만 업로드되는 게이트",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "e1b77909",
       "status": "pending"
     },
@@ -145,7 +145,7 @@
       "purpose": "스레드 일상글·인스타 릴스·유튜브 고정댓글 텍스트·링크 점검을 자동화",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "057d42d9",
       "status": "pending"
     },
@@ -156,7 +156,7 @@
       "purpose": "04:00 영상 정리, 뉴스 이슈 3회, 노션 의뢰 10분 감시, 20:55 트래픽 차트",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "1944e95a",
       "status": "pending"
     },
@@ -167,7 +167,7 @@
       "purpose": "채널별 주소로 상품을 나눠 보여 주고 클릭을 채널·상품별로 집계",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "c380dccd",
       "status": "pending"
     },
@@ -178,7 +178,7 @@
       "purpose": "수집 스크립트와 관제실 트래픽 탭을 5채널에서 6채널로 늘림",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "088d3723",
       "status": "pending"
     },
@@ -189,7 +189,7 @@
       "purpose": "인포크 클릭 0의 원인과 쿠팡·알리·SNS 수치 수집 방식을 미니PC에서 점검",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "91841a47",
       "status": "pending"
     },
@@ -200,7 +200,7 @@
       "purpose": "사무실 상단 숫자를 누르면 그 상태의 실제 작업 목록이 열리게",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "507ea1be",
       "status": "pending"
     },
@@ -211,7 +211,7 @@
       "purpose": "월~일 시간대별 계획과 실행 여부(완료·예정·누락)를 관제실에서 확인",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "c5928d55",
       "status": "pending"
     },
@@ -222,7 +222,7 @@
       "purpose": "스크롤해도 시간대 헤더와 '📊 채널 운영 평가' 박스가 위에 붙어 있게",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "5d2741e1",
       "status": "pending"
     },
@@ -233,7 +233,7 @@
       "purpose": "알리 출석·장바구니 가격, 고양 월세 매물, Gmail 영수증을 Rider Log로",
       "reviewer": "루다·대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "b3040f42",
       "status": "pending"
     },
@@ -244,7 +244,7 @@
       "purpose": "현장 앱에서 다크모드가 실제 화면에 적용되지 않는 문제 수정",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "846953ca",
       "status": "pending"
     },
@@ -255,7 +255,7 @@
       "purpose": "주간 목표 화면을 내려도 '이번 주 출금 방어 목표까지…' 브리핑과 주차 선택이 붙어 있게",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "574de3d3",
       "status": "pending"
     },
@@ -266,7 +266,7 @@
       "purpose": "백업해 둔 Gems 8종을 관제실 한 탭의 개인 챗봇으로 합침(비공개 인증·API 중계)",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "6531bd78",
       "status": "pending"
     },
@@ -277,7 +277,7 @@
       "purpose": "미니PC가 같은 Wi-Fi의 구글 미니 스피커 볼륨을 읽고 조절(Chromecast 로컬 제어)",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "829772e2",
       "status": "pending"
     },
@@ -288,7 +288,7 @@
       "purpose": "폰 Wi-Fi 매크로가 멈춰도 집 밖에서 외출·귀가 모드를 실행할 수 있게 복구",
       "reviewer": "루다·대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "b762926f",
       "status": "pending"
     },
@@ -299,7 +299,7 @@
       "purpose": "여름 온도 기준으로 5번 멀티탭 4구(5-4) 제빙기를 켜고 끄는 규칙 추가",
       "reviewer": "루다",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "4f3dadfa",
       "status": "pending"
     },
@@ -310,7 +310,7 @@
       "purpose": "3D 사무실에 직원·작업 애니메이션, IoT 스위치 ON/OFF 색 구분",
       "reviewer": "대표님",
       "progress": 0,
-      "period": "2026-12-22 ~",
+      "period": "2026-12-18 ~",
       "task": "37182279",
       "status": "pending"
     }
