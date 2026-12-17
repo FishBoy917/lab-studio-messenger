@@ -418,14 +418,17 @@ async function sendGem() {
     tries += 1;
     const res2 = await supabase
       .from("messages")
-      .select("sender_type,created_at,body,agents(display_name)")
+      .select("sender_type,created_at,body,sender_id")
       .is("task_id", null)
       .gt("created_at", sent)
       .order("created_at", { ascending: true })
       .limit(20);
     const answers = (res2.data || []).filter((m) => m.sender_type === "agent" && (m.body || "").indexOf("[💎") < 0);
     if (answers.length) {
-      gemLog(answers.map((m) => ((m.agents && m.agents.display_name) || "직원") + ": " + m.body).join("\n"), "sys");
+      const names = {};
+      const ag = await supabase.from("agents").select("id,display_name");
+      for (const a of (ag.data || [])) names[a.id] = a.display_name;
+      gemLog(answers.map((m) => (names[m.sender_id] || "직원") + ": " + m.body).join("\n"), "sys");
       if (btn) btn.disabled = false;
       return;
     }
