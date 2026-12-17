@@ -16,6 +16,8 @@
      대기 순위)을 읽어 프롬프트에 넣는다 — "조회 불가/못 받았다" 답을 없앤다.
   4. 그 직원의 페르소나로 Gemini / Groq를 호출해 답장을 만든다 (실패하면 다른 제공자로 폴백).
      유튜브 링크는 마크가 Gemini에 영상(file_data file_uri)을 직접 넘겨 요약한다.
+     단, 11자리 영상 ID가 `moa-to-ruda-brief.md`나 최근 기록에 이미 있으면 Gemini를 다시 부르지 않고
+     "이미 [날짜]에 분석·정리된 영상입니다"와 그때 요약만 답하고 릴레이를 열지 않는다.
   5. public.messages에 sender_type='agent', sender_id=<직원> 로 INSERT 한다.
   6. 직원 상태(agents.status / status_note / last_seen_at)도 함께 갱신한다.
   7. 답장에 릴레이 표시가 있으면 다음 직원이 이어받아 답한다(최대 6단계, 메시지당 1회씩).
@@ -23,6 +25,7 @@
       마크 [검수 통과]/[수정 요청] → 로기 [업로드 완료] → 모아 [홍보 완료]`
      유튜브 링크는 `마크 1차 분석 → 모아 적용안` **2단계에서 끝난다** — 모아가 채널·소싱 적용안을
      최종 정리해 사내 기록으로 남기는 것이 마지막이고, 그 뒤로는 어떤 단계 표시가 붙어도 이어받지 않는다.
+     그 정리는 `D:\\LabStudio\\workspace\\moa-to-ruda-brief.md` 에 날짜·영상ID와 함께 누적된다(루다 참고용).
   8. 15초마다 `public.lab_deploy` 를 확인해 최신 파일을 자동 반영한다(해시 비교 → 구문 검증 →
      git commit·push → 필요하면 프로세스 재기동). 테이블이 없으면 조용히 넘어간다.
   9. 실시간 현황은 **그 직원 담당 건만** 요약해 넣는다(전체 100여 건 나열 없음).
@@ -71,6 +74,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
+# 미니PC 공유 폴더 — 모아가 정리한 영상 분석 요약을 여기에 누적한다(루다가 읽는다).
+WORKSPACE_DIR = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace")
+MOA_BRIEF_PATH = WORKSPACE_DIR / "moa-to-ruda-brief.md"
 DEV_STATUS_PATH = Path(os.environ.get("DEV_STATUS_PATH") or (BASE_DIR.parent / "dev-status.json"))
 # 실행 위치의 쓰기 권한이 없을 수 있다(예: 읽기 전용 마운트에서 도는 크론).
 # WORKER_STATE_DIR / WORKER_LOG 로 바꿀 수 있게 둔다.
@@ -1488,6 +1494,107 @@ RELAY_STEP_TASK = {
 }
 
 
+BRIEF_ENTRY_RE = re.compile(r"^##\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s*·\s*영상\s*(\S+)\s*$", re.M)
+
+
+def extract_video_id(url: str) -> str:
+    """유튜브 링크에서 영상 ID(보통 11자리)만 뽑는다. 못 뽑으면 빈 문자열."""
+    match = re.search(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([\w-]{6,})", url or "")
+    return match.group(1) if match else ""
+
+
+def brief_entries() -> list[dict]:
+    """`moa-to-ruda-brief.md` 의 `## 날짜 · 영상 ID` 블록을 (날짜·영상ID·요약) 목록으로 읽는다."""
+    try:
+        text = MOA_BRIEF_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    heads = list(BRIEF_ENTRY_RE.finditer(text))
+    entries = []
+    for idx, head in enumerate(heads):
+        end = heads[idx + 1].start() if idx + 1 < len(heads) else len(text)
+        body_lines = [line.rstrip() for line in text[head.end():end].splitlines()]
+        body_lines = [line for line in body_lines if line.strip() and not line.strip().startswith("- 대표님 지시:")]
+        entries.append({"at": head.group(1), "video_id": head.group(2), "summary": "\n".join(body_lines)})
+    return entries
+
+
+def find_previous_analysis(db: DB, video_urls: list[str] | None) -> dict | None:
+    """이미 분석·정리한 영상인지 본다(① 공유 폴더 정리 파일 ② 최근 메신저 기록).
+
+    같은 영상을 다시 주면 Gemini 영상 입력을 또 쓰지 않고, 그때 정리한 요약만 되돌려 준다.
+    """
+    video_id = extract_video_id((video_urls or [""])[0])  # 마크가 실제로 보는 영상은 첫 링크 하나뿐이다
+    if not video_id:
+        return None
+    for entry in reversed(brief_entries()):
+        if entry["video_id"] == video_id:
+            return {**entry, "source": "brief"}
+    try:  # 정리 파일 쓰기가 실패했던 경우를 대비해 최근 지시 기록(tasks)도 본다
+        cond = "t.title like " + lit("%" + video_id + "%")
+        rows = db.q(f"""
+        select to_char(t.created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') as at,
+               coalesce((select m.body from public.messages m
+                          where m.sender_type = 'agent'
+                            and m.created_at >= t.created_at
+                            and m.created_at < t.created_at + interval '20 minutes'
+                          order by m.created_at limit 1), '') as body
+        from public.tasks t
+        where t.created_at > now() - interval '60 days' and ({cond})
+        order by t.created_at desc limit 1
+        """)
+    except Exception as error:
+        log("WARN", f"이전 분석 조회 실패: {str(error)[:160]}")
+        return None
+    if isinstance(rows, list) and rows:
+        body = (rows[0].get("body") or "").strip()
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        # 답장이 남아 있는 건(실제로 분석이 나간 건)만 '이미 분석'으로 본다 — 한도 실패 등은 다시 분석한다.
+        if lines:
+            return {"at": rows[0].get("at") or "", "video_id": video_id,
+                    "summary": "\n".join(lines[:6]), "source": "tasks"}
+    return None
+
+
+def format_prev_reply(prev: dict) -> str:
+    """이미 분석한 영상에 대한 답장 — 새 분석을 돌리지 않았다는 것과 그때 요약을 그대로 준다."""
+    raw = TASK_MARKER_RE.sub("", prev.get("summary") or "")
+    lines = [line.strip() for line in raw.splitlines() if line.strip()][:5]
+    summary = "\n".join(lines) or "(그때 정리한 내용이 남아 있지 않습니다)"
+    return (f"이미 {prev.get('at')}에 분석·정리된 영상입니다(영상 {prev.get('video_id')}). "
+            f"같은 영상이라 Gemini를 다시 부르지 않고 그때 정리한 내용만 그대로 드립니다.\n{summary}")
+
+
+def append_moa_brief(video_urls: list[str] | None, message: dict, summary_reply: str) -> bool:
+    """영상 분석 2단계(마크→모아)가 끝나면 모아의 정리를 공유 폴더에 날짜·영상ID와 함께 누적한다.
+
+    경로: D:\\LabStudio\\workspace\\moa-to-ruda-brief.md (LAB_WORKSPACE_DIR 로 바꿀 수 있다).
+    파일이 없으면 머리글을 붙여 새로 만들고, 있으면 뒤에 이어 붙인다. 쓰기 실패는 답장을 막지 않는다.
+    """
+    try:
+        url = (video_urls or [""])[0]
+        video_id = extract_video_id(url) or (url or "(링크 없음)")
+        lines = [line.strip() for line in (summary_reply or "").splitlines() if line.strip()]
+        summary = "\n".join(lines[:5]) or "(정리 내용 없음)"
+        stamp = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+        block = "\n".join([
+            f"## {stamp} · 영상 {video_id}",
+            f"- 대표님 지시: {(message.get('body') or '').strip()[:200]}",
+            summary,
+            "",
+            "",
+        ])
+        MOA_BRIEF_PATH.parent.mkdir(parents=True, exist_ok=True)
+        header = "" if MOA_BRIEF_PATH.exists() else "# 모아 → 루다 영상 분석 정리\n\n"
+        with MOA_BRIEF_PATH.open("a", encoding="utf-8") as handle:
+            handle.write(header + block)
+        log("INFO", f"모아 영상 정리 누적 — {MOA_BRIEF_PATH} (영상 {video_id})")
+        return True
+    except OSError as error:  # 공유 폴더가 없는 환경에서도 답장은 그대로 나가야 한다
+        log("WARN", f"모아 영상 정리 기록 실패({MOA_BRIEF_PATH}): {error}")
+        return False
+
+
 def relay_next(reply: str, agent_key: str) -> tuple[str, str, str] | None:
     for src, marker, nxt, stage in PIPELINE_MARKERS:
         if src == agent_key and marker in (reply or ""):
@@ -1580,6 +1687,8 @@ def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
         except Exception as error:
             log("WARN", f"릴레이 답장 저장 실패 {stage}: {error}")
             break
+        if stage in VIDEO_FINAL_STAGES:  # 모아의 최종 정리를 루다가 읽을 공유 폴더에 누적한다
+            append_moa_brief(video_urls, message, new_reply)
         touch_agent(db, nxt, "idle", f"릴레이 {stage} — {datetime.now(KST):%H:%M} ({model})")
         log("INFO", f"릴레이 {stage}: {AGENTS[agent]['name']}→{AGENTS[nxt]['name']} ({model})")
         made += 1
@@ -1616,9 +1725,15 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     dev = read_dev_status()
     live = format_live_context(ctx, dev, agent_key)
     video_urls = extract_youtube_urls(body) if agent_key == "mark" else []
+    # 이미 분석·정리한 영상이면 Gemini 영상 입력을 또 쓰지 않는다(중복 호출 방지)
+    prev_analysis = find_previous_analysis(db, video_urls) if video_urls else None
     prompt = build_prompt(agent_key, message, history, live, video_urls or None)
     try:
-        if agent_key == "mark" and video_urls:
+        if prev_analysis:
+            reply, model = format_prev_reply(prev_analysis), "cache:이전 분석(영상 ID 중복)"
+            log("INFO", f"이미 분석한 영상 — Gemini 호출 건너뜀 "
+                        f"({prev_analysis.get('video_id')}, {prev_analysis.get('source')})")
+        elif agent_key == "mark" and video_urls:
             if recent_quota(state):  # 방금 한도에 걸렸으면 영상 호출을 건너뛰고 사실대로 답한다
                 reply, model = QUOTA_NOTE, "gemini:quota(건너뜀)"
                 log("WARN", "마크 영상 분석 — 무료 한도 대기 중이라 호출 건너뜀")
@@ -1644,7 +1759,7 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     if len(reply) > 4000:
         reply = reply[:4000].rstrip() + " …"
     log("INFO", f"{AGENTS[agent_key]['name']} 답장({model}): {reply[:80]!r}")
-    wants_task = is_directive(body) and not message.get("task_id")
+    wants_task = is_directive(body) and not message.get("task_id") and not prev_analysis
     if dry_run:
         shown = reply
         if wants_task:
@@ -1702,7 +1817,8 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         except Exception as error:
             log("WARN", f"영상 분석 완료 처리 실패 #{new_task_id[:8]}: {error}")
     # 단계 표시([조사 완료] 등)가 있으면 다음 직원이 이어받는다(영상 링크는 마크→모아 2단계)
-    if not model.startswith("gemini:quota"):
+    # 이미 분석한 영상(prev_analysis)은 답장만 하고 릴레이를 열지 않는다 — 모아 정리도 이미 끝나 있다.
+    if not prev_analysis and not model.startswith("gemini:quota"):
         try:
             hops = run_relay(db, message, agent_key, reply, state, video_urls or None)
             if hops:
