@@ -21,7 +21,8 @@
   7. 답장에 릴레이 표시가 있으면 다음 직원이 이어받아 답한다(최대 6단계, 메시지당 1회씩).
      `모아 [조사 완료] → 마크 [조사 검증 완료]/[조사 반려] → 로기 [조립 완료] →
       마크 [검수 통과]/[수정 요청] → 로기 [업로드 완료] → 모아 [홍보 완료]`
-     유튜브 링크는 `마크 1차 분석 → 모아 적용안` 2단계로 이어진다.
+     유튜브 링크는 `마크 1차 분석 → 모아 적용안` **2단계에서 끝난다** — 모아의 적용안이
+     대표님께 드리는 마지막 보고이고, 그 뒤로는 어떤 단계 표시가 붙어도 이어받지 않는다.
   8. 15초마다 `public.lab_deploy` 를 확인해 최신 파일을 자동 반영한다(해시 비교 → 구문 검증 →
      git commit·push → 필요하면 프로세스 재기동). 테이블이 없으면 조용히 넘어간다.
   9. 실시간 현황은 **그 직원 담당 건만** 요약해 넣는다(전체 100여 건 나열 없음).
@@ -504,6 +505,8 @@ FACT_LINES = (
     "마크 [검수 통과]/[수정 요청] → 로기 [업로드 완료] → 모아 [홍보 완료]`다. **그 단계의 일을 실제로 끝냈을 때만** "
     "답장 마지막 줄에 해당 표시를 그대로 붙인다(붙이면 다음 직원이 자동으로 이어받는다). "
     "끝내지 않았거나 그냥 질문에 답하는 것이면 붙이지 않는다. 홍보 단계는 A1 이관 전까지 모아가 겸임한다.\n"
+    "12-1. **유튜브 영상 분석은 `마크 1차 분석 → 모아 적용안` 2단계로 끝난다.** 모아의 적용안이 대표님께 드리는 "
+    "마지막 보고이고, 그 답장에는 `[조사 완료]` 같은 단계 표시를 붙이지 않는다(영상 분석은 조사·조립·검수·업로드 단계가 없다).\n"
     "13. 회사 설립 취지와 업무 시간표는 아래 [Lab Studio 설립 취지]·[업무 시간표]에 적힌 것이 전부다. "
     "거기에 없는 규정·일정·시간표를 만들어 쓰지 않는다."
 )
@@ -750,6 +753,33 @@ def register_task(db: DB, message: dict, agent_key: str) -> str:
     if isinstance(rows, list) and rows:
         return str(rows[0].get("id") or "")
     return ""
+
+
+# ---------------------------------------------------------------- 지시 완료 처리
+def complete_task(db: DB, task_id: str, message_id: str = "", reply_id: str = "") -> None:
+    """그 답장 하나로 일이 끝나는 건(영상 분석 등)을 completed 로 닫는다.
+
+    등록만 해 두고 닫지 않으면 "대기 N건"에 영원히 쌓여, 다음 답장이 지어낸 목록을 만든다.
+    """
+    sql = f"""
+    with prev as (
+      select id, status from public.tasks
+      where id = {lit(task_id)}::uuid and status in ('pending', 'in_progress')
+    ), updated as (
+      update public.tasks t set status = 'completed', updated_at = now()
+      from prev where t.id = prev.id
+      returning t.id, prev.status as old_status
+    ), event as (
+      insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, details)
+      select updated.id, 'status_changed', updated.old_status, 'completed', 'system',
+             jsonb_build_object('source', 'messenger_worker', 'reason', 'answered_in_messenger',
+                                'message_id', {lit(message_id)}, 'reply_id', {lit(reply_id)})
+      from updated
+      returning task_id
+    )
+    select count(*)::int as n from event
+    """
+    db.q(sql)
 
 
 # ---------------------------------------------------------------- 프롬프트
@@ -1433,8 +1463,16 @@ RELAY_NEXT_HINT = {
     "수정": "`[수정 완료]`",
     "재검수": "`[검수 통과]` 또는 `[수정 요청]`",
     "홍보": "`[홍보 완료]`",
-    "영상 적용안": "`[적용안 완료]`",
+    # `영상 적용안`은 마지막 단계라 다음 단계 표시가 없다(RELAY_NEXT_HINT에 넣지 않는다).
 }
+# 영상 분석 릴레이의 마지막 단계 — 여기서 끝나고 다음 직원에게 넘기지 않는다.
+VIDEO_FINAL_STAGES = ("영상 적용안",)
+# 마지막 단계 답장에 섞여 들어온 파이프라인 표시(모델이 붙이는 경우가 있다)는 지운다.
+# 남겨 두면 "없는 후속 작업"을 한 것처럼 보이고, 다음 실행에서 릴레이가 다시 타 버린다.
+RELAY_MARKERS_RE = re.compile(
+    r"\[\s*(?:조사\s*완료|조사\s*검증\s*완료|조사\s*반려|조립\s*완료|검수\s*통과|"
+    r"수정\s*요청|수정\s*완료|업로드\s*완료|홍보\s*완료|적용안\s*완료)\s*\]"
+)
 RELAY_STEP_TASK = {
     "조사 검증": "넘겨받은 조사 결과의 사실·출처·수치를 확인하고, 통과면 통과 이유를, 부족하면 무엇이 빠졌는지 1~2줄로 적는다.",
     "조사 반려": "넘겨받은 조사가 부족한 이유를 적고, 다시 조사할 부분만 짧게 지시한다.",
@@ -1459,22 +1497,36 @@ def build_relay_prompt(agent_key: str, stage: str, from_key: str, prev_reply: st
                        message: dict) -> str:
     agent = AGENTS[agent_key]
     task_hint = RELAY_STEP_TASK.get(stage, "네 단계에서 할 일만 한다.")
-    return "\n".join([
+    video_final = stage in VIDEO_FINAL_STAGES
+    head = [
         f"너의 이름: {agent['name']} / 담당: {agent['role']}",
         f"지금 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M')} (KST)",
         "",
-        "[사내 릴레이 파이프라인]",
+        "[영상 분석 릴레이 — 마지막 단계]" if video_final else "[사내 릴레이 파이프라인]",
         f"- 단계: {stage} · 앞 단계 담당: {AGENTS[from_key]['name']}",
         f"- 대표님 원 지시: {(message.get('body') or '')[:600]}",
         "",
         f"[{AGENTS[from_key]['name']}가 남긴 결과]",
         (prev_reply or "")[:1500],
         "",
-        f"위 결과를 이어받아 '{task_hint}'를 한다.",
-        "실제로 하지 않은 일을 했다고 말하지 않는다. 인사·서론 없이 2~4문장, 전체 10줄 이내.",
-        f"답장 마지막 줄에 {RELAY_NEXT_HINT.get(stage, '해당 단계 표시')} 중 맞는 것을 그대로 붙인다.",
-        "해당 단계를 실제로 끝내지 않았으면 표시를 붙이지 않는다.",
-    ])
+    ]
+    if video_final:
+        tail = [
+            "이 단계가 이 릴레이의 **마지막**이다. 다음 직원에게 넘기지 않고 대표님께 드리는 보고로 끝낸다.",
+            "`[조사 완료]`·`[조사 검증 완료]`·`[조립 완료]` 같은 단계 표시를 절대 붙이지 않는다 — "
+            "붙이면 하지도 않은 조립·검수·업로드가 자동으로 시작된다.",
+            "실제로 하지 않은 일(노션에 정리했다·파일을 만들었다·조회수를 셌다)을 했다고 말하지 않는다.",
+            "대표님께 드리는 요약으로 쓴다: ① 이 영상에서 가져올 소재 1개 ② 우리 6채널 적용안(0원) 1~2개 "
+            "③ 다음에 할 일 1개. 존댓말 3~5문장, 전체 8줄 이내.",
+        ]
+    else:
+        tail = [
+            f"위 결과를 이어받아 '{task_hint}'를 한다.",
+            "실제로 하지 않은 일을 했다고 말하지 않는다. 인사·서론 없이 2~4문장, 전체 10줄 이내.",
+            f"답장 마지막 줄에 {RELAY_NEXT_HINT.get(stage, '해당 단계 표시')} 중 맞는 것을 그대로 붙인다.",
+            "해당 단계를 실제로 끝내지 않았으면 표시를 붙이지 않는다.",
+        ]
+    return "\n".join(head + tail)
 
 
 def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
@@ -1482,22 +1534,26 @@ def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
     """답장의 단계 표시를 보고 다음 직원에게 한 단계씩 넘긴다(메시지당 최대 MAX_RELAY).
 
     무한 루프 방지: ① 단계 표시가 있을 때만 ② 앞 단계 담당·표시가 맞을 때만
-    ③ 한 메시지에서 최대 MAX_RELAY 단계 ④ 영상 2단계 릴레이는 메시지당 1회.
+    ③ 한 메시지에서 최대 MAX_RELAY 단계 ④ 영상 분석은 `마크→모아` 한 단계로 종결.
+
+    영상 분석은 대표님께 드리는 2단계(마크 분석 → 모아 적용안)뿐이다. 마크 답장에 다른 단계
+    표시가 섞여 있어도 무시하고 모아에게만 넘기며, 모아의 적용안 답장 뒤에는 이어받지 않는다.
     """
     hops_map = state.get("relay") or {}
     given = int(hops_map.get(message["id"]) or 0)
     made = 0
     agent, body = agent_key, reply
-    video_pending = bool(video_urls) and agent_key == "mark"
+    video_chain = bool(video_urls) and agent_key == "mark"
     while made < MAX_RELAY and given < MAX_RELAY:
-        step = relay_next(body, agent)
-        if step:
-            _marker, nxt, stage = step
-        elif video_pending:
-            video_pending = False
+        if video_chain:  # 영상 분석 — 마크 1차 분석 뒤 모아 적용안 1단계로 끝난다
+            if made >= 1:
+                break
             nxt, stage = "moa", "영상 적용안"
         else:
-            break
+            step = relay_next(body, agent)
+            if not step:
+                break
+            _marker, nxt, stage = step
         prompt = build_relay_prompt(nxt, stage, agent, body, message)
         try:
             new_reply, model = generate(nxt, prompt)
@@ -1505,9 +1561,14 @@ def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
             log("WARN", f"릴레이 중단 {stage} → {AGENTS[nxt]['name']}: {str(error)[:160]}")
             break
         new_reply = TASK_MARKER_RE.sub("", new_reply).strip()
+        if stage in VIDEO_FINAL_STAGES:  # 마지막 단계 — 후속 릴레이 표시는 남기지 않는다
+            new_reply = RELAY_MARKERS_RE.sub("", new_reply).strip()
         if not new_reply:
             break
-        head = f"[릴레이 {stage} · {AGENTS[agent]['name']}→{AGENTS[nxt]['name']}]"
+        if stage in VIDEO_FINAL_STAGES:  # 영상 분석은 모아 적용안이 마지막 — 대표님 보고로 끝난다
+            head = f"[릴레이 {stage} · {AGENTS[agent]['name']}→{AGENTS[nxt]['name']} · 대표님 보고]"
+        else:
+            head = f"[릴레이 {stage} · {AGENTS[agent]['name']}→{AGENTS[nxt]['name']}]"
         try:
             insert_reply(db, nxt, (head + "\n" + new_reply)[:4000], message.get("task_id"))
         except Exception as error:
@@ -1600,12 +1661,15 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
 
     touch_agent(db, agent_key, "working", f"메신저 답장 작성 — {datetime.now(KST):%H:%M}")
     task_note = ""
+    new_task_id = ""
     if wants_task:  # 지시면 tasks 에 pending 1건 등록 → 답장 끝에 [지시 등록: #앞8자리]
         try:
-            new_task = register_task(db, message, agent_key)
-            if new_task:
-                task_note = f"\n\n[지시 등록: #{new_task[:8]}]"
-                log("INFO", f"지시 등록 완료 #{new_task[:8]} (담당 {AGENTS[agent_key]['name']})")
+            new_task_id = register_task(db, message, agent_key) or ""
+            if new_task_id:
+                # 영상 분석은 이 답장 하나로 끝난다 — '지시 등록' 표시는 붙이지 않고 아래에서 바로 닫는다.
+                if not (agent_key == "mark" and video_urls):
+                    task_note = f"\n\n[지시 등록: #{new_task_id[:8]}]"
+                log("INFO", f"지시 등록 완료 #{new_task_id[:8]} (담당 {AGENTS[agent_key]['name']})")
         except Exception as error:
             log("WARN", f"지시 등록 실패 {message['id'][:8]}: {error}")
     reply = reply + task_note
@@ -1624,6 +1688,13 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         return False
     touch_agent(db, agent_key, "idle", f"메신저 답장 완료 — {datetime.now(KST):%H:%M} ({model})")
     log("INFO", f"답장 저장 완료 {reply_id[:8] if reply_id else '(id 없음)'}")
+    # 영상 분석 지시는 이 답장으로 끝났으니 tasks 에서도 바로 닫는다(중복·미완료 대기로 남기지 않는다)
+    if new_task_id and agent_key == "mark" and video_urls:
+        try:
+            complete_task(db, new_task_id, message["id"], reply_id)
+            log("INFO", f"영상 분석 지시 완료 처리 #{new_task_id[:8]}")
+        except Exception as error:
+            log("WARN", f"영상 분석 완료 처리 실패 #{new_task_id[:8]}: {error}")
     # 단계 표시([조사 완료] 등)가 있으면 다음 직원이 이어받는다(영상 링크는 마크→모아 2단계)
     if not model.startswith("gemini:quota"):
         try:
