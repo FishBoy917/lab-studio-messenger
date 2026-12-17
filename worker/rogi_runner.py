@@ -507,10 +507,15 @@ def git(repo: Path, *args: str, timeout: int = GIT_TIMEOUT) -> tuple[int, str]:
 
 
 def repo_dirty(repo: Path) -> str:
+    """사람이 작업 중인 변경(추적 중인 파일의 수정·스테이징)만 돌려준다.
+
+    새 파일(??)은 배포 백업·산출물 같은 잡동사니일 뿐이라 막지 않는다.
+    """
     code, out = git(repo, "status", "--porcelain")
     if code != 0:
         return f"git status 실패: {out[:200]}"
-    return out
+    tracked = [line for line in out.splitlines() if line.strip() and not line.startswith("??")]
+    return "\n".join(tracked)
 
 
 def pick_repo(task: dict) -> tuple[Path, str]:
