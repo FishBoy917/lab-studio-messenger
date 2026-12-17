@@ -33,7 +33,8 @@ language sql immutable as $$
     ('vector',       '벡터 라이더 랩', '@VectorRider3',  'UCTicoh7kANjvtllDUFQTXPw', 2),
     ('lighthouse',   '등대지기',       '@등대지기-c4m',  'UC_wwkLHzkaAxx60A_gKkhWw', 3),
     ('comma',        '쉼표의자리',     '@쉼표의자리',     'UCf5tkvHC-PSgkOIvhtiQSZw', 4),
-    ('nyunkkambbak', '눈깜빡',         '@눈깜빡',         'UCqHDTgeNBG0yiUHdeBJaFbQ', 5);
+    ('nyunkkambbak', '눈깜빡',         '@눈깜빡',         'UCqHDTgeNBG0yiUHdeBJaFbQ', 5),
+    ('commafinds',   'Comma Finds',    '@commafinds',    'UCmbeAtkv7MmivSkjZ2QqJ6w', 6);
 $$;
 
 create or replace function app_private.yt_api_key()
