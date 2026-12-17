@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-17T05:20:00+09:00",
+  "updated": "2026-12-17T21:25:00+09:00",
   "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태·제목은 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
   "items": [
     {
@@ -107,101 +107,13 @@
     },
     {
       "code": "R-08",
-      "name": "12/22 미니PC 즉시 투입 패키지",
+      "name": "미니PC 즉시 투입 패키지 (도구·조립기 완료)",
       "scope": "전체",
       "purpose": "쇼츠 조립기·스피커 캐스트·1-Click 셋업을 미니PC 도착 전에 미리 완성",
       "reviewer": "루다·대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
+      "progress": 70,
+      "period": "2026-12-17 ~",
       "task": "8e8f84c2",
-      "status": "pending"
-    },
-    {
-      "code": "R-09",
-      "name": "개인 Gems 8종 통합 챗봇 탭",
-      "scope": "부서",
-      "purpose": "백업해 둔 Gems 8종을 관제실 한 탭의 개인 챗봇으로 합침(비공개 인증·API 중계)",
-      "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "6531bd78",
-      "status": "pending"
-    },
-    {
-      "code": "R-10",
-      "name": "트래픽 탭 6채널 확장 (Comma Finds)",
-      "scope": "전체",
-      "purpose": "수집 스크립트와 관제실 트래픽 탭을 5채널에서 6채널로 늘림",
-      "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "088d3723",
-      "status": "pending"
-    },
-    {
-      "code": "R-11",
-      "name": "IoT 스피커 로컬 볼륨 조절",
-      "scope": "전체",
-      "purpose": "미니PC가 같은 Wi-Fi의 구글 미니 스피커 볼륨을 읽고 조절(Chromecast 로컬 제어)",
-      "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "829772e2",
-      "status": "pending"
-    },
-    {
-      "code": "R-12",
-      "name": "클릭·트래픽 집계 연동 점검",
-      "scope": "전체",
-      "purpose": "인포크 클릭 0의 원인과 쿠팡·알리·SNS 수치 수집 방식을 미니PC에서 점검",
-      "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "91841a47",
-      "status": "pending"
-    },
-    {
-      "code": "R-13",
-      "name": "IoT 외출·귀가 버튼 복구",
-      "scope": "전체",
-      "purpose": "폰 Wi-Fi 매크로가 멈춰도 집 밖에서 외출·귀가 모드를 실행할 수 있게 복구",
-      "reviewer": "루다·대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "b762926f",
-      "status": "pending"
-    },
-    {
-      "code": "R-14",
-      "name": "계절가전 제빙기 자동 ON/OFF",
-      "scope": "전체",
-      "purpose": "여름 온도 기준으로 5번 멀티탭 4구(5-4) 제빙기를 켜고 끄는 규칙 추가",
-      "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "4f3dadfa",
-      "status": "pending"
-    },
-    {
-      "code": "R-15",
-      "name": "트래픽 탭 상단 고정 (sticky)",
-      "scope": "전체",
-      "purpose": "스크롤해도 시간대 헤더와 '📊 채널 운영 평가' 박스가 위에 붙어 있게",
-      "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "5d2741e1",
-      "status": "pending"
-    },
-    {
-      "code": "R-16",
-      "name": "Rider Log 주간목표 머리 고정",
-      "scope": "개인",
-      "purpose": "주간 목표 화면을 내려도 '이번 주 출금 방어 목표까지…' 브리핑과 주차 선택이 붙어 있게",
-      "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "574de3d3",
       "status": "pending"
     },
     {
@@ -227,50 +139,6 @@
       "status": "pending"
     },
     {
-      "code": "P3",
-      "name": "오늘 현황 숫자 클릭 → 작업 목록",
-      "scope": "전체",
-      "purpose": "사무실 상단 숫자를 누르면 그 상태의 실제 작업 목록이 열리게",
-      "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "507ea1be",
-      "status": "pending"
-    },
-    {
-      "code": "P4",
-      "name": "Rider Log 앱 다크모드 수정",
-      "scope": "개인",
-      "purpose": "현장 앱에서 다크모드가 실제 화면에 적용되지 않는 문제 수정",
-      "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "846953ca",
-      "status": "pending"
-    },
-    {
-      "code": "P5",
-      "name": "3D 사무실 애니메이션·스위치 색상",
-      "scope": "전체",
-      "purpose": "3D 사무실에 직원·작업 애니메이션, IoT 스위치 ON/OFF 색 구분",
-      "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "37182279",
-      "status": "pending"
-    },
-    {
-      "code": "P6",
-      "name": "자체 링크 허브 사이트 (인포크 대체)",
-      "scope": "전체",
-      "purpose": "채널별 주소로 상품을 나눠 보여 주고 클릭을 채널·상품별로 집계",
-      "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-22 ~",
-      "task": "c380dccd",
-      "status": "pending"
-    },
-    {
       "code": "A1",
       "name": "홍보팀 SNS·댓글 자동화 모듈",
       "scope": "부서",
@@ -293,14 +161,47 @@
       "status": "pending"
     },
     {
-      "code": "A3",
-      "name": "생활 데이터 수집·장부 자동 입력",
-      "scope": "부서",
-      "purpose": "알리 출석·장바구니 가격, 고양 월세 매물, Gmail 영수증을 Rider Log로",
-      "reviewer": "루다·대표님",
+      "code": "P6",
+      "name": "자체 링크 허브 사이트 (인포크 대체)",
+      "scope": "전체",
+      "purpose": "채널별 주소로 상품을 나눠 보여 주고 클릭을 채널·상품별로 집계",
+      "reviewer": "대표님",
       "progress": 0,
       "period": "2026-12-22 ~",
-      "task": "b3040f42",
+      "task": "c380dccd",
+      "status": "pending"
+    },
+    {
+      "code": "R-10",
+      "name": "트래픽 탭 6채널 확장 (Comma Finds)",
+      "scope": "전체",
+      "purpose": "수집 스크립트와 관제실 트래픽 탭을 5채널에서 6채널로 늘림",
+      "reviewer": "루다",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "088d3723",
+      "status": "pending"
+    },
+    {
+      "code": "R-12",
+      "name": "클릭·트래픽 집계 연동 점검",
+      "scope": "전체",
+      "purpose": "인포크 클릭 0의 원인과 쿠팡·알리·SNS 수치 수집 방식을 미니PC에서 점검",
+      "reviewer": "루다",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "91841a47",
+      "status": "pending"
+    },
+    {
+      "code": "P3",
+      "name": "오늘 현황 숫자 클릭 → 작업 목록",
+      "scope": "전체",
+      "purpose": "사무실 상단 숫자를 누르면 그 상태의 실제 작업 목록이 열리게",
+      "reviewer": "대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "507ea1be",
       "status": "pending"
     },
     {
@@ -312,6 +213,105 @@
       "progress": 0,
       "period": "2026-12-22 ~",
       "task": "c5928d55",
+      "status": "pending"
+    },
+    {
+      "code": "R-15",
+      "name": "트래픽 탭 상단 고정 (sticky)",
+      "scope": "전체",
+      "purpose": "스크롤해도 시간대 헤더와 '📊 채널 운영 평가' 박스가 위에 붙어 있게",
+      "reviewer": "대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "5d2741e1",
+      "status": "pending"
+    },
+    {
+      "code": "A3",
+      "name": "생활 데이터 수집·장부 자동 입력",
+      "scope": "부서",
+      "purpose": "알리 출석·장바구니 가격, 고양 월세 매물, Gmail 영수증을 Rider Log로",
+      "reviewer": "루다·대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "b3040f42",
+      "status": "pending"
+    },
+    {
+      "code": "P4",
+      "name": "Rider Log 앱 다크모드 수정",
+      "scope": "개인",
+      "purpose": "현장 앱에서 다크모드가 실제 화면에 적용되지 않는 문제 수정",
+      "reviewer": "대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "846953ca",
+      "status": "pending"
+    },
+    {
+      "code": "R-16",
+      "name": "Rider Log 주간목표 머리 고정",
+      "scope": "개인",
+      "purpose": "주간 목표 화면을 내려도 '이번 주 출금 방어 목표까지…' 브리핑과 주차 선택이 붙어 있게",
+      "reviewer": "대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "574de3d3",
+      "status": "pending"
+    },
+    {
+      "code": "R-09",
+      "name": "개인 Gems 8종 통합 챗봇 탭",
+      "scope": "개인",
+      "purpose": "백업해 둔 Gems 8종을 관제실 한 탭의 개인 챗봇으로 합침(비공개 인증·API 중계)",
+      "reviewer": "루다",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "6531bd78",
+      "status": "pending"
+    },
+    {
+      "code": "R-11",
+      "name": "IoT 스피커 로컬 볼륨 조절",
+      "scope": "전체",
+      "purpose": "미니PC가 같은 Wi-Fi의 구글 미니 스피커 볼륨을 읽고 조절(Chromecast 로컬 제어)",
+      "reviewer": "루다",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "829772e2",
+      "status": "pending"
+    },
+    {
+      "code": "R-13",
+      "name": "IoT 외출·귀가 버튼 복구",
+      "scope": "전체",
+      "purpose": "폰 Wi-Fi 매크로가 멈춰도 집 밖에서 외출·귀가 모드를 실행할 수 있게 복구",
+      "reviewer": "루다·대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "b762926f",
+      "status": "pending"
+    },
+    {
+      "code": "R-14",
+      "name": "계절가전 제빙기 자동 ON/OFF",
+      "scope": "전체",
+      "purpose": "여름 온도 기준으로 5번 멀티탭 4구(5-4) 제빙기를 켜고 끄는 규칙 추가",
+      "reviewer": "루다",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "4f3dadfa",
+      "status": "pending"
+    },
+    {
+      "code": "P5",
+      "name": "3D 사무실 애니메이션·스위치 색상",
+      "scope": "전체",
+      "purpose": "3D 사무실에 직원·작업 애니메이션, IoT 스위치 ON/OFF 색 구분",
+      "reviewer": "대표님",
+      "progress": 0,
+      "period": "2026-12-22 ~",
+      "task": "37182279",
       "status": "pending"
     }
   ]
