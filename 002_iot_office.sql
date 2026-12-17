@@ -12,7 +12,7 @@
 alter table app_private.settings
   add column if not exists iot_push_token_sha256 text;
 
--- 1) 최신 상태 1행
+-- 1) 최신 상태 1행 (3D 시각화 및 직관적 색상 구분 반영)
 create table if not exists public.iot_snapshots (
   singleton boolean primary key default true check (singleton),
   captured_at timestamptz not null default now(),

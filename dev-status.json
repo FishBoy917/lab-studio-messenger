@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-18T01:57:05+09:00",
+  "updated": "2026-12-18T02:01:01+09:00",
   "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태·제목은 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
   "items": [
     {
@@ -312,10 +312,11 @@
       "scope": "전체",
       "purpose": "3D 사무실에 직원·작업 애니메이션, IoT 스위치 ON/OFF 색 구분",
       "reviewer": "대표님",
-      "progress": 0,
-      "period": "2026-12-18 ~",
+      "progress": 90,
+      "period": "2026-12-18",
       "task": "37182279",
-      "status": "pending"
+      "status": "in_progress",
+      "note": "개발완료 · 루다 검수대기"
     }
   ]
 }
