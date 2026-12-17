@@ -401,6 +401,25 @@ def pick_repo(task: dict) -> tuple[Path, str]:
     return default, default.name
 
 
+def repos_to_check() -> list[Path]:
+    """점검 대상 저장소(존재하는 .git 만)."""
+    default = Path(os.environ.get("ROGI_REPO") or BASE_DIR.parent).resolve()
+    rider = Path(os.environ.get("ROGI_RIDER_REPO") or (BASE_DIR.parent.parent / "rider-manager")).resolve()
+    return [path for path in (default, rider) if (path / ".git").exists()]
+
+
+def dirty_repo_note() -> str:
+    """미커밋 변경이 있는 저장소 이름·첫 줄. 없으면 빈 문자열.
+
+    사람이 작업 중인 저장소를 건드리지 않기 위해, 지시를 집기 **전에** 점검한다.
+    (집은 뒤에 걸리면 30초마다 같은 보류 메시지가 반복되므로 여기서 조용히 건너뛴다.)"""
+    for repo in repos_to_check():
+        out = repo_dirty(repo)
+        if out:
+            return f"{repo.name}: {out.splitlines()[0][:80]}"
+    return ""
+
+
 # ---------------------------------------------------------------- 파일 고르기
 def safe_relpath(rel: str) -> str | None:
     rel = (rel or "").replace("\\", "/").strip()
@@ -681,8 +700,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     if dirty:
         log("WARN", f"{repo_name} 미커밋 변경이 있어 이번엔 손대지 않습니다: {dirty.splitlines()[0][:80]}")
         if not dry_run:
-            set_status(db, task_id, "pending", {"reason": "repo dirty", "repo": str(repo)}, from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] {repo_name}에 미커밋 변경이 남아 있어 이번 지시는 잠시 보류했습니다. 정리되면 바로 이어서 하겠습니다.", task_id)
+            # 보류 메시지는 점검 시작 시 이미 한 번 걸러지므로 여기서는 기록만 한다(30초 반복 방지)
+            set_status(db, task_id, "pending", {"reason": "repo dirty", "repo": str(repo)},
+                       from_status="in_progress")
         return "skipped"
 
     files = list_repo_files(repo)
@@ -817,6 +837,14 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
     if not dry_run and len(runs) >= limit:
         log("INFO", f"한 시간 자동 커밋 한도({limit}건)에 닿아 이번 점검은 건너뜁니다")
         return "none"
+
+    if not dry_run:  # 사람이 작업 중인 저장소를 건드리지 않는다 — 지시를 집기 전에 조용히 건너뛴다
+        note = dirty_repo_note()
+        if note:
+            log("INFO", f"저장소에 미커밋 변경이 있어 이번 점검은 건너뜁니다 — {note}")
+            state["last_check"] = now_iso()
+            write_state(state)
+            return "none"
 
     task = select_task(db, state.get("since", ""), task_hint)
     if not task:
