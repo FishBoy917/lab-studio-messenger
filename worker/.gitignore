@@ -5,3 +5,6 @@ state.json
 worker.log
 worker.log.1
 worker.lock
+rogi_state.json
+rogi.log
+rogi.log.1

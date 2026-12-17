@@ -1,0 +1,902 @@
+#!/usr/bin/env python3
+"""P1 — 로기 0원 자동개발 실행기 (rogi_runner.py).
+
+미니PC에는 Copilot CLI 가 없다. 그래서 무료 API(Gemini / Groq) + git + gh 만으로
+`public.tasks` 의 **로기 새 지시**를 실제 코드 수정 → 구문 검증 → 커밋·푸시까지 이어 간다.
+
+흐름 (한 번에 지시 1건)
+  1. `public.tasks` 에서 `assignee='로기'` + `status='pending'` + **활성 시각 이후 생성** 1건을 고른다.
+     (활성 시각 = 처음 실행 때의 시각. 그 전에 쌓여 있던 12/22 대기 지시는 자동으로 건드리지 않는다.)
+  2. `in_progress` 로 원자적 전환(update ... where status='pending' returning) → 메신저에 착수 한 줄.
+  3. 지시 내용으로 대상 저장소(lab-studio-messenger / rider-manager)를 고르고, 관련 파일 목록·본문을 읽는다.
+  4. 무료 API 로 **JSON 수정안**(찾을 원문 → 바꿀 원문)을 만든다.
+  5. 메모리에서 먼저 적용해 보고 구문 검증(py_compile / node --check / json.loads)을 통과한 것만 실제 파일에 쓴다.
+  6. `git add` → `git commit` → `git push origin main`.
+  7. `completed`(또는 실패 시 `on_hold`) 로 전환하고 메신저에 커밋 해시와 함께 결과 한 줄을 남긴다.
+
+실행
+  python worker/rogi_runner.py --once                # 새 지시 1건 처리 시도
+  python worker/rogi_runner.py --once --dry-run      # 모델·검증까지만, 적용/커밋/푸시/DB 변경 없음
+  python worker/rogi_runner.py --once --task 8f2a1c4e   # 특정 지시 하나만 (활성 시각 무시)
+  python worker/rogi_runner.py                       # 상시 (기본 30초 간격)
+
+설정 (.env — 코드에 비밀값을 넣지 않는다)
+  GEMINI_API_KEY / GROQ_API_KEY   무료 API 키 (messenger_worker.py 와 같은 .env)
+  ROGI_INTERVAL       점검 주기(초, 기본 30)
+  ROGI_REPO           관제실 저장소 경로 (기본: 이 폴더의 상위 = lab-studio-messenger)
+  ROGI_RIDER_REPO     Rider Log 저장소 경로 (기본: 상위의 형제 폴더 rider-manager)
+  ROGI_MAX_PER_HOUR   한 시간에 자동 커밋할 최대 건수 (기본 6)
+  ROGI_SINCE          활성 시각을 직접 지정(ISO). 비우면 처음 실행 시각이 기준.
+
+안전장치
+  - `.env`·비밀값·state/log/lock 파일은 수정 대상에서 제외한다. 파일 삭제는 하지 않는다.
+  - 수정 파일은 한 번에 4개, 파일당 200KB 까지. 찾을 원문은 그 파일 안에서 정확히 1번만 나와야 한다.
+  - 구문 검증이 하나라도 실패하면 파일을 원래대로 되돌리고 `on_hold` 로 보고한다.
+  - 푸시가 실패하면 시작 시점 커밋으로 `git reset --hard` 하고 `on_hold` 로 보고한다.
+  - 저장소에 미커밋 변경이 있으면 손대지 않는다(사람이 작업 중인 것으로 본다).
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE_DIR))
+
+try:  # messenger_worker 의 DB·로그·모델 호출을 그대로 쓴다(같은 폴더).
+    import messenger_worker as mw  # type: ignore
+except Exception:  # 단독 실행 사고 대비 — 아래 폴백을 쓴다
+    mw = None  # type: ignore
+
+KST = timezone(timedelta(hours=9))
+DEFAULT_REF = "odqxvjmllpmpbqgrdeyv"
+UA = "lab-studio-rogi-runner/1.0 (+https://fishboy917.github.io/lab-studio-messenger/)"
+
+AGENT_KEY = "rogi"
+AGENT_NAME = "로기"
+
+STATE_NAME = "rogi_state.json"
+LOG_NAME = "rogi.log"
+LOG_MAX_BYTES = 2_000_000
+
+MAX_FILES = 4                 # 한 번에 바꾸는 파일 수
+MAX_FILE_BYTES = 200_000      # 파일 하나 최대 크기
+MAX_CONTEXT_CHARS = 120_000   # 모델에 넣는 코드 전체 길이
+MAX_FILE_CHARS = 40_000       # 파일 하나를 모델에 넣을 때 최대 길이
+COMPACT_TOTAL_CHARS = 14_000  # Groq(TPM 8,000) 폴백용 축약 컨텍스트
+COMPACT_FILE_CHARS = 5_000
+MAX_MODEL_ATTEMPTS = 3        # 일시 오류(503·429) 때 다음 점검에서 다시 시도
+MAX_OUTPUT_TOKENS = 4000
+DEFAULT_INTERVAL = 30
+DEFAULT_MAX_PER_HOUR = 6
+GIT_TIMEOUT = 120
+
+ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".css", ".html", ".json", ".md", ".txt",
+             ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv"}
+DENY_NAMES = {".env", ".env.example", "state.json", "worker.log", "worker.log.1",
+              "worker.lock", STATE_NAME, LOG_NAME, "package-lock.json"}
+DENY_DIRS = {".git", "__pycache__", "node_modules", "backup", ".venv", "venv", "dist", "build"}
+
+REPO_KEYWORDS = re.compile(r"rider|라이더|장부|ledger|배달|일과표|정산")
+SKIP_TASK_RE = re.compile(r"^\s*\[?(?:P\d|R-\d|A\d|W\d)\]?\s*$")
+
+
+# ---------------------------------------------------------------- 설정 / 로그
+def load_env() -> None:
+    if mw is not None and hasattr(mw, "load_env"):
+        mw.load_env()
+        return
+    for path in (BASE_DIR / ".env", BASE_DIR.parent / ".env"):
+        if not path.exists():
+            continue
+        try:
+            for raw in path.read_text(encoding="utf-8-sig").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                if key.strip() and key.strip() not in os.environ:
+                    os.environ[key.strip()] = value.strip().strip('"').strip("'")
+        except OSError:
+            continue
+
+
+LOG_PATH = Path(os.environ.get("ROGI_LOG") or (BASE_DIR / LOG_NAME))
+
+
+def log(level: str, message: str) -> None:
+    stamp = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    line = f"{stamp} [{level}] {message}"
+    print(line, flush=True)
+    try:
+        if LOG_PATH.exists() and LOG_PATH.stat().st_size > LOG_MAX_BYTES:
+            LOG_PATH.replace(LOG_PATH.with_name(LOG_PATH.name + ".1"))
+        with LOG_PATH.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+# ---------------------------------------------------------------- Supabase
+class SimpleDB:
+    """messenger_worker 를 못 불러올 때만 쓰는 최소 구현."""
+
+    def __init__(self, ref: str, token: str):
+        self.url = f"https://api.supabase.com/v1/projects/{ref}/database/query"
+        self.token = token
+
+    def q(self, sql: str):
+        import urllib.request
+        body = json.dumps({"query": sql}).encode()
+        req = urllib.request.Request(self.url, data=body, method="POST")
+        req.add_header("Authorization", "Bearer " + self.token)
+        req.add_header("Content-Type", "application/json")
+        req.add_header("User-Agent", UA)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read().decode("utf-8") or "null")
+
+
+def lit(value) -> str:
+    if mw is not None:
+        return mw.lit(value)
+    if value is None:
+        return "null"
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def make_db(token: str):
+    ref = os.environ.get("LAB_REF", DEFAULT_REF).strip() or DEFAULT_REF
+    if mw is not None:
+        return mw.DB(ref, token)
+    return SimpleDB(ref, token)
+
+
+# ---------------------------------------------------------------- 모델 호출
+def _gemini(model: str, system: str, user: str, max_tokens: int = MAX_OUTPUT_TOKENS) -> str:
+    if mw is not None:
+        return mw.call_gemini(model, system, user)
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY 없음")
+    import urllib.request
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    payload = {
+        "system_instruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": max_tokens},
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST")
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"]).strip()
+
+
+def _groq(system: str, user: str) -> str:
+    if mw is not None:
+        return mw.call_groq(system, user)
+    key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("GROQ_API_KEY 없음")
+    import urllib.request
+    payload = {
+        "model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "temperature": 0.2, "max_tokens": MAX_OUTPUT_TOKENS, "reasoning_effort": "low",
+    }
+    req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",
+                                 data=json.dumps(payload).encode(), method="POST")
+    req.add_header("Authorization", "Bearer " + key)
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return (data["choices"][0]["message"]["content"] or "").strip()
+
+
+def ask_model(system: str, user: str, user_compact: str = "") -> tuple[str, str]:
+    """무료 라우트를 순서대로 시도한다. (응답, 모델 라벨)
+
+    Gemini 는 긴 컨텍스트를 그대로, Groq 무료 티어는 분당 토큰 한도(8,000)가 있어
+    축약한 컨텍스트(user_compact)로 넘긴다.
+    """
+    models = [item.strip() for item in
+              (os.environ.get("ROGI_GEMINI_MODELS")
+               or "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest").split(",")
+              if item.strip()]
+    routes = [(f"gemini:{model}", (lambda m=model: _gemini(m, system, user))) for model in models]
+    routes.append((f"groq:{os.environ.get('GROQ_MODEL', 'openai/gpt-oss-120b')}",
+                   lambda: _groq(system, user_compact or user)))
+    errors = []
+    for label, call in routes:
+        try:
+            text = call()
+            if text and text.strip():
+                return text, label
+            errors.append(f"{label} → 빈 응답")
+        except Exception as error:  # 다음 후보로
+            errors.append(f"{label} → {error}")
+            log("WARN", f"모델 실패 {label}: {str(error)[:200]}")
+    raise RuntimeError("모든 모델 실패: " + " | ".join(errors))
+
+
+def parse_json_object(text: str) -> dict:
+    raw = (text or "").strip()
+    raw = re.sub(r"^```(?:json)?\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw).strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("JSON 객체를 찾지 못했습니다")
+    return json.loads(raw[start:end + 1])
+
+
+# ---------------------------------------------------------------- 상태 파일
+def state_path() -> Path:
+    base = Path(os.environ.get("WORKER_STATE_DIR") or BASE_DIR)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        base = Path("/tmp")
+    return base / STATE_NAME
+
+
+def read_state() -> dict:
+    path = state_path()
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def write_state(state: dict) -> None:
+    path = state_path()
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------- DB 조회/기록
+def select_task(db, since: str, task_hint: str = "") -> dict | None:
+    where = ["t.assignee in ('로기', 'rogi', 'Rogi')", "t.status = 'pending'"]
+    if task_hint:
+        where.append(f"t.id::text like {lit(task_hint.lower() + '%')}")
+    elif since:
+        where.append(f"t.created_at > {lit(since)}::timestamptz")
+    sql = f"""
+    select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
+      select t.id::text as id, t.title, coalesce(t.description, '') as description,
+             t.status, t.assignee, t.created_at::text as created_at,
+             coalesce((select jsonb_agg(e.details)::text from public.task_events e
+                       where e.task_id = t.id and e.event_type = 'created'), '[]') as created_details
+      from public.tasks t
+      where {' and '.join(where)}
+      order by t.created_at
+      limit 5
+    ) as x
+    """
+    rows = db.q(sql)
+    data = rows[0]["rows"] if isinstance(rows, list) and rows else []
+    for item in data or []:
+        if is_deferred(item):
+            log("INFO", f"건너뜀(시작 예정일 이후 지시) {item['id'][:8]}: {item['title'][:40]}")
+            continue
+        return item
+    return None
+
+
+def is_deferred(task: dict) -> bool:
+    """`start_after` 가 미래인 지시(예: 2026-12-22 미니PC 이후)는 자동 실행하지 않는다."""
+    text = (task.get("description") or "") + " " + (task.get("created_details") or "")
+    if "start_after" not in text:
+        return False
+    match = re.search(r"start_after\"?\s*[:\s]\s*\"?(\d{4}-\d{2}-\d{2})", text)
+    if not match:
+        return True
+    try:
+        start = datetime.strptime(match.group(1), "%Y-%m-%d").replace(tzinfo=KST)
+    except ValueError:
+        return True
+    return start > datetime.now(KST)
+
+
+def claim_task(db, task_id: str) -> bool:
+    sql = f"""
+    update public.tasks set status = 'in_progress', updated_at = now()
+    where id = {lit(task_id)}::uuid and status = 'pending'
+    returning id::text as id
+    """
+    rows = db.q(sql)
+    return bool(isinstance(rows, list) and rows)
+
+
+def set_status(db, task_id: str, status: str, details: dict, from_status: str = "in_progress") -> None:
+    sql = f"""
+    with upd as (
+      update public.tasks set status = {lit(status)}, updated_at = now()
+      where id = {lit(task_id)}::uuid
+      returning id
+    )
+    insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, actor_id, details)
+    select upd.id, 'status_changed', {lit(from_status)}, {lit(status)}, 'agent',
+           (select id from public.agents where agent_key = {lit(AGENT_KEY)}),
+           {lit(json.dumps(details, ensure_ascii=False))}::jsonb
+    from upd
+    returning task_id::text as id
+    """
+    try:
+        db.q(sql)
+    except Exception as error:
+        log("WARN", f"상태 기록 실패 {task_id[:8]} → {status}: {error}")
+
+
+def say(db, body: str, task_id: str = "") -> None:
+    """로기 명의로 메신저에 한 줄 남긴다(사내 메신저 = public.messages)."""
+    sql = f"""
+    insert into public.messages (task_id, sender_type, sender_id, body)
+    values ({lit(task_id) + '::uuid' if task_id else 'null'}, 'agent',
+            (select id from public.agents where agent_key = {lit(AGENT_KEY)}),
+            {lit(body[:2000])})
+    returning id::text as id
+    """
+    try:
+        db.q(sql)
+    except Exception as error:
+        log("WARN", f"메신저 기록 실패: {error}")
+
+
+def touch_agent(db, status: str, note: str) -> None:
+    if mw is not None:
+        mw.touch_agent(db, AGENT_KEY, status, note)
+        return
+    sql = ("update public.agents set "
+           f"status = {lit(status)}, status_note = {lit(note[:200])}, status_at = now(), "
+           f"last_seen_at = now() where agent_key = {lit(AGENT_KEY)}")
+    try:
+        db.q(sql)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- git
+def git(repo: Path, *args: str, timeout: int = GIT_TIMEOUT) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 124, f"git 실행 실패: {error}"
+    out = (proc.stdout or b"").decode("utf-8", "replace") + (proc.stderr or b"").decode("utf-8", "replace")
+    return proc.returncode, out.strip()
+
+
+def repo_dirty(repo: Path) -> str:
+    code, out = git(repo, "status", "--porcelain")
+    if code != 0:
+        return f"git status 실패: {out[:200]}"
+    return out
+
+
+def pick_repo(task: dict) -> tuple[Path, str]:
+    text = (task.get("title") or "") + " " + (task.get("description") or "")
+    default = Path(os.environ.get("ROGI_REPO") or BASE_DIR.parent).resolve()
+    rider = Path(os.environ.get("ROGI_RIDER_REPO") or (BASE_DIR.parent.parent / "rider-manager")).resolve()
+    if REPO_KEYWORDS.search(text) and rider.exists():
+        return rider, "rider-manager"
+    return default, default.name
+
+
+# ---------------------------------------------------------------- 파일 고르기
+def safe_relpath(rel: str) -> str | None:
+    rel = (rel or "").replace("\\", "/").strip()
+    while rel.startswith("./"):
+        rel = rel[2:]
+    if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        return None
+    parts = Path(rel).parts
+    if any(part in DENY_DIRS for part in parts[:-1]):
+        return None
+    if Path(rel).name in DENY_NAMES or Path(rel).name.startswith(".env"):
+        return None
+    if Path(rel).suffix.lower() not in ALLOW_EXT:
+        return None
+    return rel
+
+
+def list_repo_files(repo: Path) -> list[str]:
+    code, out = git(repo, "ls-files")
+    files = []
+    if code == 0:
+        for line in out.splitlines():
+            rel = safe_relpath(line)
+            if rel:
+                files.append(rel)
+    if not files:  # git 이 없거나 비어 있으면 직접 훑는다
+        for path in repo.rglob("*"):
+            if path.is_file():
+                rel = safe_relpath(str(path.relative_to(repo)))
+                if rel:
+                    files.append(rel)
+    return files
+
+
+def tokens(text: str) -> set[str]:
+    words = re.findall(r"[가-힣]{2,}|[A-Za-z][A-Za-z0-9_./-]{2,}", text or "")
+    return {word.lower() for word in words}
+
+
+def score_files(files: list[str], instruction: str, title: str) -> list[str]:
+    words = tokens(instruction) | tokens(title)
+    scored = []
+    for rel in files:
+        rel_low = rel.lower()
+        hits = sum(1 for word in words if word in rel_low)
+        if rel.endswith(("worker/messenger_worker.py", "worker/rogi_runner.py")):
+            hits += 1  # 화면·워커 관련 지시가 가장 잦다
+        if hits:
+            scored.append((hits, rel))
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    picked = [rel for _hits, rel in scored[:12]]
+    if not picked:  # 단서가 없으면 문서·워커부터
+        for rel in ("worker/README.md", "README.md"):
+            if rel in files:
+                picked.append(rel)
+        picked += [rel for rel in files if rel.endswith((".md",))][:4]
+    return picked[:12]
+
+
+SELECT_SYSTEM = (
+    "너는 저장소에서 고칠 파일을 고르는 개발자다. JSON 하나만 출력한다. 설명·코드펜스 금지.\n"
+    "형식: {\"files\": [\"경로\", ...], \"plan\": \"한 문장\"}\n"
+    "아래 목록에 있는 경로만 쓴다. 지시를 수행하는 데 꼭 필요한 파일만 최대 4개 고른다."
+)
+
+PATCH_SYSTEM = (
+    "너는 저장소 코드를 고치는 개발자다. 아래 '지시'를 **최소 변경**으로 수행한다.\n"
+    "출력은 JSON 하나만. 설명·코드펜스·머리말 금지.\n"
+    "형식: {\"summary\": \"한 문장\", \"changes\": [{\"path\": \"경로\", \"find\": \"바꿀 원문\", "
+    "\"replace\": \"새 원문\"}], \"commit_message\": \"영문 70자 이내\"}\n"
+    "규칙:\n"
+    "1. path 는 아래 '파일' 목록에 있는 경로만 쓴다. 새 파일은 \"new_file\": true 를 함께 쓰고 find 는 \"\" 로 둔다.\n"
+    "2. find 는 그 파일 안에서 **정확히 한 번만** 나오는 짧은 원문이다. 공백·들여쓰기·줄바꿈을 그대로 옮긴다.\n"
+    "3. 지시에 직접 필요한 변경만 한다. 대규모 리팩터링·주석 추가·파일 삭제·의존성 변경은 하지 않는다.\n"
+    "4. 비밀값(.env·토큰·비밀번호)은 읽지도 쓰지도 않는다.\n"
+    "5. 지시가 코드 수정이 아니거나 근거가 부족하면 changes 를 빈 배열로 두고 summary 에 이유를 쓴다.\n"
+    "6. 기존 동작을 깨뜨릴 수 있는 변경(함수 시그니처 변경, 전역 삭제)은 하지 않는다."
+)
+
+
+def read_text(repo: Path, rel: str, limit: int = MAX_FILE_CHARS) -> str:
+    path = repo / rel
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES * 4:
+            return ""
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+    if len(text) > limit:
+        text = text[:limit] + "\n… (이하 생략)"
+    return text
+
+
+def build_context(files: dict[str, str], per_file: int = MAX_FILE_CHARS,
+                  total_limit: int = MAX_CONTEXT_CHARS) -> str:
+    chunks = []
+    total = 0
+    for rel, text in files.items():
+        body = text if len(text) <= per_file else text[:per_file] + "\n… (이하 생략)"
+        block = f"=== 파일: {rel} ===\n{body}\n"
+        if total + len(block) > total_limit:
+            break
+        chunks.append(block)
+        total += len(block)
+    return "\n".join(chunks)
+
+
+# ---------------------------------------------------------------- 수정안
+def plan_files(instruction: str, title: str, files: list[str]) -> tuple[list[str], str]:
+    candidates = score_files(files, instruction, title)
+    if len(candidates) <= 8:
+        return candidates, "키워드 점수"
+    listing = "\n".join(candidates)
+    user = f"[지시]\n{title}\n{instruction[:1500]}\n\n[파일 목록]\n{listing}"
+    try:
+        text, label = ask_model(SELECT_SYSTEM, user)
+        data = parse_json_object(text)
+        picked = [safe_relpath(rel) for rel in data.get("files", []) if isinstance(rel, str)]
+        picked = [rel for rel in picked if rel and rel in files]
+        if picked:
+            log("INFO", f"파일 선택({label}): {picked}")
+            return picked[:MAX_FILES], f"모델 선택({label})"
+    except Exception as error:
+        log("WARN", f"파일 선택 실패 — 키워드 점수로 대체: {error}")
+    return candidates[:6], "키워드 점수"
+
+
+def make_patch(instruction: str, title: str, files: dict[str, str], repo: Path) -> tuple[dict, str]:
+    head = f"[지시]\n제목: {title}\n{instruction[:2500]}\n\n[저장소] {repo.name}\n\n"
+    tail = "\n\n위 지시를 수행하는 JSON 수정안을 출력해라."
+    user = head + "[파일]\n" + build_context(files) + tail
+    compact = head + "[파일]\n" + build_context(files, COMPACT_FILE_CHARS, COMPACT_TOTAL_CHARS) + tail
+    text, label = ask_model(PATCH_SYSTEM, user, compact)
+    data = parse_json_object(text)
+    if not isinstance(data.get("changes"), list):
+        raise ValueError("changes 배열이 없습니다")
+    return data, label
+
+
+def apply_patch(repo: Path, data: dict, readable: set[str]) -> tuple[dict[str, str], dict[str, str | None], list[str]]:
+    """메모리에서 먼저 적용한다. (변경후 내용, 원본, 적용 로그)"""
+    originals: dict[str, str | None] = {}
+    updated: dict[str, str] = {}
+    notes: list[str] = []
+    changes = data.get("changes") or []
+    if len(changes) > MAX_FILES * 2:
+        raise ValueError(f"변경 항목이 너무 많습니다({len(changes)})")
+    touched: set[str] = set()
+    for change in changes:
+        if not isinstance(change, dict):
+            continue
+        rel = safe_relpath(change.get("path", ""))
+        if not rel:
+            raise ValueError(f"허용되지 않는 경로: {change.get('path')!r}")
+        if rel not in readable and not change.get("new_file"):
+            raise ValueError(f"읽지 않은 파일은 고치지 않습니다: {rel}")
+        path = repo / rel
+        find = change.get("find") or ""
+        replace = change.get("replace")
+        if not isinstance(replace, str):
+            raise ValueError(f"replace 가 문자열이 아닙니다: {rel}")
+        if rel not in touched:
+            if path.exists():
+                originals[rel] = path.read_text(encoding="utf-8-sig", errors="replace")
+                updated[rel] = originals[rel]
+                touched.add(rel)
+                if len(touched) > MAX_FILES:
+                    raise ValueError(f"한 번에 {MAX_FILES}개까지만 수정합니다")
+            else:
+                originals[rel] = None
+                updated[rel] = ""
+                touched.add(rel)
+                if len(touched) > MAX_FILES:
+                    raise ValueError(f"한 번에 {MAX_FILES}개까지만 수정합니다")
+        current = updated[rel]
+        if find:
+            count = current.count(find)
+            if count != 1:
+                raise ValueError(f"{rel}: 찾을 원문이 {count}번 나옵니다(정확히 1번이어야 함)")
+            updated[rel] = current.replace(find, replace, 1)
+        else:
+            if current.strip():
+                raise ValueError(f"{rel}: 기존 파일을 통째로 덮어쓰지 않습니다(find 필요)")
+            updated[rel] = replace
+        if len(updated[rel].encode("utf-8")) > MAX_FILE_BYTES:
+            raise ValueError(f"{rel}: 결과가 {MAX_FILE_BYTES} bytes 를 넘습니다")
+        notes.append(f"{rel} ({len(find)}→{len(replace)}자)")
+    if not touched:
+        raise ValueError("적용할 변경이 없습니다")
+    for rel in updated:
+        if updated[rel] == (originals.get(rel) or ""):
+            raise ValueError(f"{rel}: 실제로 바뀐 내용이 없습니다")
+    return updated, originals, notes
+
+
+def verify(rel: str, text: str, tmpdir: Path) -> str:
+    """구문 검증. 문제 없으면 'ok', 있으면 사유."""
+    suffix = Path(rel).suffix.lower()
+    if suffix == ".py":
+        tmp = tmpdir / (Path(rel).name + ".py")
+        tmp.write_text(text, encoding="utf-8")
+        proc = subprocess.run([sys.executable, "-m", "py_compile", str(tmp)],
+                              capture_output=True, timeout=60)
+        if proc.returncode != 0:
+            return (proc.stderr or b"").decode("utf-8", "replace")[-500:]
+        return "ok"
+    if suffix in (".js", ".jsx", ".ts"):
+        node = shutil.which("node")
+        if not node:
+            return "ok"
+        tmp = tmpdir / Path(rel).name
+        tmp.write_text(text, encoding="utf-8")
+        proc = subprocess.run([node, "--check", str(tmp)], capture_output=True, timeout=60)
+        if proc.returncode != 0:
+            return (proc.stderr or b"").decode("utf-8", "replace")[-500:]
+        return "ok"
+    if suffix == ".json":
+        try:
+            json.loads(text)
+        except ValueError as error:
+            return f"JSON 오류: {error}"
+        return "ok"
+    if suffix == ".html":
+        if text.count("<script") != text.count("</script"):
+            return "script 태그 짝이 맞지 않습니다"
+        return "ok"
+    return "ok"
+
+
+def diff_preview(rel: str, before: str, after: str) -> str:
+    diff = difflib.unified_diff(before.splitlines(), after.splitlines(),
+                                fromfile=f"a/{rel}", tofile=f"b/{rel}", lineterm="", n=2)
+    return "\n".join(list(diff)[:60])
+
+
+# ---------------------------------------------------------------- 한 건 실행
+def commit_and_push(repo: Path, paths: list[str], message: str) -> tuple[bool, str, str]:
+    base_code, base_sha = git(repo, "rev-parse", "HEAD")
+    if base_code != 0:
+        return False, "", f"HEAD 확인 실패: {base_sha[:200]}"
+    base_sha = base_sha.strip()
+    code, out = git(repo, "add", "--", *paths)
+    if code != 0:
+        return False, base_sha, f"git add 실패: {out[:300]}"
+    identity = []
+    _, email = git(repo, "config", "user.email")
+    if not email.strip():
+        identity = ["-c", "user.name=Lab Studio Rogi", "-c", "user.email=fishboy917@gmail.com"]
+    code, out = git(repo, *identity, "commit", "-m", message)
+    if code != 0:
+        return False, base_sha, f"git commit 실패: {out[:300]}"
+    _, sha_out = git(repo, "rev-parse", "--short", "HEAD")
+    sha = sha_out.strip()
+    code, out = git(repo, "push", "origin", "HEAD:main")
+    if code != 0:
+        git(repo, "reset", "--hard", base_sha)
+        return False, sha, f"git push 실패: {out[-400:]}"
+    return True, sha, out[-200:]
+
+
+def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
+    """지시 1건 처리. 돌려주는 값은 결과 상태(completed/on_hold/skipped)."""
+    task_id = task["id"]
+    title = (task.get("title") or "").strip()[:120]
+    instruction = (task.get("description") or task.get("title") or "").strip()
+    log("INFO", f"지시 시작 {task_id[:8]}: {title}")
+
+    repo, repo_name = pick_repo(task)
+    if not (repo / ".git").exists():
+        reason = f"저장소를 찾지 못했습니다: {repo}"
+        log("ERROR", reason)
+        if not dry_run:
+            set_status(db, task_id, "on_hold", {"reason": reason, "repo": str(repo)}, from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] 착수하려 했지만 {repo_name} 저장소 경로를 찾지 못했습니다({repo}). 확인 부탁드립니다.", task_id)
+        return "on_hold"
+
+    dirty = repo_dirty(repo)
+    if dirty:
+        log("WARN", f"{repo_name} 미커밋 변경이 있어 이번엔 손대지 않습니다: {dirty.splitlines()[0][:80]}")
+        if not dry_run:
+            set_status(db, task_id, "pending", {"reason": "repo dirty", "repo": str(repo)}, from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] {repo_name}에 미커밋 변경이 남아 있어 이번 지시는 잠시 보류했습니다. 정리되면 바로 이어서 하겠습니다.", task_id)
+        return "skipped"
+
+    files = list_repo_files(repo)
+    if not files:
+        reason = "저장소 파일 목록을 읽지 못했습니다"
+        if not dry_run:
+            set_status(db, task_id, "on_hold", {"reason": reason}, from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] {reason}. 저장소 상태 확인이 필요합니다.", task_id)
+        return "on_hold"
+
+    picked, pick_reason = plan_files(instruction, title, files)
+    contents = {rel: read_text(repo, rel) for rel in picked}
+    contents = {rel: text for rel, text in contents.items() if text}
+    log("INFO", f"대상 파일 {len(contents)}개 ({pick_reason}): {', '.join(contents) or '(없음)'}")
+
+    try:
+        data, model = make_patch(instruction, title, contents, repo)
+    except Exception as error:
+        attempts = int(state.get("retry", {}).get(task_id, 0)) + 1
+        if not dry_run and attempts < MAX_MODEL_ATTEMPTS:
+            # 503·429 같은 일시 오류는 지시를 pending 으로 돌려 다음 점검에서 다시 시도한다
+            state.setdefault("retry", {})[task_id] = attempts
+            set_status(db, task_id, "pending",
+                       {"reason": f"model error {attempts}/{MAX_MODEL_ATTEMPTS}: {str(error)[:200]}",
+                        "repo": repo_name}, from_status="in_progress")
+            touch_agent(db, "working", f"모델 응답 지연 — {attempts}/{MAX_MODEL_ATTEMPTS} 재시도 대기")
+            log("WARN", f"수정안 생성 일시 실패({attempts}/{MAX_MODEL_ATTEMPTS}) — 다음 점검에서 재시도: {str(error)[:160]}")
+            return "retry"
+        reason = f"수정안 생성 실패: {error}"
+        log("ERROR", reason)
+        if not dry_run:
+            state.get("retry", {}).pop(task_id, None)
+            set_status(db, task_id, "on_hold", {"reason": reason[:500], "repo": repo_name},
+                       from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] 지시를 코드로 옮기지 못했습니다({str(error)[:120]}). 저장소를 더 좁혀 다시 지시해 주시면 바로 재시도하겠습니다.", task_id)
+        return "on_hold"
+
+    summary = str(data.get("summary") or "").strip()[:300]
+    try:
+        updated, originals, notes = apply_patch(repo, data, set(contents))
+    except Exception as error:
+        reason = str(error)
+        log("WARN", f"수정안 적용 불가 {task_id[:8]}: {reason}")
+        if not dry_run:
+            set_status(db, task_id, "on_hold", {"reason": reason[:400], "summary": summary,
+                                                "model": model, "repo": repo_name}, from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] 수정안을 적용할 수 없었습니다 — {reason[:150]}", task_id)
+        return "on_hold"
+
+    tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    problems = []
+    for rel, text in updated.items():
+        result = verify(rel, text, tmpdir)
+        if result != "ok":
+            problems.append(f"{rel}: {result}")
+    if problems:
+        reason = "구문 검증 실패 — " + " | ".join(problems)[:400]
+        log("WARN", f"{reason}")
+        if not dry_run:
+            set_status(db, task_id, "on_hold", {"reason": reason, "model": model, "repo": repo_name},
+                       from_status="in_progress")
+            say(db, f"[{AGENT_NAME}] 수정안이 구문 검증을 통과하지 못해 적용하지 않았습니다(롤백 완료). {problems[0][:120]}", task_id)
+        return "on_hold"
+
+    preview = "\n".join(diff_preview(rel, originals.get(rel) or "", text) for rel, text in updated.items())
+
+    if dry_run:
+        print(json.dumps({
+            "task": task_id[:8], "title": title, "repo": repo_name, "model": model,
+            "summary": summary, "files": notes, "problems": problems,
+            "commit_message": data.get("commit_message", ""),
+            "diff": preview[:4000],
+        }, ensure_ascii=False, indent=1))
+        return "dry-run"
+
+    for rel, text in updated.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="")
+
+    message = str(data.get("commit_message") or "").strip()
+    if not message:
+        message = f"rogi: {title} (task #{task_id[:8]})"
+    message = f"{message[:120]}\n\nrogi_runner 자동 반영 · task #{task_id[:8]}"
+
+    ok, sha, detail = commit_and_push(repo, list(updated), message)
+    if not ok:
+        for rel, original in originals.items():
+            path = repo / rel
+            if original is None:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            else:
+                path.write_text(original, encoding="utf-8", newline="")
+        log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
+        set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": model, "repo": repo_name,
+                                            "files": list(updated)}, from_status="in_progress")
+        say(db, f"[{AGENT_NAME}] 수정은 만들었지만 커밋·푸시에서 막혔습니다 — {detail[:140]}. 파일은 원래대로 되돌렸습니다.", task_id)
+        return "on_hold"
+
+    set_status(db, task_id, "completed", {"commit": sha, "model": model, "repo": repo_name,
+                                         "files": list(updated), "summary": summary},
+               from_status="in_progress")
+    say(db, f"[{AGENT_NAME}] 완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}", task_id)
+    touch_agent(db, "idle", f"자동개발 완료 — {sha} ({datetime.now(KST):%H:%M})")
+    log("INFO", f"완료 {task_id[:8]} → 커밋 {sha} ({', '.join(updated)})")
+    return "completed"
+
+
+def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
+    """새 로기 지시 1건 처리. 'none' / 'completed' / 'on_hold' / 'skipped' / 'dry-run'."""
+    load_env()
+    token = os.environ.get("SUPABASE_PAT", "").strip()
+    if db is None:
+        if not token:
+            log("ERROR", "SUPABASE_PAT 가 없습니다 (.env 확인)")
+            return "none"
+        db = make_db(token)
+
+    state = read_state()
+    if not state.get("since") or os.environ.get("ROGI_SINCE"):
+        state["since"] = os.environ.get("ROGI_SINCE", "").strip() or now_iso()
+        write_state(state)
+        log("INFO", f"활성 시각 설정: {state['since']} (이 시각 이후 만든 지시만 자동 실행)")
+
+    runs = [item for item in state.get("runs", []) if item > (datetime.now(KST) - timedelta(hours=1)).isoformat()]
+    state["runs"] = runs
+    limit = int(os.environ.get("ROGI_MAX_PER_HOUR", DEFAULT_MAX_PER_HOUR))
+    if not dry_run and len(runs) >= limit:
+        log("INFO", f"한 시간 자동 커밋 한도({limit}건)에 닿아 이번 점검은 건너뜁니다")
+        return "none"
+
+    task = select_task(db, state.get("since", ""), task_hint)
+    if not task:
+        state["last_check"] = now_iso()
+        write_state(state)
+        return "none"
+
+    log("INFO", f"새 지시 발견 {task['id'][:8]}: {(task.get('title') or '')[:60]}")
+    if dry_run:
+        return run_task(db, task, True, state)
+
+    if not claim_task(db, task["id"]):
+        log("INFO", f"다른 워커가 먼저 잡았습니다 {task['id'][:8]}")
+        return "skipped"
+    started = state.get("started", [])
+    if task["id"] not in started:
+        touch_agent(db, "working", f"자동개발 착수 — {(task.get('title') or '')[:40]}")
+        say(db, f"[{AGENT_NAME}] 착수 — {(task.get('title') or '')[:80]}", task["id"])
+        started = (started + [task["id"]])[-200:]
+        state["started"] = started
+    result = run_task(db, task, False, state)
+    if result == "completed":
+        runs.append(now_iso())
+        state["runs"] = runs
+        state.get("retry", {}).pop(task["id"], None)
+    state["last_task"] = {"id": task["id"], "title": (task.get("title") or "")[:80],
+                          "result": result, "at": now_iso()}
+    state["last_check"] = now_iso()
+    write_state(state)
+    return result
+
+
+def start_loop(db, interval: int) -> None:
+    """messenger_worker 상시 루프에서 부르는 백그라운드 스레드."""
+    import threading
+
+    def worker() -> None:
+        time.sleep(8)  # 워커 기동 직후 첫 점검은 조금 뒤에
+        while True:
+            try:
+                check_once(db=db)
+            except Exception as error:
+                log("ERROR", f"점검 실패: {error}")
+                log("ERROR", traceback.format_exc(limit=2))
+            time.sleep(max(5, interval))
+
+    thread = threading.Thread(target=worker, name="rogi_runner", daemon=True)
+    thread.start()
+    log("INFO", f"로기 자동개발 실행기 스레드 시작 — {interval}s 간격")
+    return thread
+
+
+def main() -> None:
+    load_env()
+    parser = argparse.ArgumentParser(description="로기 0원 자동개발 실행기")
+    parser.add_argument("--once", action="store_true", help="한 번만 점검")
+    parser.add_argument("--dry-run", action="store_true", help="모델·검증까지만, 적용/커밋/푸시/DB 변경 없음")
+    parser.add_argument("--task", default="", help="지시 id 앞자리 (활성 시각 무시)")
+    parser.add_argument("--interval", type=int, default=int(os.environ.get("ROGI_INTERVAL", DEFAULT_INTERVAL)))
+    args = parser.parse_args()
+
+    token = os.environ.get("SUPABASE_PAT", "").strip()
+    if not token:
+        raise SystemExit("SUPABASE_PAT 가 없습니다 (.env 를 확인하세요)")
+    db = make_db(token)
+
+    if args.once or args.dry_run:
+        result = check_once(db=db, dry_run=args.dry_run, task_hint=args.task)
+        log("INFO", f"한 번 점검 완료 — {result}")
+        return
+
+    log("INFO", f"자동개발 실행기 시작 — {args.interval}s 간격")
+    while True:
+        try:
+            check_once(db=db, task_hint=args.task)
+        except Exception as error:
+            log("ERROR", f"점검 실패: {error}")
+            log("ERROR", traceback.format_exc(limit=2))
+        time.sleep(max(5, args.interval))
+
+
+if __name__ == "__main__":
+    main()

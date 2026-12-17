@@ -18,6 +18,8 @@
   python messenger_worker.py --once --dry-run    # 답장 문구만 보고 INSERT는 하지 않음
   python messenger_worker.py --once --message-id <uuid>   # 특정 글 하나만 (커서 무시)
   python messenger_worker.py --once --since 2026-12-17T12:00:00Z   # 이 시각 이후 글
+  python messenger_worker.py --no-rogi        # 로기 자동개발 실행기 없이 (답장만)
+  python messenger_worker.py --rogi-once      # --once 와 함께: 로기 지시 1건만 점검
 
 설정 (.env — 코드에 비밀값을 넣지 않는다)
   SUPABASE_PAT        Supabase Management API 토큰 (scripts/api.py와 같은 방식)
@@ -25,6 +27,7 @@
   GROQ_API_KEY        Groq 키 (없으면 Gemini만으로 동작)
   LAB_REF             Supabase 프로젝트 ref (기본 odqxvjmllpmpbqgrdeyv)
   WORKER_INTERVAL     폴링 주기(초, 기본 5)
+  ROGI_INTERVAL       로기 자동개발 점검 주기(초, 기본 30 — rogi_runner.py)
 
 표준 라이브러리만 사용한다 (pythonw로 창 없이 실행 가능).
 """
@@ -57,6 +60,7 @@ LOCK_PATH = STATE_DIR / "worker.lock"
 
 DEFAULT_REF = "odqxvjmllpmpbqgrdeyv"
 DEFAULT_INTERVAL = 5
+DEFAULT_ROGI_INTERVAL = 30
 KST = timezone(timedelta(hours=9))
 UA = "lab-studio-messenger-worker/1.0 (+https://fishboy917.github.io/lab-studio-messenger/)"
 MAX_BODY = 900          # 모델에 넘길 대표 글 길이
@@ -701,6 +705,13 @@ def main() -> None:
     parser.add_argument("--since", default="", help="이 시각(ISO) 이후 글부터 처리")
     parser.add_argument("--interval", type=int,
                         default=int(os.environ.get("WORKER_INTERVAL", DEFAULT_INTERVAL)))
+    parser.add_argument("--no-rogi", action="store_true",
+                        help="로기 자동개발 실행기(rogi_runner)를 붙이지 않는다")
+    parser.add_argument("--rogi-interval", type=int,
+                        default=int(os.environ.get("ROGI_INTERVAL", DEFAULT_ROGI_INTERVAL)),
+                        help="로기 자동개발 점검 주기(초)")
+    parser.add_argument("--rogi-once", action="store_true",
+                        help="--once 와 함께 쓸 때 로기 지시 1건만 점검한다")
     args = parser.parse_args()
 
     ref = os.environ.get("LAB_REF", DEFAULT_REF).strip()
@@ -715,10 +726,24 @@ def main() -> None:
 
     if args.once or args.dry_run:
         poll_once(db, args, state)
+        if args.rogi_once and not args.dry_run and not args.no_rogi:
+            try:
+                import rogi_runner
+                result = rogi_runner.check_once(db=db)
+                log("INFO", f"로기 자동개발 점검 — {result}")
+            except Exception as error:
+                log("WARN", f"로기 자동개발 점검 실패: {error}")
         log("INFO", "한 번 실행 완료")
         return
 
     acquire_lock()
+    if not args.no_rogi:  # 로기 자동개발 실행기를 같은 프로세스의 백그라운드 스레드로 붙인다
+        try:
+            import rogi_runner
+            rogi_runner.start_loop(db, args.rogi_interval)
+            log("INFO", f"로기 자동개발 실행기 연결 — {args.rogi_interval}s 간격")
+        except Exception as error:
+            log("WARN", f"로기 자동개발 실행기를 붙이지 못했습니다(답장은 계속): {error}")
     try:
         backoff = 0
         while True:

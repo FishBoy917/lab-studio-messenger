@@ -15,6 +15,7 @@
 | 직원 공통 컨텍스트 | 미니PC 공유 폴더 경로를 모든 직원 프롬프트에 넣는다 — `D:\LabStudio\projects\lab-studio-messenger`(관제실·워커·`scripts\shorts_assembler.py`), `D:\LabStudio\projects\rider-manager`(Rider Log), `D:\LabStudio\audio\{beacon,blinking,comma,jikgu,sangchu,vector}`(6채널 BGM), `D:\LabStudio\workspace`(산출물) |
 | 중복 방지 | ① 로컬 `state.json` 커서·처리 id ② DB `public.worker_claims` (message_id PK) — 여러 PC·크론이 동시에 돌아도 대표 글 1건에 답장 1건 |
 | 로그 | `worker/worker.log` (2MB 넘으면 `worker.log.1` 로 회전) |
+| 로기 자동개발 | `--no-rogi` 를 주지 않으면 같은 프로세스에서 `rogi_runner.start_loop()` 가 **30초마다** 로기 새 지시를 점검한다(아래 절) |
 
 ## 준비
 
@@ -50,6 +51,35 @@ Get-ScheduledTask -TaskName LabStudio_P1_MessengerWorker | Select TaskName, Stat
 
 해제: `Unregister-ScheduledTask -TaskName LabStudio_P1_MessengerWorker -Confirm:$false`
 
+## 로기 0원 자동개발 실행기 (`rogi_runner.py`)
+
+미니PC에는 Copilot CLI 가 없다. 그래서 **무료 API(Gemini / Groq) + git** 만으로 로기의 개발 지시를
+실제 코드 수정 → 구문 검증 → 커밋·푸시까지 잇는 실행기다. 메신저 워커가 30초마다 이 실행기를 한 번씩 돌린다.
+
+| 항목 | 값 |
+|---|---|
+| 대상 지시 | `public.tasks` 의 `assignee in ('로기','rogi')` + `status='pending'` + **활성 시각 이후 생성** |
+| 활성 시각 | 처음 실행 때의 시각(`rogi_state.json` 의 `since`). 그 전에 쌓인 12/22 대기 지시는 자동 실행하지 않는다 |
+| 제외 | `start_after` 가 미래인 지시(예: `2026-12-22 minipc`), 저장소에 미커밋 변경이 있을 때 |
+| 모델 | Gemini `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-flash-lite-latest` → Groq `openai/gpt-oss-120b`(축약 컨텍스트) |
+| 저장소 | lab-studio-messenger(기본) · 지시에 라이더·장부·배달 단서가 있으면 rider-manager |
+| 적용 | 찾을 원문 → 바꿀 원문(JSON). 찾을 원문은 그 파일 안에서 **정확히 1번** 나와야 한다 |
+| 검증 | `.py` → `py_compile`, `.js` → `node --check`, `.json` → `json.loads`, `.html` → script 태그 짝 |
+| 결과 | 통과 시 `git add` → `commit` → `push origin HEAD:main` → `completed` + 메신저에 커밋 해시 보고 |
+| 실패 | 구문 검증 실패 → 파일 원복 후 `on_hold` · 푸시 실패 → `git reset --hard` 후 `on_hold` · 모델 503·429 → `pending` 으로 돌려 다음 점검에서 재시도(3회) |
+| 한도 | 한 시간 자동 커밋 `ROGI_MAX_PER_HOUR`(기본 6)건, 한 번에 파일 4개·파일당 200KB |
+| 금지 | `.env`·비밀값·state/log/lock·`node_modules`·`.git` 수정 금지, 파일 삭제 금지, 통째 덮어쓰기 금지 |
+| 로그·상태 | `worker/rogi.log`(2MB 회전), `worker/rogi_state.json` |
+
+```powershell
+python worker\rogi_runner.py --once                  # 새 지시 1건 처리
+python worker\rogi_runner.py --once --dry-run        # 모델·검증까지만, 적용·커밋·푸시·DB 변경 없음
+python worker\rogi_runner.py --once --task 8f2a1c4e  # 특정 지시 하나만 (활성 시각 무시)
+python worker\rogi_runner.py                         # 단독 상시 (30초)
+```
+
+`.env` 추가 항목: `ROGI_INTERVAL=30`, `ROGI_MAX_PER_HOUR=6`, `ROGI_REPO`, `ROGI_RIDER_REPO`, `ROGI_SINCE`(선택).
+
 ## 안전 규칙 (프롬프트에 강제)
 
 - 확인된 사실 밖의 시스템 이름·절차·수치·마감시각을 만들어 쓰지 않는다.
@@ -60,6 +90,7 @@ Get-ScheduledTask -TaskName LabStudio_P1_MessengerWorker | Select TaskName, Stat
 ## 지금 상태 (2026-12-17 밤)
 
 - 미니PC(`K-Auto-Office`) `D:\LabStudio\projects\lab-studio-messenger\worker\` 에서 **5초 상시 워커**가 돈다 (`LabStudio_P1_MessengerWorker`, 로그온 자동 시작).
+- 같은 프로세스에서 **로기 자동개발 실행기**가 30초마다 `public.tasks` 의 로기 새 지시를 확인한다.
 - 공유 폴더 경로가 모든 직원 프롬프트에 들어가고, 지시는 `public.tasks` 로 자동 등록된다(위 표).
 - 관제실 5분 감시(`scheduled-actions/💬-사내-메신저-지시-수신-감시/`)는 안전망으로 같은 워커를 `--once` 로 돌린다 — 중복 답장은 `worker_claims`, 중복 지시 등록은 `worker_claims` 다음 단계에서 막힌다.
 - 상태 파일 위치는 `WORKER_STATE_DIR`(기본: 이 폴더)로 바꿀 수 있다 — 읽기 전용 마운트에서 도는 크론용.
