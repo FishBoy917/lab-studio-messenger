@@ -707,6 +707,14 @@ TAIL_TRIM = " \t\r\n.,!?？~…\"'”’)]}>」』】*^ㅋㅎ"
 DIRECTIVE_TAIL_RE = re.compile(r"해\s*줘|해\s*주세요|해라|하세요|하십시오|해\s*주기|부탁")
 # 모델이 스스로 적은 [지시 등록: #...] 표시를 걸러낸다
 TASK_MARKER_RE = re.compile(r"\[?\s*지시\s*등록\s*:\s*#[^\]\n)]*\]?")
+# 💎 Gems 탭 개인 질문의 머리표 `[💎 이름]` — 답장에도 같은 표를 붙여 사내 메신저에서는 가린다.
+GEM_TAG_RE = re.compile(r"^\s*(\[💎[^\]]*\])")
+
+
+def gem_tag(text: str) -> str:
+    """💎 Gems 질문이면 그 머리표(`[💎 이름]`)를 돌려준다 — 일반 대화면 빈 문자열."""
+    match = GEM_TAG_RE.match(text or "")
+    return match.group(1) if match else ""
 
 
 def is_directive(body: str) -> bool:
@@ -1013,7 +1021,9 @@ def claim_message(db: DB, message_id: str, agent_key: str, host: str) -> bool:
     return bool(isinstance(rows, list) and rows)
 
 
-def insert_reply(db: DB, agent_key: str, body: str, task_id) -> str:
+def insert_reply(db: DB, agent_key: str, body: str, task_id, gem: str = "") -> str:
+    if gem:  # 💎 Gems 답장 — 질문과 같은 머리표를 붙여야 일반 메신저 피드에서 걸러진다
+        body = f"{gem} {body}"
     sql = f"""
     insert into public.messages (task_id, sender_type, sender_id, body)
     values ({lit(task_id) + '::uuid' if task_id else 'null'}, 'agent',
@@ -1771,7 +1781,8 @@ def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
         else:
             head = f"[릴레이 {stage} · {AGENTS[agent]['name']}→{AGENTS[nxt]['name']}]"
         try:
-            insert_reply(db, nxt, (head + "\n" + new_reply)[:4000], message.get("task_id"))
+            insert_reply(db, nxt, (head + "\n" + new_reply)[:4000], message.get("task_id"),
+                         gem_tag(message.get("body")))
         except Exception as error:
             log("WARN", f"릴레이 답장 저장 실패 {stage}: {error}")
             break
@@ -1883,7 +1894,7 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
             log("WARN", f"지시 등록 실패 {message['id'][:8]}: {error}")
     reply = reply + task_note
     try:
-        reply_id = insert_reply(db, agent_key, reply, message.get("task_id"))
+        reply_id = insert_reply(db, agent_key, reply, message.get("task_id"), gem_tag(body))
     except Exception as error:
         log("ERROR", f"답장 INSERT 실패 {message['id'][:8]}: {error}")
         try:  # 다음 실행에서 다시 시도할 수 있게 잡아 둔 표시를 푼다

@@ -244,7 +244,8 @@ async function refreshAll() {
 
   if (tasks.error) return setLive("err", "오류: " + tasks.error.message);
   state.tasks = tasks.data ?? [];
-  state.messages = feed.error ? [] : (feed.data ?? []);
+  // 개인 Gems 문답은 사내 메신저 피드에서 빼고 💎 Gems 탭에서만 본다.
+  state.messages = feed.error ? [] : (feed.data ?? []).filter((m) => !isGemMessage(m));
   state.deliveries = failed.error ? [] : (failed.data ?? []);
   state.office = office.error ? state.office : (office.data ?? []);
   state.dayStats = day.error ? state.dayStats : ((day.data ?? [])[0] ?? null);
@@ -362,6 +363,21 @@ const TABS = ["office", "traffic", "iot", "dev", "gems"];const KPI_MAP=[['d-crea
 const GEMS = ["👦 아들 상담", "✉️ 이메일", "🏠 가전·집안", "🎣 낚시", "🗓️ 데이 매니저", "🎬 유튜브", "🛒 커머스", "⚖️ 법률·행정"];
 let activeGem = "";
 
+// 💎 Gems 는 개인 대화다 — 사내 메신저(전체·직원별 피드)에는 절대 올리지 않는다.
+// 질문은 `[💎 이름] 내용`, 워커 답장도 같은 태그로 저장되므로, 이 태그가 붙은 글은
+// Gems 탭 안에서만 보여 주고 일반 피드에서는 걸러 낸다.
+const GEM_TAG_RE = /^\s*\[💎\s*([^\]]+)\]\s*/;
+function gemTagOf(body) {
+  const m = String(body || "").match(GEM_TAG_RE);
+  return m ? m[1].trim() : "";
+}
+function gemBody(body) {
+  return String(body || "").replace(GEM_TAG_RE, "");
+}
+function isGemMessage(m) {
+  return GEM_TAG_RE.test(String(m?.body || ""));
+}
+
 function gemNode(tag, style, text) {
   const el = document.createElement(tag);
   if (style) el.style.cssText = style;
@@ -369,31 +385,61 @@ function gemNode(tag, style, text) {
   return el;
 }
 
-function gemLog(text, who) {
+function gemLog(text, who, label) {
   const log = $("gem-log");
   if (!log) return;
   const mine = who === "me";
   const row = gemNode("div",
     "padding:8px 10px;border-radius:10px;margin:6px 0;font-size:14px;line-height:1.5;max-width:92%;white-space:pre-wrap;" +
     (mine ? "background:#2563eb;color:#fff;margin-left:auto"
-          : "background:#1e293b;color:#e2e8f0;border:1px solid #334155"), text);
+          : "background:#1e293b;color:#e2e8f0;border:1px solid #334155"), label ? label + ": " + text : text);
   log.appendChild(row);
   log.scrollTop = log.scrollHeight;
 }
 
-function openGemChat(name) {
+async function gemAgentNames() {
+  const res = await supabase.from("agents").select("id,display_name");
+  const names = {};
+  for (const a of (res.data || [])) names[a.id] = a.display_name;
+  return names;
+}
+
+async function gemHistory(name) {
+  const res = await supabase
+    .from("messages")
+    .select("id,sender_type,sender_id,created_at,body")
+    .like("body", "[💎%")
+    .order("created_at", { ascending: true })
+    .limit(300);
+  if (res.error) return [];
+  return (res.data || []).filter((m) => gemTagOf(m.body) === name);
+}
+
+async function loadGemHistory() {
+  const log = $("gem-log");
+  if (!log || !activeGem) return;
+  log.replaceChildren();
+  gemLog(activeGem + " Gem입니다. 질문을 적고 전송을 누르면 담당 직원이 답합니다.\n" +
+    "이 대화는 💎 Gems 탭에만 남고 사내 메신저에는 올라가지 않습니다.", "sys");
+  const rows = await gemHistory(activeGem);
+  if (!rows.length) return;
+  const names = await gemAgentNames();
+  for (const m of rows) {
+    const mine = m.sender_type === "representative";
+    gemLog(gemBody(m.body), mine ? "me" : "sys", mine ? "" : (names[m.sender_id] || "직원"));
+  }
+}
+
+async function openGemChat(name) {
   activeGem = name;
   const card = $("gem-chat");
   if (!card) return;
   card.classList.remove("hidden");
   const title = $("gem-chat-title");
   if (title) title.textContent = "💎 " + name + " 대화";
-  const log = $("gem-log");
-  if (log && !log.childElementCount) {
-    gemLog(name + " Gem입니다. 질문을 적고 전송을 누르면 담당 직원이 답합니다.", "sys");
-  }
   const input = $("gem-input");
   if (input) { input.value = ""; input.focus(); }
+  await loadGemHistory();
 }
 
 async function sendGem() {
@@ -416,24 +462,17 @@ async function sendGem() {
   let tries = 0;
   const poll = async () => {
     tries += 1;
-    const res2 = await supabase
-      .from("messages")
-      .select("sender_type,created_at,body,sender_id")
-      .is("task_id", null)
-      .gt("created_at", sent)
-      .order("created_at", { ascending: true })
-      .limit(20);
-    const answers = (res2.data || []).filter((m) => m.sender_type === "agent" && (m.body || "").indexOf("[💎") < 0);
+    const rows = await gemHistory(activeGem);
+    const answers = rows.filter((m) => m.sender_type === "agent" &&
+      Date.parse(m.created_at) > Date.parse(sent));
     if (answers.length) {
-      const names = {};
-      const ag = await supabase.from("agents").select("id,display_name");
-      for (const a of (ag.data || [])) names[a.id] = a.display_name;
-      gemLog(answers.map((m) => (names[m.sender_id] || "직원") + ": " + m.body).join("\n"), "sys");
+      const names = await gemAgentNames();
+      for (const m of answers) gemLog(gemBody(m.body), "sys", names[m.sender_id] || "직원");
       if (btn) btn.disabled = false;
       return;
     }
     if (tries < 12) { setTimeout(poll, 3000); return; }
-    gemLog("아직 답장이 없습니다. 관제실 대화창에서도 확인할 수 있습니다.", "sys");
+    gemLog("아직 답장이 없습니다. 잠시 뒤 다시 열면 남아 있습니다.", "sys");
     if (btn) btn.disabled = false;
   };
   setTimeout(poll, 3000);
