@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+.env
+state.json
+worker.log
+worker.log.1
+worker.lock
