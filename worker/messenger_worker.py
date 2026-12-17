@@ -996,6 +996,7 @@ DEPLOY_ALLOW = {
     "worker/restart_helper.py",
     "worker/deploy.ps1",
     "worker/boot.ps1",
+    "worker/.gitignore",
     "dev-status.json",
     ".env",
 }
@@ -1246,6 +1247,22 @@ def send_heartbeat(db: DB, state: dict, note: str = "") -> None:
             log("WARN", f"하트비트 실패: {str(error)[:160]}")
 
 
+def dev_status_stamp(source) -> str:
+    """dev-status.json 의 updated 문자열(최신 판 비교용). 실패하면 빈 문자열."""
+    try:
+        if isinstance(source, bytes):
+            data = json.loads(source.decode("utf-8"))
+        elif isinstance(source, Path):
+            data = json.loads(source.read_text(encoding="utf-8-sig"))
+        else:
+            data = source
+    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+        return ""
+    if isinstance(data, dict):
+        return str(data.get("updated") or "")
+    return ""
+
+
 def sync_deploy_files(db: DB, state: dict) -> str:
     """public.lab_deploy 를 확인해 바뀐 파일만 반영한다. 'none'/'applied'/'failed'."""
     if os.environ.get("WORKER_DEPLOY_SYNC", "1").strip().lower() in ("0", "false", "no", "off"):
@@ -1300,6 +1317,13 @@ def sync_deploy_files(db: DB, state: dict) -> str:
             failed[target] = want
             log("WARN", f"배포 해시 불일치 — 건너뜀 {target}")
             continue
+        if target == "dev-status.json":
+            # 현장(로기)이 더 최신으로 고쳐 놓았으면 덮어쓰지 않는다
+            local_stamp = dev_status_stamp(REPO_ROOT / target)
+            remote_stamp = dev_status_stamp(blob)
+            if local_stamp and remote_stamp and local_stamp >= remote_stamp:
+                log("INFO", f"dev-status.json 은 현장 판({local_stamp})이 더 최신 — 배포 건너뜀")
+                continue
         plan.append((target, blob, row))
     if not plan:
         return "none"
