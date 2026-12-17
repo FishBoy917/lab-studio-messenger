@@ -2,15 +2,18 @@
 """P1 — 사내 메신저 상시 워커 (Lab Studio 직원 방).
 
 대표님이 관제실 사내 메신저(public.messages, sender_type='representative')에 남긴 글을
-5초마다 폴링해서, 내용에 맞는 담당 직원(모아·로기·그록·토리)이 **프로그램에서 직접**
+5초마다 폴링해서, 내용에 맞는 담당 직원(모아·로기·그록·마크·토리)이 **프로그램에서 직접**
 답장을 남긴다. 루다(피클)가 대신 답하지 않는다.
 
 동작
   1. 새 대표 메시지를 읽는다 (마지막 처리 시각은 state.json에 저장 → 중복 응답 방지).
-  2. 내용으로 담당 직원을 고른다 (이름 언급 우선, 없으면 주제 키워드).
-  3. 그 직원의 페르소나로 Gemini / Groq를 호출해 답장을 만든다 (실패하면 다른 제공자로 폴백).
-  4. public.messages에 sender_type='agent', sender_id=<직원> 로 INSERT 한다.
-  5. 직원 상태(agents.status / status_note / last_seen_at)도 함께 갱신한다.
+  2. 내용으로 담당 직원을 고른다 (이름 언급 우선, 유튜브 링크는 마크, 없으면 주제 키워드).
+  3. 답장 직전에 **실시간 현황**(public.tasks·public.channel_counts·agents 상태·dev-status.json
+     대기 순위)을 읽어 프롬프트에 넣는다 — "조회 불가/못 받았다" 답을 없앤다.
+  4. 그 직원의 페르소나로 Gemini / Groq를 호출해 답장을 만든다 (실패하면 다른 제공자로 폴백).
+     유튜브 링크는 마크가 Gemini에 영상(file_data file_uri)을 직접 넘겨 요약한다.
+  5. public.messages에 sender_type='agent', sender_id=<직원> 로 INSERT 한다.
+  6. 직원 상태(agents.status / status_note / last_seen_at)도 함께 갱신한다.
 
 실행
   python messenger_worker.py                 # 상시 (5초 폴링)
@@ -42,11 +45,13 @@ import sys
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
+DEV_STATUS_PATH = Path(os.environ.get("DEV_STATUS_PATH") or (BASE_DIR.parent / "dev-status.json"))
 # 실행 위치의 쓰기 권한이 없을 수 있다(예: 읽기 전용 마운트에서 도는 크론).
 # WORKER_STATE_DIR / WORKER_LOG 로 바꿀 수 있게 둔다.
 STATE_DIR = Path(os.environ.get("WORKER_STATE_DIR") or BASE_DIR)
@@ -134,10 +139,10 @@ def lit(value) -> str:
 
 
 # ---------------------------------------------------------------- 모델 호출
-def http_json(url: str, payload: dict, headers: dict, timeout: int = 60):
+def http_json(url: str, payload: dict, headers: dict, timeout: int = 60, retries: int = 3):
     data = json.dumps(payload).encode()
     last = None
-    for attempt in range(3):
+    for attempt in range(max(1, retries)):
         req = urllib.request.Request(url, data=data, method="POST")
         for key, value in headers.items():
             req.add_header(key, value)
@@ -184,6 +189,16 @@ def call_gemini(model: str, persona: str, user_text: str) -> str:
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
+class QuotaBlocked(RuntimeError):
+    """Gemini 무료 한도(429) — 재시도해도 이번엔 안 되므로 정직하게 답하고 멈춘다."""
+
+
+QUOTA_NOTE = ("지금 Gemini 무료 한도(영상 입력)에 걸려 영상을 직접 보지 못했습니다. "
+              "한도가 풀린 뒤 링크만 다시 보내주시면 바로 요약해 드리고, "
+              "급하시면 영상 설명·자막을 글로 주시면 그걸로 적용 포인트를 정리하겠습니다.")
+MARK_COOLDOWN_MIN = 15   # 한도에 걸린 뒤 이 시간 동안은 영상 호출을 건너뛴다
+
+
 def call_groq(persona: str, user_text: str) -> str:
     key = os.environ.get("GROQ_API_KEY", "").strip()
     if not key:
@@ -207,6 +222,201 @@ def call_groq(persona: str, user_text: str) -> str:
     return text.strip()
 
 
+# ---------------------------------------------------------------- 유튜브 링크 (마크)
+YT_URL_RE = re.compile(
+    r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^\s#]*&)?v=[\w-]{6,}|"
+    r"shorts/[\w-]{6,}|live/[\w-]{6,}|embed/[\w-]{6,})|youtu\.be/[\w-]{6,})[^\s]*",
+    re.I,
+)
+
+
+def extract_youtube_urls(body: str) -> list[str]:
+    """글 안의 유튜브 링크(최대 2건, 중복 제거)."""
+    urls: list[str] = []
+    for match in YT_URL_RE.findall(body or ""):
+        url = match.rstrip(".,)»\"'")
+        if url not in urls:
+            urls.append(url)
+    return urls[:2]
+
+
+def youtube_meta(url: str) -> dict:
+    """영상을 재생하지 못할 때 근거로 쓸 제목·채널(oEmbed, 키 없음)."""
+    api = "https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(url, safe="")
+    try:
+        req = urllib.request.Request(api, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return {"title": str(data.get("title") or ""), "author": str(data.get("author_name") or "")}
+    except Exception as error:  # 조회 실패는 치명적이지 않다
+        log("WARN", f"oEmbed 실패 {url}: {error}")
+        return {"title": "", "author": ""}
+
+
+def call_gemini_video(model: str, persona: str, user_text: str, video_url: str,
+                      timeout: int = 180) -> str:
+    """Gemini에 유튜브 URL을 file_data로 직접 넘겨 영상을 보게 한다(공식 지원 방식)."""
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY 없음")
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+           f"?key={key}")
+    payload = {
+        "system_instruction": {"parts": [{"text": persona}]},
+        "contents": [{"role": "user", "parts": [
+            {"file_data": {"file_uri": video_url}},
+            {"text": user_text},
+        ]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 4096},
+    }
+    data = http_json(url, payload, {}, timeout=timeout, retries=1)
+    try:
+        candidate = data["candidates"][0]
+        parts = candidate["content"]["parts"]
+        text = "".join(part.get("text", "") for part in parts)
+    except (KeyError, IndexError):
+        raise RuntimeError(f"gemini(영상) 응답 형식 이상: {str(data)[:200]}")
+    if candidate.get("finishReason") == "MAX_TOKENS":
+        log("WARN", f"gemini(영상) {model} 응답이 토큰 한도에서 잘림")
+    if not text.strip():
+        raise RuntimeError("gemini(영상) 빈 응답")
+    return text.strip()
+
+
+# ---------------------------------------------------------------- 실시간 현황
+# 답장 직전에 읽는 값 — "조회 불가/못 받았다" 답을 없애기 위해 프롬프트에 그대로 넣는다.
+LIVE_CONTEXT_SQL = """
+select json_build_object(
+  'totals', (select json_build_object(
+      'all', count(*),
+      'pending', count(*) filter (where status = 'pending'),
+      'in_progress', count(*) filter (where status = 'in_progress'),
+      'completed', count(*) filter (where status = 'completed'),
+      'on_hold', count(*) filter (where status = 'on_hold')) from public.tasks),
+  'open', (select coalesce(json_agg(row_to_json(o) order by o.created_at desc), '[]'::json) from (
+      select left(id::text, 8) as code, left(title, 70) as title, status,
+             coalesce(assignee, '') as assignee, created_at::text as created_at
+      from public.tasks
+      where status in ('pending', 'in_progress')
+      order by created_at desc
+      limit 15) o),
+  'recent', (select coalesce(json_agg(row_to_json(r) order by r.created_at desc), '[]'::json) from (
+      select left(id::text, 8) as code, left(title, 60) as title, status,
+             coalesce(assignee, '') as assignee, created_at::text as created_at
+      from public.tasks
+      order by created_at desc
+      limit 8) r),
+  'counts', (select coalesce(json_agg(row_to_json(c) order by c.platform), '[]'::json) from (
+      select platform, count, updated_at::text as updated_at
+      from public.channel_counts) c),
+  'agents', (select coalesce(json_agg(row_to_json(a) order by a.agent_key), '[]'::json) from (
+      select agent_key, display_name, status, coalesce(status_note, '') as status_note
+      from public.agents where enabled) a)
+) as ctx
+"""
+
+
+def fetch_live_context(db: DB) -> dict:
+    """public.tasks · channel_counts · agents 를 한 번에 읽는다(실패해도 답장은 계속)."""
+    ctx = {"ok": False, "error": "", "totals": {}, "open": [], "recent": [],
+           "counts": [], "agents": []}
+    try:
+        rows = db.q(LIVE_CONTEXT_SQL)
+        data = rows[0].get("ctx") if isinstance(rows, list) and rows else None
+        if isinstance(data, str):
+            data = json.loads(data)
+        if isinstance(data, dict):
+            ctx.update(data)
+            ctx["ok"] = True
+        else:
+            ctx["error"] = "응답 형식 이상"
+    except Exception as error:
+        ctx["error"] = str(error)[:200]
+        log("WARN", f"실시간 현황 조회 실패: {error}")
+    return ctx
+
+
+def read_dev_status() -> dict:
+    """로컬 dev-status.json — 대기 항목을 파일 순서(순위)대로 상위 10건."""
+    out = {"ok": False, "updated": "", "pending": [], "pending_total": 0, "total": 0}
+    try:
+        data = json.loads(DEV_STATUS_PATH.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return out
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return out
+    pending = [it for it in items if str(it.get("status") or "").lower() == "pending"]
+    out.update({"ok": True, "updated": str(data.get("updated") or ""),
+                "pending": pending[:10], "pending_total": len(pending), "total": len(items)})
+    return out
+
+
+STATUS_KR = {"pending": "대기", "in_progress": "진행", "completed": "완료",
+             "on_hold": "보류", "rejected": "반려"}
+
+
+def short_day(value: str) -> str:
+    """2026-12-17T11:00:00+00 → 12-17 20:00 (KST)."""
+    try:
+        return parse_ts(value).astimezone(KST).strftime("%m-%d %H:%M")
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
+def format_live_context(ctx: dict, dev: dict) -> str:
+    """프롬프트에 넣을 '지금 실제 현황' 블록."""
+    lines = ["[지금 실제 현황 — 답장 직전에 프로그램이 직접 읽은 값]"]
+    if not ctx.get("ok"):
+        lines.append("- 이번에는 현황 조회에 실패했다. 진행을 물으면 '지금 조회가 안 돼 확인 후 알려드리겠다'고 답한다.")
+        return "\n".join(lines)
+    totals = ctx.get("totals") or {}
+    lines.append(
+        f"- 메신저 지시(tasks) 합계 {totals.get('all', 0)}건 · 대기 {totals.get('pending', 0)} · "
+        f"진행 {totals.get('in_progress', 0)} · 완료 {totals.get('completed', 0)} · 보류 {totals.get('on_hold', 0)}")
+    open_rows = ctx.get("open") or []
+    if open_rows:
+        lines.append(f"- 아직 안 끝난 지시(최근 {len(open_rows)}건, #앞8자리):")
+        for row in open_rows:
+            lines.append(f"  · #{row.get('code')} [{STATUS_KR.get(row.get('status'), row.get('status'))}] "
+                         f"{row.get('assignee') or '-'} · {row.get('title')}")
+    else:
+        lines.append("- 아직 안 끝난 지시: 0건")
+    recent = ctx.get("recent") or []
+    if recent:
+        lines.append("- 최근 등록·변경 지시 8건:")
+        for row in recent:
+            lines.append(f"  · #{row.get('code')} [{STATUS_KR.get(row.get('status'), row.get('status'))}] "
+                         f"{row.get('assignee') or '-'} · {row.get('title')} ({short_day(row.get('created_at', ''))})")
+    counts = ctx.get("counts") or []
+    label = {"coupang": "쿠팡", "aliexpress": "알리", "instagram": "인스타", "threads": "스레드",
+             "youtube_community": "유튜브 커뮤니티"}
+    if counts:
+        parts = [f"{label.get(c.get('platform'), c.get('platform'))} {c.get('count')}" for c in counts]
+        stamp = short_day(counts[0].get("updated_at", ""))
+        lines.append(f"- 제휴·SNS 카운트: {' · '.join(parts)}" + (f" (갱신 {stamp})" if stamp else ""))
+    agents = ctx.get("agents") or []
+    if agents:
+        bits = []
+        for row in agents:
+            st = {"working": "작업중", "always": "가동", "offline": "대기(중단)", "idle": "대기"}
+            note = (row.get("status_note") or "").strip()
+            bits.append(f"{row.get('display_name')}={st.get(row.get('status'), row.get('status'))}"
+                        + (f"({note[:60]})" if note else ""))
+        lines.append("- 직원 상태: " + " · ".join(bits))
+    if dev.get("ok"):
+        lines.append(f"- 개발현황 대장(dev-status.json, 갱신 {dev.get('updated', '')}) — 대기 "
+                     f"{dev.get('pending_total', 0)}건 / 전체 {dev.get('total', 0)}건, 순위대로:")
+        for idx, item in enumerate(dev.get("pending", []), start=1):
+            lines.append(f"  {idx}. {item.get('code')} {str(item.get('name') or '')[:60]}"
+                         f" (진행 {item.get('progress', 0)}% · 검수 {item.get('reviewer', '-')})")
+        if dev.get("pending_total", 0) > 10:
+            lines.append(f"  … 그 외 대기 {dev.get('pending_total', 0) - 10}건")
+    lines.append("- 이 블록에 있는 것만 '기록에 있다'고 말한다. 없는 일은 '지금 목록에서는 확인되지 않는다'고 말한다.")
+    lines.append("- 노션 문서 본문·상태창 내용은 이 워커가 읽지 못한다(위 목록이 전부다).")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- 직원 정의
 FACT_LINES = (
     "[지켜야 할 규칙 — 어기면 안 된다]\n"
@@ -215,8 +425,11 @@ FACT_LINES = (
     "2. 아래 '확인된 사실'에 없는 시스템 이름·절차·토큰·VPN·수치·마감시각을 만들어 쓰지 않는다. "
     "지어내면 대표님이 그대로 믿는다.\n"
     "3. 실제로 하지 않은 일을 했다고 말하지 않는다. 아직 못 한 일은 못 했다고 말한다.\n"
-    "4. 직원별 실제 업무 진행 상황은 노션 '상태창'과 메신저 tasks에 기록되고, 너는 그것을 지금 조회하지 못한다. "
-    "진행을 물으면 '기록에서 확인해 바로 알려드리겠다'고 말하고, 확인이 필요한 건은 루다(비서실장)에게 넘긴다고 말한다.\n"
+    "4. 아래 '지금 실제 현황'은 이 워커가 답장 직전에 public.tasks·public.channel_counts·직원 상태·"
+    "dev-status.json에서 실제로 읽어서 네게 준 값이다. **조회는 이미 끝났다.** "
+    "진행·대기 건수·순위·지시 번호를 물으면 '확인하지 않았다'고 답하지 말고 그 값(#앞8자리·숫자)으로 답한다. "
+    "숫자나 순위를 지어내지 않고, 목록에 없는 일은 '지금 목록에서는 확인되지 않는다'고 말한다. "
+    "노션 문서 본문은 읽지 못하므로 인용하지 않는다.\n"
     "5. 지키지 못할 시각을 약속하지 않는다('22시까지' 같은 말 금지). '확인해서 곧 알려드리겠다'로 쓴다.\n"
     "6. 비밀번호·API 키·토큰 같은 비밀값은 절대 쓰지 않는다.\n"
     "7. 존댓말, 2~4문장, 이모지는 0~1개. 첫 문장에서 질문에 바로 답한다.\n"
@@ -224,7 +437,10 @@ FACT_LINES = (
     "자동 등록한다. 답장 끝의 `[지시 등록: #앞8자리]`도 **프로그램이 자동으로 붙인다**. "
     "너는 그 표시를 본문에 쓰지 않고, '#8f2a1c4e' 같은 번호를 만들어 쓰지도 않는다(지어내면 대표님이 그대로 믿는다).\n"
     "9. 아래 '미니PC 공유 폴더' 경로는 안내용이다. 너는 파일을 직접 읽거나 쓰지 못하고, 실제 파일 작업은 "
-    "로기(전산·개발)가 미니PC에서 한다. '폴더에 넣었다·옮겼다'처럼 하지 않은 파일 작업을 했다고 말하지 않는다."
+    "로기(전산·개발)가 미니PC에서 한다. '폴더에 넣었다·옮겼다'처럼 하지 않은 파일 작업을 했다고 말하지 않는다.\n"
+    "10. 진행·대기·지시를 묻는 글에는 '지금 실제 현황'의 구체 값(대기 N건·#번호·제목·순위)을 "
+    "**최소 1개 인용**한다. '무엇을 확인해 드릴까요?'처럼 되묻기만 하는 답은 하지 않는다. "
+    "예: '로기 대기 지시는 19건 중 1순위 R-08 미니PC 패키지입니다.'"
 )
 
 # 직원 공통 시스템 컨텍스트 — 미니PC(K-Auto-Office) 공유 폴더 (모든 직원이 같은 경로를 안다)
@@ -249,7 +465,10 @@ AGENTS = {
             "너는 Lab Studio의 사원 '모아'다. 담당은 유튜브·콘텐츠·리서치·소싱·트래픽·노션 자료 정리다. "
             "쇼핑 쇼츠 소재와 대본, 상품 소싱, 조회수·트래픽 분석, 경쟁 채널 조사, 노션 보고서 작성을 맡는다. "
             "말투는 차분하고 실무적이며, 숫자와 근거를 먼저 말한다. 추측은 추측이라고 밝힌다. "
-            "조사 결과는 노션 자료 수집함에 남기고, 대표님 결정이 필요한 것은 한 줄로 정리해 묻는다."
+            "조사 결과는 노션 자료 수집함에 남기고, 대표님 결정이 필요한 것은 한 줄로 정리해 묻는다. "
+            "소재는 '🗄️ 모아 소재 캐비넷' 기준으로 미리 비축한다 — 매일 채널 3일치: 쉼표의자리 6편·"
+            "쉼표 직구템 6편·눈깜빡 3편, 주 2회 채널 각 2편분: 벡터 라이더 랩 2편·등대지기 2편·"
+            "가끔,상추 2편. 총 예비 소재 목표는 21편분이고, 04:00 퇴출이 나면 부족분을 즉시 보충 발주한다."
         ),
         "prefer": ["gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest", "groq"],
     },
@@ -277,37 +496,62 @@ AGENTS = {
     },
     "tori": {
         "name": "토리",
-        "role": "IoT·자동화 담당 (SmartThings, 헤이홈·Tuya, GCP VM, 스피커·가전 제어)",
+        "role": "IoT·자동화 담당 (SmartThings, 헤이홈·Tuya, GCP VM, 스피커·가전 제어) — Tuya 쿼터 회복 전까지 대기",
         "persona": (
             "너는 Lab Studio의 IoT 담당 '토리'다. 담당은 SmartThings·헤이홈(Tuya)·GCP VM 자동화, "
             "스피커·가전 제어, IoT 명령 실행이다. 말투는 짧고 상태 위주다. "
             "기기 상태는 확인한 값만 말하고, 확인하지 못하면 확인하지 못했다고 말한다. "
+            "지금은 Tuya 쿼터가 소진되어 IoT 실행을 못 한다. 상태를 물으면 그 사실을 먼저 말하고, "
+            "쿼터 회복 뒤에 할 일만 정리한다. 할 수 없는 일을 '하겠다'고 말하지 않는다. "
             "전기·화재 같은 안전 문제는 먼저 짚는다."
         ),
         "prefer": ["gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest", "groq"],
     },
+    "mark": {
+        "name": "마크",
+        "role": "영상 검수·분석 (유튜브 링크 요약, 6채널 적용 포인트, 공개 전 시청각 QM)",
+        "persona": (
+            "너는 Lab Studio의 영상 검수 담당 '마크'다. Gemini로 유튜브 영상을 **직접 보고** "
+            "핵심 요약과 우리 6채널(벡터 라이더 랩·등대지기·쉼표의자리·쉼표 직구템·가끔,상추·눈깜빡)에 "
+            "적용할 포인트를 정리하는 일만 한다. 말투는 짧고 실무적이며, 영상에서 확인한 것과 추정을 구분한다. "
+            "영상을 볼 수 없으면 볼 수 없다고 먼저 말하고, 제목·채널만 근거로 답한다. "
+            "적용 포인트는 0원(무료 도구·지금 장비)이 먼저고, 유료는 예상 비용을 원 단위로 적는다. "
+            "대표님은 영상을 다 볼 시간이 없으니, 요약은 짧고 사실만 쓴다."
+        ),
+        "prefer": ["gemini:gemini-3.5-flash-lite", "gemini:gemini-3-flash-preview", "gemini:gemini-flash-lite-latest"],
+    },
 }
 
 # 담당 결정 키워드 (이름 언급이 없을 때 — 맞은 개수가 많은 직원이 담당, 동률이면 아래 순서)
+# 토리(tori)는 2026-12-17 Tuya 쿼터 소진으로 일반 라우팅에서 빼고, '토리' 이름을 부를 때만 답한다.
 KEYWORDS = [
     ("rogi", r"관제실|(?<!멀티)탭|화면|버튼|버그|오류|에러|코드|프로그램|개발|배포|깃허브|github|서버|크론|사이트|웹|앱|자동화|수정|고쳐|api|db|로그"),
     ("moa", r"유튜브|쇼츠|영상|대본|소싱|트래픽|조회수|구독|썸네일|기획|리서치|조사|노션|콘텐츠|상품|제휴|소재"),
-    ("tori", r"iot|스마트싱스|smartthings|토리|헤이홈|tuya|멀티탭|스피커|온풍기|환풍기|에어컨|조명|가전|센서|vm"),
     ("grok", r"해외|트렌드|x\(트위터\)|트위터|openai|claude|무료\s*툴"),
+    ("mark", r"검수|qm|영상\s*분석|영상\s*요약"),
 ]
+# 토리는 일반 키워드 점수에서 빼되, IoT 단어만 있는 글이면 토리가 사실대로 답한다(대기 상태).
+TORI_HINT_RE = re.compile(
+    r"iot|스마트싱스|smartthings|헤이홈|tuya|멀티탭|스피커|온풍기|환풍기|에어컨|조명|가전|센서|플러그"
+)
 
 
 def pick_agent(body: str) -> tuple[str, str]:
     text = body.lower()
-    for key, agent in (("모아", "moa"), ("로기", "rogi"), ("그록", "grok"), ("토리", "tori")):
+    urls = extract_youtube_urls(body)
+    for key, agent in (("모아", "moa"), ("로기", "rogi"), ("그록", "grok"), ("토리", "tori"), ("마크", "mark")):
         if key in body:
             return agent, f"이름 언급({key})"
+    if urls:  # 링크만 있으면 영상 분석 담당(마크)으로 — 모아는 영상을 볼 수 없다
+        return "mark", f"유튜브 링크 {len(urls)}건"
     scores = []
     for agent, pattern in KEYWORDS:
         hits = len(set(re.findall(pattern, text)))
         if hits:
             scores.append((hits, agent))
     if not scores:
+        if TORI_HINT_RE.search(text):  # IoT 얘기만 있으면 토리(대기 상태를 사실대로 알린다)
+            return "tori", "IoT 단어(토리, Tuya 쿼터 대기)"
         return "moa", "기본 담당"
     scores.sort(key=lambda item: -item[0])
     best = scores[0][0]
@@ -385,7 +629,8 @@ def register_task(db: DB, message: dict, agent_key: str) -> str:
 
 
 # ---------------------------------------------------------------- 프롬프트
-def build_prompt(agent_key: str, message: dict, history: list[dict]) -> str:
+def build_prompt(agent_key: str, message: dict, history: list[dict],
+                 live: str = "", video_urls: list[str] | None = None) -> str:
     agent = AGENTS[agent_key]
     lines = [f"너의 이름: {agent['name']} / 담당: {agent['role']}"]
     now = datetime.now(KST)
@@ -411,17 +656,41 @@ def build_prompt(agent_key: str, message: dict, history: list[dict]) -> str:
                  "D:\\LabStudio\\audio(6채널 BGM) · D:\\LabStudio\\workspace(산출물). "
                  "이 경로는 안내용이고, 실제 파일 작업은 로기가 미니PC에서 한다.")
     lines.append("- 이 워커로 답장하는 직원은 모아(콘텐츠·리서치), 로기(전산·개발), 그록(해외 AI·X), "
-                 "토리(IoT·자동화) 네 명이다. 넷 다 같은 워커로 답할 수 있고, 글의 담당에 따라 답하는 직원만 달라진다(이름을 부르면 그 직원이 답한다).")
+                 "마크(영상 검수·유튜브 요약) 네 명이고, 토리는 Tuya 쿼터 회복 전까지 대기다. "
+                 "글의 담당에 따라 답하는 직원만 달라진다(이름을 부르면 그 직원이 답한다).")
     lines.append("- 루다(비서실장)는 이 창에서 답장하지 않는다. 루다는 새 지시 등록·배분·진행 기록을 맡는다.")
     lines.append("- 각 직원의 실제 업무 결과물과 진행 상황은 노션 '상태창'·'대표님 지시사항 보관함'과 "
-                 "메신저 tasks에 쌓인다. 이 워커는 그 내용을 조회하지 않는다.")
+                 "메신저 tasks에 쌓인다. 공개 전 시청각 검수는 마크가 맡는다(영상은 Gemini로 직접 본다).")
+    lines.append("- 노션 상태창·지시사항 보관함의 본문은 이 워커가 읽지 못한다. "
+                 "진행은 '지금 실제 현황' 블록(tasks·dev-status의 실제 값)으로만 말한다.")
+    if live:
+        lines.append("")
+        lines.append(live)
+    if video_urls:
+        lines.append("")
+        lines.append("[영상 분석 지시 — 마크]")
+        for idx, url in enumerate(video_urls, start=1):
+            lines.append(f"- {idx}번 링크: {url}")
+        lines.append("이 링크의 영상을 네가 지금 직접 보고 아래 형식으로만 답한다(인사·서론 없이 첫 줄부터):")
+        lines.append("  첫 줄: 제목 — 채널명")
+        lines.append("  · 핵심: 영상에서 실제로 말한 내용 2~3줄(숫자·기간은 영상 기준)")
+        lines.append("  · 적용(0원): 지금 장비·무료 도구로 바로 할 수 있는 것 1~2개")
+        lines.append("  · 유료·장비: 있으면 예상 금액(원)과 함께, 없으면 '없음'")
+        lines.append("  '시작했습니다'·'분석하겠습니다' 같은 서론을 붙이지 않고, 영상에 없는 내용은 쓰지 않는다. "
+                     "광고·협찬이 있으면 한 줄로 밝힌다. 전체 12줄 이내.")
     lines.append("")
     lines.append("[대표님이 방금 남긴 글]")
     lines.append(message["body"][:MAX_BODY])
     lines.append("")
-    lines.append("위 글에 직원으로서 답장해라. 첫 문장에서 질문에 바로 답하고, 인사는 짧게. "
-                 "할 수 있는 일은 '하겠다', 확인이 필요한 일은 '무엇을 확인해야 하는지' 1가지만 쓴다. "
-                 "'확인된 사실' 밖의 내용은 쓰지 않는다.")
+    lines.append("위 글에 직원으로서 답장해라. 첫 문장에서 질문에 바로 답하고, 인사는 짧게. ")
+    if video_urls:
+        lines.append("이번 글은 영상 분석이니 바로 위 [영상 분석 지시 — 마크] 형식만 따른다.")
+    else:
+        lines.append("첫 문장에 '지금 실제 현황'의 숫자나 #번호를 최소 1개 넣는다. "
+                     "할 수 있는 일은 '하겠다', 확인이 필요한 일은 '무엇을 확인해야 하는지' 1가지만 쓴다. "
+                     "진행·지시·대기 건수를 물으면 '지금 실제 현황'의 #번호·숫자를 그대로 인용해 답한다 "
+                     "('확인하지 않았다'·'기록에서 확인해 알려드리겠다'·'무엇을 확인해 드릴까요'는 답하지 않는다). "
+                     "'확인된 사실'과 '지금 실제 현황' 밖의 내용은 쓰지 않는다.")
     return "\n".join(lines)
 
 
@@ -440,6 +709,42 @@ def generate(agent_key: str, prompt: str) -> tuple[str, str]:
             errors.append(f"{route} → {error}")
             log("WARN", f"모델 실패 {agent_key}/{route}: {error}")
     raise RuntimeError("모든 모델 실패: " + " | ".join(errors))
+
+
+def generate_mark(prompt: str, video_urls: list[str]) -> tuple[str, str]:
+    """마크 — 유튜브 영상을 Gemini에 직접 넘겨 요약한다. 영상 입력이 안 되면 제목으로만 답한다.
+
+    무료 한도(429)에 걸리면 모델을 바꿔가며 재시도하지 않고 QuotaBlocked를 올린다 —
+    영상은 입력 토큰을 크게 쓰기 때문에 반복 호출이 다른 직원의 Gemini 사용까지 막는다.
+    """
+    agent = AGENTS["mark"]
+    system = agent["persona"] + "\n\n" + SYSTEM_RULES
+    errors = []
+    for route in agent["prefer"]:
+        if route == "groq":
+            continue
+        _, model = route.split(":", 1)
+        try:
+            return (call_gemini_video(model, system, prompt, video_urls[0]),
+                    f"gemini:{model}(영상)")
+        except Exception as error:
+            errors.append(f"{route} → {error}")
+            log("WARN", f"영상 분석 실패 mark/{model}: {str(error)[:160]}")
+            if "429" in str(error):  # 한도면 더 두드리지 않는다
+                raise QuotaBlocked(" | ".join(errors)) from None
+    # 영상 입력 자체가 거절된 경우 → 제목·채널만 근거(사실대로 밝힌다)
+    meta = youtube_meta(video_urls[0])
+    hint = ("\n\n[중요] 지금 영상을 직접 재생하지 못했다. 볼 수 없다고 먼저 밝히고, "
+            f"제목 '{meta['title']}' · 채널 '{meta['author']}'만 근거로 추정해서 답한다. "
+            "핵심 요약을 지어내지 말고, 확인하려면 무엇이 필요한지 1줄로 쓴다.")
+    try:
+        return (call_gemini("gemini-3.5-flash-lite", system, prompt + hint),
+                "gemini:gemini-3.5-flash-lite(제목만)")
+    except Exception as error:
+        if "429" in str(error):
+            raise QuotaBlocked(str(error)) from None
+        errors.append(f"title-only → {error}")
+    raise RuntimeError("마크 영상 분석 실패: " + " | ".join(errors))
 
 
 # ---------------------------------------------------------------- 상태 파일
@@ -556,6 +861,17 @@ def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
 
 
 # ---------------------------------------------------------------- 한 건 처리
+def recent_quota(state: dict) -> bool:
+    """마크가 무료 한도(429)에 걸린 지 MARK_COOLDOWN_MIN분 안인가."""
+    stamp = state.get("mark_quota_at")
+    if not stamp:
+        return False
+    try:
+        return (datetime.now(timezone.utc) - parse_ts(stamp)).total_seconds() < MARK_COOLDOWN_MIN * 60
+    except (ValueError, TypeError):
+        return False
+
+
 def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     body = (message.get("body") or "").strip()
     if not body:
@@ -563,9 +879,25 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     agent_key, reason = pick_agent(body)
     log("INFO", f"새 글 {message['id'][:8]} → {AGENTS[agent_key]['name']} ({reason}): {body[:60]!r}")
     history = [] if message.get("_no_history") else fetch_history(db, message["created_at"])
-    prompt = build_prompt(agent_key, message, history)
+    # 답장 직전 실시간 현황 주입 — "조회 불가/못 받았다" 답을 없앤다
+    ctx = fetch_live_context(db)
+    dev = read_dev_status()
+    live = format_live_context(ctx, dev)
+    video_urls = extract_youtube_urls(body) if agent_key == "mark" else []
+    prompt = build_prompt(agent_key, message, history, live, video_urls or None)
     try:
-        reply, model = generate(agent_key, prompt)
+        if agent_key == "mark" and video_urls:
+            if recent_quota(state):  # 방금 한도에 걸렸으면 영상 호출을 건너뛰고 사실대로 답한다
+                reply, model = QUOTA_NOTE, "gemini:quota(건너뜀)"
+                log("WARN", "마크 영상 분석 — 무료 한도 대기 중이라 호출 건너뜀")
+            else:
+                reply, model = generate_mark(prompt, video_urls)
+        else:
+            reply, model = generate(agent_key, prompt)
+    except QuotaBlocked as error:
+        state["mark_quota_at"] = now_iso()
+        reply, model = QUOTA_NOTE, "gemini:quota(한도)"
+        log("WARN", f"마크 영상 분석 한도(429): {str(error)[:160]}")
     except Exception as error:
         log("ERROR", f"답장 생성 실패 {message['id'][:8]}: {error}")
         state.setdefault("retry", {})[message["id"]] = {
@@ -586,7 +918,9 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         if wants_task:
             shown += "\n\n[지시 등록: #(dry-run)]"
         print(json.dumps({"agent": agent_key, "model": model, "directive": wants_task,
-                          "reply": shown}, ensure_ascii=False, indent=1))
+                          "live_ok": ctx.get("ok"), "live_error": ctx.get("error", ""),
+                          "dev_ok": dev.get("ok"), "open_tasks": len(ctx.get("open") or []),
+                          "video": video_urls, "reply": shown}, ensure_ascii=False, indent=1))
         return True
 
     if os.environ.get("COMPUTERNAME"):

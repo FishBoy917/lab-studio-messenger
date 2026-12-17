@@ -22,6 +22,7 @@ const AGENT_META = {
   rogi: { name: "로기", role: "전산팀 · 인턴", color: "#0f766e" },
   moa: { name: "모아", role: "채널관리 · 소싱", color: "#7c3aed" },
   tori: { name: "토리", role: "인프라 · IoT 대리", color: "#c2410c" },
+  mark: { name: "마크", role: "영상 검수 · Gemini", color: "#0e7490" },
   grok: { name: "그록", role: "보조 · 해외 트렌드", color: "#334155" }
 };
 

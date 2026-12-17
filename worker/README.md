@@ -1,4 +1,4 @@
-﻿# P1 — 사내 메신저 상주 워커 (`messenger_worker.py`)
+# P1 — 사내 메신저 상주 워커 (`messenger_worker.py`)
 
 관제실 사내 메신저(`https://fishboy917.github.io/lab-studio-messenger/`)에서 대표님이 글을 남기면,
 **담당 직원(모아·로기·그록·토리)이 프로그램으로 직접 답장**한다. 루다(피클)가 대신 답하지 않는다.
@@ -8,7 +8,10 @@
 | 항목 | 값 |
 |---|---|
 | 폴링 | 5초 (state.json 의 `cursor` 이후 `sender_type='representative'` 글) |
-| 담당 결정 | 이름 언급(모아·로기·그록·토리) → 주제 키워드 점수 → 기본 모아 |
+| 담당 결정 | 이름 언급(모아·로기·그록·토리·마크) → 유튜브 링크면 마크 → 주제 키워드 → 기본 모아 |
+| 실시간 현황 | 답장 직전에 `public.tasks`(대기·진행 15건 + 최근 8건) · `public.channel_counts` · `agents` 상태 · 로컬 `dev-status.json`(대기 상위 10건)을 읽어 프롬프트에 넣는다 |
+| 마크(영상) | 글에 `youtube.com`/`youtu.be` 링크가 있거나 '마크'를 부르면 Gemini에 영상을 직접 넘겨(`file_data.file_uri`) 요약 + 우리 채널 적용(0원/유료)을 답한다. 무료 한도(429)면 재시도 없이 사실대로 답하고 15분 쉰다 |
+| 토리 대기 | Tuya 쿼터 소진 동안 일반 키워드 라우팅에서 빼고, '토리' 이름이나 IoT 단어만 있는 글일 때만 답한다 |
 | 모델 | 모아·토리: Gemini `gemini-3.5-flash-lite` (실패 시 `gemini-flash-lite-latest` → Groq)<br>로기·그록: Groq `openai/gpt-oss-120b` (실패 시 Gemini) |
 | 답장 | `public.messages` 에 `sender_type='agent'`, `sender_id=<직원>` INSERT + 답장 직후 `agents.status/status_note` 갱신 |
 | 지시 등록 | 대표님 글이 실행·개발·제작·조사 **지시**로 판단되면 `public.tasks` 에 `pending` 1건(담당 직원) + `task_events('created')` 등록, 답장 끝에 `[지시 등록: #앞8자리]` 표기. 인사·단순 질문은 등록하지 않음 |
@@ -88,7 +91,9 @@ python worker\rogi_runner.py                         # 단독 상시 (30초)
 - 답장은 존댓말 2~4문장, 첫 문장에서 질문에 바로 답한다.
 
 ## 지금 상태 (2026-12-17 밤)
-
+- 직원 5명: **모아·로기·그록·마크**가 답장하고 **토리**는 Tuya 쿼터 회복 전까지 대기(`agents.status='offline'`).
+- 답장 전 **실시간 현황**(tasks·channel_counts·agents·dev-status) 주입 — "확인 안 했다" 류 답이 없다.
+- **마크**는 유튜브 링크를 Gemini 영상 입력으로 직접 보고 요약한다(무료 한도 429면 정직하게 답하고 15분 쉰다).
 - 미니PC(`K-Auto-Office`) `D:\LabStudio\projects\lab-studio-messenger\worker\` 에서 **5초 상시 워커**가 돈다 (`LabStudio_P1_MessengerWorker`, 로그온 자동 시작).
 - 같은 프로세스에서 **로기 자동개발 실행기**가 30초마다 `public.tasks` 의 로기 새 지시를 확인한다.
 - 공유 폴더 경로가 모든 직원 프롬프트에 들어가고, 지시는 `public.tasks` 로 자동 등록된다(위 표).
