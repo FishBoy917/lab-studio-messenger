@@ -81,6 +81,8 @@ MAX_FILE_CHARS = 40_000       # 파일 하나를 모델에 넣을 때 최대 길
 COMPACT_TOTAL_CHARS = 14_000  # Groq(TPM 8,000) 폴백용 축약 컨텍스트
 COMPACT_FILE_CHARS = 5_000
 MAX_MODEL_ATTEMPTS = 3        # 일시 오류(503·429) 때 다음 점검에서 다시 시도
+MAX_FAILS_PER_HOUR = 4        # 한 시간에 '적용 불가/보류'가 이만큼 나오면 쉰다
+COOLDOWN_MIN = 20             # 쉬는 시간(분)
 MAX_OUTPUT_TOKENS = 4000
 DEFAULT_INTERVAL = 30
 DEFAULT_MAX_PER_HOUR = 6
@@ -963,6 +965,7 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     say(db, f"[{AGENT_NAME}] 개발완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}{ds_note} "
             f"| 루다 검수대기(로기는 다음 순위로 넘어감)", task_id)
     touch_agent(db, "idle", f"개발완료·검수대기 — {sha} ({datetime.now(KST):%H:%M})")
+    state["last_commit"] = {"commit": sha, "files": list(updated), "at": now_iso()}
     log("INFO", f"개발완료·검수대기 {task_id[:8]} → 커밋 {sha} ({', '.join(updated)})")
     return "review"
 
@@ -989,6 +992,13 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
     if state.pop("since", None) is not None:  # 옛 '활성 시각' 차단값은 지운다(이제 막지 않는다)
         write_state(state)
         log("INFO", "옛 활성 시각(since) 차단 해제 — 오늘부터 12/22 대기 건도 자동 진행된다")
+
+    pause_until = state.get("pause_until") or ""
+    if pause_until and pause_until > now_iso():
+        note_status(db, state, f"자동개발 잠시 쉼 — {pause_until[11:16]}(UTC) 까지 (연속 보류 {state.get('fails_count', 0)}건)")
+        state["last_check"] = now_iso()
+        write_state(state)
+        return "none"
 
     runs = [item for item in state.get("runs", []) if item > (datetime.now(KST) - timedelta(hours=1)).isoformat()]
     state["runs"] = runs
@@ -1031,9 +1041,22 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
     if result in ("completed", "review"):
         runs.append(now_iso())
         state["runs"] = runs
+        state["fails_count"] = 0
+        state.pop("pause_until", None)
         state.get("retry", {}).pop(task["id"], None)
+    elif result == "on_hold":
+        # 모델이 고칠 곳을 못 찾는 식으로 계속 보류만 쌓이면, 메신저 도배·무료 한도 낭비를 막고 쉰다
+        state["fails_count"] = int(state.get("fails_count", 0)) + 1
+        if state["fails_count"] >= MAX_FAILS_PER_HOUR:
+            until = (datetime.now(KST) + timedelta(minutes=COOLDOWN_MIN)).astimezone(timezone.utc)
+            state["pause_until"] = until.isoformat(timespec="seconds").replace("+00:00", "Z")
+            state["fails_count"] = 0
+            log("WARN", f"보류가 {MAX_FAILS_PER_HOUR}건 이어져 {COOLDOWN_MIN}분 쉽니다 (다음 {state['pause_until']})")
+            say(db, f"[{AGENT_NAME}] 고칠 곳을 못 찾는 건이 {MAX_FAILS_PER_HOUR}건 이어져 {COOLDOWN_MIN}분 쉬었다가 "
+                    f"다음 순위로 다시 시작하겠습니다. 지시를 조금 더 좁혀 주시면 바로 잡겠습니다.")
     state["last_task"] = {"id": task["id"], "title": (task.get("title") or "")[:80],
-                          "result": result, "at": now_iso()}
+                          "result": result, "at": now_iso(),
+                          "commit": state.get("last_commit") or {}}
     state["last_check"] = now_iso()
     write_state(state)
     return result

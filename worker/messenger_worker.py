@@ -327,6 +327,15 @@ select json_build_object(
       where status in ('pending', 'in_progress') and assignee = {who}
       order by created_at desc
       limit 10) o),
+  'held', (select coalesce(json_agg(row_to_json(h) order by h.created_at desc), '[]'::json) from (
+      select left(t.id::text, 8) as code, left(t.title, 60) as title,
+             left(coalesce((select e.details->>'reason' from public.task_events e
+                       where e.task_id = t.id and e.event_type = 'status_changed'
+                       order by e.created_at desc limit 1), ''), 140) as reason
+      from public.tasks t
+      where t.status = 'on_hold' and t.assignee = {who}
+      order by t.created_at desc
+      limit 5) h),
   'recent', (select coalesce(json_agg(row_to_json(r) order by r.created_at desc), '[]'::json) from (
       select left(id::text, 8) as code, left(title, 60) as title, status,
              coalesce(assignee, '') as assignee, created_at::text as created_at
@@ -347,8 +356,8 @@ select json_build_object(
 def fetch_live_context(db: DB, agent_key: str = "") -> dict:
     """public.tasks · channel_counts · agents 를 한 번에 읽는다(실패해도 답장은 계속)."""
     who = AGENTS.get(agent_key, {}).get("name", "") if agent_key else ""
-    ctx = {"ok": False, "error": "", "totals": {}, "mine": {}, "open": [], "recent": [],
-           "counts": [], "agents": [], "assignee": who}
+    ctx = {"ok": False, "error": "", "totals": {}, "mine": {}, "open": [], "held": [],
+           "recent": [], "counts": [], "agents": [], "assignee": who}
     try:
         rows = db.q(LIVE_CONTEXT_SQL_TMPL.format(who=lit(who)))
         data = rows[0].get("ctx") if isinstance(rows, list) and rows else None
@@ -417,6 +426,11 @@ def format_live_context(ctx: dict, dev: dict, agent_key: str = "") -> str:
                          f"{row.get('title')}")
     elif who:
         lines.append(f"- {who} 담당 중 미완료 건: 0건")
+    held_rows = ctx.get("held") or []
+    if held_rows:
+        lines.append(f"- 보류(자동개발이 멈춘 건){len(held_rows)}건 — 이유는 프로그램이 기록한 마지막 사유다:")
+        for row in held_rows:
+            lines.append(f"  · #{row.get('code')} {row.get('title')} — 이유: {row.get('reason') or '사유 미기록'}")
     recent = ctx.get("recent") or []
     if recent:
         lines.append(f"- 내 담당 최근 {len(recent)}건(끝난 것 포함):")
