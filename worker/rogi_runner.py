@@ -554,6 +554,49 @@ def dirty_repo_note() -> str:
     return ""
 
 
+def recover_interrupted(db, state: dict) -> str:
+    """프로세스가 바뀌었을 때(재기동 등) 앞선 실행이 남긴 변경을 정리한다.
+
+    로기 지시가 in_progress 인데 저장소가 더러우면 그 변경은 중간에 죽은 CLI 엔진의
+    산출물로 보고 되돌린 뒤, 지시를 pending 으로 돌려 다시 잡게 한다(무한 대기 방지).
+    프로세스당 한 번만 수행해 사람이 작업 중인 변경을 반복해 건드리지 않는다.
+    """
+    if state.get("recovered_pid") == os.getpid():
+        return ""
+    state["recovered_pid"] = os.getpid()
+    if not dirty_repo_note():
+        return ""
+    try:
+        rows = db.q("""
+        select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
+          select id::text as id from public.tasks
+          where status = 'in_progress' and assignee in ('로기', 'rogi', 'Rogi')
+            and updated_at < now() - interval '90 seconds'
+          order by updated_at limit 2) x
+        """)
+        data = rows[0]["rows"] if isinstance(rows, list) and rows else []
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"중단 실행 복구 조회 실패: {str(error)[:160]}")
+        return ""
+    ids = [item["id"] for item in (data or []) if isinstance(item, dict)]
+    if not ids:
+        return ""
+    reverted = []
+    for repo in repos_to_check():
+        out = repo_dirty(repo)
+        if not out:
+            continue
+        files = [line[3:].strip() for line in out.splitlines() if line.strip()]
+        if files:
+            git(repo, "checkout", "--", *files)
+            reverted.append(f"{repo.name}:{len(files)}")
+            log("WARN", f"중단된 실행의 변경을 되돌림 — {repo.name} {files[:4]}")
+    for tid in ids:
+        set_status(db, tid, "pending", {"reason": "중단된 실행 복구(변경 되돌림)"}, from_status="in_progress")
+        log("WARN", f"중단된 지시 {tid[:8]} 를 pending 으로 되돌림")
+    return ", ".join(reverted)
+
+
 # ---------------------------------------------------------------- 파일 고르기
 def safe_relpath(rel: str) -> str | None:
     rel = (rel or "").replace("\\", "/").strip()
@@ -968,7 +1011,7 @@ def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, time
     log("INFO", f"{kind} 실행 — {repo_name} (timeout {timeout}s)")
     try:
         proc = subprocess.run(argv, cwd=str(repo), capture_output=True, timeout=timeout,
-                              env=_cli_engine_env(), errors="replace", **proc_flags())
+                              env=_cli_engine_env(), **proc_flags())
     except subprocess.TimeoutExpired:
         result["note"] = f"{kind} 시간 초과({timeout}s)"
         log("WARN", result["note"])
@@ -1259,6 +1302,14 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         log("INFO", f"한 시간 자동 커밋 한도({limit}건)에 닿아 이번 점검은 건너뜁니다")
         note_status(db, state, f"시간당 커밋 한도({limit}건) 대기")
         return "none"
+
+    if not dry_run:  # 중단된 실행이 남긴 변경을 먼저 정리한다(재기동 직후 1회)
+        try:
+            fixed = recover_interrupted(db, state)
+            if fixed:
+                write_state(state)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"중단 실행 복구 실패: {str(error)[:160]}")
 
     if not dry_run:  # 사람이 작업 중인 저장소를 건드리지 않는다 — 지시를 집기 전에 조용히 건너뛴다
         note = dirty_repo_note()
