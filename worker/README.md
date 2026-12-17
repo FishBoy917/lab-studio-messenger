@@ -11,6 +11,8 @@
 | 담당 결정 | 이름 언급(모아·로기·그록·토리) → 주제 키워드 점수 → 기본 모아 |
 | 모델 | 모아·토리: Gemini `gemini-3.5-flash-lite` (실패 시 `gemini-flash-lite-latest` → Groq)<br>로기·그록: Groq `openai/gpt-oss-120b` (실패 시 Gemini) |
 | 답장 | `public.messages` 에 `sender_type='agent'`, `sender_id=<직원>` INSERT + 답장 직후 `agents.status/status_note` 갱신 |
+| 지시 등록 | 대표님 글이 실행·개발·제작·조사 **지시**로 판단되면 `public.tasks` 에 `pending` 1건(담당 직원) + `task_events('created')` 등록, 답장 끝에 `[지시 등록: #앞8자리]` 표기. 인사·단순 질문은 등록하지 않음 |
+| 직원 공통 컨텍스트 | 미니PC 공유 폴더 경로를 모든 직원 프롬프트에 넣는다 — `D:\LabStudio\projects\lab-studio-messenger`(관제실·워커·`scripts\shorts_assembler.py`), `D:\LabStudio\projects\rider-manager`(Rider Log), `D:\LabStudio\audio\{beacon,blinking,comma,jikgu,sangchu,vector}`(6채널 BGM), `D:\LabStudio\workspace`(산출물) |
 | 중복 방지 | ① 로컬 `state.json` 커서·처리 id ② DB `public.worker_claims` (message_id PK) — 여러 PC·크론이 동시에 돌아도 대표 글 1건에 답장 1건 |
 | 로그 | `worker/worker.log` (2MB 넘으면 `worker.log.1` 로 회전) |
 
@@ -55,9 +57,10 @@ Get-ScheduledTask -TaskName LabStudio_P1_MessengerWorker | Select TaskName, Stat
 - 비밀값(비밀번호·토큰·키)은 절대 쓰지 않는다.
 - 답장은 존댓말 2~4문장, 첫 문장에서 질문에 바로 답한다.
 
-## 지금 상태 (2026-12-17)
+## 지금 상태 (2026-12-17 밤)
 
-- 코드·설치 스크립트는 미니PC(`K-Auto-Office`) `D:\LabStudio\projects\lab-studio-messenger\worker\` 에 배치되어 있고 `python -m py_compile` 통과.
-- **미니PC 에서는 아직 기동하지 않았다** — 그 PC 에 `SUPABASE_PAT`·`GEMINI_API_KEY`(또는 `GROQ_API_KEY`)가 없어서다. `.env` 에 두 값을 넣고 `install_task.ps1` 을 실행하면 5초 폴링으로 상시 동작한다.
-- 그 전까지는 관제실 쪽 5분 감시(`scheduled-actions/💬-사내-메신저-지시-수신-감시/check.sh`)가 같은 워커를 `--once` 로 돌려 담당 직원 답장을 남긴다(중복은 `worker_claims` 로 차단).
+- 미니PC(`K-Auto-Office`) `D:\LabStudio\projects\lab-studio-messenger\worker\` 에서 **5초 상시 워커**가 돈다 (`LabStudio_P1_MessengerWorker`, 로그온 자동 시작).
+- 공유 폴더 경로가 모든 직원 프롬프트에 들어가고, 지시는 `public.tasks` 로 자동 등록된다(위 표).
+- 관제실 5분 감시(`scheduled-actions/💬-사내-메신저-지시-수신-감시/`)는 안전망으로 같은 워커를 `--once` 로 돌린다 — 중복 답장은 `worker_claims`, 중복 지시 등록은 `worker_claims` 다음 단계에서 막힌다.
+- 상태 파일 위치는 `WORKER_STATE_DIR`(기본: 이 폴더)로 바꿀 수 있다 — 읽기 전용 마운트에서 도는 크론용.
 

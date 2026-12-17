@@ -44,9 +44,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-STATE_PATH = BASE_DIR / "state.json"
-LOG_PATH = BASE_DIR / "worker.log"
-LOCK_PATH = BASE_DIR / "worker.lock"
+# 실행 위치의 쓰기 권한이 없을 수 있다(예: 읽기 전용 마운트에서 도는 크론).
+# WORKER_STATE_DIR / WORKER_LOG 로 바꿀 수 있게 둔다.
+STATE_DIR = Path(os.environ.get("WORKER_STATE_DIR") or BASE_DIR)
+try:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    STATE_DIR = Path("/tmp")
+STATE_PATH = STATE_DIR / "state.json"
+LOG_PATH = Path(os.environ.get("WORKER_LOG") or (STATE_DIR / "worker.log"))
+LOCK_PATH = STATE_DIR / "worker.lock"
 
 DEFAULT_REF = "odqxvjmllpmpbqgrdeyv"
 DEFAULT_INTERVAL = 5
@@ -84,7 +91,7 @@ def log(level: str, message: str) -> None:
     print(line, flush=True)
     try:
         if LOG_PATH.exists() and LOG_PATH.stat().st_size > LOG_MAX_BYTES:
-            LOG_PATH.replace(BASE_DIR / "worker.log.1")
+            LOG_PATH.replace(LOG_PATH.with_name(LOG_PATH.name + ".1"))
         with LOG_PATH.open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
     except OSError:
@@ -208,8 +215,27 @@ FACT_LINES = (
     "진행을 물으면 '기록에서 확인해 바로 알려드리겠다'고 말하고, 확인이 필요한 건은 루다(비서실장)에게 넘긴다고 말한다.\n"
     "5. 지키지 못할 시각을 약속하지 않는다('22시까지' 같은 말 금지). '확인해서 곧 알려드리겠다'로 쓴다.\n"
     "6. 비밀번호·API 키·토큰 같은 비밀값은 절대 쓰지 않는다.\n"
-    "7. 존댓말, 2~4문장, 이모지는 0~1개. 첫 문장에서 질문에 바로 답한다."
+    "7. 존댓말, 2~4문장, 이모지는 0~1개. 첫 문장에서 질문에 바로 답한다.\n"
+    "8. 대표님 글이 실행·개발·제작·조사 '지시'로 판단되면 워커(프로그램)가 public.tasks에 pending 1건을 "
+    "자동 등록한다. 답장 끝의 `[지시 등록: #앞8자리]`도 **프로그램이 자동으로 붙인다**. "
+    "너는 그 표시를 본문에 쓰지 않고, '#8f2a1c4e' 같은 번호를 만들어 쓰지도 않는다(지어내면 대표님이 그대로 믿는다).\n"
+    "9. 아래 '미니PC 공유 폴더' 경로는 안내용이다. 너는 파일을 직접 읽거나 쓰지 못하고, 실제 파일 작업은 "
+    "로기(전산·개발)가 미니PC에서 한다. '폴더에 넣었다·옮겼다'처럼 하지 않은 파일 작업을 했다고 말하지 않는다."
 )
+
+# 직원 공통 시스템 컨텍스트 — 미니PC(K-Auto-Office) 공유 폴더 (모든 직원이 같은 경로를 안다)
+SHARED_FOLDERS = (
+    "[미니PC(K-Auto-Office) 공유 폴더]\n"
+    "- D:\\LabStudio\\projects\\lab-studio-messenger — 통합 관제실 화면 · 이 메신저 워커 · "
+    "쇼츠 조립기(scripts\\shorts_assembler.py)\n"
+    "- D:\\LabStudio\\projects\\rider-manager — Rider Log 웹앱\n"
+    "- D:\\LabStudio\\audio\\{beacon,blinking,comma,jikgu,sangchu,vector} — 6채널 BGM·오디오 공용 폴더\n"
+    "- D:\\LabStudio\\workspace — 임시·최종 산출물 출력 폴더\n"
+    "경로를 물으면 위 표기 그대로 답한다. '어디에 저장돼 있나요?' 같은 질문에는 이 경로로 답하고, "
+    "새 파일을 만들거나 옮기는 일은 로기가 미니PC에서 한다고 말한다."
+)
+
+SYSTEM_RULES = FACT_LINES + "\n\n" + SHARED_FOLDERS
 
 AGENTS = {
     "moa": {
@@ -287,6 +313,73 @@ def pick_agent(body: str) -> tuple[str, str]:
     return "moa", "기본 담당"
 
 
+# ---------------------------------------------------------------- 지시 판단
+# 실행·개발·제작·조사 지시인지 (인사·단순 질문은 제외) — 대표님 글이 tasks 로 이어진다.
+DIRECTIVE_RE = re.compile(
+    r"해\s*줘|해\s*주세요|해\s*주십|해\s*주기|해라|하라고|하세요|하십시오|"
+    r"만들|제작|수정|변경|바꿔|바꾸|고쳐|고치|등록|추가|삭제|지워|정리|"
+    r"확인|조사|분석|검토|작성|써\s*줘|써줘|올려|올리|붙여|붙이|설치|보내|발송|"
+    r"실행|처리|개발|세팅|셋팅|배치|업로드|다운로드|푸시|커밋|전송|적용|반영|"
+    r"계획|짜\s*줘|짜줘|넣어|넣으|담아|알려\s*줘|알려\s*주세요|켜줘|켜\s*줘|꺼줘|시작해|돌려"
+)
+# 인사·감사·맞장구로 시작하는 글은 지시가 아니다
+SKIP_RE = re.compile(
+    r"^\s*(안녕|하이|헬로|반가|고마|감사|수고|잘\s*하고|굿|오케이|오키|네|예|응|ㅇㅇ|맞아|그래|알겠|ㅋㅋ)"
+)
+# 질문형 어미 — 지시형 어미가 함께 있을 때만 지시로 본다
+QUESTION_TAIL_RE = re.compile(
+    r"(나요|까요|가요|는데요|어때요|무엇|뭐야|뭔가요|누구|언제|얼마|어디)[\s?？]*$"
+)
+DIRECTIVE_TAIL_RE = re.compile(r"해\s*줘|해\s*주세요|해라|하세요|하십시오|해\s*주기|부탁")
+# 모델이 스스로 적은 [지시 등록: #...] 표시를 걸러낸다
+TASK_MARKER_RE = re.compile(r"\[?\s*지시\s*등록\s*:\s*#[^\]\n)]*\]?")
+
+
+def is_directive(body: str) -> bool:
+    """대표님 글을 '일을 시키는 지시'로 볼지 판단한다(보수적으로 — 애매하면 지시 아님)."""
+    text = (body or "").strip()
+    if len(text) < 6:
+        return False
+    if SKIP_RE.match(text):
+        return False
+    if not DIRECTIVE_RE.search(text):
+        return False
+    if DIRECTIVE_TAIL_RE.search(text):
+        return True
+    if text.endswith(("?", "？")) or QUESTION_TAIL_RE.search(text):
+        return False
+    return True
+
+
+# ---------------------------------------------------------------- 지시 → tasks 등록
+def register_task(db: DB, message: dict, agent_key: str) -> str:
+    """public.tasks 에 pending 1건 + task_events('created') 1건. 새 task id(앞 8자리용)를 돌려준다."""
+    body = (message.get("body") or "").strip()
+    first = next((line.strip() for line in body.splitlines() if line.strip()), "")
+    title = re.sub(r"\s+", " ", first)[:120] or "메신저 지시"
+    sql = f"""
+    with created as (
+      insert into public.tasks (title, description, status, assignee, created_by)
+      values ({lit(title)}, {lit(body[:4000])}, 'pending', {lit(AGENTS[agent_key]['name'])},
+              coalesce((select id from auth.users where email = 'fishboy917@gmail.com' limit 1),
+                       (select id from auth.users order by created_at limit 1)))
+      returning id
+    ), event as (
+      insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, details)
+      select created.id, 'created', null, 'pending', 'system',
+             jsonb_build_object('source', 'messenger_worker', 'message_id', {lit(message['id'])},
+                                'agent_key', {lit(agent_key)}, 'messenger', 'lab-studio-messenger')
+      from created
+      returning task_id
+    )
+    select id::text as id from created
+    """
+    rows = db.q(sql)
+    if isinstance(rows, list) and rows:
+        return str(rows[0].get("id") or "")
+    return ""
+
+
 # ---------------------------------------------------------------- 프롬프트
 def build_prompt(agent_key: str, message: dict, history: list[dict]) -> str:
     agent = AGENTS[agent_key]
@@ -304,6 +397,15 @@ def build_prompt(agent_key: str, message: dict, history: list[dict]) -> str:
     lines.append("[확인된 사실]")
     lines.append("- 2026-12-17 밤부터 이 사내 메신저에서 모아·로기·그록·토리 방이 프로그램 워커로 연결되어, "
                  "대표님이 글을 남기면 담당 직원이 직접 답장을 남긴다.")
+    lines.append("- 지금은 미니PC(K-Auto-Office) 상시 워커가 5초마다 새 글을 확인한다. "
+                 "그 워커가 멈춘 동안은 5분 감시가 대신 답하므로 그때는 답장이 몇 분 늦을 수 있다. "
+                 "응답 속도를 물으면 이대로 솔직하게 답한다.")
+    lines.append("- 대표님 글이 실행·개발·제작·조사 지시로 판단되면 워커가 public.tasks에 pending 1건(담당 직원)을 "
+                 "자동 등록하고, 답장 끝에 `[지시 등록: #앞8자리]`를 붙인다. 인사·단순 질문은 등록하지 않는다. "
+                 "이 표시와 번호는 프로그램이 붙이는 것이니 답장 본문에 쓰지 않는다.")
+    lines.append("- 직원 공통 공유 폴더: D:\\LabStudio\\projects(lab-studio-messenger·rider-manager) · "
+                 "D:\\LabStudio\\audio(6채널 BGM) · D:\\LabStudio\\workspace(산출물). "
+                 "이 경로는 안내용이고, 실제 파일 작업은 로기가 미니PC에서 한다.")
     lines.append("- 이 워커로 답장하는 직원은 모아(콘텐츠·리서치), 로기(전산·개발), 그록(해외 AI·X), "
                  "토리(IoT·자동화) 네 명이다. 넷 다 같은 워커로 답할 수 있고, 글의 담당에 따라 답하는 직원만 달라진다(이름을 부르면 그 직원이 답한다).")
     lines.append("- 루다(비서실장)는 이 창에서 답장하지 않는다. 루다는 새 지시 등록·배분·진행 기록을 맡는다.")
@@ -326,9 +428,9 @@ def generate(agent_key: str, prompt: str) -> tuple[str, str]:
     for route in agent["prefer"]:
         try:
             if route == "groq":
-                return call_groq(agent["persona"] + "\n\n" + FACT_LINES, prompt), f"groq:{GROQ_MODEL}"
+                return call_groq(agent["persona"] + "\n\n" + SYSTEM_RULES, prompt), f"groq:{GROQ_MODEL}"
             _, model = route.split(":", 1)
-            return (call_gemini(model, agent["persona"] + "\n\n" + FACT_LINES, prompt),
+            return (call_gemini(model, agent["persona"] + "\n\n" + SYSTEM_RULES, prompt),
                     f"gemini:{model}")
         except Exception as error:  # 제공자별 실패는 다음 후보로
             errors.append(f"{route} → {error}")
@@ -469,12 +571,18 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         return False
 
     reply = reply.strip()
+    # 모델이 스스로 '#번호'를 적은 경우는 지운다 — 번호는 프로그램만 붙인다.
+    reply = TASK_MARKER_RE.sub("", reply).strip()
     if len(reply) > 4000:
         reply = reply[:4000].rstrip() + " …"
     log("INFO", f"{AGENTS[agent_key]['name']} 답장({model}): {reply[:80]!r}")
+    wants_task = is_directive(body) and not message.get("task_id")
     if dry_run:
-        print(json.dumps({"agent": agent_key, "model": model, "reply": reply},
-                         ensure_ascii=False, indent=1))
+        shown = reply
+        if wants_task:
+            shown += "\n\n[지시 등록: #(dry-run)]"
+        print(json.dumps({"agent": agent_key, "model": model, "directive": wants_task,
+                          "reply": shown}, ensure_ascii=False, indent=1))
         return True
 
     if os.environ.get("COMPUTERNAME"):
@@ -488,6 +596,16 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         return True
 
     touch_agent(db, agent_key, "working", f"메신저 답장 작성 — {datetime.now(KST):%H:%M}")
+    task_note = ""
+    if wants_task:  # 지시면 tasks 에 pending 1건 등록 → 답장 끝에 [지시 등록: #앞8자리]
+        try:
+            new_task = register_task(db, message, agent_key)
+            if new_task:
+                task_note = f"\n\n[지시 등록: #{new_task[:8]}]"
+                log("INFO", f"지시 등록 완료 #{new_task[:8]} (담당 {AGENTS[agent_key]['name']})")
+        except Exception as error:
+            log("WARN", f"지시 등록 실패 {message['id'][:8]}: {error}")
+    reply = reply + task_note
     try:
         reply_id = insert_reply(db, agent_key, reply, message.get("task_id"))
     except Exception as error:
