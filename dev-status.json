@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-18T01:20:00+09:00",
+  "updated": "2026-12-18T01:48:46+09:00",
   "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태·제목은 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
   "items": [
     {
@@ -111,10 +111,11 @@
       "scope": "부서",
       "purpose": "직원 방과 미니PC 워커에 무료 API 두 엔진을 붙여 자동 응답·중계",
       "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-18 ~",
+      "progress": 90,
+      "period": "2026-12-18",
       "task": "72354477",
-      "status": "pending"
+      "status": "in_progress",
+      "note": "개발완료 · 루다 검수대기"
     },
     {
       "code": "R-08",
@@ -177,10 +178,11 @@
       "scope": "전체",
       "purpose": "수집 스크립트와 관제실 트래픽 탭을 5채널에서 6채널로 늘림",
       "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-18 ~",
+      "progress": 90,
+      "period": "2026-12-18",
       "task": "088d3723",
-      "status": "pending"
+      "status": "in_progress",
+      "note": "개발완료 · 루다 검수대기"
     },
     {
       "code": "R-12",
