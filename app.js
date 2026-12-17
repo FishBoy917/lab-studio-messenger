@@ -321,7 +321,7 @@ function renderStats() {
 
 /* ---------- 탭 ---------- */
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
-const TABS = ["office", "traffic", "iot", "dev"];
+const TABS = ["office", "traffic", "iot", "dev", "gems"];
 
 function setTab(name, { updateHash = true } = {}) {
   state.tab = TABS.includes(name) ? name : "office";
