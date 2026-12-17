@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+﻿﻿#!/usr/bin/env python3
 """P1 — 사내 메신저 상시 워커 (Lab Studio 직원 방).
 
 대표님이 관제실 사내 메신저(public.messages, sender_type='representative')에 남긴 글을
@@ -303,7 +303,10 @@ def build_prompt(agent_key: str, message: dict, history: list[dict]) -> str:
         lines.append("")
     lines.append("[확인된 사실]")
     lines.append("- 2026-12-17 밤부터 이 사내 메신저에서 모아·로기·그록·토리 방이 프로그램 워커로 연결되어, "
-                 "대표님이 글을 남기면 담당 직원이 5초 안에 직접 답장을 남긴다.")
+                 "대표님이 글을 남기면 담당 직원이 직접 답장을 남긴다.")
+    lines.append("- 이 워커로 답장하는 직원은 모아(콘텐츠·리서치), 로기(전산·개발), 그록(해외 AI·X), "
+                 "토리(IoT·자동화) 네 명이다. 넷 다 같은 워커로 답할 수 있고, 글의 담당에 따라 답하는 직원만 달라진다(이름을 부르면 그 직원이 답한다).")
+    lines.append("- 루다(비서실장)는 이 창에서 답장하지 않는다. 루다는 새 지시 등록·배분·진행 기록을 맡는다.")
     lines.append("- 각 직원의 실제 업무 결과물과 진행 상황은 노션 '상태창'·'대표님 지시사항 보관함'과 "
                  "메신저 tasks에 쌓인다. 이 워커는 그 내용을 조회하지 않는다.")
     lines.append("")
@@ -619,4 +622,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
