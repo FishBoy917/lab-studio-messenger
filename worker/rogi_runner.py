@@ -570,10 +570,13 @@ def recover_interrupted(db, state: dict) -> str:
     try:
         rows = db.q("""
         select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
-          select id::text as id from public.tasks
-          where status = 'in_progress' and assignee in ('로기', 'rogi', 'Rogi')
-            and updated_at < now() - interval '90 seconds'
-          order by updated_at limit 2) x
+          select t.id::text as id from public.tasks t
+          where t.status = 'in_progress' and t.assignee in ('로기', 'rogi', 'Rogi')
+            and t.updated_at < now() - interval '90 seconds'
+            and coalesce((select e.details->>'review' from public.task_events e
+                          where e.task_id = t.id and e.event_type = 'status_changed'
+                          order by e.created_at desc limit 1), '') <> '검수대기'
+          order by t.updated_at limit 2) x
         """)
         data = rows[0]["rows"] if isinstance(rows, list) and rows else []
     except Exception as error:  # noqa: BLE001
