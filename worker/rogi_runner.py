@@ -799,6 +799,9 @@ def commit_and_push(repo: Path, paths: list[str], message: str) -> tuple[bool, s
         return False, base_sha, f"git commit 실패: {out[:300]}"
     _, sha_out = git(repo, "rev-parse", "--short", "HEAD")
     sha = sha_out.strip()
+    _, committed = git(repo, "show", "--name-only", "--pretty=format:", "HEAD")
+    committed_files = [line.strip() for line in committed.splitlines() if line.strip()]
+    log("INFO", f"커밋 {sha} 에 들어간 파일: {committed_files} (add 대상 {paths})")
     code, out = git(repo, "push", "origin", "HEAD:main")
     if code != 0:
         git(repo, "reset", "--hard", base_sha)
@@ -898,6 +901,8 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     ds_note = ""
     if not dry_run:
         marked = mark_dev_status_review(repo, task_id)
+        if not marked:
+            log("WARN", f"dev-status.json 에 이 지시({task_id[:8]}) 항목이 없어 검수대기 표기를 건너뜀")
         if marked:
             ds_rel, ds_code, ds_text = marked
             if ds_rel in updated:
@@ -928,6 +933,7 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="")
+        log("INFO", f"파일 씀 {rel} ({len(text)}자)")
 
     message = str(data.get("commit_message") or "").strip()
     if not message:
@@ -961,6 +967,14 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     return "review"
 
 
+def note_status(db, state: dict, text: str, status: str = "idle") -> None:
+    """로기 상태 문구를 바꾼다(같은 문구면 다시 쓰지 않는다 — DB 부하 방지)."""
+    if state.get("last_note") == text:
+        return
+    state["last_note"] = text
+    touch_agent(db, status, text)
+
+
 def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
     """새 로기 지시 1건 처리. 'none' / 'review' / 'completed' / 'on_hold' / 'skipped' / 'dry-run'."""
     load_env()
@@ -981,18 +995,21 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
     limit = int(os.environ.get("ROGI_MAX_PER_HOUR", DEFAULT_MAX_PER_HOUR))
     if not dry_run and len(runs) >= limit:
         log("INFO", f"한 시간 자동 커밋 한도({limit}건)에 닿아 이번 점검은 건너뜁니다")
+        note_status(db, state, f"시간당 커밋 한도({limit}건) 대기")
         return "none"
 
     if not dry_run:  # 사람이 작업 중인 저장소를 건드리지 않는다 — 지시를 집기 전에 조용히 건너뛴다
         note = dirty_repo_note()
         if note:
             log("INFO", f"저장소에 미커밋 변경이 있어 이번 점검은 건너뜁니다 — {note}")
+            note_status(db, state, f"저장소 미커밋 변경 대기 — {note[:80]}")
             state["last_check"] = now_iso()
             write_state(state)
             return "none"
 
     task = select_task(db, task_hint)
     if not task:
+        note_status(db, state, "대기 지시 없음 — 다음 점검에서 다시 본다")
         state["last_check"] = now_iso()
         write_state(state)
         return "none"

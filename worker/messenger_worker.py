@@ -1136,14 +1136,44 @@ def deploy_report(db: DB) -> dict:
     return out
 
 
+def _spawn_restart_helper(delay: int = 8) -> bool:
+    """작업 스케줄러 밖(WMI)에서 재기동 명령을 띄운다.
+
+    우리 프로세스의 자식으로 띄우면 작업이 끝날 때 같이 죽는다. WMI 로 만들면
+    부모가 WmiPrvSE 라서 작업 종료와 무관하게 살아남는다.
+    """
+    cmd_path = STATE_DIR / "restart_worker.cmd"
+    try:
+        cmd_path.write_text(
+            "@echo off\r\n"
+            f"timeout /t {delay} /nobreak >nul\r\n"
+            f'schtasks /Run /TN "{WORKER_TASK}"\r\n',
+            encoding="utf-8")
+    except OSError as error:
+        log("WARN", f"재기동 명령 파일 생성 실패: {error}")
+        return False
+    line = f'cmd /c "{cmd_path}"'
+    quoted = '"' + line.replace('"', '`"') + '"'
+    script = ("Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+              "-Arguments @{ CommandLine = " + quoted + " } | ForEach-Object { $_.ReturnValue }")
+    try:
+        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, timeout=60)
+        out = (proc.stdout or b"").decode("utf-8", "replace").strip()
+        if proc.returncode == 0 and out.startswith("0"):
+            return True
+        log("WARN", f"WMI 재기동 실패(rc={proc.returncode}, out={out[:80]})")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log("WARN", f"WMI 재기동 오류: {error}")
+    return False
+
+
 def restart_worker(reason: str) -> None:
     """새 코드로 프로세스를 다시 띄운다.
 
     ① 재기동 도우미 작업(`LabStudio_P1_WorkerRestart`)이 등록돼 있으면 그걸 깨운다.
-       도우미는 별도 작업 인스턴스라서 메인 작업을 내렸다 올릴 수 있다.
-    ② 도우미가 없으면(관리자 권한이 없어 등록이 막힌 경우) 이 프로세스를 **실패(exit 1)** 로 끝내고
-       작업 스케줄러의 '실패 시 자동 재시작'(기본 1분)에 맡긴다.
-    ③ 작업 스케줄러 밖에서 돌고 있으면(os.execv) 현재 프로세스를 새 코드로 가을이끼운다.
+    ② 없으면 WMI 로 8초 뒤 `schtasks /Run` 을 띄우고(작업 트리 밖) 이 프로세스는 정상 종료한다.
+    ③ 그도 안 되면 os.execv 로 현재 프로세스를 새 코드로 갈아끼운다.
     """
     log("INFO", f"프로세스 재기동 — {reason}")
     if os.name == "nt":
@@ -1154,23 +1184,66 @@ def restart_worker(reason: str) -> None:
                 run = subprocess.run(["schtasks", "/Run", "/TN", RESTART_TASK],
                                      capture_output=True, timeout=30)
                 if run.returncode == 0:
-                    log("INFO", f"재기동 도우미({RESTART_TASK}) 실행 — 잡시 뒤 새 코드로 뜨다")
+                    log("INFO", f"재기동 도우미({RESTART_TASK}) 실행 — 잠시 뒤 새 코드로 뜬다")
                     time.sleep(2)
                     os._exit(0)
                 log("WARN", f"재기동 도우미 실행 실패({run.returncode})")
-            else:
-                log("INFO", f"재기동 도우미({RESTART_TASK}) 없음 — 작업 스케줄러 재시작에 맡긴다")
         except (OSError, subprocess.TimeoutExpired) as error:
             log("WARN", f"재기동 도우미 확인 오류: {error}")
-        if os.environ.get("WORKER_NO_SELF_RESTART", "").strip() not in ("1", "true", "yes"):
-            # 작업 스케줄러 설정: RestartCount 3 · RestartInterval 1분 (install_task.ps1)
-            log("INFO", "이 프로세스를 실패(exit 1)로 끝내 작업 스케줄러가 새 코드로 다시 띄우게 한다")
+        if _spawn_restart_helper():
+            log("INFO", "WMI 로 8초 뒤 재시작을 예약했다 — 이 프로세스는 종료한다")
             time.sleep(1)
-            os._exit(1)
+            os._exit(0)
+        log("WARN", "WMI 재기동 예약 실패 — execv 로 대체")
     try:
         os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
     except Exception as error:  # noqa: BLE001 - 마지막 수단
         log("ERROR", f"재기동 실패 — 수동 재시작 필요: {error}")
+
+
+def send_heartbeat(db: DB, state: dict, note: str = "") -> None:
+    """워커 상태를 public.worker_heartbeat 에 남긴다(30초에 한 번).
+
+    미니PC 화면을 열지 않아도 밖에서 워커가 살아 있는지·git 이 더러운지 볼 수 있게 한다.
+    """
+    now = time.time()
+    if now - float(state.get("heartbeat_at") or 0) < 30:
+        return
+    state["heartbeat_at"] = now
+    host = os.environ.get("COMPUTERNAME") or (os.uname().nodename if hasattr(os, "uname") else "unknown")
+    dirty = ""
+    try:
+        if (REPO_ROOT / ".git").exists():
+            code, out = git_run("status", "--porcelain")
+            if code == 0:
+                dirty = "\n".join(line for line in out.splitlines()
+                                  if line.strip() and not line.startswith("??"))[:400]
+    except Exception:  # noqa: BLE001
+        pass
+    deploy_last = json.dumps(state.get("deploy_last") or {}, ensure_ascii=False)[:300]
+    rogi_state: dict = {}
+    try:
+        rogi_state = json.loads((STATE_DIR / "rogi_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    rogi_last = json.dumps(rogi_state.get("last_task") or state.get("rogi_last") or {},
+                           ensure_ascii=False)[:300]
+    sql = f"""
+    insert into public.worker_heartbeat
+      (host, pid, interval_s, cursor, deploy_last, rogi_last, git_dirty, note, updated_at)
+    values ({lit(host)}, {os.getpid()}, {int(os.environ.get("WORKER_INTERVAL", DEFAULT_INTERVAL))},
+            {lit(state.get("cursor"))}, {lit(deploy_last)}, {lit(rogi_last)}, {lit(dirty)},
+            {lit(note[:300])}, now())
+    on conflict (host) do update set
+      pid = excluded.pid, interval_s = excluded.interval_s, cursor = excluded.cursor,
+      deploy_last = excluded.deploy_last, rogi_last = excluded.rogi_last,
+      git_dirty = excluded.git_dirty, note = excluded.note, updated_at = now()
+    """
+    try:
+        db.q(sql)
+    except Exception as error:  # 테이블이 없으면 조용히 넘어간다
+        if "worker_heartbeat" not in str(error):
+            log("WARN", f"하트비트 실패: {str(error)[:160]}")
 
 
 def sync_deploy_files(db: DB, state: dict) -> str:
@@ -1658,6 +1731,7 @@ def main() -> None:
                 backoff = 0
                 if not args.once and not args.dry_run:
                     sync_deploy_files(db, state)
+                    send_heartbeat(db, state)
             except Exception as error:
                 backoff = min(backoff * 2 or 10, 120)
                 log("ERROR", f"폴링 실패({backoff}s 뒤 재시도): {error}")
