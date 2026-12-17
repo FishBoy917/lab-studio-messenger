@@ -321,7 +321,7 @@ function renderStats() {
 
 /* ---------- 탭 ---------- */
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
-const TABS = ["office", "traffic", "iot", "dev", "gems"];
+const TABS = ["office", "traffic", "iot", "dev", "gems"];const GEMS=['👦 아들 상담','✉️ 이메일','🏠 가전·집안','🎣 낚시','🗓️ 데이 매니저','🎬 유튜브','🛒 커머스','⚖️ 법률·행정'];function ensureGemsTab(){if($('tab-gems'))return;const sec=document.createElement('section');sec.id='tab-gems';sec.className='tabpane hidden';const page=document.createElement('div');page.className='page';const bar=document.createElement('div');bar.className='page-bar';const h=document.createElement('h2');h.textContent='💎 내 Gems 8종';bar.appendChild(h);const grid=document.createElement('div');grid.className='gem-grid';grid.id='gems-cards';page.appendChild(bar);page.appendChild(grid);sec.appendChild(page);$('tab-dev').parentElement.appendChild(sec);const btn=document.createElement('button');btn.id='tab-btn-gems';btn.type='button';btn.className='tab';btn.dataset.tab='gems';btn.textContent='💎 Gems';btn.addEventListener('click',()=>{setTab('gems');sec.classList.remove('hidden');});const nav=document.querySelector('.tabs');if(nav)nav.appendChild(btn);for(const b of document.querySelectorAll('.tab')){if(b.dataset.tab!=='gems')b.addEventListener('click',()=>sec.classList.add('hidden'));}for(const g of GEMS){const c=document.createElement('button');c.type='button';c.className='card';c.style.cssText='text-align:left;padding:10px 12px';c.textContent=g;grid.appendChild(c);}}ensureGemsTab();
 
 function setTab(name, { updateHash = true } = {}) {
   state.tab = TABS.includes(name) ? name : "office";
