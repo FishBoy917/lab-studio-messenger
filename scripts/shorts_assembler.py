@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+쇼츠 조립기 (v0.1) — 로기 P2 기반 코드
+================================================
+이미지 + 대본(자막) + edge-tts 음성 -> 1080x1920 세로형 MP4 (0원 파이프라인)
+
+필요한 것
+---------
+- Python 3.10+ / ffmpeg + ffprobe (PATH) / pip: edge-tts, pillow
+
+쓰는 법
+-------
+  # 1) 문장 하나짜리 5초 시험 렌더
+  python scripts/shorts_assembler.py --demo --out D:\\LabStudio\\workspace\\test_shorts.mp4
+
+  # 2) 대본 JSON으로 본 렌더
+  python scripts/shorts_assembler.py --script scripts/sample_script.json --out out.mp4
+
+대본 JSON
+---------
+  {
+    "title": "작업 이름(로그용)",
+    "voice": "ko-KR-SunHiNeural",          // 또는 ko-KR-InJoonNeural (기본값)
+    "rate": "-5%", "volume": "+0%",         // edge-tts 속도/크기
+    "accent": "#FFD400",                    // 강조색(제목·진행바)
+    "bgm": "D:\\\\LabStudio\\\\audio\\\\bgm\\\\lofi.mp3", // 없으면 무음
+    "bgm_volume": 0.18,
+    "scenes": [
+      {"text": "화면 자막", "tts": "읽을 문장(없으면 text로 읽음)", "image": "C:\\\\img\\\\a.png",
+       "duration": null, "min_duration": 1.5}
+    ]
+  }
+
+출력 요약은 마지막 줄에 JSON 한 줄로 찍는다(기계가 읽기 좋게).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+try:
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+except Exception:  # pragma: no cover
+    print("ERROR: Pillow 가 필요합니다.  pip install pillow", file=sys.stderr)
+    raise
+
+W_DEFAULT, H_DEFAULT = 1080, 1920
+_SIZE = {"w": W_DEFAULT, "h": H_DEFAULT}
+VOICE_FEMALE = "ko-KR-SunHiNeural"
+VOICE_MALE = "ko-KR-InJoonNeural"
+
+# 자막 안전영역(1080x1920 기준). 숏츠 UI(오른쪽 버튼·아래 설명)를 피한다.
+SAFE_TOP = 260
+SAFE_BOTTOM = 1650
+SAFE_LEFT = 84
+SAFE_RIGHT = 84
+
+FONT_CANDIDATES = [
+    r"C:\Windows\Fonts\malgunbd.ttf",
+    r"C:\Windows\Fonts\malgun.ttf",
+    r"C:\Windows\Fonts\arialbd.ttf",
+    "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Bold.otf",
+    "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+]
+
+
+# ---------------------------------------------------------------- helpers
+def die(msg: str, code: int = 2) -> "NoReturn":
+    print(f"ERROR: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def need_tool(name: str) -> str:
+    p = shutil.which(name)
+    if not p:
+        die(f"'{name}' 를 찾을 수 없습니다. PATH 를 확인하세요 (winget install Gyan.FFmpeg).")
+    return p
+
+
+def pick_font(explicit: str | None) -> str:
+    if explicit:
+        if not Path(explicit).exists():
+            die(f"폰트 파일이 없습니다: {explicit}")
+        return explicit
+    for c in FONT_CANDIDATES:
+        if Path(c).exists():
+            return c
+    die("한글 폰트를 찾지 못했습니다. --font 로 ttf/otf 경로를 지정하세요.")
+
+
+def hex_rgb(v: str) -> tuple[int, int, int]:
+    v = v.strip().lstrip("#")
+    if len(v) == 3:
+        v = "".join(c * 2 for c in v)
+    if len(v) != 6:
+        die(f"색상값이 이상합니다: {v}")
+    return tuple(int(v[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def ffprobe_duration(path: Path) -> float:
+    out = subprocess.run(
+        [need_tool("ffprobe"), "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", str(path)],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0:
+        die(f"ffprobe 실패: {path}\n{out.stderr.strip()}")
+    try:
+        return max(0.0, float(out.stdout.strip()))
+    except ValueError:
+        die(f"길이를 읽지 못했습니다: {path}")
+
+
+def run(cmd: list[str], what: str) -> None:
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"{what} 실패\n명령: {' '.join(cmd)}\n{r.stderr.strip()[-2000:]}")
+
+
+def srt_time(t: float) -> str:
+    ms = int(round(t * 1000))
+    h, ms = divmod(ms, 3600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+# ---------------------------------------------------------------- scenes
+@dataclass
+class Scene:
+    text: str = ""
+    tts: str = ""
+    image: str | None = None
+    duration: float | None = None
+    min_duration: float = 1.5
+    # 채워지는 값
+    audio: Path | None = None
+    audio_len: float = 0.0
+    length: float = 0.0
+    frame: Path | None = None
+    start: float = 0.0
+
+    @property
+    def narration(self) -> str:
+        return (self.tts or self.text).strip()
+
+
+@dataclass
+class Project:
+    title: str = "shorts"
+    voice: str = VOICE_MALE
+    rate: str = "-5%"
+    volume: str = "+0%"
+    accent: str = "#FFD400"
+    bgm: str | None = None
+    bgm_volume: float = 0.18
+    scenes: list[Scene] = field(default_factory=list)
+
+
+def load_project(args: argparse.Namespace) -> Project:
+    if args.demo:
+        p = Project(title="demo", voice=args.voice or VOICE_MALE, rate=args.rate, accent=args.accent)
+        # 1문장 · 5초 안팎 시험 렌더
+        p.scenes = [
+            Scene(text="무료로 만드는 쇼츠 조립기",
+                  tts="무료로 만드는 쇼츠 조립기, 지금 시작합니다.",
+                  min_duration=3.5),
+        ]
+        return p
+
+    if not args.script:
+        die("--script 대본 JSON 또는 --demo 중 하나가 필요합니다.")
+    raw: dict[str, Any] = json.loads(Path(args.script).read_text(encoding="utf-8"))
+    p = Project(
+        title=str(raw.get("title") or Path(args.script).stem),
+        voice=args.voice or str(raw.get("voice") or VOICE_MALE),
+        rate=str(raw.get("rate") or args.rate),
+        volume=str(raw.get("volume") or args.volume),
+        accent=str(raw.get("accent") or args.accent),
+        bgm=args.bgm or raw.get("bgm"),
+        bgm_volume=float(args.bgm_volume if args.bgm_volume is not None else raw.get("bgm_volume", 0.18)),
+    )
+    base = Path(args.script).resolve().parent
+    for i, s in enumerate(raw.get("scenes") or []):
+        if not isinstance(s, dict):
+            die(f"scenes[{i}] 형식이 잘못됐습니다(객체여야 함).")
+        img = s.get("image")
+        if img:
+            ip = Path(img)
+            if not ip.is_absolute():
+                ip = (base / ip)
+            if not ip.exists():
+                die(f"scenes[{i}].image 파일이 없습니다: {ip}")
+            img = str(ip)
+        p.scenes.append(Scene(
+            text=str(s.get("text") or ""),
+            tts=str(s.get("tts") or ""),
+            image=img,
+            duration=(float(s["duration"]) if s.get("duration") else None),
+            min_duration=float(s.get("min_duration") or 1.5),
+        ))
+    if not p.scenes:
+        die("scenes 가 비어 있습니다.")
+    if not any(sc.narration for sc in p.scenes):
+        die("읽을 문장(tts/text)이 하나도 없습니다.")
+    return p
+
+
+# ---------------------------------------------------------------- tts
+async def _tts_one(text: str, voice: str, rate: str, volume: str, out: Path) -> None:
+    import edge_tts  # pip install edge-tts
+    com = edge_tts.Communicate(text=text, voice=voice, rate=rate, volume=volume)
+    await com.save(str(out))
+
+
+def synth(scenes: list[Scene], voice: str, rate: str, volume: str, work: Path) -> None:
+    async def _all() -> None:
+        for i, sc in enumerate(scenes):
+            if not sc.narration:
+                continue
+            dst = work / f"tts_{i:02d}.mp3"
+            last: Exception | None = None
+            for attempt in range(3):          # edge-tts 는 가끔 끊긴다 → 3회 재시도
+                try:
+                    await _tts_one(sc.narration, voice, rate, volume, dst)
+                    if dst.exists() and dst.stat().st_size > 800:
+                        last = None
+                        break
+                    last = RuntimeError("빈 오디오")
+                except Exception as e:        # noqa: BLE001
+                    last = e
+                    await asyncio.sleep(1.5 * (attempt + 1))
+            if last is not None:
+                die(f"[{i}] 음성 합성 실패: {last}")
+            sc.audio = dst
+    asyncio.run(_all())
+
+
+def silence(dst: Path, seconds: float) -> None:
+    run([need_tool("ffmpeg"), "-y", "-v", "error", "-f", "lavfi",
+         "-i", "anullsrc=r=24000:cl=mono", "-t", f"{max(seconds, 0.05):.3f}",
+         "-c:a", "libmp3lame", "-b:a", "48k", str(dst)], "무음 생성")
+
+
+def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float) -> None:
+    t = 0.0
+    for i, sc in enumerate(scenes):
+        if sc.audio:
+            sc.audio_len = ffprobe_duration(sc.audio)
+        if sc.duration:
+            sc.length = float(sc.duration)
+        elif sc.audio:
+            sc.length = max(sc.min_duration, sc.audio_len + pad)
+        else:
+            sc.length = default_dur
+        # 오디오가 장면보다 짧으면 무음으로 채운다.
+        gap = sc.length - sc.audio_len
+        if gap > 0.02:
+            sil = work / f"sil_{i:02d}.mp3"
+            silence(sil, gap)
+            if sc.audio:
+                joined = work / f"aud_{i:02d}.mp3"
+                lst = work / f"alist_{i:02d}.txt"
+                lst.write_text(
+                    "".join(f"file '{p.as_posix()}'\n" for p in (sc.audio, sil)), encoding="utf-8")
+                run([need_tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                     "-i", str(lst), "-c:a", "libmp3lame", "-b:a", "48k", str(joined)],
+                    "무음 붙이기")
+                sc.audio = joined
+            else:
+                sc.audio = sil
+                sc.audio_len = gap
+        sc.start = t
+        t += sc.length
+
+
+# ---------------------------------------------------------------- frames
+def cover(img: Image.Image, w: int, h: int) -> Image.Image:
+    sw, sh = img.size
+    scale = max(w / sw, h / sh)
+    nw, nh = int(sw * scale + 0.5), int(sh * scale + 0.5)
+    img = img.resize((nw, nh), Image.LANCZOS)
+    left, top = (nw - w) // 2, (nh - h) // 2
+    return img.crop((left, top, left + w, top + h))
+
+
+def gradient_bg(w: int, h: int, accent: tuple[int, int, int]) -> Image.Image:
+    """어두운 세로 그라데이션 + 강조색 기운 (시니어 기준: 고대비·눈부심 없음)"""
+    base = Image.new("RGB", (1, h))
+    top = (14, 18, 28)
+    bottom = (6, 8, 12)
+    for y in range(h):
+        k = y / max(h - 1, 1)
+        px = tuple(int(top[i] + (bottom[i] - top[i]) * k) for i in range(3))
+        base.putpixel((0, y), px)
+    img = base.resize((w, h))
+    glow = Image.new("RGB", (w, h), (0, 0, 0))
+    d = ImageDraw.Draw(glow)
+    r = int(min(w, h) * 0.55)
+    d.ellipse([w // 2 - r, int(h * 0.08) - r // 2, w // 2 + r, int(h * 0.08) + r],
+              fill=tuple(int(c * 0.22) for c in accent))
+    glow = glow.filter(ImageFilter.GaussianBlur(140))
+    return Image.blend(img, glow, 0.55)
+
+
+def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw) -> list[str]:
+    """한글은 어절 단위로 접는다. 폭을 넘는 어절은 글자 단위로 쪼갠다."""
+    tokens: list[str] = []
+    for word in text.replace("\n", " ").split():
+        tokens.append(word)
+    lines: list[str] = []
+    cur = ""
+    for tk in tokens:
+        cand = f"{cur} {tk}".strip()
+        if draw.textlength(cand, font=font) <= max_w:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+            cur = ""
+        if draw.textlength(tk, font=font) <= max_w:
+            cur = tk
+        else:                                   # 너무 긴 어절은 글자로
+            piece = ""
+            for ch in tk:
+                if draw.textlength(piece + ch, font=font) <= max_w:
+                    piece += ch
+                else:
+                    lines.append(piece)
+                    piece = ch
+            cur = piece
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[int, int, int],
+                    max_lines: int = 3) -> None:
+    if not text.strip():
+        return
+    w, h = img.size
+    max_w = w - SAFE_LEFT - SAFE_RIGHT
+    draw = ImageDraw.Draw(img)
+    size = 84
+    lines: list[str] = []
+    font: ImageFont.FreeTypeFont | None = None
+    while size >= 48:
+        font = ImageFont.truetype(font_path, size)
+        lines = wrap_text(text, font, max_w, draw)
+        if len(lines) <= max_lines:
+            break
+        size -= 4
+    assert font is not None
+    line_h = int(size * 1.28)
+    block_h = line_h * len(lines)
+    top = SAFE_BOTTOM - block_h
+
+    # 가독성: 자막 뒤 어두운 판(그라데이션)
+    pad = 26
+    plate = Image.new("RGBA", (w, block_h + pad * 2 + 24), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(plate)
+    for y in range(plate.size[1]):
+        a = int(190 * min(1.0, y / 90) * min(1.0, (plate.size[1] - y) / 40 + 0.25))
+        pd.line([(0, y), (w, y)], fill=(0, 0, 0, a))
+    img.paste(plate, (0, top - pad), plate)
+
+    draw = ImageDraw.Draw(img)
+    y = top
+    for ln in lines:
+        tw = draw.textlength(ln, font=font)
+        x = (w - tw) / 2
+        for dx, dy in ((-3, 0), (3, 0), (0, -3), (0, 3), (-2, 2), (2, 2)):
+            draw.text((x + dx, y + dy), ln, font=font, fill=(0, 0, 0, 255))
+        draw.text((x, y), ln, font=font, fill=(255, 255, 255, 255))
+        y += line_h
+
+    # 강조 밑줄
+    bar_w = int(min(max_w, draw.textlength(max(lines, key=len), font=font)) * 0.42)
+    draw.rectangle([(w - bar_w) / 2, y + 14, (w + bar_w) / 2, y + 22], fill=accent)
+
+
+def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
+                  width: int, height: int, channel: str | None) -> None:
+    accent = hex_rgb(p.accent)
+    for i, sc in enumerate(scenes):
+        if sc.image:
+            src = Image.open(sc.image).convert("RGB")
+            bg = cover(src, width, height)
+            if src.size[0] < width or src.size[1] < height:
+                bg = bg.filter(ImageFilter.GaussianBlur(1.2))
+            veil = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            vd = ImageDraw.Draw(veil)
+            for y in range(height):                      # 아래로 갈수록 진하게
+                a = int(150 * max(0.0, (y - height * 0.35) / (height * 0.65)))
+                vd.line([(0, y), (width, y)], fill=(0, 0, 0, a))
+            bg = Image.alpha_composite(bg.convert("RGBA"), veil).convert("RGB")
+        else:
+            bg = gradient_bg(width, height, accent)
+
+        img = bg.convert("RGBA")
+        d = ImageDraw.Draw(img)
+        if channel:
+            f = ImageFont.truetype(font_path, 40)
+            d.text((SAFE_LEFT, 120), channel, font=f, fill=(255, 255, 255, 210))
+        # 진행 표시(장면 번호)
+        if len(scenes) > 1:
+            seg = (width - SAFE_LEFT * 2) / len(scenes)
+            y0 = 190
+            d.rectangle([SAFE_LEFT, y0, width - SAFE_RIGHT, y0 + 6], fill=(255, 255, 255, 60))
+            d.rectangle([SAFE_LEFT, y0, SAFE_LEFT + seg * (i + 1), y0 + 6], fill=accent + (235,))
+
+        draw_text_block(img, sc.text, font_path, accent)
+        frame = work / f"frame_{i:02d}.png"
+        img.convert("RGB").save(frame, "PNG")
+        sc.frame = frame
+
+
+# ---------------------------------------------------------------- mux
+def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
+                fps: int, bgm: str | None, bgm_volume: float) -> None:
+    ff = need_tool("ffmpeg")
+    vlist = work / "video_list.txt"
+    vlist.write_text("".join(
+        f"file '{sc.frame.as_posix()}'\nduration {sc.length:.3f}\n" for sc in scenes if sc.frame
+    ) + f"file '{scenes[-1].frame.as_posix()}'\n", encoding="utf-8")   # 마지막 프레임 유지
+
+    alist = work / "audio_list.txt"
+    alist.write_text("".join(
+        f"file '{sc.audio.as_posix()}'\n" for sc in scenes if sc.audio
+    ), encoding="utf-8")
+
+    total = sum(sc.length for sc in scenes)
+    tmp_v = work / "video_only.mp4"
+    run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
+         "-vf", f"scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-t", f"{total:.3f}", str(tmp_v)],
+        "영상 프레임 합치기")
+
+    have_audio = any(sc.audio for sc in scenes)
+    tmp_a = work / "audio_only.m4a"
+    if have_audio:
+        run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
+             "-c:a", "aac", "-b:a", "128k", str(tmp_a)], "음성 합치기")
+
+    if bgm and Path(bgm).exists():
+        fade_start = max(0.0, total - 1.2)
+        if have_audio:
+            # 입력: 0=영상, 1=음성, 2=BGM
+            flt = (f"[2:a]volume={bgm_volume:.3f},afade=t=out:st={fade_start:.2f}:d=1.2[bg];"
+                   f"[1:a][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
+            cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
+                   "-stream_loop", "-1", "-i", bgm,
+                   "-filter_complex", flt, "-map", "0:v", "-map", "[a]",
+                   "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-t", f"{total:.3f}"]
+        else:
+            cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v), "-stream_loop", "-1", "-i", bgm,
+                   "-filter_complex",
+                   f"[1:a]volume={bgm_volume:.3f},afade=t=out:st={fade_start:.2f}:d=1.2[a]",
+                   "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                   "-shortest", "-t", f"{total:.3f}"]
+        run(cmd + [str(out)], "BGM 믹싱")
+    elif have_audio:
+        run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
+             "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+             "-shortest", "-t", f"{total:.3f}", str(out)], "영상+음성 붙이기")
+    else:
+        shutil.move(str(tmp_v), str(out))
+
+
+def write_srt(scenes: list[Scene], out: Path) -> None:
+    lines: list[str] = []
+    for i, sc in enumerate(scenes, 1):
+        if not sc.text.strip():
+            continue
+        lines += [str(i), f"{srt_time(sc.start)} --> {srt_time(sc.start + sc.length)}",
+                  sc.text.strip(), ""]
+    out.write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- main
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="쇼츠 조립기 (1080x1920 · edge-tts · ffmpeg)")
+    ap.add_argument("--script", help="대본 JSON 경로")
+    ap.add_argument("--demo", action="store_true", help="샘플 5초 시험 렌더")
+    ap.add_argument("--out", required=True, help="출력 MP4 경로")
+    ap.add_argument("--voice", default=None, help=f"{VOICE_MALE} / {VOICE_FEMALE}")
+    ap.add_argument("--rate", default="-5%")
+    ap.add_argument("--volume", default="+0%")
+    ap.add_argument("--accent", default="#FFD400")
+    ap.add_argument("--bgm", default=None)
+    ap.add_argument("--bgm-volume", dest="bgm_volume", type=float, default=None)
+    ap.add_argument("--pad", type=float, default=0.35, help="문장 뒤 여유(초)")
+    ap.add_argument("--scene-duration", type=float, default=3.0, help="음성 없는 장면 길이")
+    ap.add_argument("--width", type=int, default=W_DEFAULT)
+    ap.add_argument("--height", type=int, default=H_DEFAULT)
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--font", default=None, help="한글 폰트 경로(기본: malgunbd.ttf 자동)")
+    ap.add_argument("--channel", default=None, help="좌상단 채널 이름(선택)")
+    ap.add_argument("--workdir", default=None)
+    ap.add_argument("--keep", action="store_true", help="중간 파일 보관")
+    ap.add_argument("--srt", action="store_true", help="옆에 .srt 자막도 남긴다")
+    args = ap.parse_args(argv)
+
+    need_tool("ffmpeg")
+    need_tool("ffprobe")
+    _SIZE["w"], _SIZE["h"] = args.width, args.height
+    font_path = pick_font(args.font)
+
+    p = load_project(args)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    work = Path(args.workdir) if args.workdir else Path(
+        tempfile.mkdtemp(prefix="shorts_"))
+    work.mkdir(parents=True, exist_ok=True)
+
+    print(f"[1/5] 음성 합성 · {len(p.scenes)}장면 · voice={p.voice} rate={p.rate}")
+    synth(p.scenes, p.voice, p.rate, p.volume, work)
+
+    print("[2/5] 길이 계산")
+    measure(p.scenes, args.pad, work, args.scene_duration)
+
+    print("[3/5] 프레임 렌더")
+    render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
+
+    print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
+    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume)
+
+    if args.srt:
+        write_srt(p.scenes, out.with_suffix(".srt"))
+
+    dur = ffprobe_duration(out)
+    summary = {
+        "ok": True, "title": p.title, "out": str(out.resolve()),
+        "duration_sec": round(dur, 2), "resolution": f"{args.width}x{args.height}",
+        "fps": args.fps, "scenes": len(p.scenes), "voice": p.voice,
+        "bgm": bool(p.bgm and Path(p.bgm).exists()),
+        "bytes": out.stat().st_size,
+        "workdir": str(work) if args.keep else None,
+    }
+    print("[5/5] 완료")
+    print(json.dumps(summary, ensure_ascii=False))
+    if not args.keep and not args.workdir:
+        shutil.rmtree(work, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

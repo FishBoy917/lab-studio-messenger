@@ -1,0 +1,22 @@
+{
+  "title": "쇼츠 조립기 예시 대본",
+  "voice": "ko-KR-SunHiNeural",
+  "rate": "-5%",
+  "volume": "+0%",
+  "accent": "#FFD400",
+  "bgm": null,
+  "bgm_volume": 0.18,
+  "note": "image는 이 JSON 기준 상대경로 또는 절대경로(없으면 null → 그라데이션 배경). bgm은 MP3 경로(없으면 null → 무음). tts를 비우면 text를 읽습니다.",
+  "scenes": [
+    {
+      "text": "이미지가 없으면 어두운 그라데이션 배경",
+      "tts": "이미지가 없으면 어두운 그라데이션 배경으로 채웁니다.",
+      "image": null
+    },
+    {
+      "text": "자막은 아래 안전영역 안에만",
+      "tts": "자막은 숏츠 화면 버튼을 피한 안전영역 안에만 그립니다.",
+      "image": null
+    }
+  ]
+}
