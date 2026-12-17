@@ -8,3 +8,6 @@ worker.lock
 rogi_state.json
 rogi.log
 rogi.log.1
+*.bak-*
+.deploy_backup/
+*.bak
