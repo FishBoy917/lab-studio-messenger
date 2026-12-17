@@ -1139,22 +1139,34 @@ def deploy_report(db: DB) -> dict:
 def restart_worker(reason: str) -> None:
     """새 코드로 프로세스를 다시 띄운다.
 
-    Windows 작업 스케줄러 안에서 돌고 있으면, 따로 등록된 재기동 도우미 작업을 깨워
-    작업을 내렸다 올린다(자식 프로세스가 작업 종료에 같이 죽지 않게).
-    도우미가 없으면 os.execv 로 현재 프로세스를 새 코드로 갈아끼면다.
+    ① 재기동 도우미 작업(`LabStudio_P1_WorkerRestart`)이 등록돼 있으면 그걸 깨운다.
+       도우미는 별도 작업 인스턴스라서 메인 작업을 내렸다 올릴 수 있다.
+    ② 도우미가 없으면(관리자 권한이 없어 등록이 막힌 경우) 이 프로세스를 **실패(exit 1)** 로 끝내고
+       작업 스케줄러의 '실패 시 자동 재시작'(기본 1분)에 맡긴다.
+    ③ 작업 스케줄러 밖에서 돌고 있으면(os.execv) 현재 프로세스를 새 코드로 가을이끼운다.
     """
     log("INFO", f"프로세스 재기동 — {reason}")
     if os.name == "nt":
         try:
-            proc = subprocess.run(["schtasks", "/Run", "/TN", RESTART_TASK],
-                                  capture_output=True, timeout=30)
-            if proc.returncode == 0:
-                log("INFO", f"재기동 도우미({RESTART_TASK}) 실행 — 잡시 뒤 새 코드로 뜨다")
-                time.sleep(2)
-                os._exit(0)
-            log("WARN", f"재기동 도우미 실행 실패({proc.returncode}) — execv 로 대체")
+            probe = subprocess.run(["schtasks", "/Query", "/TN", RESTART_TASK],
+                                   capture_output=True, timeout=30)
+            if probe.returncode == 0:
+                run = subprocess.run(["schtasks", "/Run", "/TN", RESTART_TASK],
+                                     capture_output=True, timeout=30)
+                if run.returncode == 0:
+                    log("INFO", f"재기동 도우미({RESTART_TASK}) 실행 — 잡시 뒤 새 코드로 뜨다")
+                    time.sleep(2)
+                    os._exit(0)
+                log("WARN", f"재기동 도우미 실행 실패({run.returncode})")
+            else:
+                log("INFO", f"재기동 도우미({RESTART_TASK}) 없음 — 작업 스케줄러 재시작에 맡긴다")
         except (OSError, subprocess.TimeoutExpired) as error:
-            log("WARN", f"재기동 도우미 오유: {error}")
+            log("WARN", f"재기동 도우미 확인 오류: {error}")
+        if os.environ.get("WORKER_NO_SELF_RESTART", "").strip() not in ("1", "true", "yes"):
+            # 작업 스케줄러 설정: RestartCount 3 · RestartInterval 1분 (install_task.ps1)
+            log("INFO", "이 프로세스를 실패(exit 1)로 끝내 작업 스케줄러가 새 코드로 다시 띄우게 한다")
+            time.sleep(1)
+            os._exit(1)
     try:
         os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
     except Exception as error:  # noqa: BLE001 - 마지막 수단
