@@ -297,7 +297,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         out = outdir / f"scene_{i + 1:02d}.jpg"
         prompt = build_prompt(sc, conf, topic, i)
         rec = {"scene": i + 1, "path": "", "source": "none", "prompt": prompt[:240], "credit": ""}
-        if out.exists() and _valid_image(out):
+        if not force and out.exists() and _valid_image(out):
             rec["path"] = str(out)
             rec["source"] = "reused"
             results.append(rec)
