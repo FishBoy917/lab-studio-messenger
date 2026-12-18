@@ -55,6 +55,14 @@ def build_upload_payload(row: dict) -> dict:
         desc_lines.append(f"참고: {link}")
     if meta["shopping"]:
         desc_lines.append("상품 링크는 프로필(인포크 life.market)에 있어요.")
+    # 2026-12-19: 장면 사진 라이선스 표기(CC BY/BY-SA 등은 저작자·라이선스 명시) — meta.images[].credit
+    credits: list[str] = []
+    for item in ((row.get("meta") or {}) or {}).get("images") or []:
+        credit = str((item or {}).get("credit") or "").strip()
+        if credit and credit not in credits:
+            credits.append(credit)
+    if credits:
+        desc_lines.append("이미지 출처: " + " / ".join(credits)[:600])
     desc_lines += ["", "이 영상은 AI 음성·편집이 사용되었습니다.", hashtags]
     description = "\n".join(desc_lines)[:5000]
     return {
