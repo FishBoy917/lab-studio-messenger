@@ -29,6 +29,7 @@ from mw_messages import claim_and_touch, fetch_history, insert_reply_and_touch, 
 from mw_prompts import build_prompt, generate, generate_mark
 from mw_relay import launch_relay
 from mw_youtube import extract_youtube_urls, find_previous_analysis, format_prev_reply
+from mw_gdrive import list_files, DriveError
 
 
 # ---------------------------------------------------------------- 한 건 처리
@@ -62,6 +63,14 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     gem = gem_tag(body)
     # 현황 블록은 현황 질문(진행·대기·지시·순위 등)일 때만 읽는다 — Gems 개인 대화에는 넣지 않는다.
     use_live = (not gem) and needs_live_context(body)
+    
+    # 마크에게 드라이브 조사 요청이 있으면 파일 목록 조회
+    drive_files = []
+    if agent_key == "mark" and ("[드라이브 조사]" in body or "구글 드라이브" in body or "드라이브 조사" in body):
+        try:
+            drive_files = list_files(limit=30)
+        except DriveError as error:
+            log("WARN", f"Drive 목록 조회 실패: {error}")
 
     def _load_history():
         return [] if message.get("_no_history") else fetch_history(db, message["created_at"])
@@ -91,7 +100,9 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     video_urls = extract_youtube_urls(body) if agent_key == "mark" else []
     # 이미 분석·정리한 영상이면 Gemini 영상 입력을 또 쓰지 않는다(중복 호출 방지)
     prev_analysis = find_previous_analysis(db, video_urls) if video_urls else None
-    prompt = build_prompt(agent_key, message, history, live, video_urls or None)
+    # 드라이브 파일 목록이 있으면 프롬프트에 추가
+    extra = {"drive_files": drive_files} if drive_files else None
+    prompt = build_prompt(agent_key, message, history, live, video_urls or None, extra)
     try:
         if prev_analysis:
             reply, model = format_prev_reply(prev_analysis), "cache:이전 분석(영상 ID 중복)"
