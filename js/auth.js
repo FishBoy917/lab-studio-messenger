@@ -4,7 +4,7 @@
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
 import { setLive, subscribe, refreshAll } from './data.js';
-import { setTab } from './tabs.js';
+import { setTab } from './tabs.js?v=2';
 import { loadIotCommands } from './iot-controls.js';
 
 /* ---------- 로그인 ---------- */
