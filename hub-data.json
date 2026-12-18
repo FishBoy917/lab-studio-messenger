@@ -1,0 +1,1196 @@
+{
+ "ok": true,
+ "channels": {
+  "comma": {
+   "name": "쉼표의자리",
+   "handle": "@comma.seat",
+   "tagline": "원룸·자취 살림꿀템만 모은 전문몰",
+   "color": "#e07a1f",
+   "emoji": "🛋️"
+  },
+  "commafinds": {
+   "name": "쉼표 직구템",
+   "handle": "@alzzajikgu",
+   "tagline": "직구 살림꿀템만 모은 전문몰",
+   "color": "#1f8a70",
+   "emoji": "🛒"
+  },
+  "vector": {
+   "name": "벡터 라이더 랩",
+   "handle": "@vector.rider",
+   "tagline": "배달 라이더가 실제 쓰는 용품만 모은 전문몰",
+   "color": "#c99700",
+   "emoji": "🛵"
+  },
+  "lighthouse": {
+   "name": "등대지기",
+   "handle": "",
+   "tagline": "어르신 안전·생활용품만 모은 전문몰",
+   "color": "#8a4b32",
+   "emoji": "🏮"
+  },
+  "gakkeum": {
+   "name": "가끔,상추",
+   "handle": "",
+   "tagline": "수경재배·베란다 텃밭 전문몰",
+   "color": "#3e8e41",
+   "emoji": "🥬"
+  },
+  "nyunkkambbak": {
+   "name": "눈깜빡",
+   "handle": "",
+   "tagline": "착시·실험 채널 — 소개할 상품을 준비 중입니다",
+   "color": "#c9a000",
+   "emoji": "👀"
+  }
+ },
+ "products": [
+  {
+   "slug": "comma-carpet",
+   "channel": "comma",
+   "emoji": "🧶",
+   "title": "레시앙뜨 크리미 카페트 사각",
+   "subtitle": "겨울 원룸 바닥, 침대 옆 한 칸만 깔아도 차가운 장판 위가 덜 시려요",
+   "price": 23600,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "레시앙뜨 크리미 카페트 사각",
+    "형태": "사각 카페트 1장",
+    "정가": "50,000원 (52% 할인)",
+    "가격 확인": "2026-12-17 쿠팡 파트너스 골드박스 특가"
+   },
+   "selling_points": [
+    "겨울 원룸 바닥, 침대 옆 한 칸만 깔아도 차가운 장판 위 발 시림을 덜어 줍니다",
+    "정가 50,000원 → 23,600원 (52% 할인) · 26,400원 절약",
+    "맨 장판 위에 한 장 펴서 쓰는 사각 카페트입니다"
+   ],
+   "cautions": [
+    "물을 쏟으면 바로 닦아야 합니다 (세탁·건조 필요)",
+    "골드박스 특가 기준 가격(2026-12-17 확인) — 구매 전 가격을 확인하세요"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jxjvmmHVEi",
+   "affiliate_platform": "coupang",
+   "source": "12-17 RECORD + cs05 소싱 데이터",
+   "sort_order": 1,
+   "badge": "",
+   "images": [
+    "hub-img/comma-carpet-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 50000
+  },
+  {
+   "slug": "comma-gel-cushion",
+   "channel": "comma",
+   "emoji": "🪑",
+   "title": "듀오백 듀얼젤 방석, 블랙",
+   "subtitle": "의자에 하루 8시간 앉아도 꼬리뼈가 덜 눌리는 가운데 홈 구조의 젤 방석",
+   "price": 20050,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "듀오백 듀얼젤 방석",
+    "색상": "블랙",
+    "구조": "가운데가 꺼진 홈 구조(꼬리뼈 압력 분산)",
+    "정가": "49,000원 (59% 할인)",
+    "가격 확인": "2026-12-17 쿠팡 파트너스 골드박스 특가"
+   },
+   "selling_points": [
+    "가운데가 꺼진 구조라 앉을 때 꼬리뼈가 덜 눌립니다",
+    "듀얼젤이 가운데를 받쳐 줘 장시간 앉는 의자에 적합합니다",
+    "정가 49,000원 → 20,050원 (59% 할인) · 28,950원 절약"
+   ],
+   "cautions": [
+    "두꺼워서 낮은 의자에는 안 맞을 수 있습니다",
+    "가격 확인일 2026-12-17 — 구매 전 가격을 확인하세요"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jxjwRdpccK",
+   "affiliate_platform": "coupang",
+   "source": "12-17 RECORD + cs05 소싱 데이터",
+   "sort_order": 2,
+   "badge": "",
+   "images": [
+    "hub-img/comma-gel-cushion-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 49000
+  },
+  {
+   "slug": "comma-livingbox",
+   "channel": "comma",
+   "emoji": "🧺",
+   "title": "코멧 홈 프리미엄 옥스퍼드 리빙박스 100L, 그레이, 2개",
+   "subtitle": "이불 쌓인 옷장 위 정리 — 접어서 넣고 앞창으로 바로 확인",
+   "price": 12370,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "코멧 홈 프리미엄 옥스퍼드 리빙박스",
+    "용량": "100L × 2개",
+    "색상": "그레이",
+    "소재": "옥스퍼드 원단",
+    "정가": "25,900원 (52% 할인)"
+   },
+   "selling_points": [
+    "이불·니트를 접어 넣고 앞창(앞지퍼)으로 안을 바로 확인할 수 있습니다",
+    "위로 쌓아도 잘 무너지지 않아 옷장 위 정리에 적합합니다",
+    "2개 12,370원 (정가 25,900원) · 13,530원 절약"
+   ],
+   "cautions": [
+    "통풍이 되지 않으니 젖은 옷은 넣지 마세요"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jvDLJ6olIi",
+   "affiliate_platform": "coupang",
+   "source": "12-16 RECORD + cs04 소싱 데이터",
+   "sort_order": 3,
+   "badge": "",
+   "images": [
+    "hub-img/comma-livingbox-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 25900
+  },
+  {
+   "slug": "comma-bathroom-shelf",
+   "channel": "comma",
+   "emoji": "🚿",
+   "title": "더트롱 고강도 스테인레스 무타공 욕실선반, 2개, 실버",
+   "subtitle": "드릴 없이 타일 벽에 붙이는 욕실 선반 2개",
+   "price": 19800,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "더트롱 고강도 스테인레스 무타공 욕실선반",
+    "구성": "2개",
+    "색상": "실버",
+    "재질": "스테인레스",
+    "설치": "무타공(타일 벽에 부착)",
+    "정가": "40,000원 (50% 할인)"
+   },
+   "selling_points": [
+    "샴푸병을 바닥에 두지 않고 벽에 올려 수납할 수 있습니다",
+    "타일만 닦고 붙이면 끝 — 드릴·타공이 필요 없습니다",
+    "2개 19,800원 (정가 40,000원) · 20,200원 절약"
+   ],
+   "cautions": [
+    "벽지·페인트 벽에는 붙지 않습니다. 타일 벽에만 쓰세요",
+    "붙이기 전 기름기를 닦아내야 잘 붙습니다"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jvDNcZqjHU",
+   "affiliate_platform": "coupang",
+   "source": "12-16 RECORD + cs04 소싱 데이터",
+   "sort_order": 4,
+   "badge": "",
+   "images": [
+    "hub-img/comma-bathroom-shelf-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 40000
+  },
+  {
+   "slug": "comma-draft-strip",
+   "channel": "comma",
+   "emoji": "❄️",
+   "title": "에코와이드 끼우는 문풍지 창문 틈새막이, M, 4개",
+   "subtitle": "창문 닫았는데도 발밑이 으스스할 때 — 창틀 홈에 끼우는 외풍 차단",
+   "price": 14600,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "에코와이드 끼우는 문풍지 창문 틈새막이",
+    "사이즈": "M",
+    "구성": "4개",
+    "설치": "창틀 홈에 끼우는 방식(접착제 불필요)",
+    "정가": "40,500원 (63% 할인)",
+    "평점": "4.5 · 리뷰 2,008개 (2026-12-15 확인)"
+   },
+   "selling_points": [
+    "접착제 없이 창틀 홈에 밀어 넣기만 하면 외풍을 막을 수 있습니다",
+    "미닫이창·현관문 틈새에 쓸 수 있습니다",
+    "M 사이즈 4개 14,600원 — 개당 3,650원"
+   ],
+   "cautions": [
+    "사기 전에 창틀 홈 폭을 재보세요. 홈보다 두꺼우면 창문이 안 닫히고, 얇으면 그냥 빠집니다"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jtY3vsKlFY",
+   "affiliate_platform": "coupang",
+   "source": "12-15 RECORD + cs03 소싱 데이터",
+   "sort_order": 5,
+   "badge": "",
+   "images": [
+    "hub-img/comma-draft-strip-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 40500
+  },
+  {
+   "slug": "comma-compress-pouch",
+   "channel": "comma",
+   "emoji": "👕",
+   "title": "니드잇 여행용 압축 파우치 4종 세트",
+   "subtitle": "패딩 하나에 캐리어가 안 닫힐 때 — 지퍼만 잠그면 부피가 줄어듭니다",
+   "price": 8900,
+   "shipping_fee": null,
+   "shipping_days": "로켓배송",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "니드잇 여행용 압축 파우치",
+    "구성": "4종 세트",
+    "방식": "지퍼형(무전원 — 펌프·청소기 불필요)",
+    "배송": "로켓배송",
+    "정가": "21,900원 (59% 할인)"
+   },
+   "selling_points": [
+    "지퍼를 잠그면 공기가 빠지면서 부피가 줄어듭니다 (펌프·청소기 불필요)",
+    "겨울 패딩처럼 부피가 큰 옷을 캐리어에 넣을 때 유용합니다",
+    "4종 세트 8,900원 (정가 21,900원)"
+   ],
+   "cautions": [
+    "구김에 약합니다 — 셔츠보다는 패딩·니트·수건에 쓰세요"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jtY95qiEcS",
+   "affiliate_platform": "coupang",
+   "source": "12-15 RECORD + cs03 소싱 데이터",
+   "sort_order": 6,
+   "badge": "",
+   "images": [
+    "hub-img/comma-compress-pouch-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 21900
+  },
+  {
+   "slug": "comma-quilted-curtain",
+   "channel": "comma",
+   "emoji": "🪟",
+   "title": "코멧 방한 사각 누빔 커튼 (커튼핀 12개 포함)",
+   "subtitle": "창문 외풍 막는 누빔 방한 커튼 — 핀 12개 포함",
+   "price": 13990,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "코멧 방한 사각 누빔 커튼",
+    "구성": "누빔 커튼 1장 + 커튼핀 12개",
+    "고정 방식": "핀 고정(커튼봉 별도 필요)",
+    "정가": "32,900원 (57% 할인)"
+   },
+   "selling_points": [
+    "누빔 사각 커튼 한 장으로 창문 외풍을 막습니다",
+    "커튼핀 12개가 포함되어 있어 바로 달 수 있습니다",
+    "13,990원 (정가 32,900원) · 18,910원 절약"
+   ],
+   "cautions": [
+    "핀으로 다는 방식이라 커튼봉이 따로 필요합니다"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jyNS1jE0BM",
+   "affiliate_platform": "coupang",
+   "source": "12-18 package.json + cs06 소싱 데이터",
+   "sort_order": 7,
+   "badge": "",
+   "images": [
+    "hub-img/comma-quilted-curtain-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 32900
+  },
+  {
+   "slug": "comma-nonslip-hanger",
+   "channel": "comma",
+   "emoji": "🧥",
+   "title": "샤바스 논슬립 어깨뿔방지 옷걸이, 블랙, 20개",
+   "subtitle": "니트 어깨가 밀리지 않는 논슬립 옷걸이 20개",
+   "price": 13710,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "샤바스 논슬립 어깨뿔방지 옷걸이",
+    "색상": "블랙",
+    "구성": "20개",
+    "정가": "18,290원 (25% 할인)"
+   },
+   "selling_points": [
+    "논슬립이라 니트가 어깨에서 밀리지 않습니다",
+    "어깨뿔 방지 디자인으로 니트 어깨선이 덜 무너집니다",
+    "20개 13,710원 — 하나당 685원"
+   ],
+   "cautions": [
+    "색상은 블랙 한 가지만 나옵니다"
+   ],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jyNUmiTa3w",
+   "affiliate_platform": "coupang",
+   "source": "12-18 package.json + cs06 소싱 데이터",
+   "sort_order": 8,
+   "badge": "",
+   "images": [
+    "hub-img/comma-nonslip-hanger-1.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 18290
+  },
+  {
+   "slug": "comma-09",
+   "channel": "comma",
+   "emoji": "",
+   "title": "매직스폰지 정품매직블럭 청소용품 매직폼 매직블럭(특대형50개)",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/deJ3lD",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p09.jpg"
+   ],
+   "sort_order": 109,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-10",
+   "channel": "comma",
+   "emoji": "",
+   "title": "토리든 다이브인 저분자 히알루론산 세럼",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/deoRwf",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p10.jpg"
+   ],
+   "sort_order": 110,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-11",
+   "channel": "comma",
+   "emoji": "",
+   "title": "마녀공장 퓨어 클렌징 오일",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/dem70v",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p11.jpg"
+   ],
+   "sort_order": 111,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-12",
+   "channel": "comma",
+   "emoji": "",
+   "title": "일소 슈퍼 멜팅 세범 소프트너 피지 클리너",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/demIw9",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p12.jpg"
+   ],
+   "sort_order": 112,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-13",
+   "channel": "comma",
+   "emoji": "",
+   "title": "개성 김치왕만두",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddrBxW",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p13.jpg"
+   ],
+   "sort_order": 113,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-14",
+   "channel": "comma",
+   "emoji": "",
+   "title": "한일의료기 전기장판/전기매트",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddOCR8",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p14.jpg"
+   ],
+   "sort_order": 114,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-15",
+   "channel": "comma",
+   "emoji": "",
+   "title": "바이맘 난방텐트",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddOzLu",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p15.jpg"
+   ],
+   "sort_order": 115,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-16",
+   "channel": "comma",
+   "emoji": "",
+   "title": "3M 이중구조 보온시트 에어캡",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddOyoV",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p16.jpg"
+   ],
+   "sort_order": 116,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-17",
+   "channel": "comma",
+   "emoji": "",
+   "title": "발난로 핫팩",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddroah",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p17.jpg"
+   ],
+   "sort_order": 117,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-18",
+   "channel": "comma",
+   "emoji": "",
+   "title": "위닉스 전기 온풍기",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddcieb",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p18.jpg"
+   ],
+   "sort_order": 118,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "comma-19",
+   "channel": "comma",
+   "emoji": "",
+   "title": "하루온 군인핫팩",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/ddrcVM",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p19.jpg"
+   ],
+   "sort_order": 119,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "commafinds-laundry-basket",
+   "channel": "commafinds",
+   "emoji": "🧺",
+   "title": "접이식 세탁물 분류 바구니 (팝업 메쉬 2칸, 58×36×36cm)",
+   "subtitle": "접으면 납작, 펼치면 두 칸 — 원룸 빨래 분류 바구니",
+   "price": 2260,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "접이식 세탁물 분류 바구니",
+    "사이즈": "58 × 36 × 36cm",
+    "구성": "2칸 (팝업 메쉬)",
+    "방식": "접이식 — 접으면 납작",
+    "정가": "4,696원 (51% 할인)"
+   },
+   "selling_points": [
+    "접으면 납작해져 틈새에 세워 둘 수 있습니다",
+    "펼치면 두 칸이라 속옷과 빨래를 나눠 넣을 수 있습니다",
+    "2,260원 (정가 4,696원) · 2,436원 절약"
+   ],
+   "cautions": [
+    "큰 이불을 넣기엔 작은 편입니다 — 세탁물이 많으면 큰 사이즈를 권장합니다"
+   ],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c4SsaiZ3",
+   "affiliate_platform": "aliexpress",
+   "source": "12-18 package.json + cs06 소싱 데이터",
+   "sort_order": 1,
+   "badge": "",
+   "images": [
+    "hub-img/commafinds-laundry-basket-1.jpg",
+    "hub-img/commafinds-laundry-basket-2.jpg",
+    "hub-img/commafinds-laundry-basket-3.jpg",
+    "hub-img/commafinds-laundry-basket-4.jpg",
+    "hub-img/commafinds-laundry-basket-5.jpg",
+    "hub-img/commafinds-laundry-basket-6.jpg",
+    "hub-img/commafinds-laundry-basket-7.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 4696
+  },
+  {
+   "slug": "commafinds-desk-drawer",
+   "channel": "commafinds",
+   "emoji": "🗄️",
+   "title": "자가 접착식 숨은 책상 서랍 (21.8×15.6×3.2cm)",
+   "subtitle": "책상 밑에 붙이면 서랍이 생깁니다 — 펜·충전기·잡동사니 수납",
+   "price": 1612,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "full",
+   "specs": {
+    "상품명": "자가 접착식 숨은 책상 서랍",
+    "사이즈": "21.8 × 15.6 × 3.2cm",
+    "설치": "자가 접착식",
+    "사용 전 대기": "붙이고 30초 누른 뒤 24시간 뒤 사용",
+    "정가": "3,227원 (50% 할인)"
+   },
+   "selling_points": [
+    "책상 밑에 붙이면 서랍이 하나 생깁니다",
+    "펜·충전기·잡동사니가 들어가고 물병도 버틸 만큼 튼튼합니다",
+    "1,612원 (정가 3,227원) · 1,615원 절약"
+   ],
+   "cautions": [
+    "붙이고 30초 누른 뒤, 사용은 24시간 기다려야 합니다"
+   ],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c3YGDxlf",
+   "affiliate_platform": "aliexpress",
+   "source": "12-18 package.json + cs06 소싱 데이터",
+   "sort_order": 2,
+   "badge": "",
+   "images": [
+    "hub-img/commafinds-desk-drawer-1.jpg",
+    "hub-img/commafinds-desk-drawer-2.jpg",
+    "hub-img/commafinds-desk-drawer-3.jpg",
+    "hub-img/commafinds-desk-drawer-4.jpg",
+    "hub-img/commafinds-desk-drawer-5.jpg",
+    "hub-img/commafinds-desk-drawer-6.jpg",
+    "hub-img/commafinds-desk-drawer-7.jpg"
+   ],
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 3227
+  },
+  {
+   "slug": "commafinds-00",
+   "channel": "commafinds",
+   "emoji": "🚿",
+   "title": "실리콘 배수구 거름망",
+   "subtitle": "",
+   "price": 1934,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c3xjdBvf",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p00.jpg"
+   ],
+   "sort_order": 100,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "commafinds-01",
+   "channel": "commafinds",
+   "emoji": "🧺",
+   "title": "접는 채소 씻는 바구니",
+   "subtitle": "",
+   "price": 2860,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c3QDu56h",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p01.jpg"
+   ],
+   "sort_order": 101,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "commafinds-04",
+   "channel": "commafinds",
+   "emoji": "🛒",
+   "title": "5단 회전 카트",
+   "subtitle": "",
+   "price": 8330,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c38qOY8t",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p04.jpg"
+   ],
+   "sort_order": 104,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "commafinds-05",
+   "channel": "commafinds",
+   "emoji": "🧊",
+   "title": "밀폐용기 8개 세트",
+   "subtitle": "",
+   "price": 4460,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c3JUinX3",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p05.jpg"
+   ],
+   "sort_order": 105,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "commafinds-08",
+   "channel": "commafinds",
+   "emoji": "🖱️",
+   "title": "책상 아래 360° 회전 마우스 트레이 (알리 실구매)",
+   "subtitle": "",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {},
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c45b4Bwt",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p08.jpg"
+   ],
+   "sort_order": 108,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "vector-20",
+   "channel": "vector",
+   "emoji": "🚨",
+   "title": "현역 라이더 PICK! 안전을 위한 필수템 [배달링]",
+   "subtitle": "🛵 운전 중 스마트폰 조작 금지! 라이더 필수 안전템\n\n손가락에 착용하여 원터치로 배달앱",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "🛵 운전 중 스마트폰 조작 금지! 라이더 필수 안전템\n\n손가락에 착용하여 원터치로 배달앱"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cZdpc2",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p20.jpg"
+   ],
+   "sort_order": 120,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "vector-21",
+   "channel": "vector",
+   "emoji": "",
+   "title": "오토바이 전용 풀HD 방수 블랙박스 (WiFi & GPS)",
+   "subtitle": "Kocam 오토바이 블랙박스 Full HD 1080P, 전신 방수, WiFi/GPS",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "Kocam 오토바이 블랙박스 Full HD 1080P, 전신 방수, WiFi/GPS"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c3GL0pAP",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p21.jpg"
+   ],
+   "sort_order": 121,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "vector-22",
+   "channel": "vector",
+   "emoji": "",
+   "title": "오토바이 헬멧 김서림 방지 + 레인프루프 안티포그 필름",
+   "subtitle": "[강력한 김서림 방지] 헬멧 내부와 외부의 온도 차이로 발생하는 입김, 습기, 김서림을 원",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "[강력한 김서림 방지] 헬멧 내부와 외부의 온도 차이로 발생하는 입김, 습기, 김서림을 원"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c4b8TxOR",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p22.jpg"
+   ],
+   "sort_order": 122,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "vector-23",
+   "channel": "vector",
+   "emoji": "🏍️",
+   "title": "주행 중 절대 안 떨어지는 '미니 카메라 거치'! 초강력 자석 POV 클립 마운트",
+   "subtitle": "👉 지금 바로 알리익스프레스에서 라이딩의 질을 높일 마운트를 만나보세요!",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "👉 지금 바로 알리익스프레스에서 라이딩의 질을 높일 마운트를 만나보세요!"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://s.click.aliexpress.com/e/_c3GcCXAR",
+   "affiliate_platform": "aliexpress",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p23.jpg"
+   ],
+   "sort_order": 123,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "lighthouse-24",
+   "channel": "lighthouse",
+   "emoji": "👀",
+   "title": "안심하세요! AI 돌봄 캠봇 홈 CCTV (양방향 통화)",
+   "subtitle": "쓰러짐 감지, 양방향 통화, 앱 원격 확인! 부모님 안전을 위한 AI 홈캠입니다.",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "쓰러짐 감지, 양방향 통화, 앱 원격 확인! 부모님 안전을 위한 AI 홈캠입니다."
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cZrxhu",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p24.jpg"
+   ],
+   "sort_order": 124,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "lighthouse-25",
+   "channel": "lighthouse",
+   "emoji": "📺",
+   "title": "눈으로 보는 AI! 구글 네스트 허브 (영상/화상통화)",
+   "subtitle": "\"OK Google\"로 유튜브, 레시피, 화상통화까지! 시니어의 삶을 스마트하게.",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "\"OK Google\"로 유튜브, 레시피, 화상통화까지! 시니어의 삶을 스마트하게."
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cZrEiT",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p25.jpg"
+   ],
+   "sort_order": 125,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "lighthouse-26",
+   "channel": "lighthouse",
+   "emoji": "👂",
+   "title": "음성으로 끝! AKG AI 스마트 스피커 (가전 제어)",
+   "subtitle": "리모컨/스마트폰 필요 없어요! 음성으로 TV, 에어컨을 제어하는 어르신용 스피커.",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "리모컨/스마트폰 필요 없어요! 음성으로 TV, 에어컨을 제어하는 어르신용 스피커."
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cZrCub",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p26.jpg"
+   ],
+   "sort_order": 126,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "gakkeum-27",
+   "channel": "gakkeum",
+   "emoji": "🌱",
+   "title": "실제로 쓰는 액비 · 네오 솔루션 1 부스터 1L",
+   "subtitle": "질소·인산·칼륨·마그네슘+유기탄소 · 40L당 10cc, 3일마다 · 1,000ml",
+   "price": 18600,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "질소·인산·칼륨·마그네슘+유기탄소 · 40L당 10cc, 3일마다 · 1,000ml"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/jtEvO6s3SS",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p27.jpg"
+   ],
+   "sort_order": 127,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": 25000
+  },
+  {
+   "slug": "gakkeum-28",
+   "channel": "gakkeum",
+   "emoji": "💡",
+   "title": "AI 시대 필수템! 앱으로 키우는 스마트 수경재배 키트",
+   "subtitle": "🌿 물만 부으면 끝! 시니어/초보도 실패 없는 스마트 농장",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "🌿 물만 부으면 끝! 시니어/초보도 실패 없는 스마트 농장"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cYSAeO",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p28.jpg"
+   ],
+   "sort_order": 128,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "gakkeum-29",
+   "channel": "gakkeum",
+   "emoji": "🌿",
+   "title": "수경재배 꿀수확템",
+   "subtitle": "수경재배/텃밭 수확용 '엄지칼 손가락칼 골무' 세트",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "수경재배/텃밭 수확용 '엄지칼 손가락칼 골무' 세트"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cZ20sF",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p29.jpg"
+   ],
+   "sort_order": 129,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "gakkeum-30",
+   "channel": "gakkeum",
+   "emoji": "💧",
+   "title": "진짜 전문가들이 쓰는 영양제! 물푸레 수경재배 양액 (A/B액)",
+   "subtitle": "🌱 잎채소부터 화훼까지! 영양 성분 완벽 밸런스",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "🌱 잎채소부터 화훼까지! 영양 성분 완벽 밸런스"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cYXpPF",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p30.jpg"
+   ],
+   "sort_order": 130,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  },
+  {
+   "slug": "gakkeum-31",
+   "channel": "gakkeum",
+   "emoji": "💧",
+   "title": "[필수템] 전동 물 교체 펌프",
+   "subtitle": "수경재배 시 물 교환 할 때 꼭 필요해요.\n\n스위치 On/Off 하나로 물 교체 끝!",
+   "price": null,
+   "shipping_fee": null,
+   "shipping_days": "",
+   "detail_status": "basic",
+   "specs": {
+    "상품 설명": "수경재배 시 물 교환 할 때 꼭 필요해요.\n\n스위치 On/Off 하나로 물 교체 끝!"
+   },
+   "selling_points": [],
+   "cautions": [],
+   "origin": "",
+   "affiliate_url": "https://link.coupang.com/a/cYXAB1",
+   "affiliate_platform": "coupang",
+   "source": "인포크 life.market 2026-12-19 실측",
+   "images": [
+    "hub-img/p31.jpg"
+   ],
+   "sort_order": 131,
+   "badge": "",
+   "active": true,
+   "inpock_compatible": true,
+   "original_price": null
+  }
+ ],
+ "updated_at": "2026-12-19"
+}

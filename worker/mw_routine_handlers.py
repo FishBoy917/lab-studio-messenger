@@ -821,6 +821,23 @@ def handle_produce(ctx: dict) -> dict:
     return run_production(ctx["db"], ctx["slot"], ctx["slot_key"], ctx["run_date"])
 
 
+# ================================================================ ⑧ 홍보팀 SNS·댓글 자동화 (#057d42d9 · 2026-12-19)
+def handle_promo(ctx: dict) -> dict:
+    """promo-1000 / promo-1600 — 홍보팀 SNS 초안 생성 + 채널별 자체 허브 링크 HTTP 점검 + sns_logs 기록.
+
+    외부 SNS 자동 게시는 하지 않는다(초안까지만 · 게시는 루다/대표 확인 후).
+    evidence 에 미답변 유튜브 댓글 카운트(mw_youtube.channel_unanswered_counts)도 함께 남긴다.
+    """
+    from mw_sns import run_promo
+    res = run_promo(ctx["db"], ctx["slot_key"], ctx["run_date"])
+    try:
+        from mw_youtube import channel_unanswered_counts
+        res.setdefault("evidence", {})["unanswered_comments"] = channel_unanswered_counts(ctx["db"])
+    except Exception as error:  # noqa: BLE001 - 댓글 집계 실패가 홍보 루틴을 막지 않는다
+        log("WARN", f"홍보 루틴 — 미답변 댓글 집계 실패: {str(error)[:140]}")
+    return res
+
+
 # ================================================================ 등록표
 HANDLERS = {
     "ledger": handle_ledger,
@@ -832,4 +849,5 @@ HANDLERS = {
     "news": handle_news,
     "scout": handle_scout,
     "produce": handle_produce,
+    "promo": handle_promo,
 }

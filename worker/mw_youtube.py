@@ -183,3 +183,148 @@ def append_moa_brief(video_urls: list[str] | None, message: dict, summary_reply:
     except OSError as error:  # 공유 폴더가 없는 환경에서도 답장은 그대로 나가야 한다
         log("WARN", f"모아 영상 정리 기록 실패({MOA_BRIEF_PATH}): {error}")
         return False
+
+
+# ---------------------------------------------------------------- 홍보팀 댓글 자동화 (#057d42d9 · 2026-12-19)
+COMMENT_API = "https://www.googleapis.com/youtube/v3/commentThreads"
+
+
+def _db_rows(db, sql: str) -> list:
+    data = db.q(sql)
+    if isinstance(data, list) and data:
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        return value or []
+    return []
+
+
+def build_pinned_comment(channel: str, title: str, link: str = "", product: dict | None = None,
+                         facts: list[str] | None = None, question: str = "",
+                         platform: str = "coupang") -> str:
+    """채널별 고정댓글 초안 텍스트를 만든다.
+
+    · 쇼핑 2채널(comma·commafinds): 상품·가격 + 채널 전문몰(또는 제휴) 링크 + 주의사항 + 대가성 문구
+    · 정보성 4채널: 핵심 사실(facts) + 출처/링크(있을 때) + 질문
+    반환값은 초안 문자열이며, 실제 게시는 post_comment(OAuth 필요)를 명시 호출할 때만 한다.
+    """
+    ch = str(channel or "").strip()
+    title = re.sub(r"\s+", " ", str(title or "")).strip()
+    lines: list[str] = []
+    if ch in ("comma", "commafinds"):
+        product = product or {}
+        name = str(product.get("name") or title).strip()
+        price = product.get("price")
+        original = product.get("original_price")
+        head = "🛍️ " + name
+        if price:
+            head += f" {price:,}원"
+            if original and original > price:
+                head += f" (정가 {original:,}원)"
+        lines.append(head)
+        for p in (product.get("selling_points") or [])[:2]:
+            lines.append("· " + str(p))
+        if link:
+            lines.append("👉 " + link)
+        caution = product.get("caution") or ((product.get("cautions") or [None])[0])
+        if caution:
+            lines.append("⚠️ " + str(caution))
+        if platform == "aliexpress":
+            lines.append("※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.")
+        else:
+            lines.append("※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 제공받습니다.")
+        if question:
+            lines.append(question)
+        return "\n".join(lines).strip()
+    # 정보성 채널
+    if title:
+        lines.append("📌 " + title)
+    for f in (facts or [])[:4]:
+        lines.append("· " + str(f).strip())
+    if link:
+        lines.append("👉 자세한 내용·출처: " + link)
+    lines.append(question or "여러분은 어떻게 생각하시나요? 댓글로 남겨 주세요.")
+    return "\n".join(lines).strip()
+
+
+def channel_unanswered_counts(db, max_results: int = 100) -> dict:
+    """6채널 YouTube 댓글 스레드 수·미답변 일반 댓글 수(내 채널 답글이 없는 최상위 댓글) 집계.
+
+    YouTube Data API 키(Supabase Vault → app_private.yt_api_key())로 읽는다. 실패 시 {ok:false, reason}.
+    """
+    try:
+        rows = db.q("select app_private.yt_api_key() as k")
+        key = str(rows[0].get("k") or "") if isinstance(rows, list) and rows else ""
+        if not key:
+            return {"ok": False, "reason": "yt_api_key 없음", "channels": []}
+        channels = _db_rows(db, "select coalesce(json_agg(row_to_json(c) order by c.ord), '[]'::json) as rows "
+                                 "from app_private.yt_channels() c")
+        out = []
+        for c in channels:
+            cid = str(c.get("channel_id") or "")
+            if not cid:
+                continue
+            query = urllib.parse.urlencode({
+                "part": "snippet,replies", "allThreadsRelatedToChannelId": cid, "order": "time",
+                "maxResults": str(max(1, min(int(max_results), 100))), "key": key,
+            })
+            try:
+                req = urllib.request.Request(COMMENT_API + "?" + query, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except Exception as error:  # noqa: BLE001
+                out.append({"channel": c.get("key"), "name": c.get("name"), "error": str(error)[:120]})
+                continue
+            items = data.get("items") or []
+            unanswered = 0
+            for item in items:
+                top = ((item.get("snippet") or {}).get("topLevelComment") or {}).get("snippet") or {}
+                author = str((top.get("authorChannelId") or {}).get("value") or "")
+                if author == cid:
+                    continue   # 내 채널 댓글(고정댓글 등)은 제외
+                replies = ((item.get("replies") or {}).get("comments") or [])
+                answered = any(str(((r.get("snippet") or {}).get("authorChannelId") or {}).get("value") or "") == cid
+                               for r in replies)
+                if not answered:
+                    unanswered += 1
+            out.append({"channel": c.get("key"), "name": c.get("name"),
+                        "threads": len(items), "unanswered": unanswered})
+        return {"ok": True, "channels": out}
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"미답변 댓글 집계 실패: {str(error)[:160]}")
+        return {"ok": False, "reason": str(error)[:200], "channels": []}
+
+
+def post_comment(channel: str, video_id: str, text: str) -> dict:
+    """YouTube 최상위 댓글 등록(OAuth 자격증명이 있을 때만). 자동 호출 없음 — 명시 호출 전용.
+
+    반환: {"ok": True, "comment_id": ...} 또는 {"ok": False, "reason": ...}.
+    YouTube API에는 '고정' 기능이 없으므로 게시 후 Studio에서 수동 고정이 필요하다.
+    """
+    if not video_id or not str(video_id).strip():
+        return {"ok": False, "reason": "video_id 없음"}
+    try:
+        from mw_youtube_oauth import (YouTubeOAuthError, account_for_channel, get_access_token,
+                                      insert_comment, verify_channel)
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "reason": f"oauth 모듈 로드 실패: {str(error)[:100]}"}
+    acc = account_for_channel(channel)
+    if not acc:
+        return {"ok": False, "reason": f"채널 계정 매핑 없음: {channel}"}
+    try:
+        token = get_access_token(acc)
+    except YouTubeOAuthError as error:
+        return {"ok": False, "reason": "oauth_missing: " + str(error)[:180]}
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "reason": "oauth_error: " + str(error)[:180]}
+    try:
+        check = verify_channel(channel, token)
+        if not check.get("ok"):
+            return {"ok": False, "reason": "channel_mismatch: " + str(check.get("reason") or "")[:180]}
+        comment_id = insert_comment(token, str(video_id).strip(), str(text or "")[:9000])
+        return {"ok": True, "comment_id": comment_id, "channel": channel, "account": acc}
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "reason": f"게시 실패: {str(error)[:200]}"}

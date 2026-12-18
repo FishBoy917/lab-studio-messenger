@@ -2,88 +2,60 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Lab Studio 링크 허브</title>
-  <style>
-    :root {
-      --bg: #fff;
-      --fg: #000;
-      --card: #f5f5f5;
-      --accent: #0066ff;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #000;
-        --fg: #fff;
-        --card: #222;
-        --accent: #3399ff;
-      }
-    }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--fg);
-      font-size: 17px;
-    }
-    .channels {
-      display: grid;
-      gap: 12px;
-      padding: 16px;
-    }
-    @media (min-width: 1024px) {
-      .channels {
-        grid-template-columns: 1fr 1fr;
-      }
-    }
-    .card {
-      background: var(--card);
-      padding: 12px;
-      border-radius: 8px;
-    }
-    h2 {
-      margin: 0 0 8px;
-      font-size: 1.2em;
-    }
-    ul {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-    }
-    li {
-      margin: 0;
-    }
-    a {
-      color: var(--accent);
-      text-decoration: none;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>채널별 전문몰 · Lab Studio</title>
+  <meta name="description" content="쉼표의자리 · 쉼표 직구템 · 벡터 라이더 랩 · 등대지기 · 가끔,상추 채널별 맞춤 상품만 모은 전문몰. 상품 상세 스펙·이미지·소구점·주의사항 확인 후 바로 구매.">
+  <link rel="stylesheet" href="css/hub.css?v=1">
 </head>
 <body>
-  <main class="channels">
-    <section id="comma" class="card">
-      <h2>쉼표의자리</h2>
-      <ul>
-        <li><a href="https://link.coupang.com/a/example_comma_1" data-utm-source="comma" data-utm-medium="profile" data-utm-campaign="p1">상품 자리 1</a></li>
-      </ul>
+  <header class="topbar">
+    <a class="brand" href="hub.html" aria-label="채널별 전문몰 처음으로">
+      <span class="brand-mark">🛍️</span>
+      <span class="brand-name">Lab Studio 전문몰</span>
+    </a>
+    <a class="topbar-link" href="https://link.inpock.co.kr/life.market" target="_blank" rel="noopener">전체 종합몰 ↗</a>
+  </header>
+
+  <main id="app" class="app">
+    <section id="landing" class="landing" hidden>
+      <div class="landing-head">
+        <h1>채널별 전문몰</h1>
+        <p>각 채널에 맞는 상품만 골라, 상세 스펙·이미지·소구점·주의사항까지 한 페이지에 담았습니다.</p>
+      </div>
+      <div id="channelCards" class="channel-cards"></div>
     </section>
-    <section id="jikgu" class="card">
-      <h2>쉼표 직구템</h2>
-      <ul>
-        <li><a href="https://link.aliexpress.com/example_jikgu_1" data-utm-source="jikgu" data-utm-medium="profile" data-utm-campaign="p1">상품 자리 1</a></li>
-      </ul>
+
+    <section id="store" class="store" hidden>
+      <div class="store-head">
+        <button id="backToChannels" class="ghost-btn" type="button">← 채널 전체</button>
+        <div id="storeTitle" class="store-title"></div>
+        <p id="storeTagline" class="store-tagline"></p>
+        <div id="channelChips" class="chips" aria-label="다른 채널 보기"></div>
+      </div>
+      <div id="grid" class="grid" aria-live="polite"></div>
+      <p id="storeEmpty" class="empty" hidden></p>
     </section>
-    <section id="vector" class="card">
-      <h2>벡터 라이더 랩</h2>
-      <ul>
-        <li><a href="https://link.coupang.com/a/example_vector_1" data-utm-source="vector" data-utm-medium="profile" data-utm-campaign="p1">상품 자리 1</a></li>
-      </ul>
-    </section>
-    <section id="sangchu" class="card">
-      <h2>가끔,상추</h2>
-      <ul>
-        <li><a href="https://link.coupang.com/a/example_sangchu_1" data-utm-source="sangchu" data-utm-medium="profile" data-utm-campaign="p1">상품 자리 1</a></li>
-      </ul>
-    </section>
+
+    <div id="loading" class="state-box">불러오는 중…</div>
+    <div id="error" class="state-box error" hidden></div>
   </main>
+
+  <footer class="footer">
+    <p>※ 이 페이지는 쿠팡 파트너스 및 알리익스프레스 어필리에이트 활동의 일환으로, 구매 발생 시 일정액의 수수료를 제공받습니다.</p>
+    <p class="footer-sub">전체 상품은 종합몰 <a href="https://link.inpock.co.kr/life.market" target="_blank" rel="noopener">life.market</a>에서도 볼 수 있습니다.</p>
+  </footer>
+
+  <!-- 상세페이지 (모바일: 전체화면 시트 / PC: 중앙 모달) -->
+  <div id="detail" class="detail" hidden role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="detail-backdrop" data-close="1"></div>
+    <article class="detail-sheet" id="detailSheet">
+      <button class="detail-close" type="button" aria-label="닫기" data-close="1">✕</button>
+      <div id="detailBody" class="detail-body"></div>
+      <div id="detailBuyBar" class="detail-buybar"></div>
+    </article>
+  </div>
+
+  <script src="js/hub.js?v=1" type="module"></script>
 </body>
 </html>

@@ -1,0 +1,461 @@
+# -*- coding: utf-8 -*-
+"""mw_sns.py — 홍보팀 SNS·댓글 자동화 본모듈 (#057d42d9, 2026-12-19)
+
+연결: mw_routine_handlers.handle_promo(10:00·16:00 promo 루틴) · mw_routines.tick(process_promo_followups)
+     · mw_youtube.build_pinned_comment(고정댓글 초안) · scripts/link_check.check_one(링크 점검)
+
+하는 일
+  1) 채널별 자체 허브 링크 우선 연결 — link_for(db, channel):
+       commerce_products 에 그 채널의 활성 상품이 있으면
+       https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=<channel>
+       없으면 인포크 종합몰(https://link.inpock.co.kr/life.market) 폴백.
+  2) 일상 스레드/인스타 홍보 초안 생성 — Groq(openai/gpt-oss-120b) → 실패 시 Gemini 무료 모델 폴백.
+     12/17~12/18 수동 홍보 루틴의 문구 규칙 그대로: 허위 1인칭 체험담 금지, 효과 과장·근거 없는 수치·
+     제품명·가격·구매 링크 금지, 존댓말 단문, 마지막 질문, 해시태그 ≤ 2.
+  3) 상품/자체 허브/인포크 링크 유효성 검사(HTTP 상태) — 허브 링크 200 을 완료 기준으로 한다.
+     쿠팡 파트너스 링크의 403 은 데이터센터 IP 차단(12/17 실측)이라 실패가 아닌 reachable_unknown 경고.
+  4) 실행 이력 public.sns_logs 기록(status='draft').
+  5) 7:3 비율(최근 10건 일상 7 : 광고 3) 유지 — 광고 초안은 최근 10건 광고가 3건 미만일 때만 1건.
+  6) P2 승인 후 [홍보 후속] task(모아)가 생기면 초안·링크 점검·로그를 붙여 준다(process_promo_followups).
+
+안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 하지 않는다(계정 세션 없음).
+게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from mw_core import KST, REPO_ROOT, lit, log
+from mw_gemini import call_gemini, call_groq
+
+# ---------------------------------------------------------------- 상수
+HUB_BASE = (os.environ.get("LAB_HUB_BASE") or
+            "https://fishboy917.github.io/lab-studio-messenger/hub.html").strip()
+INPOCK_URL = "https://link.inpock.co.kr/life.market"
+DEFAULT_CHANNEL = "comma"
+GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
+AD_RATIO_WINDOW = 10          # 최근 10건 기준
+AD_RATIO_MAX = 3              # 광고 최대 3건
+MIN_GAP_HOURS = 2             # 게시 최소 간격 안내 기준
+
+CHANNEL_NAMES = {
+    "comma": "쉼표의자리", "commafinds": "쉼표 직구템", "vector": "벡터 라이더 랩",
+    "lighthouse": "등대지기", "gakkeum": "가끔,상추", "nyunkkambbak": "눈깜빡",
+}
+SHOPPING_CHANNELS = ("comma", "commafinds")
+
+# 일상 스레드 주제 풀 (원룸·자취 살림 — 특정 상품명·가격 없이 공감·팁)
+TOPIC_POOL = [
+    "겨울철 좁은 욕실 물기와 곰팡이",
+    "좁은 원룸의 충전기·케이블 정리",
+    "겨울 원룸 창문 결로와 환기",
+    "원룸 주방 조리대 수납과 기름때",
+    "작은 옷장의 계절옷 정리",
+    "냉장고 반찬통 정리와 유통기한 메모",
+    "원룸 현관 신발·외투 정리",
+    "겨울 실내 빨래 건조와 냄새",
+    "싱크대 배수구 냄새 관리",
+    "원룸 침대 시트·이불 관리",
+    "전자레인지·인덕션 주변 기름때",
+    "화장대·세면대 물때 정리",
+    "좁은 책상 위 선 정리와 멀티탭",
+    "겨울철 실내 습도와 가습기 관리",
+    "현관문 틈새 바람과 문풍지 점검",
+    "쓰레기 분리배출 요일과 봉투 정리",
+    "원룸 벽면 손자국·테이프 자국",
+    "주방 후드 필터 청소 주기",
+    "욕실 수건·매트 교체 주기",
+    "침대 밑 먼지와 틈새 청소",
+    "작은 냉동실 칸칸이 정리",
+    "원룸 인터폰·현관 보안 습관",
+    "겨울철 문 손잡이·스위치 소독",
+    "싱크대·욕실 타일 곰팡이 예방",
+]
+
+DAILY_PERSONA = (
+    "너는 한국어 스레드(Threads) 글을 쓰는 카피라이터다. 규칙: "
+    "1) 실제로 겪지 않은 일을 겪은 것처럼 쓰지 않는다(허위 체험담 금지). "
+    "특히 '저는 ~했어요', '~해봤는데 좋았어요', '덕분에 ~할 수 있었어요' 같은 1인칭 경험담을 절대 쓰지 않는다. "
+    "운영자는 판매자이지 소비 후기를 쓰는 사람이 아니다. '~라는 분들이 많더라고요', '~하는 방법도 있어요' 같은 일반적 관찰·제안만 쓴다. "
+    "2) 판매·효능 과장, 최상급 표현, 효과 보장, 근거 없는 수치·민간요법(베이킹소다·식초 배합 비율 등) 금지. "
+    "3) 짧은 단문 위주, 존댓말, 담백한 말투. 이모지는 0~1개. "
+    "4) 광고 문구·구매 유도·가격·제품명·링크는 넣지 않는다. "
+    "5) 마지막은 부담 없는 질문 한 줄로 끝낸다. "
+    "6) 해시태그는 최대 2개. "
+    "7) 결과는 글 본문 하나만 출력한다(설명·번호·따옴표 없이)."
+)
+
+AD_PERSONA = (
+    "너는 한국어 스레드·인스타그램용 짧은 광고 초안을 쓰는 카피라이터다. 규칙: "
+    "1) 상품 정보에 주어진 사실만 쓴다(가격·구성·스펙을 지어내지 않는다). "
+    "2) 허위 1인칭 체험담 금지 — '제가 써봤는데' 같은 말을 쓰지 않는다. "
+    "3) 과장·최상급·효과 보장 금지. "
+    "4) 마지막에 대가성 문구를 한 줄 넣는다: '※ 쿠팡 파트너스 활동으로 일정액의 수수료를 받습니다.'(알리는 '알리익스프레스 어필리에이트'로 표기). "
+    "5) 링크는 아래에 준 주소 하나만 쓴다. "
+    "6) 4~6문장, 해시태그 최대 3개. 결과는 글 본문 하나만 출력한다."
+)
+
+
+# ---------------------------------------------------------------- 공통
+def _rows(db, sql: str) -> list:
+    data = db.q(sql)
+    if isinstance(data, list) and data:
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        return value or []
+    return []
+
+
+def _jsonb(value) -> str:
+    return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
+
+
+def hub_link(channel: str) -> str:
+    ch = (channel or DEFAULT_CHANNEL).strip()
+    return f"{HUB_BASE}?ch={ch}"
+
+
+def channel_has_products(db, channel: str) -> bool:
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         f"select 1 from public.commerce_products where active and channel = {lit(channel)} limit 1) t")
+        return bool(rows)
+    except Exception as error:  # noqa: BLE001 - 테이블이 아직 없으면 인포크 폴백
+        log("WARN", f"commerce_products 확인 실패: {str(error)[:140]}")
+        return False
+
+
+def link_for(db, channel: str) -> str:
+    """채널별 자체 허브 링크 우선, 등록 상품이 없으면 인포크 종합몰 폴백."""
+    ch = (channel or DEFAULT_CHANNEL).strip()
+    if ch in CHANNEL_NAMES and channel_has_products(db, ch):
+        return hub_link(ch)
+    return INPOCK_URL
+
+
+def check_links(urls: list[str]) -> list[dict]:
+    """scripts/link_check.check_one 재사용 — HTTP 상태 점검."""
+    scripts_dir = str(Path(REPO_ROOT) / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        from link_check import check_one  # type: ignore
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"link_check 로드 실패: {str(error)[:140]}")
+        return [{"url": u, "status": 0, "ok": False, "note": "link_check_load_failed"} for u in urls]
+    out = []
+    for url in urls:
+        try:
+            res = check_one(url, timeout=8.0)
+        except TypeError:  # 구버전 시그니처
+            res = check_one(url)
+        except Exception as error:  # noqa: BLE001
+            res = {"url": url, "status": 0, "ok": False, "note": str(error)[:120]}
+        res = dict(res)
+        if res.get("ok"):
+            res["verdict"] = "ok"
+        elif int(res.get("status") or 0) == 403:
+            res["verdict"] = "reachable_unknown"   # 쿠팡 데이터센터 IP 차단(12/17 실측)
+        else:
+            res["verdict"] = "fail"
+        out.append(res)
+    return out
+
+
+# ---------------------------------------------------------------- 초안 생성
+def _clean_body(text: str) -> str:
+    text = (text or "").strip()
+    text = re.sub(r"^```[a-z]*\s*|\s*```$", "", text).strip()
+    text = text.strip('"').strip("“”").strip()
+    text = re.sub(r"https?://\S+", "", text).strip()  # 일상 초안에는 링크 금지
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text[:700].strip()
+
+
+def _generate(persona: str, prompt: str) -> tuple[str, str]:
+    """Groq(무료) 우선 → Gemini 무료 모델 폴백. (본문, 모델 라벨)"""
+    errors = []
+    try:
+        label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+        text = call_groq(persona, prompt)
+        if text and text.strip():
+            return text.strip(), f"groq:{label}"
+    except Exception as error:  # noqa: BLE001
+        errors.append(f"groq:{str(error)[:80]}")
+    for model in GEMINI_MODELS:
+        try:
+            text = call_gemini(model, persona, prompt)
+            if text and text.strip():
+                return text.strip(), f"gemini:{model}"
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"{model}:{str(error)[:60]}")
+    raise RuntimeError("초안 생성 실패 — " + " | ".join(errors))
+
+
+def _recent_topics(db) -> list[str]:
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select topic from public.sns_logs where kind = 'daily' "
+                         "order by created_at desc limit 10) t")
+        return [str(r.get("topic") or "") for r in rows]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def generate_daily_drafts(db, n: int = 2, channel: str = DEFAULT_CHANNEL) -> list[dict]:
+    """일상·공감 스레드 초안 n건 — 최근 사용한 주제를 피해 고른다."""
+    used = set(_recent_topics(db))
+    pool = [t for t in TOPIC_POOL if t not in used] or list(TOPIC_POOL)
+    # 날짜 기준 회전 오프셋(같은 날 반복 실행 방지)
+    offset = (datetime.now(KST).date().toordinal() * 5 + datetime.now(KST).hour) % max(1, len(pool))
+    pool = pool[offset:] + pool[:offset]
+    drafts = []
+    for i in range(max(1, min(n, 4))):
+        topic = pool[i % len(pool)]
+        prompt = (f"계정: @comma.seat '쉼표의자리' — 생활용품을 소개하는 계정. 독자: 20~40대 여성, 원룸·자취 살림.\n"
+                  f"쓸 글: 광고가 아닌 일상 공감·살림 팁. 주제는 '{topic}'.\n"
+                  "제품명·가격·링크 없이 3~5문장. 마지막은 부담 없는 질문 한 줄, 해시태그 최대 2개.")
+        try:
+            body, model = _generate(DAILY_PERSONA, prompt)
+            body = _clean_body(body)
+            if not body:
+                raise RuntimeError("빈 초안")
+            drafts.append({"topic": topic, "body": body, "model": model, "platform": "threads"})
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"일상 초안 {i + 1} 실패: {str(error)[:160]}")
+    return drafts
+
+
+def pick_ad_product(db, channel: str = DEFAULT_CHANNEL) -> dict | None:
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select slug, channel, emoji, title, subtitle, price, original_price, "
+                         "affiliate_platform, detail_status, selling_points, cautions "
+                         "from public.commerce_products where active and channel = " + lit(channel) +
+                         " order by (detail_status = 'full') desc, sort_order, slug limit 1) t")
+        return rows[0] if rows else None
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"광고 상품 조회 실패: {str(error)[:140]}")
+        return None
+
+
+def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | None:
+    """상품 카드 1개 → 채널 자체 허브 링크 + 대가성 문구가 들어간 짧은 광고 초안."""
+    ch = channel or product.get("channel") or DEFAULT_CHANNEL
+    link = link_for(db, ch)
+    points = product.get("selling_points") or []
+    platform = "알리익스프레스 어필리에이트" if product.get("affiliate_platform") == "aliexpress" else "쿠팡 파트너스"
+    price = product.get("price")
+    prompt = f"채널: {CHANNEL_NAMES.get(ch, ch)} ({ch})\n상품명: {product.get('title')}\n"
+    if isinstance(price, int):
+        prompt += f"가격: {price:,}원\n"
+    prompt += "핵심 소구점: " + " / ".join(points[:3]) + "\n"
+    if product.get("cautions"):
+        prompt += "주의사항: " + " / ".join(product.get("cautions") or [])[:1] + "\n"
+    prompt += (f"링크(그대로 사용): {link}\n"
+               f"대가성 문구: ※ {platform} 활동의 일환으로 일정액의 수수료를 받습니다.\n"
+               "위 상품을 소개하는 4~6문장 초안을 써라.")
+    try:
+        body, model = _generate(AD_PERSONA, prompt)
+        body = (body or "").strip()
+        if not body:
+            raise RuntimeError("빈 초안")
+        if link not in body:      # 모델이 링크를 빼먹으면 끝에 붙인다
+            body = body.rstrip() + "\n" + link
+        if "수수료" not in body:
+            body = body.rstrip() + f"\n※ {platform} 활동의 일환으로 일정액의 수수료를 받습니다."
+        return {"topic": product.get("title") or "", "body": body[:900], "model": model,
+                "platform": "threads", "link": link}
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"광고 초안 실패: {str(error)[:160]}")
+        return None
+
+
+# ---------------------------------------------------------------- 로그
+def write_log(db, *, source="routine", slot_key="", channel="", platform="threads", kind="daily",
+              topic="", body="", link_url="", link_status=None, link_ok=None,
+              status="draft", posted_url="", evidence=None) -> str:
+    sql = (
+        "insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, "
+        "link_url, link_status, link_ok, status, posted_url, evidence) values ("
+        + ", ".join([
+            lit(source), lit(slot_key), lit(channel), lit(platform), lit(kind), lit(topic[:300]),
+            lit(body[:4000]), lit(link_url[:500]),
+            "null" if link_status is None else str(int(link_status)),
+            "null" if link_ok is None else ("true" if link_ok else "false"),
+            lit(status), lit(posted_url[:500]), _jsonb(evidence or {}),
+        ]) + ") returning id::text as id"
+    )
+    rows = db.q(sql)
+    return str(rows[0]["id"]) if isinstance(rows, list) and rows else ""
+
+
+def recent_kind_counts(db) -> dict:
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select kind from public.sns_logs where status in ('draft','posted') "
+                         "and kind in ('daily','ad') order by created_at desc limit 10) t")
+        daily = sum(1 for r in rows if r.get("kind") == "daily")
+        ad = sum(1 for r in rows if r.get("kind") == "ad")
+        return {"daily": daily, "ad": ad, "total": len(rows)}
+    except Exception:  # noqa: BLE001
+        return {"daily": 0, "ad": 0, "total": 0}
+
+
+def last_post_age_hours(db) -> float | None:
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select extract(epoch from (now() - max(created_at)))/3600.0 as age "
+                         "from public.sns_logs where status = 'posted') t")
+        if rows and rows[0].get("age") is not None:
+            return round(float(rows[0]["age"]), 2)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+# ---------------------------------------------------------------- 10:00 · 16:00 홍보 루틴 본체
+def run_promo(db, slot_key: str, run_date: str, channel: str = DEFAULT_CHANNEL) -> dict:
+    """promo-1000 / promo-1600 — 초안 생성 → 링크 점검 → sns_logs 기록(초안까지만, 자동 게시 없음)."""
+    ch = (channel or DEFAULT_CHANNEL).strip()
+    hub = hub_link(ch)
+    hub_check = check_links([hub])[0]
+    hub_ok = bool(hub_check.get("ok")) and int(hub_check.get("status") or 0) == 200
+
+    counts = recent_kind_counts(db)
+    allow_ad = counts["ad"] < AD_RATIO_MAX and hub_ok
+    product = pick_ad_product(db, ch) if allow_ad else None
+
+    drafts = generate_daily_drafts(db, 2, ch)
+    ad_draft = generate_ad_draft(db, product, ch) if product else None
+
+    logged_ids = []
+    evidence_drafts = []
+    for d in drafts:
+        row_id = write_log(db, source="routine", slot_key=slot_key, channel=ch, platform=d.get("platform", "threads"),
+                           kind="daily", topic=d.get("topic", ""), body=d.get("body", ""),
+                           link_url="", link_status=None, link_ok=None, status="draft",
+                           evidence={"model": d.get("model"), "hub_check": hub_check, "run_date": run_date})
+        logged_ids.append(row_id)
+        evidence_drafts.append({"id": row_id[:8], "kind": "daily", "topic": d.get("topic"),
+                                "model": d.get("model"), "body": d.get("body", "")[:160]})
+    if ad_draft:
+        link = ad_draft.get("link") or hub
+        checks = check_links([link]) if link != hub else [hub_check]
+        c = checks[0]
+        row_id = write_log(db, source="routine", slot_key=slot_key, channel=ch, platform="threads",
+                           kind="ad", topic=ad_draft.get("topic", ""), body=ad_draft.get("body", ""),
+                           link_url=link, link_status=c.get("status"), link_ok=bool(c.get("ok")),
+                           status="draft", evidence={"model": ad_draft.get("model"), "link_check": c,
+                                                      "product": product.get("slug") if product else "",
+                                                      "run_date": run_date})
+        logged_ids.append(row_id)
+        evidence_drafts.append({"id": row_id[:8], "kind": "ad", "topic": ad_draft.get("topic"),
+                                "model": ad_draft.get("model"), "body": ad_draft.get("body", "")[:160],
+                                "link": link, "link_status": c.get("status"), "link_ok": c.get("ok")})
+
+    ok = bool(drafts) and hub_ok
+    status = "done" if ok else ("partial" if (drafts or ad_draft) else "failed")
+    note = (f"홍보 초안 {len(drafts)}건" + (f" + 광고 1건" if ad_draft else "") +
+            f" · 허브 링크 HTTP {hub_check.get('status')} ({'OK' if hub_ok else '확인 필요'})" +
+            f" · sns_logs {len(logged_ids)}건 저장 (초안 — 게시는 루다/대표 확인 후)")
+    log("INFO", f"홍보 루틴 {slot_key} — {note}")
+    return {
+        "status": status, "note": note, "link": hub,
+        "evidence": {
+            "slot_key": slot_key, "run_date": run_date, "channel": ch,
+            "hub_url": hub, "hub_check": hub_check,
+            "ratio_window": counts, "ad_allowed": bool(allow_ad),
+            "ad_product": (product or {}).get("slug") if product else "",
+            "sns_log_ids": logged_ids, "drafts": evidence_drafts,
+            "min_gap_hours": MIN_GAP_HOURS, "last_post_age_hours": last_post_age_hours(db),
+            "auto_post": False,
+            "manual": ["Threads/인스타 게시는 루다 또는 대표 확인 후 직접",
+                       "게시 후 sns_logs.status='posted'·posted_url 갱신"],
+        },
+    }
+
+
+# ---------------------------------------------------------------- P2 승인 후 [홍보 후속] 연결
+FOLLOWUP_MARKER = "[mw_sns]"
+
+
+def _channel_from_task(title: str, description: str) -> str:
+    m = re.search(r"\(([a-z]+)\)\s*$", description or "", re.M)
+    if m and m.group(1) in CHANNEL_NAMES:
+        return m.group(1)
+    for key, name in CHANNEL_NAMES.items():
+        if name and name in (title or ""):
+            return key
+    return DEFAULT_CHANNEL
+
+
+def _video_id_from_task(description: str) -> str:
+    m = re.search(r"업로드 영상 ID:\s*([A-Za-z0-9_-]+)", description or "")
+    return m.group(1) if m else ""
+
+
+def process_promo_followups(db, limit: int = 3) -> int:
+    """[홍보 후속] pending task → SNS 초안 + 링크 점검 + sns_logs 저장 + task 설명에 [mw_sns] 블록 append."""
+    rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                     "select id::text as id, title, coalesce(description,'') as description, status "
+                     "from public.tasks where title like '[홍보 후속]%' and status in ('pending','in_progress') "
+                     "and coalesce(description,'') not like '%" + FOLLOWUP_MARKER + "%' "
+                     f"order by created_at limit {int(limit)}) t")
+    done = 0
+    for row in rows:
+        tid = row["id"]
+        title = row.get("title") or ""
+        desc = row.get("description") or ""
+        ch = _channel_from_task(title, desc)
+        vid = _video_id_from_task(desc)
+        title_core = title.replace("[홍보 후속]", "").strip()
+        # 설명에 이미 들어 있는 고정댓글 초안을 그대로 안내에 쓴다
+        pin = ""
+        m = re.search(r"■ 고정댓글 초안\s*\n(.+?)(?:\n\n|\Z)", desc, re.S)
+        if m:
+            pin = m.group(1).strip()[:800]
+        hub = link_for(db, ch)
+        check = check_links([hub])[0]
+        platform_note = " ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다." if ch in SHOPPING_CHANNELS else ""
+        body = (f"{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.\n"
+                f"👉 {hub}\n{platform_note}").strip()
+        try:
+            draft = generate_ad_draft(db, {"title": title_core, "channel": ch, "price": None,
+                                            "selling_points": [], "cautions": [],
+                                            "affiliate_platform": "coupang"}, ch) if ch in SHOPPING_CHANNELS else None
+            if draft and draft.get("body"):
+                body = draft["body"]
+                model = draft.get("model", "")
+            else:
+                model = "template"
+        except Exception as error:  # noqa: BLE001
+            model = "template"
+            log("WARN", f"홍보 후속 초안 생성 실패 {tid[:8]}: {str(error)[:120]}")
+        log_id = write_log(db, source="followup", slot_key="", channel=ch, platform="threads",
+                           kind="ad" if ch in SHOPPING_CHANNELS else "daily", topic=title_core[:200],
+                           body=body, link_url=hub, link_status=check.get("status"), link_ok=bool(check.get("ok")),
+                           status="draft", evidence={"task_id": tid, "video_id": vid, "model": model,
+                                                      "link_check": check})
+        block = (f"\n\n{FOLLOWUP_MARKER} 자동초안 {datetime.now(KST):%Y-%m-%d %H:%M} · "
+                 f"허브 링크 HTTP {check.get('status')} · sns_logs #{log_id[:8]}\n{body}\n")
+        if pin:
+            block += f"[고정댓글 초안(참고)]\n{pin[:500]}\n"
+        claimed = db.q(
+            "update public.tasks set description = coalesce(description,'') || " + lit(block) +
+            ", updated_at = now() where id = " + lit(tid) + "::uuid and coalesce(description,'') not like '%"
+            + FOLLOWUP_MARKER + "%' returning id::text as id"
+        )
+        if isinstance(claimed, list) and claimed:
+            done += 1
+            log("INFO", f"[홍보 후속] {tid[:8]} → mw_sns 초안·링크점검·sns_logs #{log_id[:8]} 연결")
+    return done

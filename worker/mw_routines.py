@@ -276,6 +276,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속 루프 오류: {str(error)[:200]}")
 
+    # 2026-12-19: P2 승인 후 [홍보 후속] task → mw_sns 초안·허브 링크 점검·sns_logs 연결 (#057d42d9)
+    try:
+        from mw_sns import process_promo_followups
+        process_promo_followups(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[홍보 후속] mw_sns 처리 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
     return ran
 
