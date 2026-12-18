@@ -779,10 +779,10 @@ def recover_interrupted(db, state: dict) -> str:
     if not dirty_repo_note():
         return ""
     try:
-        rows = db.q("""
+        rows = db.q(f"""
         select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
           select t.id::text as id from public.tasks t
-          where t.status = 'in_progress' and t.assignee in ('로기', 'rogi', 'Rogi', '코디', 'cody', 'Cody')
+          where t.status = 'in_progress' and t.assignee in {TEAM_ASSIGNEES_SQL}
             and t.updated_at < now() - interval '90 seconds'
             and coalesce((select e.details->>'review' from public.task_events e
                           where e.task_id = t.id and e.event_type = 'status_changed'
