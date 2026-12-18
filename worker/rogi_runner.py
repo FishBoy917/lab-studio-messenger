@@ -946,9 +946,14 @@ KO_PATH_HINTS = {
     "주차": ["week", "weekly"], "상단": ["header", "top"], "고정": ["sticky", "fixed"],
     "다크": ["dark", "theme"], "사무실": ["office"], "제휴": ["affiliate"], "링크": ["link", "hub"],
     "차트": ["chart", "traffic"], "스케줄": ["schedule"], "근무": ["schedule", "day"],
-    "로그인": ["login"], "메시지": ["message", "thread"], "하단": ["bottom", "nav"],
+    "로그인": ["login", "auth"], "메시지": ["message", "thread"], "하단": ["bottom", "nav"],
     "버튼": ["button", "btn"], "모달": ["modal"], "정산서": ["settlement"], "상환": ["debt"],
     "기상": ["wake", "schedule"], "게이지": ["progress", "gauge"],
+    "개발현황": ["dev"], "진행율": ["dev"], "인증": ["auth"], "매직링크": ["auth"],
+    "gems": ["gems"], "젬": ["gems"], "메신저": ["chat", "message"], "채팅": ["chat"],
+    "스레드": ["chat", "thread"], "릴레이": ["relay"], "전직원": ["broadcast"],
+    "하트비트": ["heartbeat", "ops"], "재기동": ["restart", "deploy"], "계절": ["season"],
+    "전광판": ["iot"], "시간표": ["schedule"],
 }
 
 
@@ -1276,7 +1281,7 @@ def cli_prompt(instruction: str, title: str, repo_name: str, member: str = "rogi
         role_line = "너는 Lab Studio 전산팀 '코디'(프론트엔드·대형파일 담당)다. "
         new_file_line = ("- 파일을 삭제하지 않는다. 임시·테스트·메모 파일은 만들지 않는다. "
                          "새 파일은 기능별 작은 모듈(3,000~4,000자 이내, 첫 줄에 구조 주석)만 허용한다.\n")
-        split_line = ("- app.js·index.html 같은 큰 파일은 통째로 다시 쓰지 말고, 기능은 새 모듈 파일로 쪼개 "
+        split_line = ("- index.html·js/ 모듈 같은 파일은 통째로 다시 쓰지 말고, 기능은 새 모듈 파일로 쪼개 "
                       "최소 연결만 고친다.\n")
     else:
         role_line = "너는 Lab Studio 전산팀 '로기'(스크립트·DB 담당)다. "
@@ -1602,7 +1607,7 @@ FREELANCE_RULES = (
     "\n[프리랜서 필수 조건 — 무료 직원이 유지보수할 수 있도록]\n"
     "- 완료 후 무료 직원(로기·코디)이 유지보수할 수 있도록 기능별 작은 모듈 파일(3,000~4,000자 이내)로 분리하고 "
     "각 파일 상단에 구조 주석(파일 역할·주요 함수·연결 지점)을 남길 것.\n"
-    "- 기존 큰 파일(app.js·index.html 등)은 통째로 덮어쓰지 말고, 새 모듈을 불러오거나 호출하는 최소 연결만 고칠 것.\n"
+    "- 기존 화면 파일(index.html·js/ 모듈 등)은 통째로 덮어쓰지 말고, 새 모듈을 불러오거나 호출하는 최소 연결만 고칠 것.\n"
     "- .env·비밀값·토큰·로그·state 파일, node_modules, .git, backup 폴더는 절대 수정하지 않는다. 파일을 삭제하지 않는다.\n"
     "- git 명령(커밋·푸시·체크아웃)은 하지 않는다. 고친 뒤 문법 검사(node --check / py_compile / JSON 파싱)로 스스로 확인한다.\n"
 )
@@ -1675,9 +1680,10 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
     picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
     # 워커 본체(약 70k 토큰)는 지시가 워커를 언급할 때만 후보로 — 프리랜서 프롬프트 토큰 절약
     if not re.search(r"워커|worker|rogi_runner|messenger_worker|자동개발|러너", instruction + " " + title, re.I):
-        picked = [rel for rel in picked if rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")]
-    if member == "cody":  # 관제실 UI 작업 — 큰 파일 app.js·index.html 은 반드시 후보에 넣는다
-        for rel in ("index.html", "app.js"):
+        picked = [rel for rel in picked if rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")
+                  and not rel.startswith("worker/mw_")]
+    if member == "cody":  # 관제실 UI 작업 — 화면 입구(index.html·js/main.js·js/core.js)는 반드시 후보에 넣는다
+        for rel in ("index.html", "js/main.js", "js/core.js"):
             if rel in files and rel not in picked and (repo / rel).exists():
                 picked.append(rel)
     picked = picked[:MAX_FILES + 4]
