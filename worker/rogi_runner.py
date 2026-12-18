@@ -1816,8 +1816,14 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         log("WARN", f"프리랜서 경로 미사용 — {fr.get('note')} → 무료 팀 엔진으로 인계")
         state.setdefault("freelance_failed", {})[task_id] = now_iso()
         fr_text = (fr.get("output") or "") + " " + (fr.get("note") or "")
-        if re.search(r"401|402|403\b|invalid api key|insufficient|credit|no auth|unauthorized", fr_text, re.I):
-            block_engine(state, "freelance", 6 * 3600, fr.get("note") or "OpenRouter 인증·크레딧 오류")
+        retry = re.search(r'Retry-After"?\s*[:=]\s*"?(\d+)', fr_text, re.I)
+        if retry:  # OpenRouter in-flight budget 등 일시 제한 — Retry-After 만큼만 쉰다
+            block_engine(state, "freelance", int(retry.group(1)) + 30,
+                         fr.get("note") or "OpenRouter 일시 제한(Retry-After)")
+        elif re.search(r"invalid api key|unauthorized|no auth|\b401\b", fr_text, re.I):
+            block_engine(state, "freelance", 6 * 3600, fr.get("note") or "OpenRouter 인증 오류")
+        elif re.search(r"\b402\b|insufficient|credit|budget|rate.?limit|\b429\b", fr_text, re.I):
+            block_engine(state, "freelance", 600, fr.get("note") or "OpenRouter 크레딧·한도 부족 — 10분 휴식")
         write_state(state)
 
     # ② 무료 팀 엔진 — 한쪽이 한도(429)면 대기 없이 곧바로 다음 엔진으로 인계(폴백)
