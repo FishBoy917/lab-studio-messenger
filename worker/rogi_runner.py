@@ -98,6 +98,12 @@ MAX_OUTPUT_TOKENS = 4000
 DEFAULT_INTERVAL = 10          # 대기 지시가 없을 때만 쉬는 간격(처리한 건이 있으면 바로 다음 건)
 DEFAULT_MAX_PER_HOUR = 6
 GIT_TIMEOUT = 120
+
+# 0원 안전장치 (2026-12-18 모아·마크 합의)
+TRUNCATION_MIN_LINES = 200     # ① 이 줄 수 이상이던 기존 파일만 절단 검사
+TRUNCATION_RATIO = 0.5         # ① 새 줄 수가 기존의 이 비율 미만이면 절단 사고(800dabb 재발)
+BIG_FILE_LINES = 200           # ② 이 줄 수 이상은 '대형 파일' — Groq 축약 컨텍스트 폴백 금지
+EMPTY_COMMIT_PREFIX = "빈 커밋 차단: "   # ② 실제 변경 0줄 커밋 차단 표식
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
@@ -108,6 +114,7 @@ def proc_flags() -> dict:
 ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".css", ".html", ".json", ".md", ".txt",
              ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv"}
 DEV_STATUS_NAME = "dev-status.json"
+BOOKKEEPING_FILES = {DEV_STATUS_NAME}   # 대장 파일만 바뀐 커밋은 '실제 변경 0줄'로 본다
 REVIEW_PROGRESS = 90          # 개발완료·검수대기 진행률
 DENY_NAMES = {".env", ".env.example", "state.json", "worker.log", "worker.log.1",
               "worker.lock", STATE_NAME, LOG_NAME, "package-lock.json",
@@ -357,25 +364,74 @@ def note_engine_failure(state: dict, name: str, error: str, default_seconds: int
     text = str(error or "")
     if QUOTA_HINT_RE.search(text):
         block_engine(state, name, quota_cooldown_seconds(text, default_seconds), text)
-    elif TRUST_HINT_RE.search(text) or re.search(r"invalid api key|\b401\b|\b403\b", text, re.I):
+    elif (TRUST_HINT_RE.search(text) or re.search(r"invalid api key", text, re.I)
+          or _has_http_status_code(text, ("401", "403"))):
         block_engine(state, name, 6 * 3600, text)
 
 
+# ---------------------------------------------------------------- ③ OpenRouter 401/budget 오탐 차단
+def _has_http_status_code(text: str, codes: tuple[str, ...]) -> bool:
+    """실제 HTTP 상태 코드 표기만 잡는다 — 줄 번호·코드 속 '401' 같은 우연한 숫자는 제외."""
+    alt = "|".join(codes)
+    patterns = (
+        rf"\bHTTP(?:/[0-9.]+)?\s+[\"']?(?:{alt})\b",                  # HTTP/1.1 401 Unauthorized
+        rf"\bclient\s+error\s+['\"](?:{alt})\b",                        # httpx Client error '401 Unauthorized'
+        rf"\berror[\s_-]*code\s*[:=]\s*[\"']?(?:{alt})\b",               # Error code: 401
+        rf"\bstatus(?:[\s_-]*code)?[\"']?\s*[:=]\s*[\"']?(?:{alt})\b",   # status_code=401, "status": 402
+        rf"[\"']code[\"']\s*:\s*[\"']?(?:{alt})\b",                      # {"code": 401}
+    )
+    return any(re.search(pattern, text, re.I) for pattern in patterns)
+
+
+def freelance_block_decision(text: str) -> tuple[str, int, str] | None:
+    """프리랜서(OpenRouter) 오류 본문 → 엔진 휴식 판단 (종류, 초, 사유) 또는 None.
+
+    - Retry-After 가 있으면 그 시간만큼만 쉰다(일시 제한).
+    - 실제 HTTP 401 / 402 또는 잔액 부족 JSON(insufficient_credits)일 때만 차단한다.
+    - 본문에 'budget'·'credit'·'429' 단어나 '401' 숫자가 우연히 스쳐 지나갔다고는 차단하지 않는다.
+    """
+    raw = str(text or "")
+    retry = re.search(r'Retry-After"?\s*[:=]\s*"?(\d+)', raw, re.I)
+    if retry:
+        return "retry_after", int(retry.group(1)) + 30, "OpenRouter 일시 제한(Retry-After)"
+    if _has_http_status_code(raw, ("401",)):
+        return "auth", 6 * 3600, "OpenRouter 인증 오류(HTTP 401)"
+    if _has_http_status_code(raw, ("402",)) or re.search(r"\binsufficient_credits\b", raw, re.I):
+        return "credit", 600, "OpenRouter 크레딧 부족 — 10분 휴식"
+    return None
+
+
+def apply_freelance_block(state: dict, text: str) -> tuple[str, int] | None:
+    """프리랜서 오류 본문을 보고 필요할 때만 state['engine_block']['freelance'] 를 채운다."""
+    decision = freelance_block_decision(text)
+    if not decision:
+        return None
+    kind, seconds, reason = decision
+    block_engine(state, "freelance", seconds, reason)
+    return kind, seconds
+
+
+class GroqFallbackSkipped(RuntimeError):
+    """대형 파일은 Groq 축약 컨텍스트로도 0줄 실패만 반복하므로 폴백을 끊는다(②)."""
+
+
 def ask_model(system: str, user: str, user_compact: str = "",
-              state: dict | None = None) -> tuple[str, str]:
+              state: dict | None = None, allow_groq: bool = True) -> tuple[str, str]:
     """무료 라우트를 순서대로 시도한다. (응답, 모델 라벨)
 
     Gemini 는 긴 컨텍스트를 그대로, Groq 무료 티어는 분당 토큰 한도(8,000)가 있어
     축약한 컨텍스트(user_compact)로 넘긴다.
     한도·429 로 쉬는 중인 엔진(state['engine_block'])은 건너뛰고 곧바로 다음 엔진으로 넘어간다.
+    allow_groq=False 이면 Groq 폴백을 시도하지 않는다(대형 파일 0줄 편집 반복 방지).
     """
     models = [item.strip() for item in
               (os.environ.get("ROGI_GEMINI_MODELS")
                or "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest").split(",")
               if item.strip()]
     routes = [(f"gemini:{model}", (lambda m=model: _gemini(m, system, user))) for model in models]
-    routes.append((f"groq:{os.environ.get('GROQ_MODEL', 'openai/gpt-oss-120b')}",
-                   lambda: _groq(system, user_compact or user)))
+    if allow_groq:
+        routes.append((f"groq:{os.environ.get('GROQ_MODEL', 'openai/gpt-oss-120b')}",
+                       lambda: _groq(system, user_compact or user)))
     errors = []
     tried = 0
     for label, call in routes:
@@ -396,6 +452,9 @@ def ask_model(system: str, user: str, user_compact: str = "",
                 note_engine_failure(state, engine_key, str(error), 3600)
     if tried == 0:
         raise AllEnginesBlocked("모든 무료 API 엔진이 한도 휴식 중: " + " | ".join(errors)[:300])
+    if not allow_groq:
+        raise GroqFallbackSkipped("대형 파일 수정은 Groq 축약 컨텍스트로 불가 — Groq 폴백 생략: "
+                                  + " | ".join(errors)[:300])
     raise RuntimeError("모든 모델 실패: " + " | ".join(errors))
 
 
@@ -967,14 +1026,14 @@ def build_context(files: dict[str, str], per_file: int = MAX_FILE_CHARS,
 
 # ---------------------------------------------------------------- 수정안
 def plan_files(instruction: str, title: str, files: list[str],
-               state: dict | None = None) -> tuple[list[str], str]:
+               state: dict | None = None, allow_groq: bool = True) -> tuple[list[str], str]:
     candidates = score_files(files, instruction, title)
     if len(candidates) <= 8:
         return candidates, "키워드 점수"
     listing = "\n".join(candidates)
     user = f"[지시]\n{title}\n{instruction[:1500]}\n\n[파일 목록]\n{listing}"
     try:
-        text, label = ask_model(SELECT_SYSTEM, user, state=state)
+        text, label = ask_model(SELECT_SYSTEM, user, state=state, allow_groq=allow_groq)
         data = parse_json_object(text)
         picked = [safe_relpath(rel) for rel in data.get("files", []) if isinstance(rel, str)]
         picked = [rel for rel in picked if rel and rel in files]
@@ -987,12 +1046,12 @@ def plan_files(instruction: str, title: str, files: list[str],
 
 
 def make_patch(instruction: str, title: str, files: dict[str, str], repo: Path,
-               state: dict | None = None) -> tuple[dict, str]:
+               state: dict | None = None, allow_groq: bool = True) -> tuple[dict, str]:
     head = f"[지시]\n제목: {title}\n{instruction[:2500]}\n\n[저장소] {repo.name}\n\n"
     tail = "\n\n위 지시를 수행하는 JSON 수정안을 출력해라."
     user = head + "[파일]\n" + build_context(files) + tail
     compact = head + "[파일]\n" + build_context(files, COMPACT_FILE_CHARS, COMPACT_TOTAL_CHARS) + tail
-    text, label = ask_model(PATCH_SYSTEM, user, compact, state=state)
+    text, label = ask_model(PATCH_SYSTEM, user, compact, state=state, allow_groq=allow_groq)
     data = parse_json_object(text)
     if not isinstance(data.get("changes"), list):
         raise ValueError("changes 배열이 없습니다")
@@ -1097,14 +1156,60 @@ def diff_preview(rel: str, before: str, after: str) -> str:
 
 
 # ---------------------------------------------------------------- 한 건 실행
+def _staged_numstat(repo: Path) -> list[tuple[str, int, int]]:
+    """스테이징된 파일별 (경로, 추가 줄, 삭제 줄)."""
+    code, out = git(repo, "diff", "--cached", "--numstat", "--no-renames")
+    rows: list[tuple[str, int, int]] = []
+    if code != 0:
+        return rows
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        rel = parts[2].strip().strip('"')
+        try:
+            add, dele = int(parts[0]), int(parts[1])
+        except ValueError:
+            add, dele = 0, 0  # 바이너리('-') 같은 값
+        rows.append((rel, add, dele))
+    return rows
+
+
+def real_change_stats(repo: Path) -> tuple[int, int, list[str]]:
+    """스테이징된 '실제 코드 변경' 줄 수 — dev-status.json 같은 대장 파일은 제외."""
+    total_add = total_del = 0
+    files: list[str] = []
+    for rel, add, dele in _staged_numstat(repo):
+        if rel in BOOKKEEPING_FILES or Path(rel).name in BOOKKEEPING_FILES:
+            continue
+        if add + dele > 0:
+            total_add += add
+            total_del += dele
+            files.append(rel)
+    return total_add, total_del, files
+
+
 def commit_and_push(repo: Path, paths: list[str], message: str) -> tuple[bool, str, str]:
     base_code, base_sha = git(repo, "rev-parse", "HEAD")
     if base_code != 0:
         return False, "", f"HEAD 확인 실패: {base_sha[:200]}"
     base_sha = base_sha.strip()
+    # ② 빈 커밋 차단 ① — git diff --quiet · git status --porcelain 으로 먼저 본다
+    status_code, status_out = git(repo, "status", "--porcelain")
+    diff_code, _ = git(repo, "diff", "--quiet")
+    if status_code == 0 and diff_code == 0 and not [ln for ln in status_out.splitlines() if ln.strip()]:
+        return False, base_sha, EMPTY_COMMIT_PREFIX + "실제 변경 0줄 (git diff --quiet · git status 비어 있음)"
     code, out = git(repo, "add", "--", *paths)
     if code != 0:
         return False, base_sha, f"git add 실패: {out[:300]}"
+    # ② 빈 커밋 차단 ② — 스테이징 뒤 실제 코드 변경(대장 파일 제외)이 0줄이면 커밋하지 않는다
+    staged_code, _ = git(repo, "diff", "--cached", "--quiet")
+    total_add, total_del, _real_files = real_change_stats(repo)
+    if staged_code == 0 or total_add + total_del == 0:
+        staged = ", ".join(rel for rel, _a, _d in _staged_numstat(repo)) or "(없음)"
+        git(repo, "reset", "--quiet", "HEAD", "--", *paths)
+        return False, base_sha, (EMPTY_COMMIT_PREFIX
+                                 + f"실제 코드 변경 0줄 — 커밋 생략(스테이징: {staged[:160]})")
     identity = []
     _, email = git(repo, "config", "user.email")
     if not email.strip():
@@ -1234,12 +1339,18 @@ def cli_changed_files(repo: Path) -> tuple[list[str], list[str]]:
 
 
 def revert_tree(repo: Path, paths: list[str]) -> None:
-    """CLI 가 만진 파일을 원래대로(추적 중이면 checkout, 새 파일은 삭제)."""
+    """CLI 가 만진 파일을 원래대로(추적 중이면 checkout, 새 파일은 삭제).
+
+    추적 파일과 새 파일이 섞여 있을 때 git checkout 이 pathspec 오류로 통째로 멈추지 않도록
+    추적 파일만 먼저 checkout 하고, 새 파일은 따로 삭제한다.
+    """
     if not paths:
         return
-    git(repo, "checkout", "--", *paths)
     code, tracked = git(repo, "ls-files", "--", *paths)
-    known = {line.strip() for line in tracked.splitlines() if line.strip()}
+    known = {line.strip() for line in tracked.splitlines() if line.strip()} if code == 0 else set()
+    tracked_paths = [rel for rel in paths if rel in known]
+    if tracked_paths:
+        git(repo, "checkout", "--", *tracked_paths)
     for rel in paths:
         if rel not in known:
             try:
@@ -1247,6 +1358,71 @@ def revert_tree(repo: Path, paths: list[str]) -> None:
             except OSError:
                 pass
     log("INFO", f"워킹트리 되돌림: {', '.join(paths)}")
+
+
+# ---------------------------------------------------------------- ① 파일 절단 보호 (Truncation Guard)
+def _line_count(text: str) -> int:
+    return len((text or "").splitlines())
+
+
+def head_line_count(repo: Path, rel: str) -> int | None:
+    """HEAD 에 있는 추적 파일의 줄 수. HEAD 에 없으면 None."""
+    try:
+        proc = subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{rel}"],
+                              capture_output=True, timeout=GIT_TIMEOUT, **proc_flags())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return _line_count((proc.stdout or b"").decode("utf-8", "replace"))
+
+
+def find_truncated_files(repo: Path) -> list[dict]:
+    """커밋 전 검사 — 기존 200줄 이상 추적 파일이 50% 이상 줄었으면 절단 사고로 본다(800dabb 재발 방지)."""
+    listed: list[str] = []
+    for args in (("diff", "--name-only"), ("diff", "--cached", "--name-only")):
+        code, out = git(repo, *args)
+        if code != 0:
+            continue
+        for line in out.splitlines():
+            rel = line.strip().strip('"').replace("\\", "/")
+            if rel and rel not in listed:
+                listed.append(rel)
+    hits: list[dict] = []
+    for rel in listed:
+        old = head_line_count(repo, rel)
+        if old is None or old < TRUNCATION_MIN_LINES:
+            continue
+        path = repo / rel
+        new = 0
+        if path.exists():
+            try:
+                new = _line_count(path.read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                new = 0
+        if new < old * TRUNCATION_RATIO:
+            hits.append({"path": rel, "old_lines": old, "new_lines": new})
+    return hits
+
+
+def revert_truncated(repo: Path, changed: list[str], hits: list[dict]) -> None:
+    """절단 감지 파일과 이번 실행 변경분을 HEAD 기준으로 즉시 원복한다(checkout / 새 파일 삭제)."""
+    paths = sorted({hit["path"] for hit in hits if hit.get("path")} | set(changed))
+    revert_tree(repo, paths)
+
+
+def truncation_summary(hits: list[dict]) -> str:
+    parts = []
+    for hit in hits:
+        old, new = int(hit.get("old_lines") or 0), int(hit.get("new_lines") or 0)
+        pct = int(round((1 - new / old) * 100)) if old else 0
+        parts.append(f"{hit['path']} {old}줄→{new}줄({pct}% 감소)")
+    return ", ".join(parts)
+
+
+def is_large_context(files: dict[str, str]) -> list[str]:
+    """모델에 넣은 파일 중 대형(200줄 이상) 파일 — Groq 축약 컨텍스트(파일당 5,000자)로는 정밀 수정 불가."""
+    return [rel for rel, text in files.items() if _line_count(text) >= BIG_FILE_LINES]
 
 
 def run_gemini_cli(repo: Path, repo_name: str, instruction: str, title: str,
@@ -1596,11 +1772,34 @@ def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: 
         if ds_rel not in changed:
             changed.append(ds_rel)
         ds_note = f" · {ds_code} 검수대기"
+    # ① 파일 절단 보호 — 커밋 전에 기존 대형 파일이 50% 이상 줄었는지 검사한다(800dabb 재발 방지)
+    hits = find_truncated_files(repo)
+    if hits:
+        detail = truncation_summary(hits)
+        revert_truncated(repo, changed, hits)
+        reason = f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail}"
+        log("ERROR", f"{reason} ({task_id[:8]})")
+        set_status(db, task_id, "on_hold",
+                   {"reason": reason[:400], "safety": "truncation_guard", "lines": hits,
+                    "files": [hit["path"] for hit in hits], "model": engine_label, "repo": repo_name},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail} · 원복 완료 · "
+                f"[{member_name}] {engine_label}", task_id, agent_key=member)
+        return "on_hold"
     message = (f"{member}({engine_label}): {title[:100]}"
                f"\n\n{engine_label} 자동 반영 · task #{task_id[:8]}")
     ok, sha, detail = commit_and_push(repo, changed, message)
     if not ok:
         revert_tree(repo, changed)
+        if detail.startswith(EMPTY_COMMIT_PREFIX):
+            reason = f"[안전장치] 빈 커밋 차단 — {detail[len(EMPTY_COMMIT_PREFIX):]}"
+            log("ERROR", f"빈 커밋 차단 {task_id[:8]}: {detail}")
+            set_status(db, task_id, "on_hold", {"reason": reason[:400], "safety": "empty_commit_guard",
+                                                "model": engine_label, "repo": repo_name, "files": changed},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[안전장치] 빈 커밋 감지로 커밋 차단 — 실제 변경 0줄이라 커밋하지 않았습니다. "
+                    f"[{member_name}] {engine_label}", task_id, agent_key=member)
+            return "on_hold"
         log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
         set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": engine_label,
                                             "repo": repo_name, "files": changed},
@@ -1670,20 +1869,45 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
             set_status(db, task_id, "on_hold", {"reason": reason}, from_status="in_progress", agent_key=member)
             say(db, f"[{member_name}] {reason}. 저장소 상태 확인이 필요합니다.", task_id, agent_key=member)
         return "on_hold"
+    big_task = is_big_file_task(task)
     if not any(engine_available(state, key) for key in ("gemini", "groq")):
         log("INFO", "무료 API 엔진(gemini·groq) 모두 한도 휴식 중 — 다른 엔진으로 인계")
         return None
+    if big_task and not engine_available(state, "gemini"):
+        # ② 대형 파일은 Groq 축약 컨텍스트로 수정해도 0줄 실패만 반복한다 → Groq 폴백 생략
+        log("INFO", "대형 파일 지시 — Gemini 한도 휴식 중이라 Groq 폴백 생략하고 다른 엔진으로 인계")
+        return None
 
-    picked, pick_reason = plan_files(instruction, title, files, state)
+    picked, pick_reason = plan_files(instruction, title, files, state, allow_groq=not big_task)
     contents = {rel: read_text(repo, rel) for rel in picked}
     contents = {rel: text for rel, text in contents.items() if text}
     log("INFO", f"대상 파일 {len(contents)}개 ({pick_reason}): {', '.join(contents) or '(없음)'}")
+    large_files = is_large_context(contents)
+    allow_groq = not (big_task or large_files)
+    if not allow_groq and not engine_available(state, "gemini"):
+        log("INFO", f"대형 파일({', '.join(large_files or picked) or title[:30]}) — "
+                    f"Gemini 한도 휴식 중이라 Groq 폴백 생략하고 인계")
+        return None
 
     try:
-        data, model = make_patch(instruction, title, contents, repo, state)
+        data, model = make_patch(instruction, title, contents, repo, state, allow_groq=allow_groq)
     except AllEnginesBlocked as error:
         log("WARN", f"무료 API 엔진 모두 한도 휴식 중({task_id[:8]}) — 다른 엔진으로 인계: {str(error)[:120]}")
         return None
+    except GroqFallbackSkipped as error:
+        # ② 대형 파일 편집이 0줄로 실패한 뒤 Groq 로 넘겨도 같은 실패만 반복 → 루프를 끊고 사유를 남긴다
+        reason = f"대형 파일 편집 0줄 — {error}"
+        log("WARN", f"수정안 생성 중단 {task_id[:8]}: {reason[:200]}")
+        if not dry_run:
+            state.get("retry", {}).pop(task_id, None)
+            set_status(db, task_id, "on_hold",
+                       {"reason": reason[:400], "safety": "big_file_groq_skip", "groq_fallback": False,
+                        "files": large_files or picked, "repo": repo_name},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] 대형 파일({', '.join(large_files or picked)[:80]}) 편집 0줄 — "
+                    f"Groq 재시도 없이 중단했습니다. Gemini 한도 회복 후 다시 시도합니다.",
+                task_id, agent_key=member)
+        return "on_hold"
     except Exception as error:
         attempts = int(state.get("retry", {}).get(task_id, 0)) + 1
         if not dry_run and attempts < MAX_MODEL_ATTEMPTS:
@@ -1711,6 +1935,9 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
         updated, originals, notes = apply_patch(repo, data, set(contents))
     except Exception as error:
         reason = str(error)
+        if large_files and ("적용할 변경이 없습니다" in reason or "찾을 원문이" in reason
+                            or "실제로 바뀐 내용이 없습니다" in reason):
+            reason = f"대형 파일({', '.join(large_files)}) 편집 0줄 — Groq 폴백 생략: {reason}"
         log("WARN", f"수정안 적용 불가 {task_id[:8]}: {reason}")
         if not dry_run:
             set_status(db, task_id, "on_hold", {"reason": reason[:400], "summary": summary,
@@ -1774,6 +2001,21 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
         path.write_text(text, encoding="utf-8", newline="")
         log("INFO", f"파일 씀 {rel} ({len(text)}자)")
 
+    # ① 파일 절단 보호 — 커밋 전에 기존 대형 파일이 50% 이상 줄었는지 검사한다(800dabb 재발 방지)
+    hits = find_truncated_files(repo)
+    if hits:
+        detail = truncation_summary(hits)
+        revert_truncated(repo, list(updated), hits)
+        reason = f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail}"
+        log("ERROR", f"{reason} ({task_id[:8]})")
+        set_status(db, task_id, "on_hold",
+                   {"reason": reason[:400], "safety": "truncation_guard", "lines": hits,
+                    "files": [hit["path"] for hit in hits], "model": model, "repo": repo_name},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail} · 원복 완료 · "
+                f"[{member_name}] {model}", task_id, agent_key=member)
+        return "on_hold"
+
     message = str(data.get("commit_message") or "").strip()
     if not message:
         message = f"rogi: {title} (task #{task_id[:8]})"
@@ -1790,6 +2032,15 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
                     pass
             else:
                 path.write_text(original, encoding="utf-8", newline="")
+        if detail.startswith(EMPTY_COMMIT_PREFIX):
+            reason = f"[안전장치] 빈 커밋 차단 — {detail[len(EMPTY_COMMIT_PREFIX):]}"
+            log("ERROR", f"빈 커밋 차단 {task_id[:8]}: {detail}")
+            set_status(db, task_id, "on_hold", {"reason": reason[:400], "safety": "empty_commit_guard",
+                                                "model": model, "repo": repo_name, "files": list(updated)},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[안전장치] 빈 커밋 감지로 커밋 차단 — 실제 변경 0줄이라 커밋하지 않았습니다. "
+                    f"[{member_name}] {model}", task_id, agent_key=member)
+            return "on_hold"
         log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
         set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": model, "repo": repo_name,
                                             "files": list(updated)}, from_status="in_progress", agent_key=member)
@@ -1870,14 +2121,8 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         log("WARN", f"프리랜서 경로 미사용 — {fr.get('note')} → 무료 팀 엔진으로 인계")
         state.setdefault("freelance_failed", {})[task_id] = now_iso()
         fr_text = (fr.get("output") or "") + " " + (fr.get("note") or "")
-        retry = re.search(r'Retry-After"?\s*[:=]\s*"?(\d+)', fr_text, re.I)
-        if retry:  # OpenRouter in-flight budget 등 일시 제한 — Retry-After 만큼만 쉰다
-            block_engine(state, "freelance", int(retry.group(1)) + 30,
-                         fr.get("note") or "OpenRouter 일시 제한(Retry-After)")
-        elif re.search(r"invalid api key|unauthorized|no auth|\b401\b", fr_text, re.I):
-            block_engine(state, "freelance", 6 * 3600, fr.get("note") or "OpenRouter 인증 오류")
-        elif re.search(r"\b402\b|insufficient|credit|budget|rate.?limit|\b429\b", fr_text, re.I):
-            block_engine(state, "freelance", 600, fr.get("note") or "OpenRouter 크레딧·한도 부족 — 10분 휴식")
+        # ③ 실제 HTTP 401/402 또는 잔액 부족 JSON일 때만 차단한다 — '401'·'budget' 우연한 단어로 6시간 차단 금지
+        apply_freelance_block(state, fr_text)
         write_state(state)
 
     # ② 무료 팀 엔진 — 한쪽이 한도(429)면 대기 없이 곧바로 다음 엔진으로 인계(폴백)
