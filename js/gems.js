@@ -127,39 +127,42 @@ async function sendGem() {
 }
 
 function renderGemsTabContent() {
-  const gemsCardsContainer = $("gems-cards");
-  const gemChatContainer = $("gem-chat");
   const gemsTabSection = $("tab-gems");
+  if (!gemsTabSection) return;
 
-  if (!gemsTabSection) return; // Should not happen if called after index.html is loaded
-
-  // Ensure the page div exists within the tab section
+  // Find or create the page container
   let pageDiv = gemsTabSection.querySelector(".page");
   if (!pageDiv) {
     pageDiv = gemNode("div", "class='page'");
     gemsTabSection.appendChild(pageDiv);
   }
 
-  // Render the 8 gem cards if they don't exist
-  if (!gemsCardsContainer) {
-    const grid = gemNode("div", "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px");
+  // Create or update gems cards grid
+  let grid = $("gems-cards");
+  if (!grid) {
+    grid = gemNode("div", "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px");
     grid.id = "gems-cards";
-    for (const g of GEMS) {
-      const c = gemNode("button", null, g);
-      c.type = "button";
-      c.className = "card";
-      c.style.cssText = "text-align:left;padding:10px 12px";
-      c.addEventListener("click", () => openGemChat(g));
-      grid.appendChild(c);
-    }
     pageDiv.appendChild(grid);
   }
 
-  // Render the gem chat interface if it doesn't exist
-  if (!gemChatContainer) {
-    const chat = gemNode("div", "margin-top:14px;border:1px solid #334155;border-radius:12px;padding:10px;background:#0f172a");
+  // Clear and repopulate gems cards (in case of updates)
+  grid.replaceChildren();
+  for (const g of GEMS) {
+    const c = gemNode("button", null, g);
+    c.type = "button";
+    c.className = "card";
+    c.style.cssText = "text-align:left;padding:10px 12px";
+    c.addEventListener("click", () => openGemChat(g));
+    grid.appendChild(c);
+  }
+
+  // Create or update chat interface
+  let chat = $("gem-chat");
+  if (!chat) {
+    chat = gemNode("div", "margin-top:14px;border:1px solid #334155;border-radius:12px;padding:10px;background:#0f172a");
     chat.id = "gem-chat";
     chat.className = "hidden";
+    pageDiv.appendChild(chat);
 
     const chatTitle = gemNode("div", "font-weight:700;font-size:14px;color:#e2e8f0;margin-bottom:6px");
     chatTitle.id = "gem-chat-title";
@@ -182,7 +185,6 @@ function renderGemsTabContent() {
     row.appendChild(input);
     row.appendChild(send);
     chat.appendChild(row);
-    pageDiv.appendChild(chat);
   }
 }
 
