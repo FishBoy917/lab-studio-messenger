@@ -41,26 +41,29 @@ SUPABASE_PUBLISHABLE = os.environ.get("LAB_SUPABASE_PUBLISHABLE") or "sb_publish
 STORAGE_BUCKET = "mp4-reviews"
 
 # W1 채널 키 → 제작 설정 (notes/channel-formats-spec.json · 6채널 기준 요약)
+# BGM: notes/rogi-automation-transfer-spec-2026-12-17.md 317행 — 채널별 BGM 풀(bgm/{channel}/)을
+#      보이스 아래 -18~-22dB 로 자동 믹싱. 서버 보관은 D:\LabStudio\audio\<ch>\<ch>-01/02.mp3 (12곡).
 CHANNELS = {
     "gakkeum": {"name": "가끔,상추", "voice": "ko-KR-SunHiNeural", "rate": "-8%", "accent": "#96EC84",
-                "bgm": "sangchu/sangchu-01.mp3", "min_s": 15, "max_s": 20,
+                "bgm": "sangchu", "min_s": 15, "max_s": 20, "lufs": -15,
                 "target": "수경재배·반려식물을 좋아하는 40~50대 여성"},
     "vector": {"name": "벡터 라이더 랩", "voice": "ko-KR-InJoonNeural", "rate": "+12%", "accent": "#FFCA2E",
-               "bgm": "vector/vector-01.mp3", "min_s": 15, "max_s": 30,
+               "bgm": "vector", "min_s": 15, "max_s": 30, "lufs": -16,
                "target": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더"},
     "lighthouse": {"name": "등대지기", "voice": "ko-KR-SunHiNeural", "rate": "-5%", "accent": "#964832",
-                   "bgm": "beacon/beacon-01.mp3", "min_s": 50, "max_s": 58,
+                   "bgm": "beacon", "min_s": 50, "max_s": 58, "lufs": -16,
                    "target": "복지·제도 정보가 필요한 40~70대 시니어"},
     "comma": {"name": "쉼표의자리", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
-              "bgm": "comma/comma-01.mp3", "min_s": 16, "max_s": 20,
+              "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
               "target": "원룸·살림·생활용품을 직접 사는 20~40대 여성"},
     "nyunkkambbak": {"name": "눈깜빡", "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
-                     "bgm": "blinking/blinking-01.mp3", "min_s": 8, "max_s": 10,
+                     "bgm": "blinking", "min_s": 8, "max_s": 10, "lufs": -16,
                      "target": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
     "commafinds": {"name": "쉼표 직구템", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
-                   "bgm": "jikgu/jikgu-01.mp3", "min_s": 16, "max_s": 20,
+                   "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
                    "target": "알리·1688 직구 생활꿈템을 찾는 20~40대 여성"},
 }
+BGM_VOLUME = 0.10   # 나레이션 대비 약 -20 dB (정의: 보이스 아래 -18~-22dB)
 NAME_TO_KEY = {
     "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
     "등대지기": "lighthouse", "등대": "lighthouse", "쉼표의자리": "comma", "쉼표 직구템": "commafinds",
@@ -293,17 +296,33 @@ def call_groq_safe(persona: str, prompt: str) -> str:
 
 
 # ====================================================================== 렌더 (shorts_assembler)
+def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
+    """채널 BGM 풀(bgm/{channel}/)에서 01·02 를 번갈아 고른다. 전역 OFF(LAB_A1_BGM=0)면 None."""
+    if (os.environ.get("LAB_A1_BGM") or "1").strip().lower() in ("0", "false", "off", "no"):
+        return None
+    folder = AUDIO_ROOT / (bgm_dir or "")
+    try:
+        files = sorted(p for p in folder.glob("*.mp3") if p.is_file())
+    except OSError:
+        return None
+    if not files:
+        return None
+    idx = sum(ord(c) for c in (seed or "")) % len(files)
+    return str(files[idx])
+
+
 def render_video(script: dict, conf: dict, video_id: str, channel_label: str) -> tuple[Path, Path, str]:
     """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt)."""
     DRAFT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    bgm = AUDIO_ROOT / conf["bgm"] if conf.get("bgm") else None
+    bgm = _pick_bgm(conf.get("bgm", ""), video_id) if script.get("bgm") is not False else None
     script_json = {
         "title": script.get("title") or video_id,
         "voice": conf["voice"], "rate": conf["rate"], "volume": "+0%",
         "accent": conf["accent"],
-        "bgm": str(bgm) if bgm and bgm.exists() else None,
-        "bgm_volume": 0.16,
+        "bgm": bgm,
+        "bgm_volume": BGM_VOLUME,      # 나레이션 대비 약 -20dB (정의 -18~-22dB)
+        "lufs": conf.get("lufs"),      # 채널 LUFS 목표 (등대·벡터·눈깜빡 -16 / 쉼표·가끔 -15)
         "scenes": script["scenes"],
     }
     draft_json = DRAFT_DIR / f"{video_id}.json"
@@ -311,6 +330,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str) ->
     draft_mp4 = DRAFT_DIR / f"{video_id}.mp4"
     cmd = [sys.executable, str(ASSEMBLER), "--script", str(draft_json), "--out", str(draft_mp4),
            "--channel", channel_label, "--srt", "--motion"]
+    if script_json.get("lufs"):
+        cmd += ["--lufs", str(script_json["lufs"])]
     run = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
                          timeout=420, **proc_flags())
     if run.returncode != 0 or not draft_mp4.exists():

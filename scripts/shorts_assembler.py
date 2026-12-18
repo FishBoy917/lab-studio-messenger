@@ -531,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="store_true", help="중간 파일 보관")
     ap.add_argument("--srt", action="store_true", help="옆에 .srt 자막도 남긴다")
     ap.add_argument("--motion", action="store_true", help="약한 줌(움직임)을 넣는다(F6 정지 화면 방지)")
+    ap.add_argument("--lufs", type=float, default=None, help="라우드니스 목표 LUFS (단일 패스 loudnorm, TP -1.5/LRA 10)")
     args = ap.parse_args(argv)
 
     need_tool("ffmpeg")
@@ -557,6 +558,14 @@ def main(argv: list[str] | None = None) -> int:
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
     build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, motion=args.motion)
+
+    if args.lufs is not None:
+        ff = need_tool("ffmpeg")
+        norm = out.with_name(out.stem + "_norm.mp4")
+        run([ff, "-y", "-v", "error", "-i", str(out), "-c:v", "copy",
+             "-af", f"loudnorm=I={args.lufs}:TP=-1.5:LRA=10",
+             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(norm)], "라우드니스 정규화")
+        os.replace(str(norm), str(out))
 
     if args.srt:
         write_srt(p.scenes, out.with_suffix(".srt"))
