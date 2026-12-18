@@ -2,7 +2,7 @@
 --
 -- 왜 3단계인가: pg_net 은 요청을 큐에 넣고 응답을 비동기로 받는다. 같은 트랜잭션 안에서는
 -- 응답이 오지 않으므로(요청은 커밋 후 워커가 보낸다) 한 함수에서 기다릴 수 없다.
---   · 시작(cron */30):  channels.list 1회 + playlistItems.list 5회를 던지고 요청 id를 저장
+--   · 시작(cron */30):  channels.list 1회 + playlistItems.list 3회를 던지고 요청 id를 저장
 --   · 수집(cron * * * * *): 응답이 온 배치를 이어받아 videos.list 1회를 던진다(응답은 다음 tick)
 --   · 마무리(같은 tick의 앞단계): videos 응답으로 payload 를 만들어 traffic_snapshots 에 insert
 -- 수집 tick 은 HTTP 를 하지 않을 때 조회 2번뿐이라 무료 부담이 없다. 할당량은 시작 단계에서만 소모.
@@ -196,10 +196,6 @@ declare
   v_vid text;
   v_today text := to_char((now() at time zone 'Asia/Seoul')::date, 'YYYY-MM-DD');
   v_top record;
-  v_fresh_low int := 0;
-  v_new_today int := 0;
-  v_min_fresh int;
-  v_revenue numeric := 0;
   v_up text;
   v_warn text;
   v_next text;
@@ -313,76 +309,25 @@ begin
       from jsonb_each(v_partners) as x(k, v);
     end if;
 
-    -- 운영 평가 3줄
-    with now_sum as (
-      select e->>'key' as key, e->>'name' as name,
-             coalesce((select sum((v->>'views')::int) from jsonb_array_elements(e->'videos') v), 0) as now_views
-      from jsonb_array_elements(v_channels) as e
-    ), prev_sum as (
-      select e->>'key' as key,
-             coalesce((select sum((v->>'views')::int) from jsonb_array_elements(e->'videos') v), 0) as views
-      from jsonb_array_elements(coalesce(v_prev->'channels', '[]'::jsonb)) as e
-    )
-    select n.name, n.now_views, (n.now_views - p.views) as diff
-    into v_top
-    from now_sum n join prev_sum p on p.key = n.key
-    order by (n.now_views - p.views) desc
-    limit 1;
-
-    if v_top is null then
-      select e->>'name',
-             coalesce((select sum((v->>'views')::int) from jsonb_array_elements(e->'videos') v), 0),
-             null::int
-      into v_top
-      from jsonb_array_elements(v_channels) as e
-      order by 2 desc
-      limit 1;
-    end if;
-
-    v_up := case
-      when v_top is null then ''
-      when v_top.diff is null then format('%s %s회(신규)', v_top.name, to_char(v_top.now_views, 'FM999,999,999'))
-      when v_top.diff > 0 then format('%s %s회(▲+%s)', v_top.name, to_char(v_top.now_views, 'FM999,999,999'), to_char(v_top.diff, 'FM999,999,999'))
-      when v_top.diff = 0 then format('%s %s회(— 0)', v_top.name, to_char(v_top.now_views, 'FM999,999,999'))
-      else format('%s %s회(▼%s)', v_top.name, to_char(v_top.now_views, 'FM999,999,999'), to_char(v_top.diff, 'FM999,999,999'))
-    end;
-
-    select count(*) filter (where e->>'published_at' = v_today and (vv->>'views')::int < 30),
-           count(*) filter (where e->>'published_at' = v_today),
-           min((vv->>'views')::int) filter (where e->>'published_at' = v_today and (vv->>'views')::int < 30)
-    into v_fresh_low, v_new_today, v_min_fresh
-    from jsonb_array_elements(v_channels) as e, jsonb_array_elements(e->'videos') as vv;
-
-    v_revenue := coalesce((v_partners#>>'{coupang,revenue_krw}')::numeric, 0);
-
-    v_warn := case
-      when v_fresh_low > 0 then format('오늘 공개 %s편 초반 %s회 — 1시간 관찰', v_fresh_low, to_char(v_min_fresh, 'FM999,999,999'))
-      when v_revenue = 0 then format('제휴 확정 수익 0원 — 알리 예상 $%s(정산 전)',
-                                     to_char(coalesce((v_partners#>>'{aliexpress,est_usd}')::numeric, 0), 'FM999990.00'))
-      else '제휴 확정 수익 발생 — 정산 주기 확인' end;
-
-    v_next := case
-      when v_new_today > 0 then format('신규 %s편 추적 중 — 30분마다 자동 갱신', v_new_today)
-      else '30분마다 YouTube API 자동 갱신' end;
-
-    v_note := 'YouTube Data API v3 공개 통계를 30분마다 Supabase 스케줄(pg_cron)로 자동 수집합니다. '
-           || '조회수는 API 값(스튜디오와 수 분 차이 가능), 구독·영상 수는 채널 전체 기준입니다. '
-           || '추적 영상은 직전 스냅샷에서 이어받고 새로 공개된 영상만 덧붙입니다. '
-           || '제휴 3사(인포크·쿠팡·알리) 수치는 API로 받을 수 없어 직전 스냅샷 값을 이어받습니다.';
-
+    -- 운영 평가 3줄 (새 함수 호출)
     v_payload := jsonb_build_object(
       'captured_at', to_char(now() at time zone 'Asia/Seoul', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00',
       'day_kst', v_today,
       'source', 'YouTube Data API v3 자동 · Supabase 스케줄(30분)',
-      'note', v_note,
+      'note', 'YouTube Data API v3 공개 통계를 30분마다 Supabase 스케줄(pg_cron)로 자동 수집합니다. '
+           || '조회수는 API 값(스튜디오와 수 분 차이 가능), 구독·영상 수는 채널 전체 기준입니다. '
+           || '추적 영상은 직전 스냅샷에서 이어받고 새로 공개된 영상만 덧붙입니다. '
+           || '제휴 3사(인포크·쿠팡·알리) 수치는 API로 받을 수 없어 직전 스냅샷 값을 이어받습니다.',
       'channels', v_channels,
       'partners', v_partners,
-      'eval_summary', jsonb_build_object('up', v_up, 'warn', v_warn, 'next', v_next)
+      'eval_summary', public.update_eval_summary(
+        jsonb_build_object('channels', v_channels, 'partners', v_partners)
+      )
     );
 
     insert into public.traffic_snapshots (captured_at, day_kst, source, note, payload)
     values (now(), (now() at time zone 'Asia/Seoul')::date,
-            'YouTube Data API v3 자동 · Supabase 스케줄(30분)', v_note, v_payload)
+            'YouTube Data API v3 자동 · Supabase 스케줄(30분)', v_payload->>'note', v_payload)
     returning id into v_id;
 
     update app_private.yt_sync_batch
