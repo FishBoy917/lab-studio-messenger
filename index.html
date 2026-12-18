@@ -55,7 +55,7 @@
       --on-bg: #e9f9ef;
       --on-line: #bfe8cf;
       --on-ink: #14532d;
-      --on-seat: #4b7a63;
+      --on-seat: #4b7563;
       --lock-bg: #fff8e8;
       --lock-line: #f2dfb3;
       --lock-ink: #8a5a00;
@@ -644,7 +644,7 @@
       .week-mobile-tabs, .week-mobile-slots { display: none; }
     }
 
-    /* ===== 탭 5 — 💻 개발현황 (임시 · 2026-12-17) =====
+    /* ===== 탭 5 — 💻 개발현황 (임시) =====
        로기 작업·개발 이력 대장. 상태·제목은 Supabase tasks 실시간, 나머지는 dev-status.json 보완.
        표(PC) ↔ 카드(모바일) 한 벌의 DOM으로 전환한다(td[data-label]). */
     .dev-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
@@ -1187,7 +1187,7 @@
           <div class="stat"><span>전체</span><strong id="dev-s-all">-</strong><em>전산팀(로기·코디) 개발건</em></div>
           <div class="stat"><span>완료</span><strong id="dev-s-done">-</strong><em id="dev-s-done-sub">배포·검수까지 끝난 건</em></div>
           <div class="stat"><span>진행 중</span><strong id="dev-s-ing">-</strong><em>지금 손대는 중</em></div>
-          <div class="stat"><span>대기</span><strong id="dev-s-wait">-</strong><em id="dev-s-wait-sub">12/22 미니PC 이후 포함</em></div>
+          <div class="stat"><span>대기</span><strong id="dev-s-wait">-</strong><em>대기 · 보류 포함</em></div>
         </div>
 
         <div class="dev-filters" id="dev-filters">
@@ -1230,6 +1230,26 @@
       </div>
     </section>
 
+    <!-- 💎 Gems 탭 (개인 대화) -->
+    <section id="tab-gems" class="tabpane hidden">
+      <div class="page">
+        <div class="page-bar">
+          <h2>💎 내 Gems 8종</h2>
+          <span class="badge">개인 대화</span>
+          <span class="meta" id="gems-meta"></span>
+        </div>
+        <div class="ch-grid" id="gems-cards"></div>
+        <div id="gem-chat" class="hidden" style="margin-top:14px;border:1px solid #334155;border-radius:12px;padding:10px;background:#0f172a">
+          <div id="gem-chat-title" style="font-weight:700;font-size:14px;color:#e2e8f0;margin-bottom:6px"></div>
+          <div id="gem-log" style="max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:4px"></div>
+          <div style="display:flex;gap:6px;margin-top:8px">
+            <input id="gem-input" placeholder="질문을 입력하세요" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:14px">
+            <button id="gem-send" type="button" style="border:0;border-radius:8px;background:#2563eb;color:#fff;padding:8px 14px;font-size:14px;cursor:pointer">전송</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </div>
 
   <script>
@@ -1253,7 +1273,7 @@
   <script src="./iot-speaker-local.js"></script>
   <script type="module" src="./app.js?v=38"></script>
   <script>
-    // 헤더 우측 🌙/☀️ 전환 — 선택은 localStorage('ls-theme')에 남는다.
+    // 헤더 우측 다크/라이트 전환 버튼 — 선택은 localStorage('ls-theme')에 남는다.
     (function () {
       var KEY = "ls-theme";
       var root = document.documentElement;
