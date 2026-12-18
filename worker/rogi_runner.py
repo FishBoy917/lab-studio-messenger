@@ -70,9 +70,9 @@ UA = "lab-studio-rogi-runner/1.0 (+https://fishboy917.github.io/lab-studio-messe
 AGENT_KEY = "rogi"
 AGENT_NAME = "로기"
 CODY_KEY = "cody"
-CODY_NAME = "코디"
-TEAM_MEMBERS = {"rogi": "로기", "cody": "코디"}
-TEAM_ASSIGNEES_SQL = "('로기', 'rogi', 'Rogi', '코디', 'cody', 'Cody')"
+CODY_NAME = "코디&프리랜서"   # 대표님 요청(2026-12-18): 임시 표기 — 철수 시 "코디"로 복원
+TEAM_MEMBERS = {"rogi": "로기", "cody": "코디&프리랜서"}
+TEAM_ASSIGNEES_SQL = "('로기', 'rogi', 'Rogi', '코디', '코디&프리랜서', 'cody', 'Cody')"
 
 # 전산팀 코디(프론트·대형파일) 무료 CLI — OpenCode 무료 모델(계정·키 불필요, 제로보존 모델만)
 DEFAULT_OPENCODE_MODELS = "opencode/deepseek-v4.1-flash-free,opencode/hy4-flash-free"
@@ -142,7 +142,7 @@ def classify_member(task: dict) -> str:
     """작업 성격으로 전산팀 담당을 고른다 — UI·대형파일 → 코디(cody), Python·SQL·작은 모듈 → 로기(rogi)."""
     text = ((task.get("title") or "") + " " + (task.get("description") or "")).strip()
     assignee = (task.get("assignee") or "").strip().lower()
-    if assignee in ("cody", "코디"):
+    if assignee in ("cody", "코디", "코디&프리랜서"):
         return "cody"
     _, repo_name = pick_repo(task)
     if repo_name == "rider-manager":  # Rider Log — 프론트·대형파일
@@ -1809,7 +1809,7 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         fr = run_aider_freelance(repo, repo_name, instruction, title, member, state)
         if fr.get("ok"):
             cost = fr.get("cost")
-            note = f" · 프리랜서 ${cost:.4f}" if cost is not None else " · 프리랜서"
+            note = f" · ${cost:.4f}" if cost is not None else ""
             return finish_cli_changes(db, task, member, f"프리랜서(aider · {freelance_model().split('/')[-1]})",
                                       list(fr.get("files") or []), repo, repo_name, state, dry_run,
                                       extra_note=note)

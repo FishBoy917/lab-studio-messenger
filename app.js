@@ -20,7 +20,7 @@ const statusLabels = {
 const AGENT_META = {
   ruda: { name: "루다", role: "비서실장", color: "#2b5bd7" },
   rogi: { name: "로기", role: "전산팀 · 스크립트/DB", color: "#0f766e" },
-  cody: { name: "코디", role: "전산팀 · 프론트/대형파일", color: "#0369a1" },
+  cody: { name: "코디&프리랜서", role: "전산팀 · 프론트/대형파일 (임시 프리랜서)", color: "#0369a1" },
   moa: { name: "모아", role: "채널관리 · 소싱", color: "#7c3aed" },
   tori: { name: "토리", role: "인프라 · IoT 대리", color: "#c2410c" },
   mark: { name: "마크", role: "영상 검수 · Gemini", color: "#0e7490" },

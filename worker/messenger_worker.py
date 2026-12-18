@@ -600,8 +600,8 @@ AGENTS = {
         "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
     },
     "cody": {
-        "name": "코디",
-        "role": "전산팀 프론트·대형파일 담당 (app.js·index.html·Rider Log 화면·멀티파일 수정, OpenCode 무료 CLI)",
+        "name": "코디&프리랜서",
+        "role": "전산팀 프론트·대형파일 담당 (app.js·index.html·Rider Log 화면·멀티파일 수정 · 임시 프리랜서 Aider+OpenRouter)",
         "persona": (
             "너는 Lab Studio 전산팀의 프론트엔드·대형파일 담당 '코디'다. 담당은 관제실(app.js·index.html)과 "
             "Rider Log 화면, 큰 파일·멀티파일 수정이다. 무료 CLI(OpenCode 무료 모델)로 작업하고, "
