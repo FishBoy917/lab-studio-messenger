@@ -567,8 +567,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         target = (float(conf["min_s"]) + float(conf["max_s"])) / 2
         if duration > conf["max_s"]:
             # 길면: 대본을 다시 써 달라고 하기보다 말 빠르기(rate)를 결정적으로 올려 길이를 맞춘다.
-            new_pct = int(round((1 + rate_pct / 100.0) * (duration / target) * 100 - 100))
-            new_pct = max(-20, min(45, new_pct))
+            tgt = float(conf["max_s"]) - 1.0          # 상한 바로 아래를 목표로(보정 오차 여유)
+            new_pct = int(round((1 + rate_pct / 100.0) * (duration / tgt) * 100 - 100))
+            new_pct = max(-20, min(70, new_pct))
             if new_pct > rate_pct:
                 rate_pct = new_pct
                 mp4, draft_json, render_out, bgm_used = render_video(
