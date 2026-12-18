@@ -329,12 +329,13 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str) ->
     draft_json = DRAFT_DIR / f"{video_id}.json"
     draft_json.write_text(json.dumps(script_json, ensure_ascii=False, indent=1), encoding="utf-8")
     draft_mp4 = DRAFT_DIR / f"{video_id}.mp4"
-    cmd = [sys.executable, str(ASSEMBLER), "--script", str(draft_json), "--out", str(draft_mp4),
+    cmd = [sys.executable, "-X", "utf8", str(ASSEMBLER), "--script", str(draft_json), "--out", str(draft_mp4),
            "--channel", channel_label, "--srt", "--motion"]
     if script_json.get("lufs"):
         cmd += ["--lufs", str(script_json["lufs"])]
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     run = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
-                         timeout=420, **proc_flags())
+                         timeout=420, env=env, **proc_flags())
     if run.returncode != 0 or not draft_mp4.exists():
         raise RuntimeError("shorts_assembler 실패: " + ((run.stderr or run.stdout or "")[-600:]))
     review_mp4 = REVIEW_DIR / f"{video_id}.mp4"
