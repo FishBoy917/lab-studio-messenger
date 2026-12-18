@@ -19,7 +19,7 @@ const PLATFORM_LABEL = { coupang: "쿠팡", aliexpress: "알리", other: "구매
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const won = (n) => (n === null || n === undefined || n === "") ? "" : Number(n).toLocaleString("ko-KR") + "원";
-const discountPct = (p) => (p.price && p.original_price && p.original_price > p.price) ? Math.round((1 - p.price / p.original_price) * 100) : 0;
+const discountPct = (p) => (p.price && p.original_price && p.original_price > p.price) ? Math.floor((1 - p.price / p.original_price) * 100) : 0;
 
 let PRODUCTS = [];
 let meta = CHANNELS;
