@@ -5,9 +5,14 @@
   mp4_reviews.status='approved' → upload_precheck(승인·해시·중복) → build_upload_payload(채널별)
   → upload_review: LAB_UPLOAD_MODE 기본 'dry' → 실제 YouTube API 호출 없이 payload 검증만 하고
     가짜 video id(`dry-run-…`)를 돌려준다. 'live' 는 YouTube Data API v3 OAuth 리프레시 토큰 필요(서버에 아직 없음).
-  → promo_followup: 홍보팀(모아) 후속 task + W1 `schedule_runs` done 체크인(오늘의 promo-1000 / promo-1600)
+  → promo_followup: 홍보팀(모아) 후속 task + W1 `schedule_runs` done 체크인(쇼핑 채널 공개 시각과 짝인
+    promo-1000(쉼표의자리 10:00) / promo-1600(쉼표 직구템 16:00))
 
-연결: worker/mw_a1_followup.py (20초 주기) · worker/mw_youtube.upload_precheck
+공개 예약(2026-12-19 확정 시간표 · worker/mw_publish.py)
+  · live 업로드: privacyStatus='private' + status.publishAt=<채널 다음 공개 시각 UTC> → 유튜브가 예약 시각에 자동 공개
+  · LAB_UPLOAD_PRIVACY 가 public/unlisted 로 명시된 경우(테스트)는 기존 즉시 공개 유지
+
+연결: worker/mw_a1_followup.py (20초 주기) · worker/mw_youtube.upload_precheck · worker/mw_publish.py
 """
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ import os
 from datetime import datetime
 
 from mw_core import KST, lit, log
+from mw_publish import next_publish_at, promo_slot_for_channel, to_publish_at_utc
 
 # 채널별 업로드 메타 (채널 ID·해시태그 등은 6채널 기준 요약 — 정규 채널 설정 화면 값을 그대로 쓴다)
 CHANNEL_UPLOAD_META = {
@@ -75,7 +81,7 @@ def build_upload_payload(row: dict) -> dict:
             "defaultAudioLanguage": "ko",
         },
         "status": {
-            "privacyStatus": "private",          # 공개 예약(08:30 / 21:30)은 별도 공개 전환 규칙이 맡는다
+            "privacyStatus": "private",          # 2026-12-19 확정 시간표: private + publishAt 예약 공개(mw_publish)
             "madeForKids": False,
             "selfDeclaredMadeForKids": False,
             "containsSyntheticMedia": True,      # AI 고지 ON (6채널 공통)
@@ -150,6 +156,16 @@ def upload_review(db, row: dict) -> dict:
         if privacy not in ("private", "unlisted", "public"):
             privacy = "private"
         payload["status"]["privacyStatus"] = privacy
+        # 2026-12-19 확정 공개 시간표 — YouTube 예약 공개(publishAt). publishAt 을 쓰려면 privacyStatus 가
+        # 반드시 'private' 여야 하고, 예약 시각은 미래(UTC ISO 8601)여야 한다. (public/unlisted 명시 테스트는 제외)
+        scheduled_at = ""
+        publish_at = ""
+        if privacy == "private":
+            nxt = next_publish_at(channel)
+            if nxt:
+                publish_at = to_publish_at_utc(nxt)
+                payload["status"]["publishAt"] = publish_at
+                scheduled_at = nxt.isoformat()
         mp4_path = str(row.get("file_path") or "")
         if not mp4_path or not os.path.exists(mp4_path):
             return {"ok": False, "reason": "업로드할 MP4 파일이 서버에 없음: " + mp4_path}
@@ -173,13 +189,18 @@ def upload_review(db, row: dict) -> dict:
             log("WARN", f"YouTube 고정댓글 등록 실패 {video_id}: {str(error)[:120]}")
         url = f"https://www.youtube.com/shorts/{video_id}"
         log("INFO", f"업로드 live 완료 {review_id[:8]} · video={video_id} · privacy={privacy} · "
-                    f"댓글={'등록' if comment_id else '실패'}")
+                    f"예약공개={scheduled_at or '-'} · 댓글={'등록' if comment_id else '실패'}")
         return {"ok": True, "mode": "uploaded", "video_id": video_id, "url": url, "payload": payload,
                 "comment_id": comment_id, "account": account, "privacy": privacy,
+                "publish_at": scheduled_at, "publish_at_utc": publish_at,
                 "note": " | ".join(note_parts)[:300]}
     video_id = "dry-run-" + review_id[:8]
-    log("INFO", f"업로드 dry-run 검증 완료 {review_id[:8]} · {payload['snippet']['title'][:50]}")
-    return {"ok": True, "mode": "dry_run", "video_id": video_id, "url": "", "payload": payload}
+    nxt = next_publish_at(str(row.get("channel") or ""))
+    scheduled_at = nxt.isoformat() if nxt else ""
+    log("INFO", f"업로드 dry-run 검증 완료 {review_id[:8]} · 예약공개(예정)={scheduled_at or '-'} · "
+                f"{payload['snippet']['title'][:50]}")
+    return {"ok": True, "mode": "dry_run", "video_id": video_id, "url": "", "payload": payload,
+            "publish_at": scheduled_at}
 
 
 # ---------------------------------------------------------------- 홍보팀 후속 + W1 체크인
@@ -210,6 +231,7 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
         f"- 제목: {title}",
         f"- 업로드 영상 ID: {video_id}" + (" (dry-run 검증)" if upload.get("mode") == "dry_run" else ""),
         f"- 업로드 링크: {upload.get('url') or '(dry-run — 실제 링크 없음)'}",
+        f"- 공개 예약(publishAt): {upload.get('publish_at') or '(즉시 공개 또는 미정)'}",
         (f"- 고정댓글: 등록됨(comment id {upload.get('comment_id')}) — 유튜브 API는 '고정'이 안 돼 Studio에서 직접 상단 고정해 주세요"
          if upload.get("comment_id") else ""),
         f"- mp4_review_id: {review_id}",
@@ -229,14 +251,17 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     )
     task_id = str(data[0]["id"]) if isinstance(data, list) and data else ""
 
-    # W1 schedule_runs done 체크인 — 오늘의 홍보 슬롯(10시 전 → promo-1000, 그 뒤 → promo-1600)
+    # W1 schedule_runs done 체크인 — 2026-12-19 확정 시간표 연동:
+    # 쇼핑 채널은 공개 시각과 짝인 홍보 슬롯(comma→promo-1000, commafinds→promo-1600),
+    # 비쇼핑 채널은 기존 시각 규칙(10시 전 → promo-1000, 그 뒤 → promo-1600).
     now = datetime.now(KST)
     run_date = now.date().isoformat()
-    slot_key = "promo-1000" if now.hour < 10 else "promo-1600"
+    slot_key = promo_slot_for_channel(row.get("channel")) or ("promo-1000" if now.hour < 10 else "promo-1600")
     note = (f"[홍보 후속 체크인] {meta['name']} · {title[:70]} → task #"
             + (task_id[:8] if task_id else "?"))
     ev = {"mp4_review_id": review_id, "promo_task_id": task_id, "upload_video_id": video_id,
-          "channel": row.get("channel") or "", "upload_mode": upload.get("mode") or ""}
+          "channel": row.get("channel") or "", "upload_mode": upload.get("mode") or "",
+          "publish_at": upload.get("publish_at") or "", "publish_at_utc": upload.get("publish_at_utc") or ""}
     db.q(
         "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
         "note, link_url, evidence, source, tries, updated_at) values ("

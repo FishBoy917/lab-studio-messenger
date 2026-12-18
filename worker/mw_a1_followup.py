@@ -144,11 +144,17 @@ def _run_approved(db) -> int:
                 )
                 log("WARN", f"P2 업로드 실패 {rid[:8]} — {reason[:160]}")
                 continue
+            extra_meta = {}
+            if res.get("publish_at"):
+                # 2026-12-19 확정 공개 시간표 — YouTube 예약 공개(publishAt) 시각 기록
+                extra_meta = {"publish_at": res.get("publish_at"), "publish_at_utc": res.get("publish_at_utc") or ""}
             db.q(
                 "update public.mp4_reviews set upload_status = " + lit(res.get("mode") or "dry_run")
                 + ", upload_video_id = " + lit(res.get("video_id") or "")
                 + ", upload_url = " + lit(res.get("url") or "")
-                + ", uploaded_at = now(), updated_at = now() where id = " + lit(rid) + "::uuid"
+                + ", uploaded_at = now(), updated_at = now()"
+                + (", meta = coalesce(meta, '{}'::jsonb) || " + _jsonb(extra_meta) if extra_meta else "")
+                + " where id = " + lit(rid) + "::uuid"
             )
             row2 = {**row, "upload_status": res.get("mode"), "upload_video_id": res.get("video_id")}
             promo = promo_followup(db, row2, res)
@@ -156,7 +162,9 @@ def _run_approved(db) -> int:
                 "update public.mp4_reviews set promo_task_id = " + (lit(promo["task_id"]) + "::uuid" if promo.get("task_id") else "null")
                 + ", promoted_at = now(), followup_state = 'promo_done', updated_at = now() where id = " + lit(rid) + "::uuid"
             )
-            log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')}) → 홍보 후속 task #{str(promo.get('task_id'))[:8]}")
+            log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')})"
+                        + (f" · 예약공개 {res.get('publish_at')}" if res.get("publish_at") else "")
+                        + f" → 홍보 후속 task #{str(promo.get('task_id'))[:8]}")
         except Exception as error:  # noqa: BLE001
             log("ERROR", f"P2 승인 후속 실패 {rid[:8]}: {type(error).__name__}: {str(error)[:200]}")
             db.q(

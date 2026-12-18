@@ -836,9 +836,11 @@ def handle_promo(ctx: dict) -> dict:
 
     외부 SNS 자동 게시는 하지 않는다(초안까지만 · 게시는 루다/대표 확인 후).
     evidence 에 미답변 유튜브 댓글 카운트(mw_youtube.channel_unanswered_counts)도 함께 남긴다.
+    2026-12-19 확정 공개 시간표 연동 — run_promo 가 슬롯으로 채널을 고른다
+    (promo-1000 → comma 10:00 공개 / promo-1600 → commafinds 16:00 공개 · worker/mw_publish.py).
     """
     from mw_sns import run_promo
-    res = run_promo(ctx["db"], ctx["slot_key"], ctx["run_date"])
+    res = run_promo(ctx["db"], ctx["slot_key"], ctx["run_date"])  # 채널은 슬롯으로 결정(mw_publish)
     try:
         from mw_youtube import channel_unanswered_counts
         res.setdefault("evidence", {})["unanswered_comments"] = channel_unanswered_counts(ctx["db"])

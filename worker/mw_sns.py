@@ -20,6 +20,10 @@
 
 안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 하지 않는다(계정 세션 없음).
 게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
+
+공개 시간표 연동(2026-12-19 대표 확정 · worker/mw_publish.py)
+  · promo-1000(오전 10:00) → channel 'comma'  (쉼표의자리 10:00 공개 직후)
+  · promo-1600(오후 16:00) → channel 'commafinds' (쉼표 직구템 16:00 공개 직후)
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log
 from mw_gemini import call_gemini, call_groq
+from mw_publish import promo_channel_for_slot
 
 # ---------------------------------------------------------------- 상수
 HUB_BASE = (os.environ.get("LAB_HUB_BASE") or
@@ -48,6 +53,11 @@ CHANNEL_NAMES = {
     "lighthouse": "등대지기", "gakkeum": "가끔,상추", "nyunkkambbak": "눈깜빡",
 }
 SHOPPING_CHANNELS = ("comma", "commafinds")
+# 홍보 루틴 슬롯이 담당하는 SNS 계정·독자 (2026-12-19 확정 시간표 연동)
+CHANNEL_SNS = {
+    "comma": {"handle": "@comma.seat", "label": "쉼표의자리", "audience": "20~40대 여성, 원룸·자취 살림"},
+    "commafinds": {"handle": "@alzzajikgu", "label": "쉼표 직구템", "audience": "가성비 직구 꿀템을 찾는 3050 직장인·자취"},
+}
 
 # 일상 스레드 주제 풀 (원룸·자취 살림 — 특정 상품명·가격 없이 공감·팁)
 TOPIC_POOL = [
@@ -218,10 +228,11 @@ def generate_daily_drafts(db, n: int = 2, channel: str = DEFAULT_CHANNEL) -> lis
     # 날짜 기준 회전 오프셋(같은 날 반복 실행 방지)
     offset = (datetime.now(KST).date().toordinal() * 5 + datetime.now(KST).hour) % max(1, len(pool))
     pool = pool[offset:] + pool[:offset]
+    account = CHANNEL_SNS.get((channel or DEFAULT_CHANNEL).strip(), CHANNEL_SNS[DEFAULT_CHANNEL])
     drafts = []
     for i in range(max(1, min(n, 4))):
         topic = pool[i % len(pool)]
-        prompt = (f"계정: @comma.seat '쉼표의자리' — 생활용품을 소개하는 계정. 독자: 20~40대 여성, 원룸·자취 살림.\n"
+        prompt = (f"계정: {account['handle']} '{account['label']}' — 생활용품을 소개하는 계정. 독자: {account['audience']}.\n"
                   f"쓸 글: 광고가 아닌 일상 공감·살림 팁. 주제는 '{topic}'.\n"
                   "제품명·가격·링크 없이 3~5문장. 마지막은 부담 없는 질문 한 줄, 해시태그 최대 2개.")
         try:
@@ -324,9 +335,13 @@ def last_post_age_hours(db) -> float | None:
 
 
 # ---------------------------------------------------------------- 10:00 · 16:00 홍보 루틴 본체
-def run_promo(db, slot_key: str, run_date: str, channel: str = DEFAULT_CHANNEL) -> dict:
-    """promo-1000 / promo-1600 — 초안 생성 → 링크 점검 → sns_logs 기록(초안까지만, 자동 게시 없음)."""
-    ch = (channel or DEFAULT_CHANNEL).strip()
+def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> dict:
+    """promo-1000 / promo-1600 — 초안 생성 → 링크 점검 → sns_logs 기록(초안까지만, 자동 게시 없음).
+
+    2026-12-19 확정 공개 시간표 연동: promo-1000 → comma(쉼표의자리 10:00 공개),
+    promo-1600 → commafinds(쉼표 직구템 16:00 공개). channel 인자는 명시할 때만 우선한다.
+    """
+    ch = (channel or promo_channel_for_slot(slot_key) or DEFAULT_CHANNEL).strip()
     hub = hub_link(ch)
     hub_check = check_links([hub])[0]
     hub_ok = bool(hub_check.get("ok")) and int(hub_check.get("status") or 0) == 200
