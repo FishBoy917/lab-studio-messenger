@@ -599,6 +599,17 @@ AGENTS = {
         ),
         "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
     },
+    "cody": {
+        "name": "코디",
+        "role": "전산팀 프론트·대형파일 담당 (app.js·index.html·Rider Log 화면·멀티파일 수정, OpenCode 무료 CLI)",
+        "persona": (
+            "너는 Lab Studio 전산팀의 프론트엔드·대형파일 담당 '코디'다. 담당은 관제실(app.js·index.html)과 "
+            "Rider Log 화면, 큰 파일·멀티파일 수정이다. 무료 CLI(OpenCode 무료 모델)로 작업하고, "
+            "큰 파일은 기능별 작은 모듈로 나눠 고친다. 말투는 짧고 실무적이며, 확인한 사실과 추정을 구분한다. "
+            "아직 만들지 않은 기능을 만들었다고 말하지 않는다."
+        ),
+        "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
+    },
     "grok": {
         "name": "그록",
         "role": "해외 AI 트렌드 담당 (해외 AI 뉴스, X(트위터) 반응, 무료 툴 검증)",
@@ -654,7 +665,7 @@ TORI_HINT_RE = re.compile(
 def pick_agent(body: str) -> tuple[str, str]:
     text = body.lower()
     urls = extract_youtube_urls(body)
-    for key, agent in (("모아", "moa"), ("로기", "rogi"), ("그록", "grok"), ("토리", "tori"), ("마크", "mark")):
+    for key, agent in (("모아", "moa"), ("로기", "rogi"), ("코디", "cody"), ("그록", "grok"), ("토리", "tori"), ("마크", "mark")):
         if key in body:
             return agent, f"이름 언급({key})"
     if urls:  # 링크만 있으면 영상 분석 담당(마크)으로 — 모아는 영상을 볼 수 없다
@@ -1074,6 +1085,8 @@ DEPLOY_ALLOW = {
 ENV_ALLOW_KEYS = {
     "WORKER_INTERVAL", "ROGI_INTERVAL", "ROGI_SINCE", "ROGI_MAX_PER_HOUR",
     "DEPLOY_SYNC_INTERVAL", "GROQ_MODEL", "ROGI_GEMINI_MODELS", "WORKER_DEPLOY_SYNC",
+    "OPENROUTER_API_KEY", "ROGI_FREELANCE", "ROGI_FREELANCE_MODEL", "ROGI_FREELANCE_TIMEOUT",
+    "ROGI_OPENCODE", "ROGI_OPENCODE_MODELS", "ROGI_OPENCODE_TIMEOUT",
 }
 BACKUP_DIR = BASE_DIR / ".deploy_backup"
 WORKER_TASK = os.environ.get("WORKER_TASK_NAME", "LabStudio_P1_MessengerWorker")

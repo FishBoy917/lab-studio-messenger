@@ -69,6 +69,15 @@ UA = "lab-studio-rogi-runner/1.0 (+https://fishboy917.github.io/lab-studio-messe
 
 AGENT_KEY = "rogi"
 AGENT_NAME = "로기"
+CODY_KEY = "cody"
+CODY_NAME = "코디"
+TEAM_MEMBERS = {"rogi": "로기", "cody": "코디"}
+TEAM_ASSIGNEES_SQL = "('로기', 'rogi', 'Rogi', '코디', 'cody', 'Cody')"
+
+# 전산팀 코디(프론트·대형파일) 무료 CLI — OpenCode 무료 모델(계정·키 불필요, 제로보존 모델만)
+DEFAULT_OPENCODE_MODELS = "opencode/deepseek-v4.1-flash-free,opencode/hy4-flash-free"
+# 임시 유료 프리랜서 — Aider + OpenRouter (OPENROUTER_API_KEY 가 .env 에 있을 때만)
+DEFAULT_FREELANCE_MODEL = "openrouter/anthropic/claude-sonnet-4.5"
 
 STATE_NAME = "rogi_state.json"
 LOG_NAME = "rogi.log"
@@ -104,7 +113,55 @@ DENY_NAMES = {".env", ".env.example", "state.json", "worker.log", "worker.log.1"
 DENY_DIRS = {".git", "__pycache__", "node_modules", "backup", ".venv", "venv", "dist", "build"}
 
 REPO_KEYWORDS = re.compile(r"rider|라이더|장부|ledger|배달|일과표|정산")
+REPO_HINT_RE = re.compile(r"대상\s*저장소\s*[:：]\s*([A-Za-z0-9_.\-/]+)")
 SKIP_TASK_RE = re.compile(r"^\s*\[?(?:P\d|R-\d|A\d|W\d)\]?\s*$")
+
+# 전산팀 자동배분 — UI·대형파일(코디) ↔ Python·SQL·작은 모듈(로기)
+UI_STRONG_RE = re.compile(
+    r"app\.js|index\.html|관제실\s*UI|UI\s*수정|화면|다크\s?모드|sticky|3D\s*사무실|애니메이션|레이아웃|"
+    r"프론트|버튼|모달|(?<!멀티)탭|헤더|차트|렌더링|스타일|테마|반응형|Gems|전광판|시간표|대시보드|아이콘|폰트|배지",
+    re.I)
+SCRIPT_STRONG_RE = re.compile(
+    r"\.py\b|\.sql\b|python|sql|크론|cron|스케줄러|스크립트|마이그레이션|정산|파서|수집|봇|헬퍼|"
+    r"자동화\s*모듈|worker/|rogi_runner|messenger_worker|supabase|\bdb\b|테이블|집계", re.I)
+
+
+def env_flag(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in ("0", "off", "false", "no")
+
+
+def opencode_models() -> list[str]:
+    raw = os.environ.get("ROGI_OPENCODE_MODELS", DEFAULT_OPENCODE_MODELS)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def classify_member(task: dict) -> str:
+    """작업 성격으로 전산팀 담당을 고른다 — UI·대형파일 → 코디(cody), Python·SQL·작은 모듈 → 로기(rogi)."""
+    text = ((task.get("title") or "") + " " + (task.get("description") or "")).strip()
+    assignee = (task.get("assignee") or "").strip().lower()
+    if assignee in ("cody", "코디"):
+        return "cody"
+    _, repo_name = pick_repo(task)
+    if repo_name == "rider-manager":  # Rider Log — 프론트·대형파일
+        return "cody"
+    ui = len(UI_STRONG_RE.findall(text))
+    script = len(SCRIPT_STRONG_RE.findall(text))
+    if ui and ui >= script:
+        return "cody"
+    return "rogi"
+
+
+def is_big_file_task(task: dict) -> bool:
+    """큰 파일(app.js·index.html)·Rider Log·관제실 UI 수정인가 — 프리랜서(유료) 우선 대상."""
+    text = ((task.get("title") or "") + " " + (task.get("description") or ""))
+    if pick_repo(task)[1] == "rider-manager":
+        return True
+    if re.search(r"app\.js|index\.html|Rider\s*Log|라이더\s*로그", text, re.I):
+        return True
+    return classify_member(task) == "cody"
 
 
 # ---------------------------------------------------------------- 설정 / 로그
@@ -223,11 +280,78 @@ def _groq(system: str, user: str) -> str:
     return (data["choices"][0]["message"]["content"] or "").strip()
 
 
-def ask_model(system: str, user: str, user_compact: str = "") -> tuple[str, str]:
+# ---------------------------------------------------------------- 엔진 한도 휴식 (429·한도 소진 시 즉시 다른 엔진으로)
+class AllEnginesBlocked(RuntimeError):
+    """지금 시도할 수 있는 무료 엔진이 모두 한도·차단 휴식 중 → 다른 팀원 엔진으로 인계한다."""
+
+
+QUOTA_HINT_RE = re.compile(
+    r"429|quota|RESOURCE_EXHAUSTED|rate[\s_-]?limit|too many requests|exceeded|"
+    r"free usage limit|usage limit|한도|credit", re.I)
+TRUST_HINT_RE = re.compile(r"trust(ed)?[\s_-]?(folder|workspace)|I_TRUST_WORKSPACE|trust this directory", re.I)
+
+
+def _engine_blocks(state: dict) -> dict:
+    blocks = state.get("engine_block")
+    if not isinstance(blocks, dict):
+        blocks = {}
+        state["engine_block"] = blocks
+    return blocks
+
+
+def engine_available(state: dict | None, name: str) -> bool:
+    """state['engine_block'] 에 이름이 휴식 중이면 False. 시간이 지나면 자동 해제."""
+    if state is None:
+        return True
+    blocks = _engine_blocks(state)
+    until = blocks.get(name)
+    if not until:
+        return True
+    if str(until) <= now_iso():
+        blocks.pop(name, None)
+        return True
+    return False
+
+
+def block_engine(state: dict, name: str, seconds: int, reason: str = "") -> None:
+    seconds = max(60, int(seconds))
+    until = ((datetime.now(timezone.utc) + timedelta(seconds=seconds))
+             .isoformat(timespec="seconds").replace("+00:00", "Z"))
+    _engine_blocks(state)[name] = until
+    log("WARN", f"엔진 휴식 {name} → {until} ({seconds // 60}분) · {(reason or '')[:120]}")
+
+
+def quota_cooldown_seconds(error: str, default: int = 3600) -> int:
+    """429·한도 오류에서 리셋 시간(예: 'Resets in 162h30m5s')을 뽑아 대기 초를 돌려준다."""
+    text = str(error or "")
+    m = re.search(r"Resets?\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", text)
+    if m and any(m.groups()):
+        h, mi, s = (int(x or 0) for x in m.groups())
+        sec = h * 3600 + mi * 60 + s
+        if sec > 0:
+            return sec + 60
+    m = re.search(r"(?:retry|try again)[^\d]{0,24}(\d+)\s*(?:s|sec|seconds)", text, re.I)
+    if m:
+        return int(m.group(1)) + 5
+    return default
+
+
+def note_engine_failure(state: dict, name: str, error: str, default_seconds: int = 3600) -> None:
+    """한도 소진·인증 오류면 그 엔진을 잠시 쉬게 해 다음 작업이 곧바로 다른 엔진으로 넘어가게 한다."""
+    text = str(error or "")
+    if QUOTA_HINT_RE.search(text):
+        block_engine(state, name, quota_cooldown_seconds(text, default_seconds), text)
+    elif TRUST_HINT_RE.search(text) or re.search(r"invalid api key|\b401\b|\b403\b", text, re.I):
+        block_engine(state, name, 6 * 3600, text)
+
+
+def ask_model(system: str, user: str, user_compact: str = "",
+              state: dict | None = None) -> tuple[str, str]:
     """무료 라우트를 순서대로 시도한다. (응답, 모델 라벨)
 
     Gemini 는 긴 컨텍스트를 그대로, Groq 무료 티어는 분당 토큰 한도(8,000)가 있어
     축약한 컨텍스트(user_compact)로 넘긴다.
+    한도·429 로 쉬는 중인 엔진(state['engine_block'])은 건너뛰고 곧바로 다음 엔진으로 넘어간다.
     """
     models = [item.strip() for item in
               (os.environ.get("ROGI_GEMINI_MODELS")
@@ -237,7 +361,13 @@ def ask_model(system: str, user: str, user_compact: str = "") -> tuple[str, str]
     routes.append((f"groq:{os.environ.get('GROQ_MODEL', 'openai/gpt-oss-120b')}",
                    lambda: _groq(system, user_compact or user)))
     errors = []
+    tried = 0
     for label, call in routes:
+        engine_key = label.split(":", 1)[0]
+        if not engine_available(state, engine_key):
+            errors.append(f"{label} → 한도 휴식 중")
+            continue
+        tried += 1
         try:
             text = call()
             if text and text.strip():
@@ -246,6 +376,10 @@ def ask_model(system: str, user: str, user_compact: str = "") -> tuple[str, str]
         except Exception as error:  # 다음 후보로
             errors.append(f"{label} → {error}")
             log("WARN", f"모델 실패 {label}: {str(error)[:200]}")
+            if state is not None:
+                note_engine_failure(state, engine_key, str(error), 3600)
+    if tried == 0:
+        raise AllEnginesBlocked("모든 무료 API 엔진이 한도 휴식 중: " + " | ".join(errors)[:300])
     raise RuntimeError("모든 모델 실패: " + " | ".join(errors))
 
 
@@ -331,7 +465,7 @@ def dev_status_rank() -> dict[str, int]:
 
 def select_task(db, task_hint: str = "", limit: int = 60) -> dict | None:
     """로기 pending 지시 1건 — dev-status 대기 목록 순서대로, 목록에 없는새 지시는 먼저."""
-    where = ["t.assignee in ('로기', 'rogi', 'Rogi')", "t.status = 'pending'"]
+    where = [f"t.assignee in {TEAM_ASSIGNEES_SQL}", "t.status = 'pending'"]
     if task_hint:
         where.append(f"t.id::text like {lit(task_hint.lower() + '%')}")
     sql = f"""
@@ -406,7 +540,8 @@ def claim_task(db, task_id: str) -> bool:
     return bool(isinstance(rows, list) and rows)
 
 
-def set_status(db, task_id: str, status: str, details: dict, from_status: str = "in_progress") -> None:
+def set_status(db, task_id: str, status: str, details: dict, from_status: str = "in_progress",
+               agent_key: str = AGENT_KEY) -> None:
     sql = f"""
     with upd as (
       update public.tasks set status = {lit(status)}, updated_at = now()
@@ -415,7 +550,7 @@ def set_status(db, task_id: str, status: str, details: dict, from_status: str = 
     )
     insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, actor_id, details)
     select upd.id, 'status_changed', {lit(from_status)}, {lit(status)}, 'agent',
-           (select id from public.agents where agent_key = {lit(AGENT_KEY)}),
+           (select id from public.agents where agent_key = {lit(agent_key)}),
            {lit(json.dumps(details, ensure_ascii=False))}::jsonb
     from upd
     returning task_id::text as id
@@ -426,12 +561,12 @@ def set_status(db, task_id: str, status: str, details: dict, from_status: str = 
         log("WARN", f"상태 기록 실패 {task_id[:8]} → {status}: {error}")
 
 
-def say(db, body: str, task_id: str = "") -> None:
-    """로기 명의로 메신저에 한 줄 남긴다(사내 메신저 = public.messages)."""
+def say(db, body: str, task_id: str = "", agent_key: str = AGENT_KEY) -> None:
+    """담당 직원(로기/코디) 명의로 메신저에 한 줄 남긴다(사내 메신저 = public.messages)."""
     sql = f"""
     insert into public.messages (task_id, sender_type, sender_id, body)
     values ({lit(task_id) + '::uuid' if task_id else 'null'}, 'agent',
-            (select id from public.agents where agent_key = {lit(AGENT_KEY)}),
+            (select id from public.agents where agent_key = {lit(agent_key)}),
             {lit(body[:2000])})
     returning id::text as id
     """
@@ -441,17 +576,28 @@ def say(db, body: str, task_id: str = "") -> None:
         log("WARN", f"메신저 기록 실패: {error}")
 
 
-def touch_agent(db, status: str, note: str) -> None:
+def touch_agent(db, status: str, note: str, agent_key: str = AGENT_KEY) -> None:
     if mw is not None:
-        mw.touch_agent(db, AGENT_KEY, status, note)
+        mw.touch_agent(db, agent_key, status, note)
         return
     sql = ("update public.agents set "
            f"status = {lit(status)}, status_note = {lit(note[:200])}, status_at = now(), "
-           f"last_seen_at = now() where agent_key = {lit(AGENT_KEY)}")
+           f"last_seen_at = now() where agent_key = {lit(agent_key)}")
     try:
         db.q(sql)
     except Exception:
         pass
+
+
+def reassign_task(db, task_id: str, member: str) -> None:
+    """전산팀 자동배분 결과를 tasks.assignee 에 남긴다(로기 ↔ 코디)."""
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    sql = (f"update public.tasks set assignee = {lit(member_name)}, updated_at = now() "
+           f"where id = {lit(task_id)}::uuid returning id::text as id")
+    try:
+        db.q(sql)
+    except Exception as error:
+        log("WARN", f"담당 자동배분 저장 실패 {task_id[:8]}: {error}")
 
 
 # ---------------------------------------------------------------- dev-status 동기화
@@ -531,6 +677,13 @@ def pick_repo(task: dict) -> tuple[Path, str]:
     text = (task.get("title") or "") + " " + (task.get("description") or "")
     default = Path(os.environ.get("ROGI_REPO") or BASE_DIR.parent).resolve()
     rider = Path(os.environ.get("ROGI_RIDER_REPO") or (BASE_DIR.parent.parent / "rider-manager")).resolve()
+    hint = REPO_HINT_RE.search(text)  # 지시문에 `대상 저장소: <이름>` 이 있으면 그 저장소를 먼저 믿는다
+    if hint:
+        name = hint.group(1).strip().strip("/").rstrip(".").strip()
+        target = rider if name == rider.name else default if name == default.name else None
+        if target is not None and target.exists():
+            return target, target.name
+        log("WARN", f"대상 저장소 지정을 적용하지 못했습니다({name}) — 기본 경로로 갑니다")
     if REPO_KEYWORDS.search(text) and rider.exists():
         return rider, "rider-manager"
     return default, default.name
@@ -571,7 +724,7 @@ def recover_interrupted(db, state: dict) -> str:
         rows = db.q("""
         select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
           select t.id::text as id from public.tasks t
-          where t.status = 'in_progress' and t.assignee in ('로기', 'rogi', 'Rogi')
+          where t.status = 'in_progress' and t.assignee in ('로기', 'rogi', 'Rogi', '코디', 'cody', 'Cody')
             and t.updated_at < now() - interval '90 seconds'
             and coalesce((select e.details->>'review' from public.task_events e
                           where e.task_id = t.id and e.event_type = 'status_changed'
@@ -609,9 +762,10 @@ def safe_relpath(rel: str) -> str | None:
     if not rel or rel.startswith("/") or ".." in Path(rel).parts:
         return None
     parts = Path(rel).parts
-    if any(part in DENY_DIRS for part in parts[:-1]):
+    if any(part in DENY_DIRS or part == ".opencode" or part.startswith(".aider") for part in parts[:-1]):
         return None
-    if Path(rel).name in DENY_NAMES or Path(rel).name.startswith(".env"):
+    if (Path(rel).name in DENY_NAMES or Path(rel).name.startswith(".env")
+            or Path(rel).name.startswith(".aider")):
         return None
     if Path(rel).suffix.lower() not in ALLOW_EXT:
         return None
@@ -709,14 +863,15 @@ def build_context(files: dict[str, str], per_file: int = MAX_FILE_CHARS,
 
 
 # ---------------------------------------------------------------- 수정안
-def plan_files(instruction: str, title: str, files: list[str]) -> tuple[list[str], str]:
+def plan_files(instruction: str, title: str, files: list[str],
+               state: dict | None = None) -> tuple[list[str], str]:
     candidates = score_files(files, instruction, title)
     if len(candidates) <= 8:
         return candidates, "키워드 점수"
     listing = "\n".join(candidates)
     user = f"[지시]\n{title}\n{instruction[:1500]}\n\n[파일 목록]\n{listing}"
     try:
-        text, label = ask_model(SELECT_SYSTEM, user)
+        text, label = ask_model(SELECT_SYSTEM, user, state=state)
         data = parse_json_object(text)
         picked = [safe_relpath(rel) for rel in data.get("files", []) if isinstance(rel, str)]
         picked = [rel for rel in picked if rel and rel in files]
@@ -728,12 +883,13 @@ def plan_files(instruction: str, title: str, files: list[str]) -> tuple[list[str
     return candidates[:6], "키워드 점수"
 
 
-def make_patch(instruction: str, title: str, files: dict[str, str], repo: Path) -> tuple[dict, str]:
+def make_patch(instruction: str, title: str, files: dict[str, str], repo: Path,
+               state: dict | None = None) -> tuple[dict, str]:
     head = f"[지시]\n제목: {title}\n{instruction[:2500]}\n\n[저장소] {repo.name}\n\n"
     tail = "\n\n위 지시를 수행하는 JSON 수정안을 출력해라."
     user = head + "[파일]\n" + build_context(files) + tail
     compact = head + "[파일]\n" + build_context(files, COMPACT_FILE_CHARS, COMPACT_TOTAL_CHARS) + tail
-    text, label = ask_model(PATCH_SYSTEM, user, compact)
+    text, label = ask_model(PATCH_SYSTEM, user, compact, state=state)
     data = parse_json_object(text)
     if not isinstance(data.get("changes"), list):
         raise ValueError("changes 배열이 없습니다")
@@ -906,15 +1062,26 @@ def gemini_cli_path() -> str:
     return ""
 
 
-def cli_prompt(instruction: str, title: str, repo_name: str) -> str:
+def cli_prompt(instruction: str, title: str, repo_name: str, member: str = "rogi") -> str:
+    who = TEAM_MEMBERS.get(member, AGENT_NAME)
+    if member == "cody":
+        role_line = "너는 Lab Studio 전산팀 '코디'(프론트엔드·대형파일 담당)다. "
+        new_file_line = ("- 파일을 삭제하지 않는다. 임시·테스트·메모 파일은 만들지 않는다. "
+                         "새 파일은 기능별 작은 모듈(3,000~4,000자 이내, 첫 줄에 구조 주석)만 허용한다.\n")
+        split_line = ("- app.js·index.html 같은 큰 파일은 통째로 다시 쓰지 말고, 기능은 새 모듈 파일로 쪼개 "
+                      "최소 연결만 고친다.\n")
+    else:
+        role_line = "너는 Lab Studio 전산팀 '로기'(스크립트·DB 담당)다. "
+        new_file_line = ("- 파일을 삭제하지 않는다. **새 파일도 만들지 않는다**(임시·테스트·메모 파일 금지). "
+                         "이미 있는 파일만 고친다.\n")
+        split_line = "- 기존 코드 스타일과 구조를 유지하고, 요청 범위를 넘는 리팩터링은 하지 않는다.\n"
     return (
-        "너는 Lab Studio 전산 직원 '로기'다. 아래 작업지시를 지금 이 저장소에서 직접 수행해라.\n"
+        role_line + "아래 작업지시를 지금 이 저장소에서 직접 수행해라.\n"
         f"[작업지시] {title}\n{instruction}\n\n"
         "[지켜야 할 것]\n"
         f"- 작업 디렉토리는 이 저장소({repo_name}) 하나다. 다른 폴더·다른 저장소는 건드리지 않는다.\n"
         "- .env·비밀값·토큰·로그·state 파일, node_modules, .git, backup 폴더는 절대 수정하지 않는다.\n"
-        "- 파일을 삭제하지 않는다. **새 파일도 만들지 않는다**(임시·테스트·메모 파일 금지). 이미 있는 파일만 고친다.\n"
-        "- 기존 코드 스타일과 구조를 유지하고, 요청 범위를 넘는 리팩터링은 하지 않는다.\n"
+        + new_file_line + split_line +
         "- 고친 뒤에는 문법 검사(py_compile / node --check / JSON 파싱)로 스스로 확인한다.\n"
         "- git 명령(커밋·푸시·체크아웃)은 하지 않는다. 그것은 실행기가 한다.\n"
         "- 마지막 줄에 'CHANGED: <바뀐 파일 경로들>' 형식으로 한 줄만 남긴다.\n"
@@ -962,7 +1129,8 @@ def revert_tree(repo: Path, paths: list[str]) -> None:
     log("INFO", f"워킹트리 되돌림: {', '.join(paths)}")
 
 
-def run_gemini_cli(repo: Path, repo_name: str, instruction: str, title: str) -> dict:
+def run_gemini_cli(repo: Path, repo_name: str, instruction: str, title: str,
+                   member: str = "rogi") -> dict:
     """Gemini CLI 로 저장소를 직접 고친다. 실패해도 예외를 올리지 않고 사유만 돌려준다."""
     result = {"ok": False, "note": "", "files": [], "output": "", "engine": "cli"}
     if not CLI_ENABLED:
@@ -972,7 +1140,7 @@ def run_gemini_cli(repo: Path, repo_name: str, instruction: str, title: str) -> 
     if not exe:
         result["note"] = "gemini CLI 미설치"
         return result
-    argv = [exe, "-p", cli_prompt(instruction, title, repo_name),
+    argv = [exe, "-p", cli_prompt(instruction, title, repo_name, member=member),
             "--approval-mode", "yolo", "--skip-trust", "--output-format", "text"]
     model = os.environ.get("ROGI_CLI_MODEL", "").strip()
     if model:
@@ -996,7 +1164,8 @@ def worktree_paths(repo: Path) -> set[str]:
     return paths
 
 
-def run_agy_cli(repo: Path, repo_name: str, instruction: str, title: str) -> dict:
+def run_agy_cli(repo: Path, repo_name: str, instruction: str, title: str,
+                member: str = "rogi") -> dict:
     """Antigravity CLI(`agy`) 로 저장소를 직접 고친다. 실패해도 예외 없이 사유만 돌려준다."""
     result = {"ok": False, "note": "", "files": [], "output": "", "engine": "agy"}
     if not AGY_ENABLED:
@@ -1007,7 +1176,7 @@ def run_agy_cli(repo: Path, repo_name: str, instruction: str, title: str) -> dic
         result["note"] = "agy(Antigravity CLI) 미설치"
         return result
     timeout = int(os.environ.get("ROGI_AGY_TIMEOUT", str(CLI_TIMEOUT)))
-    argv = [exe, "-p", cli_prompt(instruction, title, repo_name),
+    argv = [exe, "-p", cli_prompt(instruction, title, repo_name, member=member),
             "--dangerously-skip-permissions",  # headless 는 권한을 물어볼 수 없다(명시 승인)
             "--print-timeout", f"{max(30, timeout - 30)}s",
             "--output-format", "text", "--no-server"]
@@ -1065,110 +1234,298 @@ def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, time
     return result
 
 
-def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
-    """지시 1건 처리. 돌려주는 값은 결과 상태(completed/on_hold/skipped)."""
+def opencode_path() -> str:
+    """OpenCode CLI 실행 파일(.cmd) 경로 — 계정·키 없이 무료 모델로 돈다."""
+    for name in ("opencode.cmd", "opencode.exe", "opencode"):
+        found = shutil.which(name)
+        if found:
+            return found
+    appdata = os.environ.get("APPDATA") or ""
+    candidates = [Path(appdata) / "npm" / "opencode.cmd"] if appdata else []
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
+def run_opencode_cli(repo: Path, repo_name: str, instruction: str, title: str,
+                     model: str, member: str = "cody") -> dict:
+    """코디의 무료 프론트 엔진 — OpenCode CLI + 무료(제로보존) 모델."""
+    result = {"ok": False, "note": "", "files": [], "output": "", "engine": "opencode", "model": model}
+    if not env_flag("ROGI_OPENCODE", True):
+        result["note"] = "ROGI_OPENCODE=0"
+        return result
+    exe = opencode_path()
+    if not exe:
+        result["note"] = "opencode CLI 미설치"
+        return result
+    timeout = int(os.environ.get("ROGI_OPENCODE_TIMEOUT", str(CLI_TIMEOUT)))
+    prompt = cli_prompt(instruction, title, repo_name, member=member)
+    argv = [exe, "run", "--model", model, "--auto", "--dir", str(repo), prompt]
+    result = _run_cli_engine("opencode", argv, repo, repo_name, timeout, result)
+    result["engine"] = f"opencode:{model.split('/')[-1]}"
+    result["model"] = model
+    return result
+
+
+# ---------------------------------------------------------------- 임시 유료 프리랜서 (Aider + OpenRouter)
+# 대표님 승인(2026-12-18): OpenRouter $5~$10 종량제 + Aider. 큰 파일·UI 및 2회 실패 건만,
+# OPENROUTER_API_KEY 가 .env 에 있을 때만 돈다. 끝나면 무료 직원이 유지보수하도록 작은 모듈로 쪼갠다.
+FREELANCE_RULES = (
+    "\n[프리랜서 필수 조건 — 무료 직원이 유지보수할 수 있도록]\n"
+    "- 완료 후 무료 직원(로기·코디)이 유지보수할 수 있도록 기능별 작은 모듈 파일(3,000~4,000자 이내)로 분리하고 "
+    "각 파일 상단에 구조 주석(파일 역할·주요 함수·연결 지점)을 남길 것.\n"
+    "- 기존 큰 파일(app.js·index.html 등)은 통째로 덮어쓰지 말고, 새 모듈을 불러오거나 호출하는 최소 연결만 고칠 것.\n"
+    "- .env·비밀값·토큰·로그·state 파일, node_modules, .git, backup 폴더는 절대 수정하지 않는다. 파일을 삭제하지 않는다.\n"
+    "- git 명령(커밋·푸시·체크아웃)은 하지 않는다. 고친 뒤 문법 검사(node --check / py_compile / JSON 파싱)로 스스로 확인한다.\n"
+)
+
+
+def freelance_model() -> str:
+    return os.environ.get("ROGI_FREELANCE_MODEL", "").strip() or DEFAULT_FREELANCE_MODEL
+
+
+def freelance_ready() -> bool:
+    return bool(os.environ.get("OPENROUTER_API_KEY", "").strip()) and env_flag("ROGI_FREELANCE", True)
+
+
+def aider_path() -> str:
+    for name in ("aider.exe", "aider.cmd", "aider"):
+        found = shutil.which(name)
+        if found:
+            return found
+    local = os.environ.get("LOCALAPPDATA") or ""
+    candidates = []
+    if local:
+        candidates += [Path(local) / "Programs" / "Python" / "Python312" / "Scripts" / "aider.exe"]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
+def freelance_prompt(instruction: str, title: str, repo_name: str) -> str:
+    return (
+        "너는 Lab Studio 전산팀의 임시 프리랜서 개발자(유료 OpenRouter 경유)다. "
+        "아래 작업지시를 지금 이 저장소에서 직접 수행해라.\n"
+        f"[작업지시] {title}\n{instruction}\n\n"
+        f"- 작업 디렉토리는 이 저장소({repo_name}) 하나다. 다른 폴더·다른 저장소는 건드리지 않는다.\n"
+        + FREELANCE_RULES
+    )
+
+
+def _cleanup_aider_artifacts(repo: Path) -> None:
+    for name in (".aider.chat.history.md", ".aider.input.history", ".aider.analytics.log"):
+        try:
+            (repo / name).unlink()
+        except OSError:
+            pass
+    for path in repo.glob(".aider.tags.cache.v*"):
+        try:
+            shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str,
+                        member: str, state: dict) -> dict:
+    """Aider + OpenRouter 프리랜서 실행. 실패해도 예외 없이 사유만 돌려준다(→ 무료 팀 엔진으로 폴백)."""
+    model = freelance_model()
+    result = {"ok": False, "note": "", "files": [], "output": "", "engine": "freelance",
+              "model": model, "cost": None}
+    if not env_flag("ROGI_FREELANCE", True):
+        result["note"] = "ROGI_FREELANCE=0"
+        return result
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not key:
+        result["note"] = "OPENROUTER_API_KEY 없음"
+        return result
+    exe = aider_path()
+    if not exe:
+        result["note"] = "aider 미설치"
+        return result
+    files = list_repo_files(repo)
+    picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES] if (repo / rel).exists()]
+    if not picked:
+        result["note"] = "aider 에 넘길 파일을 찾지 못했습니다"
+        return result
+    timeout = int(os.environ.get("ROGI_FREELANCE_TIMEOUT", "600"))
+    before = worktree_paths(repo)
+    argv = [exe, "--yes", "--no-auto-commits", "--analytics-disable", "--no-check-update",
+            "--no-show-model-warnings", "--no-gitignore", "--model", model,
+            "--message", freelance_prompt(instruction, title, repo_name), *picked]
+    env = _cli_engine_env()
+    env["OPENROUTER_API_KEY"] = key
+    env["PYTHONIOENCODING"] = "utf-8"
+    log("INFO", f"프리랜서(aider) 실행 — {repo_name} · {model} · 파일 {len(picked)}개 (timeout {timeout}s)")
+    try:
+        proc = subprocess.run(argv, cwd=str(repo), capture_output=True, timeout=timeout,
+                              env=env, **proc_flags())
+    except subprocess.TimeoutExpired:
+        result["note"] = f"aider 시간 초과({timeout}s)"
+        log("WARN", result["note"])
+        _cleanup_aider_artifacts(repo)
+        return result
+    except OSError as error:
+        result["note"] = f"aider 실행 실패: {error}"
+        log("WARN", result["note"])
+        return result
+    out = ((proc.stdout or b"").decode("utf-8", "replace")
+           + (proc.stderr or b"").decode("utf-8", "replace")).strip()
+    result["output"] = out[-4000:]
+    costs = re.findall(r"Cost:\s*\$([0-9]+(?:\.[0-9]+)?)", out)
+    if costs:
+        try:
+            result["cost"] = float(costs[-1])
+        except ValueError:
+            pass
+    _cleanup_aider_artifacts(repo)
+    good, bad = cli_changed_files(repo)
+    good = [rel for rel in good if not Path(rel).name.startswith(".aider")]
+    if before:
+        good = [rel for rel in good if rel not in before]
+        bad = [rel for rel in bad if rel not in before]
+    if bad:
+        revert_tree(repo, sorted(set(bad)))
+        log("WARN", f"금지 경로만 되돌림(aider): {', '.join(bad[:4])}")
+        good = [rel for rel in good if rel not in set(bad)]
+    if not good:
+        result["note"] = f"변경 0건 (rc={proc.returncode})"
+        log("INFO", f"프리랜서 쓸 만한 변경 없음 — 무료 팀 엔진으로 폴백 · {out[-200:]}")
+        return result
+    if len(good) > MAX_FILES + 2:
+        revert_tree(repo, good)
+        result["note"] = f"변경 파일 과다({len(good)}개) — 되돌림"
+        log("WARN", result["note"])
+        return result
+    result.update(ok=True, files=good)
+    return result
+
+
+def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: list[str],
+                       repo: Path, repo_name: str, state: dict, dry_run: bool,
+                       extra_note: str = "") -> str:
+    """CLI·프리랜서가 남긴 변경 → 구문 검증 → dev-status 검수대기 → 커밋·푸시 → DB·메신저."""
     task_id = task["id"]
     title = (task.get("title") or "").strip()[:120]
-    instruction = (task.get("description") or task.get("title") or "").strip()
-    log("INFO", f"지시 시작 {task_id[:8]}: {title}")
-
-    repo, repo_name = pick_repo(task)
-    if not (repo / ".git").exists():
-        reason = f"저장소를 찾지 못했습니다: {repo}"
-        log("ERROR", reason)
-        if not dry_run:
-            set_status(db, task_id, "on_hold", {"reason": reason, "repo": str(repo)}, from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] 착수하려 했지만 {repo_name} 저장소 경로를 찾지 못했습니다({repo}). 확인 부탁드립니다.", task_id)
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    problems = []
+    for rel in changed:
+        try:
+            text = (repo / rel).read_text(encoding="utf-8-sig")
+        except OSError as error:
+            problems.append(f"{rel}: 읽기 실패 {error}")
+            continue
+        check = verify(rel, text, tmpdir)
+        if check != "ok":
+            problems.append(f"{rel}: {check}")
+    if problems:
+        revert_tree(repo, changed)
+        reason = f"{engine_label} 수정이 구문 검증 실패 — " + " | ".join(problems)[:400]
+        log("WARN", reason)
+        set_status(db, task_id, "on_hold", {"reason": reason, "model": engine_label, "repo": repo_name},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[{member_name}] {engine_label} 수정본이 구문 검증을 통과하지 못해 되돌렸습니다. "
+                f"{problems[0][:120]}", task_id, agent_key=member)
         return "on_hold"
+    ds_note = ""
+    marked = mark_dev_status_review(repo, task_id)
+    if marked:
+        ds_rel, ds_code, ds_text = marked
+        (repo / ds_rel).write_text(ds_text, encoding="utf-8", newline="")
+        if ds_rel not in changed:
+            changed.append(ds_rel)
+        ds_note = f" · {ds_code} 검수대기"
+    message = (f"{member}({engine_label}): {title[:100]}"
+               f"\n\n{engine_label} 자동 반영 · task #{task_id[:8]}")
+    ok, sha, detail = commit_and_push(repo, changed, message)
+    if not ok:
+        revert_tree(repo, changed)
+        log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
+        set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": engine_label,
+                                            "repo": repo_name, "files": changed},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[{member_name}] 수정은 됐지만 커밋·푸시에서 막혔습니다 — "
+                f"{detail[:140]}. 파일은 원래대로 되돌렸습니다.", task_id, agent_key=member)
+        return "on_hold"
+    set_status(db, task_id, "in_progress", {"review": "검수대기", "commit": sha, "model": engine_label,
+                                            "repo": repo_name, "files": changed,
+                                            "summary": f"{engine_label} 직접 수정"},
+               from_status="in_progress", agent_key=member)
+    say(db, f"[{member_name}{extra_note}] 개발완료({engine_label}) — {title[:60]} · 커밋 {sha} · "
+            f"{', '.join(changed)}{ds_note} | 루다 검수대기(전산팀은 다음 순위로 넘어감)",
+        task_id, agent_key=member)
+    touch_agent(db, "idle", f"개발완료·검수대기({engine_label}) — {sha} ({datetime.now(KST):%H:%M})",
+                agent_key=member)
+    state["last_commit"] = {"commit": sha, "files": changed, "at": now_iso(), "engine": engine_label}
+    log("INFO", f"개발완료·검수대기({engine_label}) {task_id[:8]} → 커밋 {sha} ({', '.join(changed)})")
+    return "review"
 
-    dirty = repo_dirty(repo)
-    if dirty:
-        log("WARN", f"{repo_name} 미커밋 변경이 있어 이번엔 손대지 않습니다: {dirty.splitlines()[0][:80]}")
-        if not dry_run:
-            # 보류 메시지는 점검 시작 시 이미 한 번 걸러지므로 여기서는 기록만 한다(30초 반복 방지)
-            set_status(db, task_id, "pending", {"reason": "repo dirty", "repo": str(repo)},
-                       from_status="in_progress")
-        return "skipped"
 
-    # ① CLI 엔진 — Antigravity(agy) → Gemini CLI 순서로 저장소를 직접 고친다(설치·인증돼 있을 때만)
-    if not dry_run:
-        for engine_name, engine_call in (("agy", run_agy_cli), ("gemini-cli", run_gemini_cli)):
-            cli = engine_call(repo, repo_name, instruction, title)
-            if not cli.get("ok"):
-                log("INFO", f"{engine_name} 경로 미사용 — {cli.get('note') or '사유 없음'} → 다음 엔진")
-                continue
-            engine_label = str(cli.get("engine") or engine_name)
-            changed = list(cli.get("files") or [])
-            log("INFO", f"{engine_label} 변경 {len(changed)}개: {', '.join(changed)}")
-            tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
-            tmpdir.mkdir(parents=True, exist_ok=True)
-            problems = []
-            for rel in changed:
-                try:
-                    text = (repo / rel).read_text(encoding="utf-8-sig")
-                except OSError as error:
-                    problems.append(f"{rel}: 읽기 실패 {error}")
-                    continue
-                check = verify(rel, text, tmpdir)
-                if check != "ok":
-                    problems.append(f"{rel}: {check}")
-            if problems:
-                revert_tree(repo, changed)
-                reason = f"{engine_label} 수정이 구문 검증 실패 — " + " | ".join(problems)[:400]
-                log("WARN", reason)
-                set_status(db, task_id, "on_hold", {"reason": reason, "model": engine_label,
-                                                    "repo": repo_name}, from_status="in_progress")
-                say(db, f"[{AGENT_NAME}] {engine_label} 수정본이 구문 검증을 통과하지 못해 되돌렸습니다. "
-                        f"{problems[0][:120]}", task_id)
-                return "on_hold"
-            ds_note = ""
-            marked = mark_dev_status_review(repo, task_id)
-            if marked:
-                ds_rel, ds_code, ds_text = marked
-                (repo / ds_rel).write_text(ds_text, encoding="utf-8", newline="")
-                if ds_rel not in changed:
-                    changed.append(ds_rel)
-                ds_note = f" · {ds_code} 검수대기"
-            message = (f"rogi({engine_name}): {title[:100]}"
-                       f"\n\n{engine_label} 자동 반영 · task #{task_id[:8]}")
-            ok, sha, detail = commit_and_push(repo, changed, message)
-            if not ok:
-                revert_tree(repo, changed)
-                log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
-                set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": engine_label,
-                                                    "repo": repo_name, "files": changed},
-                           from_status="in_progress")
-                say(db, f"[{AGENT_NAME}] 수정은 됐지만 커밋·푸시에서 막혔습니다 — "
-                        f"{detail[:140]}. 파일은 원래대로 되돌렸습니다.", task_id)
-                return "on_hold"
-            set_status(db, task_id, "in_progress", {"review": "검수대기", "commit": sha,
-                                                   "model": engine_label, "repo": repo_name,
-                                                   "files": changed,
-                                                   "summary": f"{engine_label} 직접 수정"},
-                       from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] 개발완료({engine_label}) — {title[:60]} · 커밋 {sha} · "
-                    f"{', '.join(changed)}{ds_note} | 루다 검수대기(로기는 다음 순위로 넘어감)", task_id)
-            touch_agent(db, "idle", f"개발완료·검수대기({engine_label}) — {sha} ({datetime.now(KST):%H:%M})")
-            state["last_commit"] = {"commit": sha, "files": changed, "at": now_iso(),
-                                    "engine": engine_label}
-            log("INFO", f"개발완료·검수대기({engine_label}) {task_id[:8]} → 커밋 {sha} ({', '.join(changed)})")
-            return "review"
+def cli_engine_specs() -> list[tuple[str, str]]:
+    """무료 CLI 엔진 순서 — 코디(프론트) OpenCode 무료 모델 → agy → gemini-cli."""
+    specs: list[tuple[str, str]] = [("opencode", model) for model in opencode_models()]
+    specs.append(("agy", ""))
+    specs.append(("gemini-cli", ""))
+    return specs
 
+
+def cli_engine_key(kind: str, model: str) -> str:
+    return f"opencode:{model}" if kind == "opencode" else kind
+
+
+def try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, state, dry_run):
+    """무료 CLI 엔진을 순서대로 시도한다. 하나라도 성공하면 결과 상태를, 모두 안 되면 None."""
+    for kind, model in cli_engine_specs():
+        key = cli_engine_key(kind, model)
+        if not engine_available(state, key):
+            log("INFO", f"CLI 엔진 {key} 한도·차단 휴식 중 — 건너뜀")
+            continue
+        if kind == "opencode":
+            cli = run_opencode_cli(repo, repo_name, instruction, title, model, member=member)
+        elif kind == "agy":
+            cli = run_agy_cli(repo, repo_name, instruction, title, member=member)
+        else:
+            cli = run_gemini_cli(repo, repo_name, instruction, title, member=member)
+        if not cli.get("ok"):
+            log("INFO", f"{key} 경로 미사용 — {cli.get('note') or '사유 없음'} → 다음 엔진")
+            note_engine_failure(state, key, (cli.get("output") or "") + " " + (cli.get("note") or ""), 1800)
+            write_state(state)
+            continue
+        changed = list(cli.get("files") or [])
+        log("INFO", f"{key} 변경 {len(changed)}개: {', '.join(changed)}")
+        return finish_cli_changes(db, task, member, str(cli.get("engine") or key), changed,
+                                  repo, repo_name, state, dry_run)
+    return None
+
+
+def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run):
+    """무료 API(Gemini API → Groq) 패치 경로. 시도할 API 엔진이 하나도 없으면 None(다른 엔진으로 인계)."""
+    task_id = task["id"]
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
     files = list_repo_files(repo)
     if not files:
         reason = "저장소 파일 목록을 읽지 못했습니다"
         if not dry_run:
-            set_status(db, task_id, "on_hold", {"reason": reason}, from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] {reason}. 저장소 상태 확인이 필요합니다.", task_id)
+            set_status(db, task_id, "on_hold", {"reason": reason}, from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] {reason}. 저장소 상태 확인이 필요합니다.", task_id, agent_key=member)
         return "on_hold"
+    if not any(engine_available(state, key) for key in ("gemini", "groq")):
+        log("INFO", "무료 API 엔진(gemini·groq) 모두 한도 휴식 중 — 다른 엔진으로 인계")
+        return None
 
-    picked, pick_reason = plan_files(instruction, title, files)
+    picked, pick_reason = plan_files(instruction, title, files, state)
     contents = {rel: read_text(repo, rel) for rel in picked}
     contents = {rel: text for rel, text in contents.items() if text}
     log("INFO", f"대상 파일 {len(contents)}개 ({pick_reason}): {', '.join(contents) or '(없음)'}")
 
     try:
-        data, model = make_patch(instruction, title, contents, repo)
+        data, model = make_patch(instruction, title, contents, repo, state)
+    except AllEnginesBlocked as error:
+        log("WARN", f"무료 API 엔진 모두 한도 휴식 중({task_id[:8]}) — 다른 엔진으로 인계: {str(error)[:120]}")
+        return None
     except Exception as error:
         attempts = int(state.get("retry", {}).get(task_id, 0)) + 1
         if not dry_run and attempts < MAX_MODEL_ATTEMPTS:
@@ -1176,8 +1533,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
             state.setdefault("retry", {})[task_id] = attempts
             set_status(db, task_id, "pending",
                        {"reason": f"model error {attempts}/{MAX_MODEL_ATTEMPTS}: {str(error)[:200]}",
-                        "repo": repo_name}, from_status="in_progress")
-            touch_agent(db, "working", f"모델 응답 지연 — {attempts}/{MAX_MODEL_ATTEMPTS} 재시도 대기")
+                        "repo": repo_name}, from_status="in_progress", agent_key=member)
+            touch_agent(db, "working", f"모델 응답 지연 — {attempts}/{MAX_MODEL_ATTEMPTS} 재시도 대기",
+                        agent_key=member)
             log("WARN", f"수정안 생성 일시 실패({attempts}/{MAX_MODEL_ATTEMPTS}) — 다음 점검에서 재시도: {str(error)[:160]}")
             return "retry"
         reason = f"수정안 생성 실패: {error}"
@@ -1185,8 +1543,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         if not dry_run:
             state.get("retry", {}).pop(task_id, None)
             set_status(db, task_id, "on_hold", {"reason": reason[:500], "repo": repo_name},
-                       from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] 지시를 코드로 옮기지 못했습니다({str(error)[:120]}). 저장소를 더 좁혀 다시 지시해 주시면 바로 재시도하겠습니다.", task_id)
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] 지시를 코드로 옮기지 못했습니다({str(error)[:120]}). "
+                    f"저장소를 더 좁혀 다시 지시해 주시면 바로 재시도하겠습니다.", task_id, agent_key=member)
         return "on_hold"
 
     summary = str(data.get("summary") or "").strip()[:300]
@@ -1197,8 +1556,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         log("WARN", f"수정안 적용 불가 {task_id[:8]}: {reason}")
         if not dry_run:
             set_status(db, task_id, "on_hold", {"reason": reason[:400], "summary": summary,
-                                                "model": model, "repo": repo_name}, from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] 수정안을 적용할 수 없었습니다 — {reason[:150]}", task_id)
+                                                "model": model, "repo": repo_name},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] 수정안을 적용할 수 없었습니다 — {reason[:150]}", task_id, agent_key=member)
         return "on_hold"
 
     tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
@@ -1213,8 +1573,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         log("WARN", f"{reason}")
         if not dry_run:
             set_status(db, task_id, "on_hold", {"reason": reason, "model": model, "repo": repo_name},
-                       from_status="in_progress")
-            say(db, f"[{AGENT_NAME}] 수정안이 구문 검증을 통과하지 못해 적용하지 않았습니다(롤백 완료). {problems[0][:120]}", task_id)
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] 수정안이 구문 검증을 통과하지 못해 적용하지 않았습니다(롤백 완료). "
+                    f"{problems[0][:120]}", task_id, agent_key=member)
         return "on_hold"
 
     # dev-status.json 대기 목록에 이 지시가 있으면 '개발완료 · 검수대기(90%)'를 같은 커밋에 담는다
@@ -1273,20 +1634,107 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
                 path.write_text(original, encoding="utf-8", newline="")
         log("ERROR", f"커밋·푸시 실패 {task_id[:8]}: {detail}")
         set_status(db, task_id, "on_hold", {"reason": detail[:400], "model": model, "repo": repo_name,
-                                            "files": list(updated)}, from_status="in_progress")
-        say(db, f"[{AGENT_NAME}] 수정은 만들었지만 커밋·푸시에서 막혔습니다 — {detail[:140]}. 파일은 원래대로 되돌렸습니다.", task_id)
+                                            "files": list(updated)}, from_status="in_progress", agent_key=member)
+        say(db, f"[{member_name}] 수정은 만들었지만 커밋·푸시에서 막혔습니다 — {detail[:140]}. "
+                f"파일은 원래대로 되돌렸습니다.", task_id, agent_key=member)
         return "on_hold"
 
     set_status(db, task_id, "in_progress", {"review": "검수대기", "commit": sha, "model": model,
                                              "repo": repo_name, "files": list(updated),
-                                             "summary": summary}, from_status="in_progress")
-    say(db, f"[{AGENT_NAME}] 개발완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}{ds_note} "
-            f"| 루다 검수대기(로기는 다음 순위로 넘어감)", task_id)
-    touch_agent(db, "idle", f"개발완료·검수대기 — {sha} ({datetime.now(KST):%H:%M})")
+                                             "summary": summary}, from_status="in_progress", agent_key=member)
+    say(db, f"[{member_name}] 개발완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}{ds_note} "
+            f"| 루다 검수대기(전산팀은 다음 순위로 넘어감)", task_id, agent_key=member)
+    touch_agent(db, "idle", f"개발완료·검수대기 — {sha} ({datetime.now(KST):%H:%M})", agent_key=member)
     state["last_commit"] = {"commit": sha, "files": list(updated), "at": now_iso()}
     log("INFO", f"개발완료·검수대기 {task_id[:8]} → 커밋 {sha} ({', '.join(updated)})")
     return "review"
 
+
+def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
+    """지시 1건 처리. 돌려주는 값은 결과 상태(review/on_hold/retry/blocked/skipped/dry-run)."""
+    task_id = task["id"]
+    title = (task.get("title") or "").strip()[:120]
+    instruction = (task.get("description") or task.get("title") or "").strip()
+    member = classify_member(task)
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    kind_note = "UI·대형파일" if member == "cody" else "Python·SQL·작은 모듈"
+    log("INFO", f"지시 시작 {task_id[:8]}: {title} [담당 {member_name} · {kind_note}]")
+
+    repo, repo_name = pick_repo(task)
+    if not (repo / ".git").exists():
+        reason = f"저장소를 찾지 못했습니다: {repo}"
+        log("ERROR", reason)
+        if not dry_run:
+            set_status(db, task_id, "on_hold", {"reason": reason, "repo": str(repo)},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] 착수하려 했지만 {repo_name} 저장소 경로를 찾지 못했습니다({repo}). "
+                    f"확인 부탁드립니다.", task_id, agent_key=member)
+        return "on_hold"
+
+    dirty = repo_dirty(repo)
+    if dirty:
+        log("WARN", f"{repo_name} 미커밋 변경이 있어 이번엔 손대지 않습니다: {dirty.splitlines()[0][:80]}")
+        if not dry_run:
+            # 보류 메시지는 점검 시작 시 이미 한 번 걸러지므로 여기서는 기록만 한다(30초 반복 방지)
+            set_status(db, task_id, "pending", {"reason": "repo dirty", "repo": str(repo)},
+                       from_status="in_progress", agent_key=member)
+        return "skipped"
+
+    # 전산팀 자동배분 — 작업 성격과 맞지 않게 적힌 담당(로기↔코디)을 바로잡는다
+    prev_assignee = (task.get("assignee") or "").strip()
+    if not dry_run and prev_assignee != member_name:
+        reassign_task(db, task_id, member)
+        say(db, f"[전산팀 자동배분] {prev_assignee or '미지정'} → {member_name} ({kind_note}) — {title[:60]}",
+            task_id, agent_key=member)
+        log("INFO", f"전산팀 자동배분 {prev_assignee or '-'} → {member_name} ({kind_note}) {task_id[:8]}")
+        task["assignee"] = member_name
+
+    fails = int((state.get("task_fails") or {}).get(task_id, 0))
+    big = is_big_file_task(task)
+
+    if dry_run:
+        return run_api_patch(db, task, member, repo, repo_name, instruction, title, state, True) or "dry-run"
+
+    # ① 임시 유료 프리랜서(Aider + OpenRouter) — 큰 파일·UI 또는 2회 실패 건, OPENROUTER_API_KEY 가 있을 때만
+    if (freelance_ready() and engine_available(state, "freelance") and (big or fails >= 2)
+            and not (state.get("freelance_failed") or {}).get(task_id)):
+        fr = run_aider_freelance(repo, repo_name, instruction, title, member, state)
+        if fr.get("ok"):
+            cost = fr.get("cost")
+            note = f" · 프리랜서 ${cost:.4f}" if cost is not None else " · 프리랜서"
+            return finish_cli_changes(db, task, member, f"프리랜서(aider · {freelance_model().split('/')[-1]})",
+                                      list(fr.get("files") or []), repo, repo_name, state, dry_run,
+                                      extra_note=note)
+        log("WARN", f"프리랜서 경로 미사용 — {fr.get('note')} → 무료 팀 엔진으로 인계")
+        state.setdefault("freelance_failed", {})[task_id] = now_iso()
+        fr_text = (fr.get("output") or "") + " " + (fr.get("note") or "")
+        if re.search(r"401|402|403\b|invalid api key|insufficient|credit|no auth|unauthorized", fr_text, re.I):
+            block_engine(state, "freelance", 6 * 3600, fr.get("note") or "OpenRouter 인증·크레딧 오류")
+        write_state(state)
+
+    # ② 무료 팀 엔진 — 한쪽이 한도(429)면 대기 없이 곧바로 다음 엔진으로 인계(폴백)
+    #    코디(UI·대형파일): OpenCode 무료 CLI → agy → gemini-cli → (폴백) Gemini API → Groq API
+    #    로기(Python·SQL): Gemini API → Groq API → (폴백) OpenCode 무료 CLI → agy → gemini-cli
+    if member == "cody":
+        res = try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, state, dry_run)
+        if res:
+            return res
+        res = run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run)
+        if res:
+            return res
+    else:
+        res = run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run)
+        if res:
+            return res
+        res = try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, state, dry_run)
+        if res:
+            return res
+
+    set_status(db, task_id, "pending",
+               {"reason": "무료 엔진 모두 한도 휴식 중 — 대기 없이 다음 점검에서 재시도", "repo": repo_name},
+               from_status="in_progress", agent_key=member)
+    log("INFO", f"무료 엔진 모두 한도 휴식 중 {task_id[:8]} — pending 으로 되돌림(대기 없음)")
+    return "blocked"
 
 def note_status(db, state: dict, text: str, status: str = "idle") -> None:
     """로기 상태 문구를 바꾼다(같은 문구면 다시 쓰지 않는다 — DB 부하 방지)."""
@@ -1357,20 +1805,33 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
     if not claim_task(db, task["id"]):
         log("INFO", f"다른 워커가 먼저 잡았습니다 {task['id'][:8]}")
         return "skipped"
+    member = classify_member(task)
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    kind_note = "UI·대형파일" if member == "cody" else "Python·SQL·작은 모듈"
+    prev_assignee = (task.get("assignee") or "").strip()
+    dispatch = (f" · 자동배분 {prev_assignee}→{member_name}({kind_note})"
+                if prev_assignee and prev_assignee != member_name else f" · {kind_note}")
     started = state.get("started", [])
     if task["id"] not in started:
-        touch_agent(db, "working", f"자동개발 착수 — {(task.get('title') or '')[:40]}")
-        say(db, f"[{AGENT_NAME}] 착수 — {(task.get('title') or '')[:80]}", task["id"])
+        touch_agent(db, "working", f"자동개발 착수 — {(task.get('title') or '')[:40]}", agent_key=member)
+        say(db, f"[{member_name}] 착수{dispatch} — {(task.get('title') or '')[:80]}", task["id"],
+            agent_key=member)
         started = (started + [task["id"]])[-200:]
         state["started"] = started
     result = run_task(db, task, False, state)
+    task_fails = state.setdefault("task_fails", {})
     if result in ("completed", "review"):
         runs.append(now_iso())
         state["runs"] = runs
         state["fails_count"] = 0
         state.pop("pause_until", None)
         state.get("retry", {}).pop(task["id"], None)
+        task_fails.pop(task["id"], None)
+        state.get("freelance_failed", {}).pop(task["id"], None)
+    elif result == "retry":
+        task_fails[task["id"]] = int(task_fails.get(task["id"], 0)) + 1
     elif result == "on_hold":
+        task_fails[task["id"]] = int(task_fails.get(task["id"], 0)) + 1
         # 모델이 고칠 곳을 못 찾는 식으로 계속 보류만 쌓이면, 메신저 도배·무료 한도 낭비를 막고 쉰다
         state["fails_count"] = int(state.get("fails_count", 0)) + 1
         if state["fails_count"] >= MAX_FAILS_PER_HOUR:
