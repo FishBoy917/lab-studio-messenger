@@ -215,7 +215,11 @@ def _validate_script(data: dict) -> bool:
         tts = str(s.get("tts") or "").strip()
         if not text or not (tts or text):
             return False
-        clean.append({"text": text[:90], "tts": (tts or text)[:220]})
+        item = {"text": text[:90], "tts": (tts or text)[:220]}
+        ip = str(s.get("image_prompt") or "").strip()
+        if ip:
+            item["image_prompt"] = ip[:220]        # 2026-12-19: 장면별 실사 이미지 프롬프트(선택)
+        clean.append(item)
     data["scenes"] = clean
     first = data["scenes"][0]
     last = data["scenes"][-1]
@@ -280,8 +284,9 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. 한국어 TTS 는 1초에 약 {_char_rate(conf):.1f}글자 → 전체 tts 글자 수(공백 제외)를 약 {int(round(target_sec * _char_rate(conf)))}자로 맞춰라.\n"
         f"- 첫 장면 text·tts에는 반드시 숫자(금액·일수·개수 등)를 넣어라.\n"
         f"- 마지막 장면에는 시청자 질문과 '구독' 안내를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
+        f"- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, 세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
         f"- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
-        f"- 출력: {{\"title\": \"제목\", \"scenes\": [{{\"text\": \"...\", \"tts\": \"...\"}}]}}"
+        f"- 출력: {{\"title\": \"제목\", \"scenes\": [{{\"text\": \"...\", \"tts\": \"...\", \"image_prompt\": \"...\"}}]}}"
     )
     try:
         from mw_gemini import call_gemini
@@ -331,11 +336,26 @@ def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
 
 
 def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
-                 rate_override: str | None = None) -> tuple[Path, Path, str, str]:
-    """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt)."""
+                 rate_override: str | None = None) -> tuple[Path, Path, str, str, list]:
+    """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt).
+
+    2026-12-19: 장면마다 실사/시각 이미지 1장 확보(mw_a1_images) → script_json.scenes[].image 로 전달.
+    """
     DRAFT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
     bgm = _pick_bgm(conf.get("bgm", ""), video_id) if script.get("bgm") is not False else None
+    try:
+        from mw_a1_images import ensure_scene_images
+        images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log)
+    except Exception as error:  # noqa: BLE001 - 이미지 실패는 렌더를 막지 않는다(그라데이션 폴백)
+        log("WARN", f"A1 장면 이미지 준비 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
+        images = []
+    scenes_out = []
+    for idx, sc in enumerate(script.get("scenes") or []):
+        item = dict(sc)
+        if idx < len(images) and images[idx].get("path"):
+            item["image"] = images[idx]["path"]
+        scenes_out.append(item)
     script_json = {
         "title": script.get("title") or video_id,
         "voice": conf["voice"], "rate": rate_override or conf["rate"], "volume": "+0%",
@@ -343,7 +363,7 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         "bgm": bgm,
         "bgm_volume": BGM_VOLUME,      # 나레이션 대비 약 -20dB (정의 -18~-22dB)
         "lufs": conf.get("lufs"),      # 채널 LUFS 목표 (등대·벡터·눈깜빡 -16 / 쉼표·가끔 -15)
-        "scenes": script["scenes"],
+        "scenes": scenes_out,
     }
     draft_json = DRAFT_DIR / f"{video_id}.json"
     draft_json.write_text(json.dumps(script_json, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -362,23 +382,38 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
     srt_src = draft_mp4.with_suffix(".srt")
     if srt_src.exists():
         shutil.move(str(srt_src), str(review_mp4.with_suffix(".srt")))
-    return review_mp4, draft_json, (run.stdout or "")[-500:], (bgm or "")
+    return review_mp4, draft_json, (run.stdout or "")[-500:], (bgm or ""), images
 
 
 # ====================================================================== Storage
-def upload_to_storage(local_path: Path, key: str) -> str:
+def upload_to_storage(local_path: Path, key: str, content_type: str = "video/mp4") -> str:
     url = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{key}"
     data = local_path.read_bytes()
     req = urllib.request.Request(url, data=data, method="POST", headers={
         "apikey": SUPABASE_PUBLISHABLE,
         "Authorization": "Bearer " + SUPABASE_PUBLISHABLE,
-        "Content-Type": "video/mp4",
+        "Content-Type": content_type,
         "x-upsert": "true",
         "User-Agent": "lab-studio-a1/1.0",
     })
     with urllib.request.urlopen(req, timeout=180) as resp:
         resp.read()
     return f"{SUPABASE_URL}/storage/v1/object/public/{STORAGE_BUCKET}/{key}"
+
+
+def make_thumbnail(mp4: Path) -> Path:
+    """첫 프레임(1초 지점) JPEG 썸네일 → <mp4>.jpg (poster 용)."""
+    thumb = mp4.with_suffix(".jpg")
+    ff = _tool("ffmpeg")
+    for ss in ("1", "0"):
+        run = subprocess.run(
+            [ff, "-y", "-v", "error", "-ss", ss, "-i", str(mp4), "-frames:v", "1",
+             "-q:v", "4", str(thumb)],
+            capture_output=True, encoding="utf-8", errors="replace", **proc_flags(),
+        )
+        if run.returncode == 0 and thumb.exists() and thumb.stat().st_size > 2000:
+            return thumb
+    raise RuntimeError("썸네일 추출 실패: " + str(mp4))
 
 
 # ====================================================================== 마크(Gemini) 1차 시청각 검수
@@ -508,22 +543,27 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
 def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: Path,
                   video_url: str, verdict: dict, duration: float, sha: str,
                   revision_round: int = 0, parent_id: str = "", revision_note: str = "",
-                  source: str = "") -> str:
+                  source: str = "", thumb_url: str = "") -> str:
     meta = {
         "video_id": video_id, "script": job.get("script_meta") or {},
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
         "task_id": job.get("task_id") or "", "slot_title": job.get("slot_title") or "",
         "format_version": FORMAT_VERSION,
         "bgm": job.get("bgm_used") or "", "lufs": conf.get("lufs"),
+        "images": [
+            {"scene": r.get("scene"), "source": r.get("source"), "credit": str(r.get("credit") or "")[:120],
+             "prompt": str(r.get("prompt") or "")[:160]}
+            for r in (job.get("images_meta") or []) if isinstance(r, dict)
+        ],
     }
     sql = f"""
     insert into public.mp4_reviews
-      (id, channel, channel_name, title, file_path, video_url, duration_sec, size_bytes, file_hash,
+      (id, channel, channel_name, title, file_path, video_url, thumb_url, duration_sec, size_bytes, file_hash,
        status, mark_overall, mark_summary, mark_result, mark_model, slot_key, run_date, source,
        revision_round, parent_id, revision_note, meta)
     values (
       {lit(video_id)}::uuid, {lit(conf['key'])}, {lit(conf['name'])}, {lit(title[:190])},
-      {lit(str(mp4))}, {lit(video_url)}, {round(float(duration), 2)}, {int(mp4.stat().st_size)},
+      {lit(str(mp4))}, {lit(video_url)}, {lit(thumb_url or '')}, {round(float(duration), 2)}, {int(mp4.stat().st_size)},
       {lit(sha)}, 'pending', {lit(verdict.get('overall') or 'fail')},
       {lit(verdict.get('summary') or '')}, {_jsonb(verdict)},
       {lit(verdict.get('model') or '')}, {lit(job.get('slot_key') or '')},
@@ -554,8 +594,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
 
-    mp4, draft_json, render_out, bgm_used = render_video(script, conf, video_id, channel_name)
+    mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, channel_name)
     job["bgm_used"] = bgm_used
+    job["images_meta"] = images
     duration = ffprobe_duration(mp4)
     log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes")
 
@@ -572,9 +613,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             new_pct = max(-20, min(70, new_pct))
             if new_pct > rate_pct:
                 rate_pct = new_pct
-                mp4, draft_json, render_out, bgm_used = render_video(
+                mp4, draft_json, render_out, bgm_used, images = render_video(
                     script, conf, video_id, channel_name, rate_override=f"{rate_pct:+d}%")
                 job["bgm_used"] = bgm_used
+                job["images_meta"] = images
                 duration = ffprobe_duration(mp4)
                 log("INFO", f"A1 렌더 재시도 {video_id[:8]} · 속도 {rate_pct:+d}% · {duration:.2f}초")
                 continue
@@ -586,14 +628,21 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 f"장면 수는 그대로 두고 문장만 조정하라.")
         script, script_src = compose_script(job, conf, extra_hint=hint)
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
-        mp4, draft_json, render_out, bgm_used = render_video(script, conf, video_id, channel_name)
+        mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, channel_name)
         job["bgm_used"] = bgm_used
+        job["images_meta"] = images
         duration = ffprobe_duration(mp4)
         log("INFO", f"A1 렌더 재시도 {video_id[:8]} · {duration:.2f}초")
 
     sha = _sha256(mp4)
     storage_key = f"{video_id[:8]}-{conf['key']}-{datetime.now(KST).strftime('%Y%m%d-%H%M%S')}.mp4"
     video_url = upload_to_storage(mp4, storage_key)
+    thumb_url = ""
+    try:
+        thumb = make_thumbnail(mp4)
+        thumb_url = upload_to_storage(thumb, storage_key[:-4] + "-thumb.jpg", "image/jpeg")
+    except Exception as error:  # noqa: BLE001 - 썸네일 실패는 제작을 막지 않는다
+        log("WARN", f"A1 썸네일 업로드 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
 
     verdict = audit_video(mp4, job, conf, script, duration)
     log("INFO", f"마크 검수 {video_id[:8]} → {verdict.get('overall')} ({verdict.get('model')})")
@@ -601,17 +650,17 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     title = (script.get("title") or topic)[:120]
     if verdict.get("overall") != "pass":
         return {"ok": False, "video_id": video_id, "reason": "mark_fail", "verdict": verdict,
-                "mp4": str(mp4), "video_url": video_url, "duration": duration,
+                "mp4": str(mp4), "video_url": video_url, "thumb_url": thumb_url, "duration": duration,
                 "job": job, "title": title, "script": script}
 
     review_id = insert_review(
         db, video_id=video_id, job=job, conf=conf, title=title, mp4=mp4, video_url=video_url,
         verdict=verdict, duration=duration, sha=sha, revision_round=revision_round,
-        parent_id=parent_id, revision_note=revision_note,
+        parent_id=parent_id, revision_note=revision_note, thumb_url=thumb_url,
     )
     return {"ok": True, "review_id": review_id, "video_id": video_id, "video_url": video_url,
-            "duration": duration, "verdict": verdict, "title": title, "sha": sha,
-            "file_path": str(mp4), "job": job}
+            "thumb_url": thumb_url, "duration": duration, "verdict": verdict, "title": title,
+            "sha": sha, "file_path": str(mp4), "job": job}
 
 
 # ====================================================================== 핸들러 진입점
@@ -659,6 +708,6 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
             f"{result['title'][:60]} · {result['duration']:.1f}초 · review #{result['review_id'][:8]}")
     return {"status": "done", "note": note, "link": result["video_url"] or "",
             "evidence": {"mp4_review_id": result["review_id"], "video_url": result["video_url"],
-                         "mark_overall": verdict.get("overall"), "mark_model": verdict.get("model"),
+                         "thumb_url": result.get("thumb_url") or "", "mark_overall": verdict.get("overall"), "mark_model": verdict.get("model"),
                          "duration_sec": round(result["duration"], 2), "channel": result["job"].get("channel"),
                          "slot_key": slot_key, "title": result["title"], "file_path": result["file_path"]}}

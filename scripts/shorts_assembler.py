@@ -131,6 +131,40 @@ def ffprobe_duration(path: Path) -> float:
         die(f"길이를 읽지 못했습니다: {path}")
 
 
+# 모바일(안드로이드 크롬·삼성 인터넷·인앱 웹뷰) 호환 인코딩 고정값 — 2026-12-19
+#  · h264 Main L4.0 yuv420p  · AAC-LC 44.1kHz 스테레오  · 전 출력 +faststart
+#  (기존: libx264 기본 High · loudnorm 뒤 AAC 96kHz 모노 → 안드로이드 MediaCodec 디코더 실패)
+VIDEO_PROFILE_ARGS = ["-profile:v", "main", "-level", "4.0", "-pix_fmt", "yuv420p"]
+AUDIO_ARGS = ["-ar", "44100", "-ac", "2"]
+FASTSTART_ARGS = ["-movflags", "+faststart"]
+
+
+def ffprobe_video_info(path: Path) -> dict:
+    """출력 검증용 — 첫 비디오/오디오 스트림의 profile·level·pix_fmt·sample_rate·channels."""
+    out = subprocess.run(
+        [need_tool("ffprobe"), "-v", "error", "-show_entries",
+         "stream=codec_type,codec_name,profile,level,pix_fmt,width,height,sample_rate,channels",
+         "-of", "json", str(path)], capture_output=True, text=True,
+    )
+    info: dict = {}
+    try:
+        streams = (json.loads(out.stdout or "{}").get("streams") or [])
+    except ValueError:
+        return info
+    for st in streams:
+        if st.get("codec_type") == "video" and "video_codec" not in info:
+            info["video_codec"] = st.get("codec_name")
+            info["video_profile"] = st.get("profile")
+            info["video_level"] = st.get("level")
+            info["pix_fmt"] = st.get("pix_fmt")
+        if st.get("codec_type") == "audio" and "audio_codec" not in info:
+            info["audio_codec"] = st.get("codec_name")
+            info["audio_profile"] = st.get("profile")
+            info["audio_sample_rate"] = st.get("sample_rate")
+            info["audio_channels"] = st.get("channels")
+    return info
+
+
 def run(cmd: list[str], what: str) -> None:
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -455,7 +489,8 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
     tmp_v = work / "video_only.mp4"
     run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
          "-vf", f"scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p",
-         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-t", f"{total:.3f}", str(tmp_v)],
+         "-c:v", "libx264", "-preset", "medium", "-crf", "20", *VIDEO_PROFILE_ARGS,
+         "-t", f"{total:.3f}", str(tmp_v)],
         "영상 프레임 합치기")
 
     if motion:
@@ -465,7 +500,8 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
         run([ff, "-y", "-v", "error", "-i", str(tmp_v),
              "-vf", (f"zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":d=1:s={w}x{h}:fps={fps},format=yuv420p"),
-             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-t", f"{total:.3f}", str(tmp_m)],
+             "-c:v", "libx264", "-preset", "medium", "-crf", "20", *VIDEO_PROFILE_ARGS,
+             "-t", f"{total:.3f}", str(tmp_m)],
             "움직임(줌) 적용")
         tmp_v = tmp_m
 
@@ -473,7 +509,7 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
     tmp_a = work / "audio_only.m4a"
     if have_audio:
         run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
-             "-c:a", "aac", "-b:a", "128k", str(tmp_a)], "음성 합치기")
+             "-c:a", "aac", "-b:a", "128k", *AUDIO_ARGS, str(tmp_a)], "음성 합치기")
 
     if bgm and Path(bgm).exists():
         fade_start = max(0.0, total - 1.2)
@@ -484,20 +520,24 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
             cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
                    "-stream_loop", "-1", "-i", bgm,
                    "-filter_complex", flt, "-map", "0:v", "-map", "[a]",
-                   "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-t", f"{total:.3f}"]
+                   "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", *AUDIO_ARGS,
+                   "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS]
         else:
             cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v), "-stream_loop", "-1", "-i", bgm,
                    "-filter_complex",
                    f"[1:a]volume={bgm_volume:.3f},afade=t=out:st={fade_start:.2f}:d=1.2[a]",
                    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
-                   "-shortest", "-t", f"{total:.3f}"]
+                   *AUDIO_ARGS, "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS]
         run(cmd + [str(out)], "BGM 믹싱")
     elif have_audio:
         run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
              "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
-             "-shortest", "-t", f"{total:.3f}", str(out)], "영상+음성 붙이기")
+             *AUDIO_ARGS, "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS, str(out)], "영상+음성 붙이기")
     else:
-        shutil.move(str(tmp_v), str(out))
+        # 무음 영상도 faststart 로 remux (기존 shutil.move 는 moov 가 뒤에 남았다)
+        run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-c", "copy", *FASTSTART_ARGS, str(out)],
+            "무음 영상 remux")
+        tmp_v.unlink(missing_ok=True)
 
 
 def write_srt(scenes: list[Scene], out: Path) -> None:
@@ -566,7 +606,7 @@ def main(argv: list[str] | None = None) -> int:
         norm = out.with_name(out.stem + "_norm.mp4")
         run([ff, "-y", "-v", "error", "-i", str(out), "-c:v", "copy",
              "-af", f"loudnorm=I={args.lufs}:TP=-1.5:LRA=10",
-             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(norm)], "라우드니스 정규화")
+             "-c:a", "aac", "-b:a", "192k", *AUDIO_ARGS, *FASTSTART_ARGS, str(norm)], "라우드니스 정규화")
         os.replace(str(norm), str(out))
 
     if args.srt:
@@ -578,9 +618,11 @@ def main(argv: list[str] | None = None) -> int:
         "duration_sec": round(dur, 2), "resolution": f"{args.width}x{args.height}",
         "fps": args.fps, "scenes": len(p.scenes), "voice": p.voice,
         "bgm": bool(p.bgm and Path(p.bgm).exists()),
+        "images": sum(1 for sc in p.scenes if sc.image),
         "font": Path(font_path).name,
         "bytes": out.stat().st_size,
         "workdir": str(work) if args.keep else None,
+        **ffprobe_video_info(out),
     }
     print("[5/5] 완료")
     print(json.dumps(summary, ensure_ascii=False))

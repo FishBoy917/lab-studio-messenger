@@ -119,12 +119,56 @@ def upload_review(db, row: dict) -> dict:
 
     mode = (os.environ.get("LAB_UPLOAD_MODE") or "dry").strip().lower()
     if mode == "live":
-        refresh = (os.environ.get("YOUTUBE_OAUTH_REFRESH_TOKEN") or "").strip()
-        client_id = (os.environ.get("YOUTUBE_OAUTH_CLIENT_ID") or "").strip()
-        client_secret = (os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET") or "").strip()
-        if not (refresh and client_id and client_secret):
-            return {"ok": False, "reason": "YouTube OAuth 토큰 없음 — YOUTUBE_OAUTH_* 환경변수 필요"}
-        return {"ok": False, "reason": "live 업로드는 아직 배선 전(YouTube OAuth 붙임 후 사용) — dry 모드로 검증하세요"}
+        # 2026-12-19: YouTube Data API v3 OAuth 실업로드 — 채널→계정 매핑·채널명 검증·videos.insert·썸네일·댓글
+        from mw_youtube_oauth import (
+            YouTubeOAuthError, account_for_channel, get_access_token, verify_channel,
+            upload_video, set_thumbnail, insert_comment, missing_message,
+        )
+        channel = str(row.get("channel") or "")
+        account = account_for_channel(channel)
+        if not account:
+            return {"ok": False, "reason": f"YouTube 계정 매핑 없음 — 채널 '{channel}'"}
+        try:
+            access = get_access_token(account)
+        except YouTubeOAuthError as error:
+            detail = str(error)
+            if "없음" in detail:
+                detail = missing_message(channel) + " · " + detail
+            return {"ok": False, "reason": detail[:300]}
+        ver = verify_channel(channel, access)
+        if not ver.get("ok"):
+            return {"ok": False, "reason": str(ver.get("reason") or "채널 확인 실패")[:300]}
+        privacy = (os.environ.get("LAB_UPLOAD_PRIVACY") or "private").strip().lower()
+        if privacy not in ("private", "unlisted", "public"):
+            privacy = "private"
+        payload["status"]["privacyStatus"] = privacy
+        mp4_path = str(row.get("file_path") or "")
+        if not mp4_path or not os.path.exists(mp4_path):
+            return {"ok": False, "reason": "업로드할 MP4 파일이 서버에 없음: " + mp4_path}
+        try:
+            video_id = upload_video(access, mp4_path, payload)
+        except YouTubeOAuthError as error:
+            return {"ok": False, "reason": "YouTube 업로드 실패 — " + str(error)[:260]}
+        note_parts = []
+        thumb_path = os.path.splitext(mp4_path)[0] + ".jpg"
+        if os.path.exists(thumb_path):
+            try:
+                set_thumbnail(access, video_id, thumb_path)
+            except Exception as error:  # noqa: BLE001 - 썸네일 실패는 업로드 결과를 유지
+                note_parts.append("썸네일 실패: " + str(error)[:100])
+                log("WARN", f"YouTube 썸네일 등록 실패 {video_id}: {str(error)[:120]}")
+        comment_id = ""
+        try:
+            comment_id = insert_comment(access, video_id, build_pinned_comment(row))
+        except Exception as error:  # noqa: BLE001 - 댓글 실패도 업로드 결과는 유지
+            note_parts.append("댓글 실패: " + str(error)[:100])
+            log("WARN", f"YouTube 고정댓글 등록 실패 {video_id}: {str(error)[:120]}")
+        url = f"https://www.youtube.com/shorts/{video_id}"
+        log("INFO", f"업로드 live 완료 {review_id[:8]} · video={video_id} · privacy={privacy} · "
+                    f"댓글={'등록' if comment_id else '실패'}")
+        return {"ok": True, "mode": "uploaded", "video_id": video_id, "url": url, "payload": payload,
+                "comment_id": comment_id, "account": account, "privacy": privacy,
+                "note": " | ".join(note_parts)[:300]}
     video_id = "dry-run-" + review_id[:8]
     log("INFO", f"업로드 dry-run 검증 완료 {review_id[:8]} · {payload['snippet']['title'][:50]}")
     return {"ok": True, "mode": "dry_run", "video_id": video_id, "url": "", "payload": payload}
@@ -158,6 +202,8 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
         f"- 제목: {title}",
         f"- 업로드 영상 ID: {video_id}" + (" (dry-run 검증)" if upload.get("mode") == "dry_run" else ""),
         f"- 업로드 링크: {upload.get('url') or '(dry-run — 실제 링크 없음)'}",
+        (f"- 고정댓글: 등록됨(comment id {upload.get('comment_id')}) — 유튜브 API는 '고정'이 안 돼 Studio에서 직접 상단 고정해 주세요"
+         if upload.get("comment_id") else ""),
         f"- mp4_review_id: {review_id}",
         f"- W1 슬롯: {row.get('slot_key') or '-'} · {row.get('run_date') or '-'}",
         "",

@@ -1,0 +1,283 @@
+# -*- coding: utf-8 -*-
+"""mw_a1_images.py — A1 장면별 실사/시각 이미지 소싱 (2026-12-19)
+
+왜: shorts_assembler 는 scenes[].image 가 있으면 실사 배경 위에 자막을 그리고,
+    없으면 어두운 그라데이션만 그린다(대표 지적 #56509 — "사물이 없어요").
+    0원 경로로 장면마다 주제와 맞는 이미지 1장을 구해 script_json.scenes[].image 로 넘긴다.
+
+소싱 순서 (모두 0원·키 불필요)
+  1) Pollinations image API — 무료 AI 실사풍 생성 (1080×2048 요청 → 상단 정렬 1080×1920 크롭으로
+     하단의 pollinations.ai 워터마크 제거). 장면별 영문 프롬프트(LLM image_prompt 우선).
+  2) Wikimedia Commons — 실사 사진. 사진(jpg/png) + CC0/Public domain 라이선스만 채택(출처 표기 불필요).
+  3) 로컬 실사 풀 — D:\\LabStudio\\videos\\assets\\pool\\<channel>\\*.jpg (예: 가끔,상추 Pexels License 실사 2장).
+  4) 모두 실패 → 이미지 없음(source='none') → 호출부는 기존 그라데이션으로 렌더하고 WARN 로그.
+
+산출물: D:\\LabStudio\\videos\\03_assets\\<video_id>\\scene_0N.jpg + images.json(manifest)
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+try:
+    from PIL import Image, ImageOps, ImageStat
+except Exception:  # pragma: no cover
+    Image = None  # type: ignore
+
+VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
+ASSET_ROOT = VIDEO_ROOT / "03_assets"
+POOL_DIR = VIDEO_ROOT / "assets" / "pool"
+UA = {"User-Agent": "lab-studio-a1/1.0 (fishboy917@gmail.com)"}
+
+W, H = 1080, 1920
+POLLINATIONS = "https://image.pollinations.ai/prompt/"
+COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+
+CHANNEL_THEME = {
+    "gakkeum": "fresh green lettuce growing in a hydroponic net cup, Korean apartment balcony, winter natural light, cozy healing mood",
+    "vector": "delivery rider with scooter and helmet on a Korean city street, real action photo, daylight",
+    "lighthouse": "warm Korean home with official paper documents and a senior person's hands, realistic photo",
+    "comma": "small apartment living, household item in use, tidy bright interior, realistic photo",
+    "commafinds": "useful household item on a clean desk, unboxing, bright home, realistic photo",
+    "nyunkkambbak": "minimal optical illusion shapes, clean bright background, geometric",
+}
+CHANNEL_QUERY = {
+    "gakkeum": "hydroponic lettuce",
+    "vector": "delivery rider scooter",
+    "lighthouse": "plant seedling home",
+    "comma": "home organization",
+    "commafinds": "household item",
+    "nyunkkambbak": "geometric illusion",
+}
+# 한국어 주제·자막 → 영문 프롬프트 키워드 (한영 사전)
+KO_EN = [
+    ("수경재배", "hydroponics"), ("양액", "nutrient solution"), ("상추", "lettuce"), ("잎", "lettuce leaf"),
+    ("노랗", "yellowing leaves"), ("누렇", "yellowing leaves"), ("뿌리", "white plant roots"), ("베란다", "apartment balcony"),
+    ("겨울", "winter"), ("물방울", "water drops"), ("물주기", "watering plants"), ("물", "water"), ("화분", "plant pot"),
+    ("씨앗", "seeds"), ("새싹", "sprout"), ("창가", "windowsill"), ("햇빛", "sunlight"), ("성장", "growing plants"),
+    ("교체", "replacing solution"), ("주기", "routine"), ("온도", "thermometer"), ("습도", "humidity"),
+    ("식물", "green plant"), ("채소", "vegetable"), ("흙", "soil"), ("비료", "fertilizer"), ("수확", "harvest"),
+    ("재배", "growing"), ("LED", "LED grow light"), ("배달", "delivery rider"), ("라이더", "rider"),
+    ("오토바이", "scooter"), ("헬멧", "helmet"), ("정산", "earnings"), ("세금", "tax"), ("보험", "insurance"),
+    ("복지", "welfare"), ("연금", "pension"), ("지원금", "support grant"), ("쇼핑", "shopping"),
+    ("가격", "price tag"), ("할인", "discount"), ("정리", "organizing"), ("수납", "storage box"),
+]
+
+
+def _log(log_fn, level: str, msg: str) -> None:
+    if callable(log_fn):
+        try:
+            log_fn(level, msg)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _valid_image(path: Path) -> bool:
+    if Image is None or not path.exists() or path.stat().st_size < 4000:
+        return False
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            if im.width < 300 or im.height < 300:
+                return False
+            stat = ImageStat.Stat(im.resize((48, 48)))
+            return sum(stat.stddev) / 3.0 > 8.0      # 단색/빈 화면 거르기
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _to_vertical(im: "Image.Image") -> "Image.Image":
+    """1080×1920 세로 크롭 — 상단 정렬(하단 128px 크롭으로 pollinations.ai 워터마크 제거)."""
+    im = im.convert("RGB")
+    return ImageOps.fit(im, (W, H), method=Image.LANCZOS, centering=(0.5, 0.0))
+
+
+SHOT_VARIANTS = (
+    "wide shot, entire scene clearly visible",
+    "medium close-up of the main subject",
+    "detail shot from a different angle",
+    "close-up with soft depth of field",
+)
+
+
+def build_prompt(scene: dict, conf: dict, topic: str, index: int = 0) -> str:
+    """장면 1개의 영문 이미지 프롬프트. LLM image_prompt 우선, 없으면 한영 키워드 + 채널 테마."""
+    ip = str(scene.get("image_prompt") or "").strip()
+    base = CHANNEL_THEME.get(conf.get("key") or "", CHANNEL_THEME["gakkeum"])
+    if ip:
+        core = ip
+    else:
+        text = " ".join(str(x or "") for x in (topic, scene.get("text"), scene.get("tts")))
+        hits: list[str] = []
+        for ko, en in KO_EN:
+            if ko.lower() in text.lower() and en not in hits:
+                hits.append(en)
+        if not hits:
+            for ko, en in KO_EN:
+                if ko.lower() in str(topic or "").lower() and en not in hits:
+                    hits.append(en)
+        core = (", ".join(hits[:4]) + ", " + base) if hits else base
+    tail = "Photorealistic vertical photo, bright natural lighting, subject clearly visible, no text, no letters, no logo, no watermark"
+    shot = SHOT_VARIANTS[index % len(SHOT_VARIANTS)]
+    return (f"{core}. {shot}. {tail}")[:900]
+
+
+def _from_pollinations(prompt: str, seed: int, out: Path) -> bool:
+    q = urllib.parse.quote(prompt, safe="")
+    url = f"{POLLINATIONS}{q}?width={W}&height=2048&nologo=true&seed={seed}&model=flux"
+    for attempt in range(2):                      # 1회 재시도
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=50) as resp:
+                data = resp.read()
+            if len(data) < 8000:
+                raise ValueError("응답 이미지가 너무 작음")
+            im = Image.open(io.BytesIO(data))
+            im = _to_vertical(im)
+            tmp = out.with_suffix(".tmp.jpg")
+            im.save(tmp, "JPEG", quality=88, optimize=True)
+            if _valid_image(tmp):
+                os.replace(tmp, out)
+                return True
+            tmp.unlink(missing_ok=True)
+            raise ValueError("빈 이미지")
+        except Exception:  # noqa: BLE001
+            if attempt == 0:
+                time.sleep(1.5)
+    return False
+
+
+_ALLOWED_LICENSES = ("cc0", "public domain", "pd")
+
+
+def _from_commons(query: str, out: Path) -> dict | None:
+    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/Public domain 만."""
+    if not query.strip():
+        return None
+    params = {
+        "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
+        "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
+        "iiurlwidth": "1280", "format": "json",
+    }
+    url = COMMONS_API + "?" + urllib.parse.urlencode(params)
+    try:
+        req = urllib.request.Request(url, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    pages = ((data.get("query") or {}).get("pages") or {}).values()
+    for page in pages:
+        title = str(page.get("title") or "")
+        low = title.lower()
+        if not low.endswith((".jpg", ".jpeg", ".png")):
+            continue
+        info = (page.get("imageinfo") or [{}])[0]
+        meta = info.get("extmetadata") or {}
+        lic = str((meta.get("LicenseShortName") or {}).get("value") or "").strip().lower()
+        if not any(lic.startswith(x) for x in _ALLOWED_LICENSES):
+            continue
+        if int(info.get("width") or 0) < 800 or int(info.get("height") or 0) < 600:
+            continue
+        thumb = str(info.get("thumburl") or "")
+        if not thumb:
+            continue
+        try:
+            req = urllib.request.Request(thumb, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                raw = resp.read()
+            im = _to_vertical(Image.open(io.BytesIO(raw)))
+            tmp = out.with_suffix(".tmp.jpg")
+            im.save(tmp, "JPEG", quality=88, optimize=True)
+            if _valid_image(tmp):
+                os.replace(tmp, out)
+                return {"source": "wikimedia", "credit": f"{title} ({lic})"}
+            tmp.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _from_pool(channel_key: str, index: int, out: Path) -> dict | None:
+    folder = POOL_DIR / (channel_key or "")
+    try:
+        files = sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
+    except OSError:
+        files = []
+    if not files:
+        return None
+    src = files[index % len(files)]
+    try:
+        im = _to_vertical(Image.open(src))
+        im.save(out, "JPEG", quality=88, optimize=True)
+        if _valid_image(out):
+            return {"source": "pool", "credit": src.name}
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
+                        force: bool = False) -> list[dict]:
+    """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도)."""
+    scenes = script.get("scenes") or []
+    outdir = ASSET_ROOT / str(video_id)
+    manifest_path = outdir / "images.json"
+    if not force and manifest_path.exists():
+        try:
+            saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(saved, list) and len(saved) == len(scenes) and all(
+                (not r.get("path")) or Path(r["path"]).exists() for r in saved
+            ):
+                return saved
+        except Exception:  # noqa: BLE001
+            pass
+    if Image is None:
+        _log(log_fn, "WARN", "PIL 없음 — 장면 이미지를 만들 수 없습니다")
+        return [{"scene": i + 1, "path": "", "source": "none", "prompt": "", "credit": ""} for i in range(len(scenes))]
+
+    outdir.mkdir(parents=True, exist_ok=True)
+    topic = str(topic or "")
+    results: list[dict] = []
+    for i, sc in enumerate(scenes):
+        out = outdir / f"scene_{i + 1:02d}.jpg"
+        prompt = build_prompt(sc, conf, topic, i)
+        rec = {"scene": i + 1, "path": "", "source": "none", "prompt": prompt[:240], "credit": ""}
+        if out.exists() and _valid_image(out):
+            rec["path"] = str(out)
+            rec["source"] = "reused"
+            results.append(rec)
+            continue
+        seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
+        if _from_pollinations(prompt, seed, out):
+            rec.update(path=str(out), source="pollinations")
+        else:
+            query = " ".join(str(sc.get("image_query") or "").split()) or (
+                CHANNEL_QUERY.get(conf.get("key") or "", "") + " " + " ".join(
+                    en for ko, en in KO_EN if ko in (topic + " " + str(sc.get("text") or ""))
+                )[:60]
+            )
+            got = _from_commons(query.strip(), out)
+            if got:
+                rec.update(path=str(out), **got)
+            else:
+                got = _from_pool(conf.get("key") or "", i, out)
+                if got:
+                    rec.update(path=str(out), **got)
+        if rec["path"]:
+            _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i + 1} ← {rec['source']}")
+        else:
+            _log(log_fn, "WARN", f"A1 장면 이미지 실패 {video_id[:8]} #{i + 1} — 그라데이션으로 렌더")
+        results.append(rec)
+    try:
+        manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return results

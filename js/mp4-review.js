@@ -28,7 +28,7 @@ const FILTERS = [
 const state = {
   ready: false,
   rows: [],
-  filter: 'all',
+  filter: 'pending',   // 2026-12-19 대표 지시 #56535: 기본은 ⏳ 승인 대기 — 결재하면 카드가 화면에서 사라진다
   busy: '',
   loadSeq: 0,
   focusId: '',
@@ -83,6 +83,19 @@ export function initMp4Review() {
       if (!card) return;
       decide(card.dataset.mp4Id, btn.dataset.mp4Act);
     });
+    // 모바일 재생 실패 안내(2026-12-19): video 의 error 는 버블링하지 않아 capture 로 받는다
+    list.addEventListener('error', (e) => {
+      const v = e.target && e.target.closest ? e.target.closest('.mp4-video') : null;
+      if (!v) return;
+      const hint = v.parentElement ? v.parentElement.querySelector('[data-mp4-hint]') : null;
+      if (hint) hint.hidden = false;
+    }, true);
+    list.addEventListener('loadeddata', (e) => {
+      const v = e.target && e.target.closest ? e.target.closest('.mp4-video') : null;
+      if (!v) return;
+      const hint = v.parentElement ? v.parentElement.querySelector('[data-mp4-hint]') : null;
+      if (hint) hint.hidden = true;
+    }, true);
   }
   const filters = $('mp4-summary');
   if (filters) {
@@ -157,7 +170,10 @@ function paint() {
   if (!box) return;
   const rows = state.rows.filter((r) => state.filter === 'all' || r.status === state.filter);
   if (!rows.length) {
-    box.innerHTML = '<div class="mp4-empty">' + (state.rows.length ? '이 상태의 MP4가 없습니다.' : '아직 등록된 MP4가 없습니다. W1 긴급 편성이나 사전제작 슬롯이 영상을 만들고 마크 1차 검수를 통과하면 여기에 승인 대기로 올라옵니다.') + '</div>';
+    const empty = state.filter === 'pending'
+      ? '승인 대기 중인 영상이 없습니다 — 지금 확인하실 건이 없습니다.'
+      : (state.rows.length ? '이 상태의 MP4가 없습니다.' : '아직 등록된 MP4가 없습니다. W1 긴급 편성이나 사전제작 슬롯이 영상을 만들고 마크 1차 검수를 통과하면 여기에 승인 대기로 올라옵니다.');
+    box.innerHTML = '<div class="mp4-empty">' + empty + '</div>';
     return;
   }
   box.innerHTML = rows.map(cardHtml).join('');
@@ -204,7 +220,14 @@ function uploadBlock(r) {
 function cardHtml(r) {
   const st = STATUS_META[r.status] || { icon: '·', label: r.status, cls: 'pending' };
   const video = r.video_url
-    ? '<video class="mp4-video" controls playsinline preload="metadata"' + (r.thumb_url ? ' poster="' + esc(r.thumb_url) + '"' : '') + ' src="' + esc(r.video_url) + '"></video>'
+    ? '<video class="mp4-video" controls playsinline webkit-playsinline preload="auto"'
+      + (r.thumb_url ? ' poster="' + esc(r.thumb_url) + '"' : '')
+      + ' src="' + esc(r.video_url) + '"></video>'
+      + '<div class="mp4-vlinks">'
+      +   '<a class="mp4-vlink" href="' + esc(r.video_url) + '" target="_blank" rel="noopener">영상 직접 열기 ↗</a>'
+      +   '<a class="mp4-vlink" href="' + esc(r.video_url) + '" download>다운로드</a>'
+      + '</div>'
+      + '<div class="mp4-vhint" data-mp4-hint hidden>휴대폰에서 영상이 열리지 않으면 "영상 직접 열기"를 눌러 주세요.</div>'
     : '<div class="mp4-novideo">영상 URL 없음</div>';
   const slot = r.slot_key
     ? '<span class="mp4-slot">W1 <b>' + esc(r.slot_key) + '</b>' + (r.run_date ? ' · ' + esc(String(r.run_date).slice(0, 10)) : '') + '</span>'

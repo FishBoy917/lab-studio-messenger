@@ -28,6 +28,8 @@
 SUPABASE_PAT=<Supabase Management API 토큰 — scripts/api.py 와 같은 방식>
 LAB_REF=odqxvjmllpmpbqgrdeyv
 GEMINI_API_KEY=<Google AI Studio 키>
+# P2 유튜브 실업로드(선택) — 기본 dry. live 는 worker/.env.example 의 LAB_UPLOAD_MODE·YOUTUBE_OAUTH_* 참고.
+# 토큰 파일: D:\LabStudio\workspace\.secrets\youtube_oauth.json (scripts/youtube_oauth_setup.py 로 발급)
 GROQ_API_KEY=<Groq 키 — 없으면 Gemini 만으로 동작>
 GROQ_MODEL=openai/gpt-oss-120b
 WORKER_INTERVAL=5

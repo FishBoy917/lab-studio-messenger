@@ -716,6 +716,11 @@
 .mp4-card.is-focus { box-shadow: 0 0 0 3px var(--brand-line), var(--sh-2); }
 .mp4-media { min-width: 0; }
 .mp4-video { width: 100%; max-width: 190px; aspect-ratio: 9 / 16; background: #000; border-radius: 10px; display: block; margin: 0 auto; object-fit: contain; }
+.mp4-vlinks { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
+.mp4-vlink { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--brand-ink); font-size: 12px; font-weight: 700; text-decoration: none; }
+.mp4-vlink:hover { border-color: var(--brand-line); background: var(--brand-soft); }
+.mp4-vhint { margin-top: 5px; font-size: 11.5px; line-height: 1.4; color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 5px 8px; text-align: center; }
+.mp4-vhint[hidden] { display: none; }
 .mp4-novideo { aspect-ratio: 9 / 16; display: grid; place-items: center; background: var(--tint-2); color: var(--muted); border-radius: 10px; font-size: 12px; }
 .mp4-body { min-width: 0; display: grid; gap: 6px; }
 .mp4-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
