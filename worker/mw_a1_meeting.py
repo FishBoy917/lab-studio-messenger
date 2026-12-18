@@ -367,7 +367,26 @@ def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict |
 
 # ---------------------------------------------------------------- 게이트 진입점
 def run_production_meeting(db, job: dict, conf: dict, today: date | None = None) -> dict:
-    """제작회의 게이트 — 반환 result 가 'pass' 일 때만 렌더링으로 넘긴다."""
+    """제작회의 게이트 — 반환 result 가 'pass' 일 때만 렌더링으로 넘긴다.
+    
+    반환값 구조:
+    {
+        "result": "pass"|"blocked",
+        "reasons": [str],  # 불합격 사유 목록
+        "checks": {  # 각 검사 항목 결과
+            "valid_until": {"pass": bool, "value": str},
+            "visual": {"pass": bool, "reason": str},
+            "sourcing": {"pass": bool, "reason": str},
+            "timeliness": {"pass": bool, "reason": str},
+            "fit": {"pass": bool, "reason": str}
+        },
+        "channel": str,
+        "channel_name": str,
+        "product_id": str,  # 입력 job에서 추출
+        "source_url": str,  # 입력 job에서 추출
+        ... (기타 메타데이터)
+    }
+    """
     conf = conf or {}
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
     today = today or datetime.now(KST).date()
