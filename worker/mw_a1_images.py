@@ -186,6 +186,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None) -> dic
     for query in queries:
         if not query.strip():
             continue
+        toks = [t for t in __import__("re").findall(r"[a-z]{3,}", query.lower())]
         params = {
             "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
             "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
@@ -203,6 +204,9 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None) -> dic
             title = str(page.get("title") or "")
             low = title.lower()
             if not low.endswith((".jpg", ".jpeg", ".png")):
+                continue
+            # 검색어 토큰이 파일 제목에 하나도 없으면 무관 사진(예: winter growing → Big Mac)으로 보고 거른다
+            if toks and not any(t in low for t in toks):
                 continue
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata") or {}
