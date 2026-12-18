@@ -46,7 +46,7 @@ CHANNELS = [
     {"key": "lighthouse", "name": "등대지기", "handle": "@등대지기-c4m"},
     {"key": "comma", "name": "쉼표의자리", "handle": "@쉼표의자리"},
     {"key": "nyunkkambbak", "name": "눈깜빡", "handle": "@눈깜빡"},
-    {"key": "commafinds", "name": "Comma Finds", "handle": "@commafinds"},
+    {"key": "commafinds", "name": "쉼표 직구템", "handle": "@alzzajikgu"},
 ]
 PLAYLIST_CANDIDATES = 15   # 채널당 후보(최근 업로드) 수 — 쇼츠 3 + 롱폼 2를 D+15 안에서 고르는 폭
 SHORTS_MAX_SECONDS = 180   # 180초 이하 = 쇼츠(YouTube Data API 에 쇼츠 플래그가 없어 길이로 판별)

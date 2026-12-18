@@ -1007,7 +1007,7 @@ function renderOffice() {
 }
 
 /* ---------- 채널 트래픽 ---------- */
-const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed", nyunkkambbak: "#0e7490" };
+const CHANNEL_COLORS = { gakkeum: "#16a34a", vector: "#2b5bd7", lighthouse: "#c2410c", comma: "#7c3aed", nyunkkambbak: "#0e7490", commafinds: "#be185d" };
 
 // 영상 막대 색은 채널이 아니라 '조회수가 어디까지 갔나'로 읽는다. 위에서부터 먼저 맞는 구간을 쓴다.
 const VIEW_BANDS = [
