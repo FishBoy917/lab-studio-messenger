@@ -55,9 +55,9 @@ def _rows(db: DB, sql: str) -> list[dict]:
 
 
 CLAIM_SQL = """
-select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
-  select * from public.claim_mini_speaker_commands(
-    (select iot_push_token_sha256 from app_private.settings where singleton = true), %d) x
+select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows
+from public.claim_mini_speaker_commands(
+  (select iot_push_token_sha256 from app_private.settings where singleton = true), %d) x
 """
 
 
