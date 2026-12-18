@@ -48,7 +48,8 @@ export const IOT_DEVICE_SEQS = [
 
 export const IOT_KIND_LABELS = {
   outlet: "구별 전원", life_mode: "생활모드", device_seq: "기기 순차",
-  speaker_volume: "빅스비 볼륨", speaker_stop: "빅스비 정지"
+  speaker_volume: "빅스비 볼륨", speaker_stop: "빅스비 정지",
+  mini_speaker_volume: "구글 미니 볼륨"
 };
 
 export function iotCmdTitle(cmd) {
@@ -59,13 +60,14 @@ export function iotCmdTitle(cmd) {
 export function setIotStatus(kind, text) {
   const el = $("ctrl-status");
   if (!el) return;
-  el.className = "ctrl-status" + (text ? " show" : "") + (kind === "ok" ? " ok" : kind === "bad" ? " bad" : "");
+  const tone = kind === "ok" ? " ok" : (kind === "bad" || kind === "error") ? " bad" : "";
+  el.className = "ctrl-status" + (text ? " show" : "") + tone;
   el.textContent = text || "";
 }
 
 export function setIotBusy(busy) {
   state.iotSendBusy = Boolean(busy);
-  for (const btn of document.querySelectorAll("#seq-btns button, #life-btns button, #spk-presets button, #spk-apply, #spk-stop")) {
+  for (const btn of document.querySelectorAll("#seq-btns button, #life-btns button, #spk-presets button, #spk-apply, #spk-stop, #mini-spk-apply, #mini-spk-down, #mini-spk-mute")) {
     btn.disabled = state.iotSendBusy;
   }
   for (const btn of document.querySelectorAll("#iot-strips .seat-tile")) {
@@ -187,6 +189,16 @@ export function renderIotControls() {
   }
   for (const btn of document.querySelectorAll("#spk-presets button")) {
     btn.classList.toggle("on", Number(btn.dataset.vol) === state.iotVolume);
+  }
+  // 구글 미니 볼륨 슬라이더 — 값은 state.miniVolume (iot-controls.js 가 갱신한다)
+  const miniRange = $("mini-spk-range");
+  if (miniRange) {
+    if (!Number.isFinite(state.miniVolume)) state.miniVolume = Number(miniRange.value) || 45;
+    miniRange.value = String(state.miniVolume);
+    const miniLabel = $("mini-spk-val");
+    if (miniLabel) miniLabel.textContent = `${state.miniVolume}%`;
+    const miniStatus = $("mini-spk-status");
+    if (miniStatus && miniStatus.textContent === "—") miniStatus.textContent = `${state.miniVolume}%`;
   }
   renderIotDeviceSeq();
   renderIotCommandLog();

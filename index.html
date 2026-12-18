@@ -205,21 +205,34 @@
             <div class="life-btns" id="life-btns"></div>
           </div>
           <div class="ctrl-row">
-            <span class="ctrl-k">구글 미니 스피커</span>
+            <span class="ctrl-k">빅스비 스피커</span>
+            <div class="spk-box">
+              <div class="spk-presets" id="spk-presets">
+                <button type="button" data-vol="18">18%</button>
+                <button type="button" data-vol="45">45%</button>
+                <button type="button" data-vol="65">65%</button>
+              </div>
+              <input id="spk-range" class="spk-range" type="range" min="0" max="100" step="5" value="45" aria-label="빅스비 스피커 볼륨">
+              <b class="spk-val" id="spk-val">45%</b>
+              <button id="spk-apply" class="btn small primary" type="button">볼륨 적용</button>
+              <button id="spk-stop" class="btn small danger" type="button">⏹ 재생 정지</button>
+            </div>
+          </div>
+          <div class="ctrl-row">
+            <span class="ctrl-k">구글 미니</span>
             <div class="spk-box">
               <div class="spk-state">
-                <strong id="spk-status">—</strong>
-                <span class="spk-pill" id="spk-mute">음소거 상태 -</span>
-                <span class="meta" id="spk-name"></span>
+                <strong id="mini-spk-status">—</strong>
+                <span class="spk-pill" id="mini-spk-mute-state">음소거 상태 -</span>
               </div>
               <div class="spk-actions">
-                <button id="spk-down" class="btn small ghost" type="button" aria-label="볼륨 10% 내리기">−10%</button>
-                <input id="spk-range" class="spk-range" type="range" min="0" max="100" step="5" value="45" aria-label="구글 미니 스피커 볼륨">
-                <b class="spk-val" id="spk-val">—</b>
-                <button id="spk-mute-btn" class="btn small" type="button">음소거</button>
-                <button id="spk-apply" class="btn small primary" type="button">볼륨 적용</button>
+                <button id="mini-spk-down" class="btn small ghost" type="button" aria-label="볼륨 10% 내리기">−10%</button>
+                <input id="mini-spk-range" class="spk-range" type="range" min="0" max="100" step="5" value="45" aria-label="구글 미니 스피커 볼륨">
+                <b class="spk-val" id="mini-spk-val">45%</b>
+                <button id="mini-spk-mute" class="btn small" type="button" aria-pressed="false">음소거</button>
+                <button id="mini-spk-apply" class="btn small primary" type="button">볼륨 적용</button>
               </div>
-              <p class="meta spk-note">야간(22:30~07:00) 조정 금지 · 미니PC와 같은 Wi-Fi에서만 실행됩니다.</p>
+              <p class="meta spk-note">야간(22:30~07:00)에는 볼륨을 바꿀 수 없습니다 · 미니PC와 같은 Wi-Fi에서만 실행됩니다.</p>
             </div>
           </div>
           <div id="ctrl-status" class="ctrl-status" role="status" aria-live="polite"></div>
@@ -227,23 +240,6 @@
             <summary>최근 원격 제어</summary>
             <div id="ctrl-log"></div>
           </details>
-        </div>
-        <div class="card local-spk-card" id="lspk-card">
-          <h3>🔊 구글 미니 스피커 · 로컬 볼륨 <span class="meta" id="lspk-meta">미니PC 로컬 에이전트 대기</span></h3>
-          <div class="lspk-state">
-            <strong id="lspk-vol">—</strong>
-            <span class="lspk-pill" id="lspk-mute">소리 상태 -</span>
-            <span class="meta" id="lspk-name"></span>
-          </div>
-          <div class="lspk-box">
-            <button id="lspk-down" class="btn small ghost" type="button" aria-label="볼륨 10% 내리기">−10%</button>
-            <input id="lspk-range" class="spk-range" type="range" min="0" max="80" step="5" value="45" aria-label="구글 미니 스피커 볼륨">
-            <b class="spk-val" id="lspk-val">—</b>
-            <button id="lspk-mute-btn" class="btn small" type="button">음소거</button>
-            <button id="lspk-apply" class="btn small primary" type="button">볼륨 적용</button>
-          </div>
-          <div id="lspk-status" class="ctrl-status" role="status" aria-live="polite"></div>
-          <p class="meta lspk-note" id="lspk-note">야간(22:30~07:00) 조정 금지 · 최대 80% 상한 · 미니PC와 같은 Wi-Fi에서만 실행됩니다.</p>
         </div>
         <div class="card seq-card">
           <h3>⚡ 기기 원클릭 순차 제어 <span class="meta">멀티탭 전원 · IR 리모컨 · 회전까지 한 번에</span></h3>
@@ -377,45 +373,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script src="./iot-speaker-local-core.js"></script>
-  <script src="./iot-speaker-local-client.js"></script>
-  <script src="./iot-speaker-local.js"></script>
   <script type="module" src="./js/main.js?v=40"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
-.spk-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.spk-state strong {
-  font-size: 15px;
-  color: var(--text-primary);
-}
-
-.spk-pill {
-  background: var(--bg-surface);
-  padding: 3px 8px;
-  border-radius: 12px;
-  font-size: 12px;
-}
-
-.spk-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.spk-note {
-  margin-top: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-[data-theme="dark"] .spk-pill {
-  background: var(--bg-surface-dark);
-}

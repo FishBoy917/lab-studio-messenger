@@ -71,6 +71,69 @@ onEl("spk-stop", "click", () => {
   sendIotCommand("speaker_stop", { label: "재생 정지" }, "빅스비 재생 정지");
 });
 
+/* ---------- 🔊 구글 미니 스피커 로컬 볼륨 (미니PC Chromecast) ----------
+   빅스비(클라우드)와 별도로 집 Wi-Fi 안 미니PC가 pychromecast로 실행한다.
+   KST 22:30~07:00은 화면에서 먼저 막고(야간 소음 방지), DB·워커도 같은 시간을 막는다. */
+function miniSpeakerNightBlocked() {
+  const kst = new Date(Date.now() + 9 * 3600 * 1000);
+  const mins = kst.getUTCHours() * 60 + kst.getUTCMinutes();
+  return mins >= 22 * 60 + 30 || mins < 7 * 60;
+}
+
+function miniSpeakerVolume() {
+  if (!Number.isFinite(state.miniVolume)) state.miniVolume = 45;
+  return state.miniVolume;
+}
+
+export function renderMiniSpeaker() {
+  const vol = miniSpeakerVolume();
+  const range = $("mini-spk-range");
+  if (range) range.value = String(vol);
+  const val = $("mini-spk-val");
+  if (val) val.textContent = `${vol}%`;
+  const status = $("mini-spk-status");
+  if (status) status.textContent = `${vol}%`;
+  const pill = $("mini-spk-mute-state");
+  if (pill) pill.textContent = state.miniMute === true ? "음소거 켜짐" : state.miniMute === false ? "음소거 꺼짐" : "음소거 상태 -";
+  const muteBtn = $("mini-spk-mute");
+  if (muteBtn) {
+    const muted = state.miniMute === true;
+    muteBtn.textContent = muted ? "음소거 해제" : "음소거";
+    muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
+  }
+}
+
+function sendMiniSpeaker(volume, mute) {
+  if (state.iotSendBusy) return;
+  if (miniSpeakerNightBlocked()) {
+    setIotStatus("error", "야간(22:30~07:00)에는 볼륨을 변경할 수 없습니다.");
+    return;
+  }
+  const v = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+  state.miniVolume = v;
+  state.miniMute = Boolean(mute);
+  renderMiniSpeaker();
+  const label = `구글 미니 볼륨 ${v}%${mute ? " · 음소거" : ""}`;
+  sendIotCommand("mini_speaker_volume", { volume: v, mute: Boolean(mute), label }, label);
+}
+
+onEl("mini-spk-range", "input", (e) => {
+  state.miniVolume = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+  renderMiniSpeaker();
+});
+
+onEl("mini-spk-apply", "click", () => {
+  sendMiniSpeaker(miniSpeakerVolume(), Boolean(state.miniMute));
+});
+
+onEl("mini-spk-down", "click", () => {
+  sendMiniSpeaker(miniSpeakerVolume() - 10, Boolean(state.miniMute));
+});
+
+onEl("mini-spk-mute", "click", () => {
+  sendMiniSpeaker(miniSpeakerVolume(), !state.miniMute);
+});
+
 
 export function renderIotAutomation(auto) {
   const list = $("auto-list");
