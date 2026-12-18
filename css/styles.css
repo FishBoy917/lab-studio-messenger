@@ -156,6 +156,23 @@
 .season-row.busy { border-color: var(--brand-line); background: var(--brand-soft); }
 .season-foot { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 10.5px; line-height: 1.5; }
 .season-foot .bad { color: var(--bad); font-weight: 700; }
+@media (max-width: 1099px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .kpi {
+    order: -1; /* Move KPI to top on mobile */
+  }
+}
+
+@media (min-width: 1100px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    grid-template-rows: 1fr;
+  }
+}
+
 @media (max-width: 899px) {
   .season-card h3 .meta { margin-left: 0; flex: 1 1 100%; }
 }

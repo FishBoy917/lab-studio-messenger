@@ -52,18 +52,18 @@
     <!-- 탭 1: 사무실 + 메신저 -->
     <section id="tab-office" class="tabpane">
       <div class="office-wrap">
-        <!-- KPI 1줄 -->
-        <div class="kpi" role="group" aria-label="오늘 현황">
-          <div class="kpi-title"><b>오늘 현황</b><span id="day-date">KST</span></div>
-          <div class="kpi-item"><span>전체</span><strong id="d-created">-</strong></div>
-          <div class="kpi-item"><span>대기</span><strong id="c-pending">-</strong><em class="kpi-sub" id="c-pending-carry" hidden></em></div>
-          <div class="kpi-item"><span>진행</span><strong id="c-active">-</strong></div>
-          <div class="kpi-item"><span>종료</span><strong id="d-closed">-</strong></div>
-          <div class="kpi-item bad"><span>전달실패</span><strong id="c-failed">-</strong></div>
-          <!-- app.js 호환용(화면에는 표시하지 않음) -->
-          <div class="offscreen" aria-hidden="true"><span id="d-progress">-</span><span id="d-closed-sub">완료·반려</span></div>
-        </div>
         <div class="workspace" id="body">
+          <!-- KPI moved inside left column -->
+          <div class="kpi" role="group" aria-label="오늘 현황">
+            <div class="kpi-title"><b>오늘 현황</b><span id="day-date">KST</span></div>
+            <div class="kpi-item"><span>전체</span><strong id="d-created">-</strong></div>
+            <div class="kpi-item"><span>대기</span><strong id="c-pending">-</strong><em class="kpi-sub" id="c-pending-carry" hidden></em></div>
+            <div class="kpi-item"><span>진행</span><strong id="c-active">-</strong></div>
+            <div class="kpi-item"><span>종료</span><strong id="d-closed">-</strong></div>
+            <div class="kpi-item bad"><span>전달실패</span><strong id="c-failed">-</strong></div>
+            <!-- app.js 호환용(화면에는 표시하지 않음) -->
+            <div class="offscreen" aria-hidden="true"><span id="d-progress">-</span><span id="d-closed-sub">완료·반려</span></div>
+          </div>
           <!-- 좌: 사무실 -->
           <div class="panel studio">
             <div class="panel-head">
