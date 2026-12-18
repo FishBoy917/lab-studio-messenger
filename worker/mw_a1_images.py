@@ -189,7 +189,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None) -> dic
         params = {
             "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
             "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
-            "iiurlwidth": "1280", "format": "json",
+            "iiurlwidth": "1920", "format": "json",
         }
         url = COMMONS_API + "?" + urllib.parse.urlencode(params)
         try:
