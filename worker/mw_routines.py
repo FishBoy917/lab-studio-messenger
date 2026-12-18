@@ -37,6 +37,7 @@ MAX_TRIES = max(1, int(os.environ.get("ROUTINE_MAX_TRIES", "3") or 3))
 DEADLINE_MIN = int(os.environ.get("ROUTINE_DEADLINE_MIN", str(22 * 60 + 30)) or (22 * 60 + 30))
 STALE_RUNNING_MIN = 20          # running 인 채 이만큼 지나면 '중단'으로 보고 복구한다
 CATCHUP_CUTOFF_MIN = 23 * 60 + 30   # 23:30 이후엔 새 복구 실행을 시작하지 않는다(자정 넘김 방지)
+MISSED_SCAN_MIN = 7 * 60 + 15   # 07:15 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관하는 일일 스캔 (2026-12-19)
 
 PLAN_SQL = """
 select coalesce(json_agg(row_to_json(p) order by p.sort_order), '[]'::json) as rows from (
@@ -178,6 +179,161 @@ def _alert(db: DB, text: str) -> None:
         log("WARN", f"루틴 경고 메시지 저장 실패: {str(error)[:160]}")
 
 
+# ---------------------------------------------------------------- 미완료 슬롯 자동 처리 (2026-12-19)
+# 모아 #64952a50 · 마크 #88973d56 제작회의 합의:
+#   · 예정 시각+유예(end_min+grace_min)가 지나도록 기록이 없으면 missed 로 마킹(대표 알림 없음)
+#   · 매일 07:15 스캔으로 누락된 제작 슬롯을 당일 빈 공실(rest)로 자동 이관·보충 편성(알림 없음)
+#   · 알림은 소재 소진(no_material) · failed · 동일 슬롯 2회 연속 장애일 때만 → + 해당 슬롯 enabled=false
+#   대상은 detail.reschedule=true 인 제작 슬롯(01:00·03:00 및 그 대체 슬롯)만 — 다른 루틴은 기존 동작 유지.
+def _is_produce_plan(plan: dict) -> bool:
+    d = plan.get("detail") or {}
+    return bool(d.get("reschedule")) or (plan.get("handler") or "") == "produce"
+
+
+def _pause_plan(db: DB, slot_key: str, why: str) -> None:
+    """슬롯 일시 중지 — schedule_plan.enabled=false (시간표·러너에서 내려감)."""
+    if not slot_key:
+        return
+    db.q(f"update public.schedule_plan set enabled = false, updated_at = now() "
+         f"where slot_key = {lit(slot_key)}")
+    log("WARN", f"슬롯 일시 중지(enabled=false) {slot_key} — {why[:120]}")
+
+
+def _missed_mark(db: DB, plan: dict, run_date: str) -> dict:
+    """예정+유예 경과 무기록 → schedule_runs 에 status='missed' 행을 조용히 만든다(메신저 알림 없음)."""
+    slot_key = plan["slot_key"]
+    end = int(plan.get("end_min") or 0)
+    grace = int(plan.get("grace_min") or 0)
+    evidence = {"missed": True, "auto": True, "window_end": _hhmm(end + grace)}
+    sql = f"""
+    insert into public.schedule_runs
+      (slot_key, run_date, attempt, status, finished_at, note, evidence, source, tries, updated_at)
+    values
+      ({lit(slot_key)}, {lit(run_date)}::date, 1, 'missed', now(),
+       '예정 시각+유예 경과 미실행 — 자동 missed 처리', {_jsonb(evidence)}, 'cron', 0, now())
+    on conflict (slot_key, run_date, attempt) do nothing
+    """
+    db.q(sql)
+    log("INFO", f"루틴 missed 마킹 {slot_key} — 유예 종료 {_hhmm(end + grace)} 경과 · 기록 없음")
+    return {"slot_key": slot_key, "status": "missed", "tries": 0, "evidence": evidence, "note": ""}
+
+
+def _consecutive_check(db: DB, plan: dict, run_date: str) -> None:
+    """동일 슬롯 최근 기록 2회가 연속 missed/failed 면 → 메신저 1줄 경고 + 슬롯 enabled=false (1회만)."""
+    detail = plan.get("detail") or {}
+    orig = str(detail.get("rescheduled_from") or plan.get("slot_key") or "")
+    if not orig:
+        return
+    rows = _rows(db, f"""
+    select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
+      select run_date::text as run_date, status, coalesce(evidence, '{{}}'::jsonb) as evidence
+      from public.schedule_runs
+      where slot_key = {lit(orig)} and attempt = 1 and run_date <= {lit(run_date)}::date
+      order by run_date desc limit 3) x
+    """)
+    if len(rows) < 2:
+        return
+    latest = rows[0]
+    if latest.get("status") not in ("missed", "failed") or rows[1].get("status") not in ("missed", "failed"):
+        return
+    ev = latest.get("evidence") or {}
+    if isinstance(ev, dict) and ev.get("alerted"):
+        return
+    _alert(db, f"⚠️ [루틴 연속 장애] {plan.get('title') or orig} ({orig}) — 최근 2회 연속 "
+               f"{rows[1].get('status')}/{latest.get('status')} 로 슬롯을 일시 중지(enabled=false)했습니다. 확인이 필요합니다.")
+    _pause_plan(db, orig, "동일 슬롯 연속 장애")
+    db.q(f"update public.schedule_runs set evidence = coalesce(evidence, '{{}}'::jsonb) || "
+         f"'{{\"alerted\": true}}'::jsonb, updated_at = now() "
+         f"where slot_key = {lit(orig)} and run_date = {lit(run_date)}::date and attempt = 1")
+
+
+def _post_result_rules(db: DB, plan: dict, run_date: str, status: str, evidence: dict) -> None:
+    """제작(reschedule) 슬롯 결과 후처리 — ① 소재 소진 ② 연속 장애일 때만 알림 + 슬롯 일시 중지."""
+    if not _is_produce_plan(plan):
+        return
+    slot_key = plan.get("slot_key") or ""
+    detail = plan.get("detail") or {}
+    if evidence.get("no_material"):
+        orig = str(detail.get("rescheduled_from") or slot_key)
+        _alert(db, f"⚠️ [소재 소진] {plan.get('title') or slot_key} ({slot_key}) — [영상제작] 대기 소재가 없어 "
+                   f"오늘 공실 보충을 하지 못했습니다. 슬롯을 일시 중지(enabled=false)합니다.")
+        _pause_plan(db, orig, "소재 소진")
+        db.q(f"update public.schedule_runs set evidence = coalesce(evidence, '{{}}'::jsonb) || "
+             f"'{{\"alerted\": true}}'::jsonb, updated_at = now() "
+             f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+        return
+    if status in ("missed", "failed"):
+        _consecutive_check(db, plan, run_date)
+
+
+def _reschedule_missed(db: DB, plans: list, runs: dict, now: datetime, run_date: str) -> None:
+    """07:15 일일 스캔 — 오늘 missed 된 제작 슬롯을 오늘의 빈 공실(rest)로 자동 이관한다(조용히·멱등).
+
+    · 대상: detail.reschedule=true · detail.rescheduled_from 없음(원래 슬롯만) · 오늘 status='missed'
+    · 이미 오늘 대체 슬롯(detail.rescheduled_from = slot_key, once_date=오늘)이 있으면 건너뛴다
+    · 배치: 오늘 요일의 kind='rest' 슬롯 중 start_min >= 현재 minute 인 가장 이른 것
+    """
+    minute = int(now.hour * 60 + now.minute)
+    weekday = int(now.isoweekday())
+    for plan in plans:
+        slot_key = plan.get("slot_key") or ""
+        detail = plan.get("detail") or {}
+        if not detail.get("reschedule") or detail.get("rescheduled_from"):
+            continue
+        if weekday not in _weekdays(plan.get("weekdays")):
+            continue
+        row = runs.get(slot_key) or {}
+        if row.get("status") != "missed":
+            continue
+        exists = _rows(db, f"""
+        select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
+          select slot_key from public.schedule_plan
+          where coalesce(detail->>'rescheduled_from', '') = {lit(slot_key)}
+            and once_date = {lit(run_date)}::date) x
+        """)
+        if exists:
+            continue
+        rest = _rows(db, f"""
+        select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
+          select slot_key, start_min, end_min from public.schedule_plan
+          where enabled and kind = 'rest' and {weekday} = any(weekdays)
+            and start_min is not null and start_min >= {int(minute)}
+            and (once_date is null or once_date = {lit(run_date)}::date)
+          order by start_min asc limit 1) x
+        """)
+        if not rest:
+            db.q(f"update public.schedule_runs set evidence = coalesce(evidence, '{{}}'::jsonb) || "
+                 f"{_jsonb({'reschedule_skipped': '빈 공실 없음'})}, updated_at = now() "
+                 f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+            continue
+        target = rest[0]
+        new_key = f"fix-{now.strftime('%Y%m%d')}-{slot_key}"
+        new_detail = dict(detail)
+        new_detail.update({"rescheduled_from": slot_key, "rescheduled": True, "date": run_date,
+                           "note": "누락(07:15 스캔) → 당일 공실 자동 이관"})
+        title = ("[공실보충] " + str(plan.get("title") or slot_key))[:120]
+        db.q(f"""
+        insert into public.schedule_plan
+          (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, category,
+           assignee, action_name, grace_min, judged, sort_order, enabled, once_date)
+        values
+          ({lit(new_key)}, 'slot', 'work', '{{{weekday}}}'::smallint[], {int(target['start_min'])}, {int(target['end_min'])},
+           {lit(title)}, {_jsonb(new_detail)}, '제작', '루다', '', 30, true,
+           {int(plan.get('sort_order') or 0)}, true, {lit(run_date)}::date)
+        on conflict (slot_key) do nothing
+        """)
+        window = f"{_hhmm(target['start_min'])}–{_hhmm(target['end_min'])}"
+        ev = {"rescheduled": True, "rescheduled_slot": new_key,
+              "rescheduled_at": now.isoformat(timespec="seconds"), "rescheduled_window": window}
+        db.q(f"update public.schedule_runs set evidence = coalesce(evidence, '{{}}'::jsonb) || {_jsonb(ev)}, "
+             f"note = left(coalesce(note, '') || {lit(' → 당일 ' + _hhmm(target['start_min']) + ' 공실 보충 편성')}, 2000), "
+             f"updated_at = now() "
+             f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+        if isinstance(runs.get(slot_key), dict):
+            runs[slot_key]["evidence"] = {**(runs[slot_key].get("evidence") or {}), **ev}
+        log("INFO", f"공실 자동 이관 {slot_key} → {new_key} ({window})")
+
+
 # ---------------------------------------------------------------- 한 슬롯 실행
 def _run_slot(db: DB, plan: dict, run_date: str, now: datetime, tries_so_far: int) -> None:
     from mw_routine_handlers import HANDLERS  # 순환 import 방지: 호출 시점에 읽는다
@@ -211,11 +367,20 @@ def _run_slot(db: DB, plan: dict, run_date: str, now: datetime, tries_so_far: in
         evidence["handler"] = handler_name
         _finish_run(db, slot_key, run_date, status, note, link, evidence)
         log("INFO", f"루틴 완료 {slot_key} — {status} · {note[:140]!r}")
+        try:  # 2026-12-19: 소재 소진(no_material) → 알림+일시 중지
+            _post_result_rules(db, plan, run_date, status, evidence)
+        except Exception as rule_error:  # noqa: BLE001
+            log("WARN", f"루틴 후처리 오류 {slot_key}: {str(rule_error)[:160]}")
     except Exception as error:  # noqa: BLE001 - 실패는 retry/failed 로 남기고 계속 간다
         note = f"{type(error).__name__}: {str(error)[:300]}"
         log("ERROR", f"루틴 실패 {slot_key} (시도 {tries}/{MAX_TRIES}) — {note}")
         _mark_retry_or_fail(db, plan, run_date, tries, note,
                             {"error": note, "trace": traceback.format_exc(limit=3)[-900:]})
+        if tries >= MAX_TRIES:
+            try:  # failed 확정 — 동일 슬롯 2회 연속 장애 체크
+                _consecutive_check(db, plan, run_date)
+            except Exception as rule_error:  # noqa: BLE001
+                log("WARN", f"연속 장애 체크 오류 {slot_key}: {str(rule_error)[:160]}")
 
 
 # ---------------------------------------------------------------- 한 바퀴(tick)
@@ -247,7 +412,7 @@ def tick(db: DB, now: datetime | None = None) -> int:
                     _mark_retry_or_fail(db, plan, run_date, tries,
                                         "실행 중 중단됨(워커 재기동 등) — 자동 복구", {"stale_running": True})
                 continue
-            if row and row.get("status") in ("done", "partial", "skipped", "failed"):
+            if row and row.get("status") in ("done", "partial", "skipped", "failed", "missed"):
                 continue
             if minute < start:
                 continue
@@ -260,6 +425,12 @@ def tick(db: DB, now: datetime | None = None) -> int:
                 if int(row.get("tries") or 0) >= MAX_TRIES:
                     continue  # 이미 MAX_TRIES 소진 — 다음 tick 에서 failed 로 정리된다
             if not row and minute > window_end:
+                if _is_produce_plan(plan):
+                    # 2026-12-19: 예정+유예 경과 무기록 → catch-up 대신 missed 로 조용히 마킹
+                    # (대표 알림 없음 — 07:15 스캔이 당일 빈 공실로 자동 이관한다)
+                    runs[slot_key] = _missed_mark(db, plan, run_date)
+                    _consecutive_check(db, plan, run_date)
+                    continue
                 # 예정 시각+유예가 지나도록 기록이 없다 → 누락(🔴)으로 보고 대기열에서 즉시 복구한다
                 log("WARN", f"루틴 누락 감지 {slot_key} — 예정 {_hhmm(start)} · 유예 종료 {_hhmm(window_end)} → 복구 실행")
                 _alert(db, f"⏰ [루틴 누락 복구] {plan.get('title')} ({slot_key}) — 예정 시각 {_hhmm(start)}이 "
@@ -284,6 +455,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
         log("WARN", f"[홍보 후속] mw_sns 처리 오류: {str(error)[:200]}")
 
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
+
+    # 2026-12-19: 매일 07:15 일일 스캔 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관(멱등·알림 없음)
+    if minute >= MISSED_SCAN_MIN:
+        try:
+            _reschedule_missed(db, plans, runs, now, run_date)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"공실 자동 이관 스캔 오류: {str(error)[:200]}")
     return ran
 
 
@@ -303,6 +481,8 @@ def _deadline_sweep(db: DB, plans: list, runs: dict, now: datetime, minute: int,
         evidence = row.get("evidence") if isinstance(row, dict) else {}
         if isinstance(evidence, dict) and evidence.get("alerted"):
             continue
+        if isinstance(row, dict) and row.get("status") == "missed" and isinstance(evidence, dict) and evidence.get("rescheduled"):
+            continue  # 2026-12-19: missed → 당일 공실로 이관된 건은 미완료 목록에서 제외
         pending.append((plan, row))
     if not pending:
         return

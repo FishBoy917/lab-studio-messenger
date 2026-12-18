@@ -141,6 +141,12 @@ def _char_rate(conf: dict) -> float:
     return 5.0 * (1.0 + pct / 100.0)
 
 
+def _english_channel(conf: dict) -> bool:
+    """영어(en-US) 음성 채널인가 — 눈깜빡(nyunkkambbak) 은 en-US-AriaNeural 이라 대본(tts)도 영어여야
+    edge-tts 가 합성한다(한국어 문장 → NoAudioReceived 실패, 2026-12-19 실측)."""
+    return str((conf or {}).get("voice") or "").strip().lower().startswith("en-us")
+
+
 def _channel(channel_key: str) -> dict:
     key = channel_key if channel_key in CHANNELS else NAME_TO_KEY.get(channel_key or "", "")
     if not key:
@@ -215,7 +221,7 @@ def _draft_scripts() -> list[Path]:
 
 
 # ====================================================================== 대본
-def _validate_script(data: dict) -> bool:
+def _validate_script(data: dict, english: bool = False) -> bool:
     if not isinstance(data, dict):
         return False
     scenes = data.get("scenes")
@@ -244,7 +250,10 @@ def _validate_script(data: dict) -> bool:
         return False
     tail_text = last.get("text", "") or ""
     tail = tail_text + " " + (last.get("tts", "") or "")
-    if "구독" not in tail_text:                       # 마크 지적: 화면에도 구독 안내가 있어야 한다
+    if english:                                       # 영어 채널(en-US): 'Subscribe' 안내 허용
+        if "구독" not in tail_text and "subscribe" not in tail_text.lower():
+            return False
+    elif "구독" not in tail_text:                      # 마크 지적: 화면에도 구독 안내가 있어야 한다
         return False
     if "?" not in tail and "요?" not in tail and "까?" not in tail and "나요" not in tail and "세요" not in tail:
         return False
@@ -263,6 +272,12 @@ def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
         {"text": "핵심만 짚어 드렸어요", "tts": "핵심만 빠르게 짚어 드렸어요. 직접 확인해 보시면 좋습니다."},
         {"text": "궁금하셨나요? 구독해 주세요", "tts": "여러분은 어떻게 생각하세요? 궁금하셨다면 구독하고 다음 편도 봐 주세요."},
     ]
+    if _english_channel(conf):                       # 영어 채널 템플릿 폴백
+        return {"title": topic[:70], "scenes": [
+            {"text": f"{number} — look closely", "tts": f"{number}. {topic}. Look closely."},
+            {"text": "Did you see it?", "tts": "Did you see it? Look again."},
+            {"text": "Did you see it? Subscribe!", "tts": "Did you see it? Subscribe for more!"},
+        ]}
     if target_sec >= 40:
         scenes = scenes[:1] + [
             {"text": "무엇이 바뀌었을까요?", "tts": "오늘 바뀐 내용을 쉬운 말로 하나씩 설명해 드릴게요."},
@@ -286,22 +301,42 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     comment = job.get("comment") or ""
     link = job.get("link") or ""
     persona = ("당신은 유튜브 쇼츠 대본 작가입니다. 반드시 JSON 하나만 출력하세요.")
-    prompt = (
+    english = _english_channel(conf)      # 2026-12-19: en-US 음성 채널(눈깜빡)은 영어 대본으로
+    common = (
         f"채널: {conf['name']} — 타겟: {conf['target']}\n"
         f"주제: {topic}\n"
         f"메모: {memo or '(없음)'}\n"
         + (f"참고 링크: {link}\n" if link else "")
         + (f"대표 수정 코멘트(반드시 반영): {comment}\n" if comment else "")
         + (f"추가 지시: {extra_hint}\n" if extra_hint else "")
-        + f"\n조건:\n"
-        f"- 장면 3~5개. 각 장면은 {{\"text\": 화면 자막(짧게, 24자 이내), \"tts\": 낭독 문장(자연스러운 한국어, 40자 이내)}}\n"
-        f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. 한국어 TTS 는 1초에 약 {_char_rate(conf):.1f}글자 → 전체 tts 글자 수(공백 제외)를 약 {int(round(target_sec * _char_rate(conf)))}자로 맞춰라.\n"
-        f"- 첫 장면 text·tts에는 반드시 숫자(금액·일수·개수 등)를 넣어라.\n"
-        f"- 마지막 장면에는 시청자 질문과 '구독' 안내를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
-        f"- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, 세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
-        f"- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
-        f"- 출력: {{\"title\": \"제목\", \"scenes\": [{{\"text\": \"...\", \"tts\": \"...\", \"image_prompt\": \"...\"}}]}}"
     )
+    image_rule = (
+        "- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, "
+        "세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
+        "- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
+        "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_prompt\": \"...\"}]}"
+    )
+    if english:
+        prompt = (
+            common + "\n조건:\n"
+            "- 이 채널은 영어(en-US) 음성 채널이다. 화면 자막(text)과 낭독(tts)을 모두 아주 쉬운 영어 짧은 문장으로 써라.\n"
+            "- 장면 3~5개. 각 장면은 {\"text\": 화면 자막(영어, 24자 이내), \"tts\": 낭독 문장(영어, 40자 이내)}\n"
+            f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. "
+            f"영어 TTS 는 1초에 약 2.2단어 → 전체 tts 분량을 약 {int(round(target_sec * 2.2))}단어로 맞춰라.\n"
+            "- 첫 장면 text·tts에는 반드시 숫자를 넣어라.\n"
+            "- 마지막 장면에는 시청자 질문과 'Subscribe' 안내(영어)를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
+            + image_rule
+        )
+    else:
+        prompt = (
+            common + "\n조건:\n"
+            "- 장면 3~5개. 각 장면은 {\"text\": 화면 자막(짧게, 24자 이내), \"tts\": 낭독 문장(자연스러운 한국어, 40자 이내)}\n"
+            f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. "
+            f"한국어 TTS 는 1초에 약 {_char_rate(conf):.1f}글자 → 전체 tts 글자 수(공백 제외)를 약 {int(round(target_sec * _char_rate(conf)))}자로 맞춰라.\n"
+            "- 첫 장면 text·tts에는 반드시 숫자(금액·일수·개수 등)를 넣어라.\n"
+            "- 마지막 장면에는 시청자 질문과 '구독' 안내를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
+            + image_rule
+        )
     try:
         from mw_gemini import call_gemini
         for model in GEMINI_TEXT_MODELS:
@@ -309,7 +344,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                 raw = call_gemini(model, persona, prompt)
                 m = re.search(r"\{.*\}", raw, re.S)
                 data = json.loads(m.group(0)) if m else None
-                if _validate_script(data):
+                if _validate_script(data, english=english):
                     data = {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}
                     return data, f"gemini:{model}"
             except Exception as error:  # noqa: BLE001 - 다음 모델로
@@ -318,7 +353,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         if raw:
             m = re.search(r"\{.*\}", raw, re.S)
             data = json.loads(m.group(0)) if m else None
-            if _validate_script(data):
+            if _validate_script(data, english=english):
                 return {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}, "groq"
     except Exception as error:  # noqa: BLE001
         log("WARN", f"A1 대본 LLM 실패 → 템플릿 폴백: {str(error)[:160]}")
@@ -789,9 +824,163 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             "sha": sha, "file_path": str(mp4), "job": job}
 
 
+# ====================================================================== 계획 슬롯(01:00·03:00) 다중 채널 제작 (2026-12-19)
+WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _resolve_channel_key(raw: str) -> str:
+    raw = str(raw or "").strip()
+    if raw in CHANNELS:
+        return raw
+    return NAME_TO_KEY.get(raw, "")
+
+
+def plan_slot_channels(slot: dict, slot_key: str, now) -> list:
+    """계획 슬롯 → [(channel_key, count), ...].
+
+    · detail.targets 가 있으면 그대로 — night-shop-0100: comma×2 · commafinds×2
+    · 없고 원 slot_key(또는 detail.rescheduled_from) 가 night-nonshop-0300 이면
+      요일 키(mon..sun)의 한글 채널명 배열(예: sat → ["눈깜빡"])을 채널 키로 바꿔 각 1편
+    """
+    d = slot.get("detail") or {}
+    targets = d.get("targets")
+    if isinstance(targets, list) and targets:
+        out: list = []
+        for t in targets:
+            if not isinstance(t, dict):
+                continue
+            key = _resolve_channel_key(str(t.get("channel") or ""))
+            if not key:
+                continue
+            try:
+                count = max(1, int(t.get("count") or 1))
+            except (TypeError, ValueError):
+                count = 1
+            out.append((key, count))
+        return out
+    base_key = str(d.get("rescheduled_from") or slot_key or "")
+    if base_key == "night-nonshop-0300":
+        wkey = WEEKDAY_KEYS[(int(now.isoweekday()) - 1) % 7]
+        out = []
+        for name in (d.get(wkey) or []):
+            key = _resolve_channel_key(str(name))
+            if key:
+                out.append((key, 1))
+        return out
+    return []
+
+
+def _plan_queue_task(db, channel_key: str, channel_name: str, exclude: list | None = None) -> dict:
+    """계획 슬롯 대기 소재 1건 — public.tasks 의 pending '[영상제작] <채널명|채널키> — 주제' (가장 오래된 것).
+
+    '[긴급 영상제작]' 은 긴급 슬롯 전용이라 쓰지 않는다(중복 제작 방지).
+    """
+    likes = " or ".join(
+        f"title like {lit('[영상제작] ' + name + ' — %')}" for name in (channel_name, channel_key) if name
+    )
+    if not likes:
+        return {}
+    not_in = ""
+    if exclude:
+        not_in = " and id::text not in (" + ", ".join(lit(str(x)) for x in exclude) + ")"
+    rows = _rows(db, f"""
+    select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (
+      select id::text as id, title, coalesce(description, '') as description, created_at::text as created_at
+      from public.tasks
+      where status = 'pending' and ({likes}){not_in}
+      order by created_at asc limit 1) t
+    """)
+    return rows[0] if rows else {}
+
+
+def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, targets: list) -> dict:
+    """계획 슬롯 1개 → 채널별로 [영상제작] 대기 소재를 하나씩 꺼내 A1 제작(제작회의 게이트 포함)한다."""
+    produced: list = []
+    skipped: list = []
+    blocked: list = []
+    tried: dict = {}          # channel_key → 이번 실행에서 이미 시도한 task id
+    for channel_key, count in targets:
+        conf = _channel(channel_key)
+        for _ in range(max(1, int(count or 1))):
+            task = _plan_queue_task(db, conf["key"], conf["name"], tried.get(conf["key"]) or [])
+            if not task:
+                skipped.append({"channel": conf["key"], "channel_name": conf["name"], "reason": "대기 소재 없음"})
+                break
+            raw_title = str(task.get("title") or "")
+            topic = raw_title.split(" — ", 1)[1].strip() if " — " in raw_title else raw_title
+            task_id = str(task.get("id") or "")
+            tried.setdefault(conf["key"], []).append(task_id)
+            job = {
+                "slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+                "channel": conf["key"], "channel_name": conf["name"], "topic": topic,
+                "memo": "", "link": "", "task_id": task_id,
+                "description": task.get("description") or "", "source": "plan",
+            }
+            log("INFO", f"A1 계획 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
+            result = produce_video(db, job)          # 예외는 러너가 retry/failed 로 처리한다
+            if result.get("ok"):
+                if task_id:
+                    db.q(f"update public.tasks set status = 'completed', updated_at = now() "
+                         f"where id = {lit(task_id)}::uuid")
+                produced.append({
+                    "mp4_review_id": result.get("review_id"), "title": result.get("title") or topic,
+                    "channel": conf["key"], "channel_name": conf["name"],
+                    "duration_sec": round(result.get("duration") or 0, 2),
+                    "video_url": result.get("video_url") or "",
+                })
+                continue
+            if result.get("reason") == "meeting_blocked":
+                meeting = result.get("meeting") or {}
+                reasons = [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]
+                blocked.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
+                                "reasons": reasons, "task_id": task_id,
+                                "gate": {"result": meeting.get("result") or "blocked",
+                                         "model": meeting.get("model") or ""}})
+                _meeting_alert(db, f"🚫 [제작회의 차단] {conf['name']} · {topic[:60]} — {'; '.join(reasons)[:200]}")
+                if task_id:   # 반려된 소재는 다시 집히지 않게 rejected 로 남긴다
+                    db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
+                         f"where id = {lit(task_id)}::uuid and status = 'pending'")
+                continue
+            verdict = result.get("verdict") or {}
+            skipped.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
+                            "reason": f"마크 1차 검수 불합격({verdict.get('overall') or 'fail'})",
+                            "summary": str(verdict.get("summary") or "")[:200]})
+
+    if produced:
+        first = produced[0]
+        note = (f"A1 제작 → 마크 1차 시청각 검수 pass → 승인 대기(pending) 등록 {len(produced)}편 · "
+                f"{first['title'][:60]} · {first['duration_sec']}초 · review #{str(first['mp4_review_id'])[:8]}")
+        if skipped or blocked:
+            note += f" · 건너뜀 {len(skipped) + len(blocked)}건"
+        return {"status": "partial" if (skipped or blocked) else "done", "note": note,
+                "link": first.get("video_url") or "",
+                "evidence": {"produced": len(produced), "reviews": produced, "slot_key": slot_key,
+                             "gate": {"result": "pass", "model": ""}, "skipped": skipped + blocked}}
+    if blocked:
+        b = blocked[0]
+        reason_text = "; ".join(b.get("reasons") or [])[:300] or "제작회의 기준 미달"
+        return {"status": "skipped", "note": f"🚫 제작회의 차단 — {reason_text[:400]}", "link": "",
+                "evidence": {"blocked": True, "gate": b.get("gate") or {}, "rendered": False,
+                             "channel": b["channel"], "channel_name": b["channel_name"],
+                             "topic": b.get("topic") or "", "slot_key": slot_key,
+                             "skipped": blocked + skipped}}
+    return {"status": "skipped", "note": "소재 없음 — [영상제작] 대기 소재가 없습니다", "link": "",
+            "evidence": {"no_material": True, "pause_slot": True, "slot_key": slot_key, "skipped": skipped}}
+
+
 # ====================================================================== 핸들러 진입점
 def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     """mw_routine_handlers.handle_produce → W1 슬롯 1건을 영상 1편으로."""
+    detail = slot.get("detail") or {}
+    if not detail.get("emergency"):
+        # 2026-12-19: 계획 슬롯(01:00 night-shop-0100 · 03:00 night-nonshop-0300 및 공실 이관 슬롯)
+        try:
+            day = datetime.strptime(str(run_date)[:10], "%Y-%m-%d")
+        except ValueError:
+            day = datetime.now(KST)
+        targets = plan_slot_channels(slot, slot_key, day)
+        if targets:
+            return _run_planned_production(db, slot, slot_key, run_date, targets)
     job = job_from_slot(db, slot, slot_key, run_date)
     if not job.get("channel"):
         # 계획 슬롯: 대기열([긴급 영상제작]/[영상제작]) 또는 01_draft 대본 JSON 에서 소재를 찾는다.
