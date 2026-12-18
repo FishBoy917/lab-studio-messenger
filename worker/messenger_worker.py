@@ -339,7 +339,7 @@ select json_build_object(
       select left(t.id::text, 8) as code, left(t.title, 60) as title,
              left(coalesce((select e.details->>'reason' from public.task_events e
                        where e.task_id = t.id and e.event_type = 'status_changed'
-                       order by e.created_at desc limit 1), ''), 140) as reason
+                       order by e.created_at desc limit 1), ''), 140) as reason, t.created_at::text as created_at
       from public.tasks t
       where t.status = 'on_hold' and t.assignee = {who}
       order by t.created_at desc
@@ -499,7 +499,10 @@ FACT_LINES = (
     "자동 등록한다. 답장 끝의 `[지시 등록: #앞8자리]`도 **프로그램이 자동으로 붙인다**. "
     "너는 그 표시를 본문에 쓰지 않고, '#8f2a1c4e' 같은 번호를 만들어 쓰지도 않는다(지어내면 대표님이 그대로 믿는다). "
     "'확인 했나요?'·'알고 있나요?'처럼 **묻는 글은 지시가 아니므로 등록되지 않는다** — 그럴 때는 등록 안내 대신 "
-    "아는 값으로 바로 답한다.\n"
+    "아는 값으로 바로 답한다. "
+    "**안부·출석·단순 상태 확인('잘 있나요', '대기 상태인지', '한 줄로 대답하세요', '전 직원 응답')에도 "
+    "[지시 등록]을 만들지 않는다** — 이런 글은 일을 시키는 지시가 아니므로 등록 0건이고, "
+    "직원은 상태 한 줄만 답한다.\n"
     "9. 아래 '미니PC 공유 폴더' 경로는 안내용이다. 너는 파일을 직접 읽거나 쓰지 못하고, 실제 파일 작업은 "
     "로기(전산·개발)가 미니PC에서 한다. '폴더에 넣었다·옮겼다'처럼 하지 않은 파일 작업을 했다고 말하지 않는다.\n"
     "10. 진행·대기·지시를 묻는 글에는 '지금 실제 현황'의 구체 값(대기 N건·#번호·제목·순위)을 "
@@ -722,6 +725,45 @@ TASK_MARKER_RE = re.compile(r"\[?\s*지시\s*등록\s*:\s*#[^\]\n)]*\]?")
 # 💎 Gems 탭 개인 질문의 머리표 `[💎 이름]` — 답장에도 같은 표를 붙여 사내 메신저에서는 가린다.
 GEM_TAG_RE = re.compile(r"^\s*(\[💎[^\]]*\])")
 
+# ---------------------------------------------------------------- 전 직원 호출 · 단순 확인
+# '전 직원'·'다들'처럼 여러 직원을 한꺼번에 부르는 글은 한 명에게 라우팅하지 않고,
+# 모아·마크·그록·로기 네 명이 각자 이름으로 1~2줄 상태만 답한다(지시 등록·릴레이 없음).
+BROADCAST_RE = re.compile(
+    r"전\s*직원|전직원|모든\s*직원|직원\s*전원|전원\s*(?:응답|대답|출석)|"
+    r"들어오신\s*직원|다들|모두\s*(?:대답|답변|응답)|출석\s*체크|출석체크"
+)
+BROADCAST_ORDER = ("moa", "mark", "grok", "rogi")
+BROADCAST_MAX_CHARS = 260
+# 단순 확인·안부·출석·상태 질문 — 일을 시키는 '지시'가 아니다([지시 등록] 금지).
+STATUS_CHECK_RE = re.compile(
+    r"안녕하세|안녕하십|반갑|잘\s*있(?:나요|는지|어요|습니까|니|냐)|잘\s*지내|"
+    r"(?:대답|답변|응답|답)\s*(?:하세요|해\s*주세요|해\s*줘|해라|해\s*주기|바랍니다)|"
+    r"한\s*줄로|한줄로|출석\s*체크|출석체크|"
+    r"대기\s*(?:상태|중)|상태\s*(?:확인|점검|알려|보고)|확인\s*중|"
+    r"계세요|계신가요|있으신가요|있나요"
+)
+# 이런 글이라도 실제 작업 동사가 함께 있으면 지시로 본다(예: '대기 상태 확인해서 고쳐줘').
+WORK_VERB_RE = re.compile(
+    r"수정|개발|조사|분석|작성|만들|제작|등록|설치|배포|고쳐|고치|올려|업로드|"
+    r"세팅|셋팅|정리해|검토|보고서|리서치|소싱|대본|기획|컴파일|실행|처리해|"
+    r"넣어|추가|삭제|지워|바꿔|보내|발송|전송|적용|반영"
+)
+
+
+def is_broadcast(body: str) -> bool:
+    """여러 직원을 한꺼번에 부르는 글인가(전 직원·다들·모두 대답·출석 체크)."""
+    return bool(BROADCAST_RE.search(body or ""))
+
+
+def is_status_check(body: str) -> bool:
+    """안부·출석·단순 상태 확인 글인가 — 이런 글에는 [지시 등록]을 만들지 않는다."""
+    text = (body or "").strip()
+    if is_broadcast(text):
+        return True
+    if not STATUS_CHECK_RE.search(text):
+        return False
+    return not WORK_VERB_RE.search(text)
+
 
 def gem_tag(text: str) -> str:
     """💎 Gems 질문이면 그 머리표(`[💎 이름]`)를 돌려준다 — 일반 대화면 빈 문자열."""
@@ -739,6 +781,9 @@ def is_directive(body: str) -> bool:
     if len(text) < 6:
         return False
     if SKIP_RE.match(text):
+        return False
+    # 안부·출석·단순 상태 확인('대답하세요'·'대기 상태인지'·'잘 있나요')은 지시가 아니다.
+    if is_status_check(text):
         return False
     if not DIRECTIVE_RE.search(text):
         return False
@@ -832,8 +877,11 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
                  "그 워커가 멈춘 동안은 5분 감시가 대신 답하므로 그때는 답장이 몇 분 늦을 수 있다. "
                  "응답 속도를 물으면 이대로 솔직하게 답한다.")
     lines.append("- 대표님 글이 실행·개발·제작·조사 지시로 판단되면 워커가 public.tasks에 pending 1건(담당 직원)을 "
-                 "자동 등록하고, 답장 끝에 `[지시 등록: #앞8자리]`를 붙인다. 인사·단순 질문은 등록하지 않는다. "
+                 "자동 등록하고, 답장 끝에 `[지시 등록: #앞8자리]`를 붙인다. 인사·안부·출석·단순 상태 확인"
+                 "('대답하세요'·'대기 상태인지'·'잘 있나요'·'전 직원 응답')은 등록하지 않는다. "
                  "이 표시와 번호는 프로그램이 붙이는 것이니 답장 본문에 쓰지 않는다.")
+    lines.append("- 여러 직원을 한꺼번에 부르는 글('전 직원'·'다들'·'모두 대답'·'출석 체크')은 모아·마크·그록·로기 "
+                 "네 명이 각자 이름으로 1~2줄 상태만 답한다(지시 등록·릴레이 없음).")
     lines.append("- 직원 공통 공유 폴더: D:\\LabStudio\\projects(lab-studio-messenger·rider-manager) · "
                  "D:\\LabStudio\\audio(6채널 BGM) · D:\\LabStudio\\workspace(산출물). "
                  "이 경로는 안내용이고, 실제 파일 작업은 로기가 미니PC에서 한다.")
@@ -1814,6 +1862,116 @@ def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
     return made
 
 
+# ---------------------------------------------------------------- 전 직원 호출 처리
+def broadcast_prompt(agent_key: str, message: dict, live: str = "") -> str:
+    """전 직원 호출 프롬프트 — 각자 이름으로 1~2줄 상태만, 지시 등록·릴레이 없음."""
+    agent = AGENTS[agent_key]
+    lines = [
+        f"너의 이름: {agent['name']} / 담당: {agent['role']}",
+        f"지금 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M')} (KST)",
+        "",
+        "[전 직원 호출 — 각자 한 줄 상태]",
+        "- 대표님이 여러 직원을 한꺼번에 불렀다. 너는 네 이름으로만 답한다(다른 직원을 대신해 답하지 않는다).",
+        "- 첫머리에 네 이름을 밝히고(예: '모아입니다.'), 지금 상태와 맡은 대기·진행 건수만 사실대로 쓴다.",
+        "- '지금 실제 현황'의 직원 상태 문구를 그대로 베끼지 않는다. 네 담당 건수(대기 N·진행 N)와 지금 하는 일만 쓴다.",
+        "- 전체 1~2줄, 200자 이내. 인사는 짧게.",
+        "- 새 작업 제안·지시 등록·단계 표시([조사 완료] 등)·릴레이는 하지 않는다. 하지 않은 일을 했다고 쓰지 않는다.",
+        "- '지금 실제 현황'에 없는 수치·번호를 만들지 않는다.",
+        "",
+    ]
+    if live:
+        lines.extend([live, ""])
+    lines.extend(["[대표님이 방금 남긴 글]", (message.get("body") or "")[:MAX_BODY], "",
+                  "위 글에 네 이름으로 1~2줄 상태 답장만 남겨라."])
+    return "\n".join(lines)
+
+
+def broadcast_fallback(agent_key: str, ctx: dict) -> str:
+    """모델이 실패해도 각 직원이 실제 현황으로 만든 한 줄은 남기게 한다."""
+    name = AGENTS[agent_key]["name"]
+    ctx = ctx if isinstance(ctx, dict) else {}
+    open_rows = ctx.get("open") or []
+    mine = ctx.get("mine") or {}
+    if open_rows and isinstance(open_rows[0], dict):
+        first = open_rows[0]
+        busy = int(mine.get("pending") or 0) + int(mine.get("in_progress") or 0)
+        return (f"{name}입니다. 대기 중입니다 — 맡은 미완료 {busy}건 중 "
+                f"'#{first.get('code')} {str(first.get('title') or '')[:40]}'부터 보고 있습니다.")
+    return f"{name}입니다. 대기 중이고 지금 맡은 미완료 지시는 없습니다. 부르시면 바로 시작합니다."
+
+
+def handle_broadcast(db: DB, message: dict, state: dict, dry_run: bool = False) -> bool:
+    """'전 직원' 호출 — 모아·마크·그록·로기가 각자 이름으로 1~2줄 상태만 답한다.
+
+    지시 등록(tasks)·릴레이는 하지 않는다. 네 명 응답은 한 글에 함께 남기고,
+    모델이 실패한 직원은 실제 현황으로 만든 한 줄로 채워 **네 명 모두** 답하게 한다.
+    """
+    body = (message.get("body") or "").strip()
+    log("INFO", f"전 직원 호출 {message['id'][:8]} — 모아·마크·그록·로기 상태 답장: {body[:60]!r}")
+    dev = read_dev_status()
+
+    def one(agent_key: str):
+        try:
+            ctx = fetch_live_context(db, agent_key)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"전 직원 현황 조회 실패 {agent_key}: {str(error)[:120]}")
+            ctx = {}
+        live = format_live_context(ctx, dev, agent_key) if ctx else ""
+        try:
+            text, model = generate(agent_key, broadcast_prompt(agent_key, message, live))
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"전 직원 응답 생성 실패 {agent_key}: {str(error)[:160]}")
+            text, model = broadcast_fallback(agent_key, ctx), "fallback:현황 한 줄"
+        text = TASK_MARKER_RE.sub("", (text or "").strip())
+        text = RELAY_MARKERS_RE.sub("", text).strip()  # 단계 표시 제거 → 릴레이 방지
+        if not text:
+            text, model = broadcast_fallback(agent_key, ctx), "fallback:현황 한 줄"
+        return agent_key, text[:BROADCAST_MAX_CHARS], model, ctx
+
+    results: dict[str, tuple[str, str]] = {}
+    try:  # 네 명을 병렬로 생성 — 5분 감시(--once)의 25초 상한 안에 들어오게
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=len(BROADCAST_ORDER)) as pool:
+            for agent_key, text, model, _ctx in pool.map(one, BROADCAST_ORDER):
+                results[agent_key] = (text, model)
+    except Exception as error:  # noqa: BLE001 — 병렬이 안 되면 순서대로 한 번 더
+        log("WARN", f"전 직원 병렬 생성 실패 — 순차로 재시도: {str(error)[:120]}")
+        results = {}
+        for key in BROADCAST_ORDER:
+            agent_key, text, model, _ctx = one(key)
+            results[agent_key] = (text, model)
+
+    ordered = [(key, results[key][0], results[key][1]) for key in BROADCAST_ORDER if key in results]
+    if not ordered:  # 이론상 없지만, 그래도 네 명 모두 답하게 만든다
+        ordered = [(key, broadcast_fallback(key, {}), "fallback:현황 한 줄") for key in BROADCAST_ORDER]
+    if dry_run:
+        print(json.dumps({"broadcast": [{"agent": k, "model": m, "reply": t} for k, t, m in ordered]},
+                         ensure_ascii=False, indent=1))
+        return True
+
+    if os.environ.get("COMPUTERNAME"):
+        host = os.environ["COMPUTERNAME"]
+    elif hasattr(os, "uname"):
+        host = os.uname().nodename
+    else:
+        host = "unknown"
+    if not claim_message(db, message["id"], "broadcast", host):
+        log("INFO", f"이미 답한 글 — 전 직원 응답 건너뜀 {message['id'][:8]}")
+        return True
+
+    saved = 0
+    for agent_key, text, model in ordered:
+        try:
+            insert_reply(db, agent_key, text, message.get("task_id"), gem_tag(body))
+            touch_agent(db, agent_key, "idle",
+                        f"전 직원 호출 응답 — {datetime.now(KST):%H:%M} ({model})")
+            saved += 1
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"전 직원 답장 저장 실패 {AGENTS[agent_key]['name']}: {str(error)[:120]}")
+    log("INFO", f"전 직원 응답 {saved}/{len(ordered)}건 저장 — 지시 등록 0건 ({message['id'][:8]})")
+    return saved > 0
+
+
 # ---------------------------------------------------------------- 한 건 처리
 def recent_quota(state: dict) -> bool:
     """마크가 무료 한도(429)에 걸린 지 MARK_COOLDOWN_MIN분 안인가."""
@@ -1830,6 +1988,8 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     body = (message.get("body") or "").strip()
     if not body:
         return True
+    if is_broadcast(body):  # 전 직원 호출 — 네 명이 각자 상태만 답한다(지시 등록·릴레이 없음)
+        return handle_broadcast(db, message, state, dry_run)
     agent_key, reason = pick_agent(body)
     log("INFO", f"새 글 {message['id'][:8]} → {AGENTS[agent_key]['name']} ({reason}): {body[:60]!r}")
     history = [] if message.get("_no_history") else fetch_history(db, message["created_at"])
@@ -1872,7 +2032,8 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     if len(reply) > 4000:
         reply = reply[:4000].rstrip() + " …"
     log("INFO", f"{AGENTS[agent_key]['name']} 답장({model}): {reply[:80]!r}")
-    wants_task = is_directive(body) and not message.get("task_id") and not prev_analysis
+    wants_task = (is_directive(body) and not is_status_check(body)
+                  and not message.get("task_id") and not prev_analysis)
     if dry_run:
         shown = reply
         if wants_task:
