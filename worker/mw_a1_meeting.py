@@ -47,8 +47,9 @@ VISUAL_POLICY = {
     "nyunkkambbak": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
 }
 
-MEETING_PERSONA = ("당신은 Lab Studio의 '제작회의' 심의자입니다. 영상제작 직전에 소재 1건을 점검해 "
-                   "pass 또는 blocked 를 판정합니다. 추측 금지, 아래 입력만 근거로 씁니다. JSON 하나만 출력하세요.")
+MEETING_PERSONA = ("당신은 Lab Studio의 '제작회의' 심의자입니다. 모아(소싱 담당)가 가져온 소싱 결과가 소싱 규칙을 "
+                   "충족하는지와 현재 시의성·유행에 맞는지를 영상제작 직전에 사전 체크해 통과(pass) 또는 "
+                   "반려(blocked)를 판정합니다. 추측 금지, 아래 입력만 근거로 씁니다. JSON 하나만 출력하세요.")
 
 MEETING_PROMPT = """당신은 Lab Studio의 '제작회의' 심의자입니다. 영상제작 직전에 소재 1건을 점검해 통과(pass) 또는 차단(blocked)을 판정합니다. JSON 외 텍스트를 쓰지 마세요.
 
@@ -216,6 +217,86 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
             "reason": reason, "found": images[:8], "auto_scene": auto_scene}
 
 
+# ---------------------------------------------------------------- 소싱 결과 규칙 충족 체크 (쇼핑 2채널 상세페이지 풀 정보)
+PRODUCT_CHANNELS = ("comma", "commafinds")
+_INFO_KEYS = {
+    "specs": ("specs", "spec", "specification", "스펙", "상세스펙"),
+    "selling_points": ("selling_points", "sellingPoints", "points", "소구점"),
+    "cautions": ("cautions", "disadvantages", "weak_points", "단점", "주의사항"),
+    "cost": ("cost", "cost_price", "원가", "도매가", "공급가"),
+    "shipping_fee": ("shipping_fee", "shipping", "배송비"),
+    "delivery_days": ("delivery_days", "delivery", "배송소요일", "배송기간"),
+    "certification": ("certification", "인증"),
+    "origin": ("origin", "원산지"),
+}
+_INFO_TEXT_RE = {
+    "specs": re.compile(r"스펙|사이즈|크기|무게|재질|색상|옵션|구성품"),
+    "selling_points": re.compile(r"소구점|장점|특징|메리트"),
+    "cautions": re.compile(r"단점|주의|유의"),
+    "cost": re.compile(r"원가|도매가|공급가|매입가"),
+    "shipping_fee": re.compile(r"배송비"),
+    "delivery_days": re.compile(r"배송\s*소요|배송\s*기간|배송\s*일|출고"),
+    "certification": re.compile(r"인증|KC|kc"),
+    "origin": re.compile(r"원산지"),
+}
+
+
+def _info_value(info: dict, key: str):
+    for name in _INFO_KEYS[key]:
+        if name in info and info[name] not in (None, "", [], {}):
+            return info[name]
+    return None
+
+
+def _info_present(info: dict, key: str, text: str) -> bool:
+    return bool(_info_value(info, key)) or bool(_INFO_TEXT_RE[key].search(text or ""))
+
+
+def check_product_info(job: dict, conf: dict, visual: dict | None = None) -> dict:
+    """#56724 — 쇼핑 2채널: 상품 상세페이지 제작용 풀 정보 4종 체크(하드 규칙)."""
+    channel_key = str(conf.get("key") or job.get("channel") or "").strip()
+    if channel_key not in PRODUCT_CHANNELS:
+        return {"required": False, "pass": True, "missing": [],
+                "reason": "쇼핑 2채널 아님 — 상세페이지 풀 정보 요건 없음"}
+    info: dict = {}
+    if isinstance(job.get("product_info"), dict):
+        info = dict(job["product_info"])
+    for k in ("specs", "spec", "selling_points", "cautions", "cost", "shipping_fee",
+              "delivery_days", "certification", "origin"):
+        if job.get(k) and k not in info:
+            info[k] = job.get(k)
+    text = " ".join(str(job.get(k) or "") for k in ("memo", "description", "topic"))
+    if info:
+        text = text + " " + json.dumps(info, ensure_ascii=False, default=str)
+    images = collect_images(job, channel_key)
+    n_images = len([i for i in images if i.get("valid") and i.get("kind") == "product"])
+    missing: list[str] = []
+    if n_images < 2:
+        missing.append(f"고화질 실물·디테일 이미지 여러 컷({n_images}컷 — 대표 컷 + 사용/크기/구성품 컷 2컷 이상)")
+    for key, label in (("specs", "상세 스펙(사이즈·무게·재질·색상/옵션·구성품)"),
+                       ("selling_points", "핵심 소구점 3가지"),
+                       ("cautions", "실사용 단점/주의사항"),
+                       ("cost", "원가"), ("shipping_fee", "배송비"), ("delivery_days", "배송 소요일")):
+        if not _info_present(info, key, text):
+            missing.append(label)
+    points_val = _info_value(info, "selling_points")
+    if isinstance(points_val, list) and 0 < len(points_val) < 3:
+        missing.append(f"핵심 소구점 3가지(현재 {len(points_val)}가지)")
+    has_cert_origin = _info_present(info, "certification", text) or _info_present(info, "origin", text)
+    return {"required": True, "pass": not missing, "missing": missing,
+            "found": {"images": n_images,
+                      "specs": _info_present(info, "specs", text),
+                      "selling_points": _info_present(info, "selling_points", text),
+                      "cautions": _info_present(info, "cautions", text),
+                      "cost": _info_present(info, "cost", text),
+                      "shipping_fee": _info_present(info, "shipping_fee", text),
+                      "delivery_days": _info_present(info, "delivery_days", text),
+                      "certification_or_origin": has_cert_origin},
+            "reason": ("상세페이지 풀 정보 미비 — " + "; ".join(missing)) if missing else
+                      (f"상세페이지 풀 정보 4종 확보(이미지 {n_images}컷"
+                       + ("" if has_cert_origin else " · 인증/원산지 미확인(가능 범위)") + ")")}
+
+
 # ---------------------------------------------------------------- LLM 판독 (① 시의성 · ③ 적합성)
 def _parse_verdict(raw: str) -> dict | None:
     m = re.search(r"\{.*\}", raw or "", re.S)
@@ -311,6 +392,12 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
                                    "detail": i["detail"]} for i in (visual.get("found") or [])]}
     if not visual["pass"]:
         reasons.append(visual["reason"])
+
+    # ②-b 소싱 결과가 소싱 규칙을 충족하는지(쇼핑 2채널: 상세페이지 풀 정보 4종) — #56724 · #56741
+    sourcing = check_product_info(job, conf, visual)
+    checks["sourcing"] = sourcing
+    if sourcing.get("required") and not sourcing.get("pass"):
+        reasons.append(sourcing.get("reason") or "소싱 규칙 미충족")
 
     base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
             "topic": str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:150],
