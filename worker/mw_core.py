@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -116,10 +117,15 @@ def read_state() -> dict:
     return {}
 
 
+# state.json 은 메인 폴링 루프와 백그라운드 릴레이 스레드가 함께 쓴다 — 직렬화한다.
+STATE_LOCK = threading.RLock()
+
+
 def write_state(state: dict) -> None:
-    tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, STATE_PATH)
+    with STATE_LOCK:
+        tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, STATE_PATH)
 
 
 REPO_ROOT = Path(os.environ.get("LAB_REPO_ROOT") or BASE_DIR.parent)

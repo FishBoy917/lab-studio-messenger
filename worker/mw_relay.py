@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 from datetime import datetime
 
-from mw_core import DB, KST, log, write_state
+from mw_core import DB, KST, STATE_LOCK, log, write_state
 from mw_config import AGENTS, TASK_MARKER_RE
 from mw_directive import gem_tag
 from mw_messages import insert_reply, touch_agent
@@ -161,7 +163,45 @@ def run_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
         given += 1
         agent, body = nxt, new_reply
     if made:
-        hops_map[message["id"]] = given
-        state["relay"] = dict(list(hops_map.items())[-200:])
-        write_state(state)
+        with STATE_LOCK:
+            hops_map = dict(state.get("relay") or {})
+            hops_map[message["id"]] = given
+            state["relay"] = dict(list(hops_map.items())[-200:])
+            write_state(state)
     return made
+
+
+def launch_relay(db: DB, message: dict, agent_key: str, reply: str, state: dict,
+                 video_urls: list[str] | None = None) -> threading.Thread:
+    """답장 저장 뒤 릴레이를 백그라운드 스레드로 넘긴다 — 다음 대표 글 폴링을 막지 않는다."""
+    def _run() -> None:
+        try:
+            hops = run_relay(db, message, agent_key, reply, state, video_urls or None)
+            if hops:
+                log("INFO", f"릴레이 {hops}단계 진행 — {message['id'][:8]}")
+        except Exception as error:  # noqa: BLE001 - 스레드 밖으로 예외를 흘리지 않는다
+            log("WARN", f"릴레이 실패(답장은 저장됨): {error}")
+
+    thread = threading.Thread(target=_run, name=f"relay_{message['id'][:8]}", daemon=True)
+    with _relay_lock:
+        _relay_threads.append(thread)
+    thread.start()
+    return thread
+
+
+_relay_lock = threading.Lock()
+_relay_threads: list[threading.Thread] = []
+
+
+def wait_relays(timeout: float = 15.0) -> None:
+    """--once 모드처럼 프로세스가 곧 종료될 때 — 남은 릴레이 스레드를 제한 시간만큼 기다린다."""
+    deadline = time.monotonic() + timeout
+    with _relay_lock:
+        threads = list(_relay_threads)
+    for thread in threads:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        thread.join(remaining)
+    with _relay_lock:
+        _relay_threads[:] = [t for t in _relay_threads if t.is_alive()]

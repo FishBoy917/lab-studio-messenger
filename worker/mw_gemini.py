@@ -14,10 +14,12 @@ import urllib.request
 from mw_core import UA, log
 
 # ---------------------------------------------------------------- 모델 호출
-def http_json(url: str, payload: dict, headers: dict, timeout: int = 60, retries: int = 3):
+def http_json(url: str, payload: dict, headers: dict, timeout: int = 60, retries: int = 3,
+              retry_429: bool = True, retry_delay: float = 1.5):
     data = json.dumps(payload).encode()
     last = None
-    for attempt in range(max(1, retries)):
+    attempts = max(1, retries)
+    for attempt in range(attempts):
         req = urllib.request.Request(url, data=data, method="POST")
         for key, value in headers.items():
             req.add_header(key, value)
@@ -30,12 +32,17 @@ def http_json(url: str, payload: dict, headers: dict, timeout: int = 60, retries
             detail = error.read(400).decode("utf-8", "replace")
             last = f"HTTP {error.code}: {detail}"
             if error.code in (429, 500, 502, 503, 504):
-                time.sleep(1.5 * (attempt + 1))
+                # 429(무료 한도)는 같은 모델을 다시 두드려도 같다 — 대화 호출은 바로 다음 모델로 넘긴다.
+                if error.code == 429 and not retry_429:
+                    raise RuntimeError(last) from None
+                if attempt + 1 < attempts:
+                    time.sleep(retry_delay * (attempt + 1))
                 continue
             raise RuntimeError(last) from None
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             last = f"network: {error}"
-            time.sleep(1.5 * (attempt + 1))
+            if attempt + 1 < attempts:
+                time.sleep(retry_delay * (attempt + 1))
     raise RuntimeError(last or "unknown error")
 
 
@@ -50,7 +57,8 @@ def call_gemini(model: str, persona: str, user_text: str) -> str:
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
         "generationConfig": {"temperature": 0.55, "maxOutputTokens": 1200},
     }
-    data = http_json(url, payload, {})
+    # 대화 답장: 429(한도)은 바로 실패→다음 모델 폴백, 5xx·네트워크만 1회 재시도(총 25초 상한).
+    data = http_json(url, payload, {}, timeout=25, retries=2, retry_429=False, retry_delay=0.5)
     try:
         parts = data["candidates"][0]["content"]["parts"]
         text = "".join(part.get("text", "") for part in parts)
@@ -87,7 +95,7 @@ def call_groq(persona: str, user_text: str) -> str:
         "reasoning_effort": "low",
     }
     data = http_json("https://api.groq.com/openai/v1/chat/completions", payload,
-                     {"Authorization": "Bearer " + key})
+                     {"Authorization": "Bearer " + key}, timeout=25, retries=2, retry_429=False, retry_delay=0.5)
     try:
         text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError):

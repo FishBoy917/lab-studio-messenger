@@ -76,8 +76,11 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
         "",
         "[우리 환경 — 확인된 사실]",
         "- Lab Studio: 대표님 1인 회사. 본업은 배달이고 수익 목표는 커머스(상품 판매)다. "
-        "유튜브 6채널(벡터 라이더 랩·등대기지·쉼표의자리·쉼표 직구템·가끔,상추·눈깜빡)은 유입로다. "
+        "유튜브 6채널(벡터 라이더 랩·등대지기·쉼표의자리·쉼표 직구템·가끔,상추·눈깜빡)은 유입로다. "
         "원칙은 0원 또는 최저 비용·최고 효율이다.",
+        "- 신원: 대표님 = 강병호 대표님. 루다 = Lab Studio 비서실장(대표님을 보좌하는 피클 AI 비서) — "
+        "'Ruda'·'AI 자동화 도구' 등으로 추측하거나 다른 이름으로 적지 않는다. "
+        "직원 = 모아(콘텐츠·리서치), 마크(영상 검수·분석), 로기(전산·개발), 그록(해외 AI·트렌드), 코디(전산·프론트), 토리(IoT·대기).",
         "- 집 서버: 미니PC K-AUTO-OFFICE (Windows 11, Intel N150). 저장소 "
         "D:\\LabStudio\\projects\\lab-studio-messenger(통합 관제실·사내 메신저·워커), "
         "D:\\LabStudio\\projects\\rider-manager(Rider Log 웹앱).",

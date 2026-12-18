@@ -102,3 +102,59 @@ def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
         db.q(sql)
     except Exception as error:
         log("WARN", f"직원 상태 갱신 실패 {agent_key}: {error}")
+
+
+def release_claim(db: DB, message_id: str) -> None:
+    """답장을 끝내지 못했을 때 선점(worker_claims)을 풀어 다음 주기에 다시 시도하게 한다."""
+    try:
+        db.q(f"delete from public.worker_claims where message_id = {lit(message_id)}::uuid")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"claim 해제 실패 {message_id[:8]}: {str(error)[:120]}")
+
+
+def claim_and_touch(db: DB, message_id: str, agent_key: str, host: str, note: str = "") -> bool:
+    """답장 선점 + 직원 상태(working) 를 SQL 1회(CTE)로 — Management API 왕복 절감."""
+    sql = f"""
+    with ins as (
+      insert into public.worker_claims (message_id, agent_key, host)
+      values ({lit(message_id)}::uuid, {lit(agent_key)}, {lit(host)})
+      on conflict (message_id) do nothing
+      returning message_id
+    ), upd as (
+      update public.agents set status = 'working', status_note = {lit(note[:200])},
+             status_at = now(), last_seen_at = now()
+      where agent_key = {lit(agent_key)} and exists (select 1 from ins)
+    )
+    select message_id::text as id from ins
+    """
+    try:
+        rows = db.q(sql)
+    except Exception as error:
+        log("WARN", f"claim 실패(이번엔 답하지 않음) {message_id[:8]}: {error}")
+        return False
+    return bool(isinstance(rows, list) and rows)
+
+
+def insert_reply_and_touch(db: DB, agent_key: str, body: str, task_id, gem: str = "",
+                           note: str = "") -> str:
+    """답장 INSERT + 직원 상태(idle) 를 SQL 1회(CTE)로. 답장 id 를 돌려준다."""
+    if gem:  # 💎 Gems 답장 — 질문과 같은 머리표를 붙여야 일반 메신저 피드에서 걸러진다
+        body = f"{gem} {body}"
+    sql = f"""
+    with ins as (
+      insert into public.messages (task_id, sender_type, sender_id, body)
+      values ({lit(task_id) + '::uuid' if task_id else 'null'}, 'agent',
+              (select id from public.agents where agent_key = {lit(agent_key)}),
+              {lit(body)})
+      returning id
+    ), upd as (
+      update public.agents set status = 'idle', status_note = {lit(note[:200])},
+             status_at = now(), last_seen_at = now()
+      where agent_key = {lit(agent_key)} and exists (select 1 from ins)
+    )
+    select id::text as id from ins
+    """
+    rows = db.q(sql)
+    if isinstance(rows, list) and rows:
+        return rows[0].get("id", "")
+    return ""

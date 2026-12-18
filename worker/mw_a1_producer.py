@@ -429,11 +429,15 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 ⑥ 마지막 2초: 시청자 질문과 구독 안내가 화면·음성에 있는가?
 ⑦ 움직임: 영상이 완전히 멈춘 정지 화면으로만 이어지지 않고 장면 전환이나 움직임이 있는가?
 ⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
+⑨ 실사 사물: 장면마다 주제에 맞는 실제 사물(실사 사진·영상)이 보이는가? 단색·그라데이션 배경과 자막만 있고 사물이 없는 장면이 하나라도 있으면 **무조건 fail**이다.
 
-[판정 규칙] ①~⑧ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요.
+[판정 규칙] ①~⑨ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨(배경만 있고 사물이 없는 영상)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
 출력은 반드시 아래 JSON 하나만:
-{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}}}},"fatal_defects":[]}}
+{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}}}},"fatal_defects":[]}}
 """
+
+# ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
+REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused")
 
 
 def _gemini_key() -> str:
@@ -483,7 +487,27 @@ def _gemini_upload_video(path: Path, key: str) -> str:
 
 
 def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float | None = None) -> dict:
-    """마크(Gemini) 1차 시청각 검수 → {overall, summary, items, model, fatal_defects, raw}."""
+    """마크(Gemini) 1차 시청각 검수 → {overall, summary, items, model, fatal_defects, raw}.
+
+    2026-12-19: 대표님 지짐(#56509 '영상 자체에 사물이 없어요') — 배경만 있고 사물이 없는 영상은
+    무조건 반려. 프롬프트 항목 ⑨와 함께, 장면 이미지가 실제 사진 소스가 하나도 없으면
+    Gemini 를 부르기 전에 코드에서 바로 fail 로 돌려보낸다.
+    """
+    images_meta = [im for im in (job.get("images_meta") or []) if isinstance(im, dict)]
+    real_images = [im for im in images_meta
+                   if str(im.get("source") or "").strip().lower() in REAL_IMAGE_SOURCES]
+    if not real_images:
+        sources = [str(im.get("source") or "none") for im in images_meta]
+        log("WARN", f"마크 검수 생략 — 실사 사물 이미지 0장 (소스 {sources}) → 무조건 반려")
+        return {
+            "overall": "fail",
+            "summary": "장면에 실사 사물 이미지가 하나도 없어(배경·그라데이션만) 검수 없이 반려합니다.",
+            "items": {"item9_visual_objects": {"pass": False, "evidence": "images_meta 에 실사 사진 소스 0장"}},
+            "fatal_defects": ["no_scene_images"],
+            "model": "code:no_scene_images",
+            "duration_probe": round(duration or 0, 2),
+            "raw": "",
+        }
     key = _gemini_key()
     narr = " ".join(f"({'%d' % i}) {s.get('tts') or s.get('text')}" for i, s in enumerate(script.get("scenes") or [], 1))
     prompt = AUDIT_PROMPT.format(

@@ -22,11 +22,19 @@ _task_poller: dict = {"thread": None, "last_check": 0.0}
 
 
 def fetch_pending_task(db: DB) -> dict | None:
-    """모아·마크·그록 담당 pending 지시 1건(먼저 들어온 것부터)."""
+    """모아·마크·그록 담당 pending 지시 1건(먼저 들어온 것부터).
+
+    from_messenger — 대표님이 메신저 글 하나로 워커가 자동 등록한 지시인지.
+    (그런 지시는 답장에 이미 `[지시 등록: #…]` 이 붙어 있어 별도 `[모아 접수]` 줄을 만들지 않는다.)
+    """
     sql = f"""
     select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
       select t.id::text as id, t.title, coalesce(t.description, '') as description,
-             t.status, t.assignee, t.created_at::text as created_at
+             t.status, t.assignee, t.created_at::text as created_at,
+             exists(select 1 from public.task_events e
+                    where e.task_id = t.id and e.event_type = 'created'
+                      and e.details->>'source' = 'messenger_worker'
+                      and e.details ? 'message_id') as from_messenger
       from public.tasks t
       where t.status = 'pending' and t.assignee in {TASK_ASSIGNEE_LIST_SQL}
       order by t.created_at
@@ -69,11 +77,12 @@ def _start_task_research(db: DB, task: dict, agent_key: str) -> None:
     task_id = str(task.get("id") or "")
     agent_name = AGENTS[agent_key]["name"]
     title = re.sub(r"\s+", " ", (task.get("title") or "")).strip()
-    try:
-        insert_reply(db, agent_key,
-                     f"[{agent_name} 접수] #{task_id[:8]} {title[:120]} — 조사를 시작합니다.", task_id)
-    except Exception as error:  # noqa: BLE001
-        log("WARN", f"[{agent_name}] 접수 메시지 저장 실패 #{task_id[:8]}: {str(error)[:120]}")
+    if not task.get("from_messenger"):  # 메신저발 지시는 답장의 `[지시 등록: #…]`이 이미 접수 안내 — 중복 줄 생략
+        try:
+            insert_reply(db, agent_key,
+                         f"[{agent_name} 접수] #{task_id[:8]} {title[:120]} — 조사를 시작합니다.", task_id)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"[{agent_name}] 접수 메시지 저장 실패 #{task_id[:8]}: {str(error)[:120]}")
     touch_agent(db, agent_key, "working", f"지시 조사 중 — #{task_id[:8]} {title[:40]}")
     log("INFO", f"[{agent_name}] 지시 접수 #{task_id[:8]} → 조사 시작: {title[:70]}")
 
@@ -91,7 +100,7 @@ def _start_task_research(db: DB, task: dict, agent_key: str) -> None:
 
 
 def poll_pending_tasks(db: DB, state: dict | None = None) -> int:
-    """메인 루프에서 매 주기 호출 — 모아·마크·그록 pending 1건을 접수하고 조사는 스레드로 돌린다."""
+    """pending 지시 1건을 접수하고 조사는 스레드로 돌린다(전용 루프 스레드가 5초마다 부른다)."""
     thread = _task_poller.get("thread")
     if thread is not None and thread.is_alive():
         return 0
@@ -128,11 +137,37 @@ def run_pending_task_once(db: DB) -> str:
     task_id = str(task.get("id") or "")
     agent_name = AGENTS[agent_key]["name"]
     title = re.sub(r"\s+", " ", (task.get("title") or "")).strip()
-    try:
-        insert_reply(db, agent_key,
-                     f"[{agent_name} 접수] #{task_id[:8]} {title[:120]} — 조사를 시작합니다.", task_id)
-    except Exception as error:  # noqa: BLE001
-        log("WARN", f"[{agent_name}] 접수 메시지 저장 실패 #{task_id[:8]}: {str(error)[:120]}")
+    if not task.get("from_messenger"):
+        try:
+            insert_reply(db, agent_key,
+                         f"[{agent_name} 접수] #{task_id[:8]} {title[:120]} — 조사를 시작합니다.", task_id)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"[{agent_name}] 접수 메시지 저장 실패 #{task_id[:8]}: {str(error)[:120]}")
     touch_agent(db, agent_key, "working", f"지시 조사 중 — #{task_id[:8]} {title[:40]}")
     process_claimed_task(db, task, agent_key)
     return "done"
+
+
+# ---------------------------------------------------------------- 전용 폴러 스레드
+# 메인 폴링 루프가 5초마다 fetch_pending_task(DB 0.8초)를 동기로 기다리지 않도록 별도 스레드로 돌린다.
+_task_loop: dict = {"thread": None}
+
+
+def task_loop(db: DB, interval: float | None = None) -> None:
+    interval = TASK_POLL_INTERVAL if interval is None else interval
+    while True:
+        try:
+            poll_pending_tasks(db)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"지시 폴러 루프 오류: {str(error)[:160]}")
+        time.sleep(interval)
+
+
+def start_task_loop(db: DB, interval: float | None = None):
+    thread = _task_loop.get("thread")
+    if thread is not None and thread.is_alive():
+        return thread
+    thread = threading.Thread(target=task_loop, args=(db, interval), name="task_poll_loop", daemon=True)
+    _task_loop["thread"] = thread
+    thread.start()
+    return thread

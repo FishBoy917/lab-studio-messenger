@@ -27,8 +27,9 @@ def broadcast_prompt(agent_key: str, message: dict, live: str = "") -> str:
         "",
         "[전 직원 호출 — 각자 한 줄 상태]",
         "- 대표님이 여러 직원을 한꺼번에 불렀다. 너는 네 이름으로만 답한다(다른 직원을 대신해 답하지 않는다).",
-        "- 첫머리에 네 이름을 밝히고(예: '모아입니다.'), 지금 상태와 맡은 대기·진행 건수만 사실대로 쓴다.",
-        "- '지금 실제 현황'의 직원 상태 문구를 그대로 베끼지 않는다. 네 담당 건수(대기 N·진행 N)와 지금 하는 일만 쓴다.",
+        "- 첫머리에 네 이름을 밝히고(예: '모아입니다.'), 지금 상태와 맡은 일만 사실대로 쓴다.",
+        "- '지금 실제 현황'의 직원 상태 문구를 그대로 베끼지 않는다. 네 담당 미완료 건과 지금 하는 일만 쓴다.",
+        "- '메신저 지시 전체 N건 중', '모아 담당 N건 중' 같은 총계·통계 문구는 쓰지 않는다.",
         "- 전체 1~2줄, 200자 이내. 인사는 짧게.",
         "- 새 작업 제안·지시 등록·단계 표시([조사 완료] 등)·릴레이는 하지 않는다. 하지 않은 일을 했다고 쓰지 않는다.",
         "- '지금 실제 현황'에 없는 수치·번호를 만들지 않는다.",
@@ -46,12 +47,10 @@ def broadcast_fallback(agent_key: str, ctx: dict) -> str:
     name = AGENTS[agent_key]["name"]
     ctx = ctx if isinstance(ctx, dict) else {}
     open_rows = ctx.get("open") or []
-    mine = ctx.get("mine") or {}
     if open_rows and isinstance(open_rows[0], dict):
         first = open_rows[0]
-        busy = int(mine.get("pending") or 0) + int(mine.get("in_progress") or 0)
-        return (f"{name}입니다. 대기 중입니다 — 맡은 미완료 {busy}건 중 "
-                f"'#{first.get('code')} {str(first.get('title') or '')[:40]}'부터 보고 있습니다.")
+        return (f"{name}입니다. 맡은 미완료 건부터 보고 있습니다 — "
+                f"'#{first.get('code')} {str(first.get('title') or '')[:40]}'.")
     return f"{name}입니다. 대기 중이고 지금 맡은 미완료 지시는 없습니다. 부르시면 바로 시작합니다."
 
 

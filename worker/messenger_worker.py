@@ -80,7 +80,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import random
 import sys
 import time
 import traceback
@@ -93,10 +92,10 @@ from mw_deploy import deploy_report
 from mw_gemini import call_gemini, call_groq
 from mw_handle import handle
 from mw_messages import fetch_messages, fetch_one, touch_agent
-from mw_ops import run_ops_queue, send_heartbeat
+from mw_ops import start_ops_loop, send_heartbeat
 from mw_sync import sync_deploy_files
 from mw_task_report import set_task_status_event  # 진단 스크립트 호환 re-export
-from mw_tasks import poll_pending_tasks, run_pending_task_once
+from mw_tasks import run_pending_task_once, start_task_loop
 
 __all__ = [
     "DB", "lit", "load_env", "log", "now_iso", "parse_ts", "touch_agent", "call_groq", "call_gemini",
@@ -129,7 +128,7 @@ def poll_once(db: DB, args, state: dict) -> int:
                 state["cursor"] = message["created_at"]
             state["last_poll"] = now_iso()
             write_state(state)
-        handled += 1
+            handled += 1  # 성공한 글만 — 실패한 글은 다음 주기에 다시 시도(빠른 재시도 루프 방지)
     # 새 글이 없을 때도 살아 있음을 남긴다
     state["last_poll"] = now_iso()
     if not messages:
@@ -226,6 +225,12 @@ def main() -> None:
 
     if args.once or args.dry_run:
         poll_once(db, args, state)
+        if args.once and not args.dry_run:  # 백그라운드 릴레이가 끝나기 전에 프로세스가 종료되지 않게
+            try:
+                from mw_relay import wait_relays
+                wait_relays(15)
+            except Exception:
+                pass
         if args.rogi_once and not args.dry_run and not args.no_rogi:
             try:
                 import rogi_runner
@@ -256,24 +261,35 @@ def main() -> None:
         log("INFO", f"공통 루틴 러너 연결 — {mw_routines.POLL_SECONDS}s 간격 · 재시도 {mw_routines.RETRY_MINUTES}분×{mw_routines.MAX_TRIES}")
     except Exception as error:
         log("WARN", f"공통 루틴 러너를 붙이지 못했습니다(답장은 계속): {error}")
+    try:  # ⚙️ lab_ops 원격 명령 큐 — 전용 스레드(메인 폴링을 막지 않는다, #56594)
+        start_ops_loop(db)
+        log("INFO", "lab_ops 명령 큐 연결 — 전용 스레드")
+    except Exception as error:
+        log("WARN", f"lab_ops 스레드를 붙이지 못했습니다(답장은 계속): {error}")
+    try:  # 📋 모아·마크·그록 pending 지시 폴러 — 전용 스레드(5초)
+        start_task_loop(db)
+        log("INFO", "지시 폴러 연결 — 전용 스레드")
+    except Exception as error:
+        log("WARN", f"지시 폴러 스레드를 붙이지 못했습니다(답장은 계속): {error}")
     try:
         backoff = 0
         while True:
             try:
-                poll_once(db, args, state)
+                handled = poll_once(db, args, state)
                 backoff = 0
                 if not args.once and not args.dry_run:
-                    poll_pending_tasks(db)  # 모아·마크·그록 pending 지시 자동 접수·조사·보고
+                    # lab_ops 실행·지시 폴러는 전용 스레드가 돌린다 — 메인 루프는 답장 폴링만 한다.
                     sync_deploy_files(db, state)
                     send_heartbeat(db, state)
-                    run_ops_queue(db, state)
             except Exception as error:
                 backoff = min(backoff * 2 or 10, 120)
                 log("ERROR", f"폴링 실패({backoff}s 뒤 재시도): {error}")
                 log("ERROR", traceback.format_exc(limit=2))
                 time.sleep(backoff)
                 continue
-            time.sleep(args.interval + random.uniform(0, 0.6))
+            if handled:  # 새 글을 막 답했으면 바로 다음 폴링(연속 글 빠르게 처리)
+                continue
+            time.sleep(args.interval)
     except KeyboardInterrupt:
         log("INFO", "워커 종료(사용자 중단)")
     finally:

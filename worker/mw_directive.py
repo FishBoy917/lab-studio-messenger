@@ -61,7 +61,12 @@ QUESTION_TAIL_RE = re.compile(
 # 이미 끝난 일을 알리는 서술(과거·진행 보고) — 지시가 아니다
 DECLARATIVE_TAIL_RE = re.compile(
     r"(했습니다|했음|했어요|했네요|되었습니다|됐습니다|되었음|완료했습니다|완료됨|"
-    r"합니다|중입니다|예정입니다)[\s.!~]*$"
+    r"합니다|중입니다|예정입니다|할\s*예정입니다|할\s*계획입니다|"
+    r"겠습니다|겠읍니다|겠어요|겠다)[\s.!~]*$"
+)
+# 의견·소감으로 끝나는 글(부탁·명령 어미가 없을 때) — 지시가 아니다
+OPINION_TAIL_RE = re.compile(
+    r"(같아요|같아|같은데|같은데요|같습니다|같네요|군요|네요|는데|는데요|는데에요|거든요)[\s.!~…]*$"
 )
 # 끝에 붙는 꾸밈(따옴표·괄호·이모지 등)은 떼고 어미를 본다
 TAIL_TRIM = " \t\r\n.,!?？~…\"'”’)]}>」』】*^ㅋㅎ"
@@ -154,6 +159,9 @@ def is_directive(body: str) -> bool:
     if DIRECTIVE_TAIL_RE.search(text):
         return True
     if DECLARATIVE_TAIL_RE.search(tail):
+        return False
+    # '~하겠읍니다/하겠습니다'(대표님의 계획 선언)와 '~같아요/네요'(의견)는 일을 시키는 지시가 아니다.
+    if OPINION_TAIL_RE.search(tail):
         return False
     return True
 

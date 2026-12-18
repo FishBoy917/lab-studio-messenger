@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from mw_core import DB, DEFAULT_INTERVAL, REPO_ROOT, STATE_DIR, lit, log, proc_flags
@@ -31,8 +32,10 @@ def _run_ops_command(row: dict) -> tuple[str, str]:
     shell = (row.get("shell") or "ps").strip().lower()
     cmd = str(row.get("cmd") or "")
     timeout_s = int(row.get("timeout_s") or 600)
+    job = None
     if shell == "py":
-        job = STATE_DIR / "ops_job.py"
+        # 행마다 고유 파일 — 백그라운드 실행 중 다른 작업이 같은 파일을 덮어쓰지 않게 한다.
+        job = STATE_DIR / f"ops_job_{int(row.get('id') or 0)}.py"
         job.write_text(cmd, encoding="utf-8")
         argv = [sys.executable, str(job)]
     elif shell == "cmd":
@@ -40,8 +43,15 @@ def _run_ops_command(row: dict) -> tuple[str, str]:
     else:
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-Command", cmd]
-    proc = subprocess.run(argv, cwd=str(REPO_ROOT), capture_output=True, timeout=timeout_s,
-                          **proc_flags())
+    try:
+        proc = subprocess.run(argv, cwd=str(REPO_ROOT), capture_output=True, timeout=timeout_s,
+                              **proc_flags())
+    finally:
+        if job is not None:
+            try:
+                job.unlink()
+            except OSError:
+                pass
     out = (proc.stdout or b"").decode("utf-8", "replace")
     err = (proc.stderr or b"").decode("utf-8", "replace")
     text = out + ("\n[stderr]\n" + err if err.strip() else "")
@@ -93,6 +103,34 @@ def run_ops_queue(db: DB, state: dict) -> int:
         log("INFO", f"lab_ops #{rid} {status} — {text[:160].replace(chr(10), ' | ')}")
         done += 1
     return done
+
+
+# ---------------------------------------------------------------- 백그라운드 실행(메인 폴링 차단 방지)
+# 예전에는 메인 루프가 run_ops_queue 를 동기 호출해서, lab_ops 작업(배포·영상 생성 등 수백 초)이
+# 도는 동안 새 대표 글을 폴링하지 못했다(2026-12-19 02:57~03:14 로그: 260초·383초 지연).
+# 이제 전용 데몬 스레드가 새 명령을 하나씩 실행하고 메인 루프는 답장 폴링만 한다.
+OPS_LOOP_INTERVAL = 2.0
+_ops_thread: dict = {"thread": None}
+
+
+def ops_loop(db: DB, interval: float = OPS_LOOP_INTERVAL) -> None:
+    while True:
+        try:
+            run_ops_queue(db, {})
+        except Exception as error:  # noqa: BLE001 - 루프는 계속 돈다
+            log("WARN", f"lab_ops 루프 오류: {str(error)[:160]}")
+        time.sleep(interval)
+
+
+def start_ops_loop(db: DB, interval: float = OPS_LOOP_INTERVAL):
+    """lab_ops 명령 큐를 전용 스레드로 돌린다(이미 살아 있으면 그 스레드를 돌려준다)."""
+    thread = _ops_thread.get("thread")
+    if thread is not None and thread.is_alive():
+        return thread
+    thread = threading.Thread(target=ops_loop, args=(db, interval), name="lab_ops_loop", daemon=True)
+    _ops_thread["thread"] = thread
+    thread.start()
+    return thread
 
 
 def send_heartbeat(db: DB, state: dict, note: str = "") -> None:
