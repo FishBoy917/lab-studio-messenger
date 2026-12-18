@@ -64,6 +64,7 @@ CHANNELS = {
                    "target": "알리·1688 직구 생활꿈템을 찾는 20~40대 여성"},
 }
 BGM_VOLUME = 0.10   # 나레이션 대비 약 -20 dB (정의: 보이스 아래 -18~-22dB)
+FORMAT_VERSION = "v4 (구도F6+레고훅+BGM)"   # 대표님 지시 #56345 — BGM 적용 A1 파이프라인 생성 영상부터 v4 표기
 NAME_TO_KEY = {
     "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
     "등대지기": "lighthouse", "등대": "lighthouse", "쉼표의자리": "comma", "쉼표 직구템": "commafinds",
@@ -311,7 +312,7 @@ def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
     return str(files[idx])
 
 
-def render_video(script: dict, conf: dict, video_id: str, channel_label: str) -> tuple[Path, Path, str]:
+def render_video(script: dict, conf: dict, video_id: str, channel_label: str) -> tuple[Path, Path, str, str]:
     """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt)."""
     DRAFT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
@@ -341,7 +342,7 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str) ->
     srt_src = draft_mp4.with_suffix(".srt")
     if srt_src.exists():
         shutil.move(str(srt_src), str(review_mp4.with_suffix(".srt")))
-    return review_mp4, draft_json, (run.stdout or "")[-500:]
+    return review_mp4, draft_json, (run.stdout or "")[-500:], (bgm or "")
 
 
 # ====================================================================== Storage
@@ -492,6 +493,8 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         "video_id": video_id, "script": job.get("script_meta") or {},
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
         "task_id": job.get("task_id") or "", "slot_title": job.get("slot_title") or "",
+        "format_version": FORMAT_VERSION,
+        "bgm": job.get("bgm_used") or "", "lufs": conf.get("lufs"),
     }
     sql = f"""
     insert into public.mp4_reviews
@@ -531,7 +534,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
 
-    mp4, draft_json, render_out = render_video(script, conf, video_id, channel_name)
+    mp4, draft_json, render_out, bgm_used = render_video(script, conf, video_id, channel_name)
+    job["bgm_used"] = bgm_used
     duration = ffprobe_duration(mp4)
     log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes")
 
@@ -542,7 +546,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 f"문장 분량을 약 {ratio:.2f}배로 조정하라.")
         script, script_src = compose_script(job, conf, extra_hint=hint)
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
-        mp4, draft_json, render_out = render_video(script, conf, video_id, channel_name)
+        mp4, draft_json, render_out, bgm_used = render_video(script, conf, video_id, channel_name)
+        job["bgm_used"] = bgm_used
         duration = ffprobe_duration(mp4)
         log("INFO", f"A1 렌더 재시도 {video_id[:8]} · {duration:.2f}초")
 

@@ -221,6 +221,7 @@ function cardHtml(r) {
     +     '<span>🕒 ' + esc(fmtTs(r.created_at)) + '</span>'
     +     '<span>⏱ ' + esc(fmtDur(r.duration_sec)) + '</span>'
     +     '<span>💾 ' + esc(fmtSize(r.size_bytes)) + '</span>'
+    +     (r.meta && r.meta.format_version ? '<span>🏷 ' + esc(r.meta.format_version) + '</span>' : '')
     +     slot
     +   '</div>'
     +   (r.file_path ? '<div class="mp4-path">' + esc(r.file_path) + '</div>' : '')
