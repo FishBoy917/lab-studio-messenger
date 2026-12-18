@@ -8,6 +8,9 @@ import { setTab } from './tabs.js';
 const GEMS = ["👦 아들 상담", "✉️ 이메일", "🏠 가전·집안", "🎣 낚시", "🗓️ 데이 매니저", "🎬 유튜브", "🛒 커머스", "⚖️ 법률·행정"];
 let activeGem = "";
 
+// 매직링크를 눌러 돌아왔을 때의 결과는 supabase 클라이언트가 주소에서 지워 버리므로 먼저 담아 둔다.
+export const initialHash = window.location.hash;
+
 // 💎 Gems 는 개인 대화다 — 사내 메신저(전체·직원별 피드)에는 절대 올리지 않는다.
 // 질문은 `[💎 이름] 내용`, 워커 답장도 같은 태그로 저장되므로, 이 태그가 붙은 글은
 // Gems 탭 안에서만 보여 주고 일반 피드에서는 걸러 낸다.
@@ -123,61 +126,82 @@ async function sendGem() {
   setTimeout(poll, 3000);
 }
 
-function ensureGemsTab() {
-  if ($("tab-gems")) return;
-  const sec = document.createElement("section");
-  sec.id = "tab-gems";
-  sec.className = "tabpane hidden";
-  const page = document.createElement("div");
-  page.className = "page";
-  const bar = document.createElement("div");
-  bar.className = "page-bar";
-  bar.appendChild(gemNode("h2", null, "💎 내 Gems 8종"));
-  const grid = gemNode("div", "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px");
-  grid.id = "gems-cards";
-  page.appendChild(bar);
-  page.appendChild(grid);
-  const chat = gemNode("div", "margin-top:14px;border:1px solid #334155;border-radius:12px;padding:10px;background:#0f172a");
-  chat.id = "gem-chat";
-  chat.className = "hidden";
-  const chatTitle = gemNode("div", "font-weight:700;font-size:14px;color:#e2e8f0;margin-bottom:6px");
-  chatTitle.id = "gem-chat-title";
-  chat.appendChild(chatTitle);
-  const log = gemNode("div", "max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:4px");
-  log.id = "gem-log";
-  chat.appendChild(log);
-  const row = gemNode("div", "display:flex;gap:6px;margin-top:8px");
-  const input = gemNode("input", "flex:1;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:14px");
-  input.id = "gem-input";
-  input.placeholder = "질문을 입력하세요";
-  const send = gemNode("button", null, "전송");
-  send.id = "gem-send";
-  send.type = "button";
-  send.style.cssText = "border:0;border-radius:8px;background:#2563eb;color:#fff;padding:8px 14px;font-size:14px;cursor:pointer";
-  send.addEventListener("click", sendGem);
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendGem(); } });
-  row.appendChild(input);
-  row.appendChild(send);
-  chat.appendChild(row);
-  page.appendChild(chat);
-  sec.appendChild(page);
-  $("tab-dev").parentElement.appendChild(sec);
+function renderGemsTabContent() {
+  const gemsCardsContainer = $("gems-cards");
+  const gemChatContainer = $("gem-chat");
+  const gemsTabSection = $("tab-gems");
+
+  if (!gemsTabSection) return; // Should not happen if called after index.html is loaded
+
+  // Ensure the page div exists within the tab section
+  let pageDiv = gemsTabSection.querySelector(".page");
+  if (!pageDiv) {
+    pageDiv = gemNode("div", "class='page'");
+    gemsTabSection.appendChild(pageDiv);
+  }
+
+  // Render the 8 gem cards if they don't exist
+  if (!gemsCardsContainer) {
+    const grid = gemNode("div", "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px");
+    grid.id = "gems-cards";
+    for (const g of GEMS) {
+      const c = gemNode("button", null, g);
+      c.type = "button";
+      c.className = "card";
+      c.style.cssText = "text-align:left;padding:10px 12px";
+      c.addEventListener("click", () => openGemChat(g));
+      grid.appendChild(c);
+    }
+    pageDiv.appendChild(grid);
+  }
+
+  // Render the gem chat interface if it doesn't exist
+  if (!gemChatContainer) {
+    const chat = gemNode("div", "margin-top:14px;border:1px solid #334155;border-radius:12px;padding:10px;background:#0f172a");
+    chat.id = "gem-chat";
+    chat.className = "hidden";
+
+    const chatTitle = gemNode("div", "font-weight:700;font-size:14px;color:#e2e8f0;margin-bottom:6px");
+    chatTitle.id = "gem-chat-title";
+    chat.appendChild(chatTitle);
+
+    const log = gemNode("div", "max-height:240px;overflow:auto;display:flex;flex-direction:column;gap:4px");
+    log.id = "gem-log";
+    chat.appendChild(log);
+
+    const row = gemNode("div", "display:flex;gap:6px;margin-top:8px");
+    const input = gemNode("input", "flex:1;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:14px");
+    input.id = "gem-input";
+    input.placeholder = "질문을 입력하세요";
+    const send = gemNode("button", null, "전송");
+    send.id = "gem-send";
+    send.type = "button";
+    send.style.cssText = "border:0;border-radius:8px;background:#2563eb;color:#fff;padding:8px 14px;font-size:14px;cursor:pointer";
+    send.addEventListener("click", sendGem);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendGem(); } });
+    row.appendChild(input);
+    row.appendChild(send);
+    chat.appendChild(row);
+    pageDiv.appendChild(chat);
+  }
+}
+
+function ensureGemsTabButton() {
+  if ($("tab-btn-gems")) return; // Button already exists
+
   const btn = gemNode("button", null, "💎 Gems");
   btn.id = "tab-btn-gems";
   btn.type = "button";
   btn.className = "tab";
   btn.dataset.tab = "gems";
   btn.addEventListener("click", () => setTab("gems"));
+
   const nav = document.querySelector(".tabs");
   if (nav) nav.appendChild(btn);
-  for (const g of GEMS) {
-    const c = gemNode("button", null, g);
-    c.type = "button";
-    c.className = "card";
-    c.style.cssText = "text-align:left;padding:10px 12px";
-    c.addEventListener("click", () => openGemChat(g));
-    grid.appendChild(c);
-  }
 }
-ensureGemsTab();
 
+// Initialize the Gems tab content and button if they don't exist
+if ($("tab-gems")) {
+  renderGemsTabContent();
+  ensureGemsTabButton();
+}
