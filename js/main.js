@@ -2,18 +2,18 @@
    main.js — 통합 관제실 엔트리포인트 (index.html이 이 파일 하나만 부른다)
    역할: 각 기능 모듈을 불러 리스너를 등록시키고, 주간 시간표 모듈 연결 + 1분 갱신 타이머를 건다.
    ===================================================================== */
-import './core.js';
-import './data.js';
-import './office.js';
-import './chat.js';
-import './gems.js';
-import './tabs.js';
-import './dev.js';
-import './traffic.js';
-import './iot.js';
-import './iot-controls.js';
-import './iot-board.js';
-import './schedule-bridge.js';
+import './core.js?v=40';
+import './data.js?v=40';
+import './office.js?v=40';
+import './chat.js?v=40';
+import './gems.js?v=40';
+import './tabs.js?v=40';
+import './dev.js?v=40';
+import './traffic.js?v=40';
+import './iot.js?v=40';
+import './iot-controls.js?v=40';
+import './iot-board.js?v=40';
+import './schedule-bridge.js?v=40';
 import { renderOffice } from './office.js';
 import { $, state, minutesSince, shortWhen } from './core.js';
 import './auth.js';
