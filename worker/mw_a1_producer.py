@@ -164,6 +164,7 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
     if d.get("emergency"):
         ch = d.get("channel") or "vector"
         conf = _channel(ch)
+        publish_track = str(d.get("publish_track") or "")
         # 제작회의 게이트 입력(선택) — 소싱에서 확보한 실물/공식 이미지·유효기간을 그대로 넘긴다.
         extra: dict = {}
         for key in ("images", "image", "source_images", "photos", "poster", "poster_url",
@@ -181,7 +182,7 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
                 "topic": str(d.get("topic") or "").strip(),
                 "memo": str(d.get("memo") or "").strip(),
                 "link": str(d.get("link") or "").strip(),
-                "task_id": str(d.get("task_id") or ""),
+                "task_id": str(d.get("task_id") or ""), "publish_track": publish_track,
                 "source": "emergency", **extra}
     return {**base, "channel": "", "channel_name": "", "topic": "", "memo": "", "link": "",
             "task_id": "", "source": "plan"}
@@ -635,6 +636,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         "video_id": video_id, "script": job.get("script_meta") or {},
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
         "task_id": job.get("task_id") or "", "slot_title": job.get("slot_title") or "",
+        "publish_track": str(job.get("publish_track") or ""),
         "format_version": FORMAT_VERSION,
         "bgm": job.get("bgm_used") or "", "lufs": conf.get("lufs"),
         "images": [
@@ -915,6 +917,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 "channel": conf["key"], "channel_name": conf["name"], "topic": topic,
                 "memo": "", "link": "", "task_id": task_id,
                 "description": task.get("description") or "", "source": "plan",
+                "publish_track": str((slot.get("detail") or {}).get("publish_track") or ""),
             }
             log("INFO", f"A1 계획 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
             result = produce_video(db, job)          # 예외는 러너가 retry/failed 로 처리한다
@@ -966,6 +969,95 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                              "skipped": blocked + skipped}}
     return {"status": "skipped", "note": "소재 없음 — [영상제작] 대기 소재가 없습니다", "link": "",
             "evidence": {"no_material": True, "pause_slot": True, "slot_key": slot_key, "skipped": skipped}}
+
+
+# ====================================================================== 등대·벡터 쇼핑 쇼츠 23:00 트랙 (2026-12-19 #58085·#58097)
+SHOP23_PREFIX = "[쇼핑쇼츠]"
+SHOP23_CHANNELS = ("lighthouse", "vector")
+
+
+def _shop23_queue_task(db) -> dict:
+    """쇼핑 쇼츠 대기열 1건 — public.tasks 의 pending '[쇼핑쇼츠] <채널명> — <주제>' (가장 오래된 것)."""
+    rows = _rows(db, f"""
+    select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (
+      select id::text as id, title, coalesce(description,'') as description, created_at::text as created_at
+      from public.tasks
+      where status = 'pending' and title like {lit(SHOP23_PREFIX + " %")}
+      order by created_at asc limit 1) t
+    """)
+    return rows[0] if rows else {}
+
+
+def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
+    """shop23-produce-1030 — [쇼핑쇼츠] 대기열 1건을 A1 파이프라인으로 제작한다.
+
+    · publish_track='shop23' → 제작회의 게이트·마크 1차 검수·mp4_reviews pending(대표님 승인 대기) 기존 흐름 그대로
+    · 대표님 승인(approved) 뒤 mw_a1_followup → mw_upload.upload_review 가 next_shop23_publish_at 로
+      매일 23:00 의 가장 이른 빈 슬롯(하루 1편)을 publishAt 으로 예약한다.
+    """
+    task = _shop23_queue_task(db)
+    if not task:
+        return {"status": "skipped", "note": "쇼핑 쇼츠 대기열 없음 — [쇼핑쇼츠] pending 대기 소재 0건", "link": "",
+                "evidence": {"no_material": True, "shop23": True, "slot_key": slot_key}}
+    raw = str(task.get("title") or "")
+    text = raw.replace(SHOP23_PREFIX, "", 1).strip()
+    name, sep, topic = text.partition(" — ")
+    if not sep:
+        name, topic = "", text
+    conf = _channel(name.strip() or "vector")
+    task_id = str(task.get("id") or "")
+    if conf["key"] not in SHOP23_CHANNELS:
+        if task_id:
+            db.q(f"update public.tasks set status = 'rejected', updated_at = now() where id = {lit(task_id)}::uuid")
+        return {"status": "skipped",
+                "note": f"쇼핑 쇼츠 대기열 채널 오류 — '{name.strip()}' (등대지기·벡터만 허용) · task #{task_id[:8]} 제외",
+                "link": "", "evidence": {"shop23": True, "bad_channel": conf["key"], "task_id": task_id}}
+    memo = str(task.get("description") or "")
+    job = {
+        "slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+        "channel": conf["key"], "channel_name": conf["name"], "topic": topic.strip(),
+        "memo": memo, "link": "", "task_id": task_id,
+        "description": memo, "source": "shop23", "publish_track": "shop23",
+    }
+    log("INFO", f"A1 쇼핑 쇼츠(23시) 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
+    result = produce_video(db, job)
+    if result.get("ok"):
+        if task_id:
+            db.q(f"update public.tasks set status = 'completed', updated_at = now() where id = {lit(task_id)}::uuid")
+        item = {"mp4_review_id": result.get("review_id"), "title": result.get("title") or topic,
+                "channel": conf["key"], "channel_name": conf["name"],
+                "duration_sec": round(result.get("duration") or 0, 2),
+                "video_url": result.get("video_url") or "", "publish_track": "shop23"}
+        gate = (result.get("job") or {}).get("meeting") or {}
+        return {"status": "done",
+                "note": (f"A1 쇼핑 쇼츠 제작 → 마크 1차 검수 pass → 승인 대기(pending) · {item['title'][:60]} · "
+                         f"{item['duration_sec']}초 · review #{str(item['mp4_review_id'])[:8]} · 승인 후 23:00 예약 공개"),
+                "link": item["video_url"],
+                "evidence": {"produced": 1, "reviews": [item], "slot_key": slot_key, "publish_track": "shop23",
+                             "gate": {"result": gate.get("result") or "pass", "model": gate.get("model") or ""}}}
+    if result.get("reason") == "meeting_blocked":
+        meeting = result.get("meeting") or {}
+        reasons = [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]
+        _meeting_alert(db, f"🚫 [제작회의 차단] {conf['name']} · {topic[:60]} — {'; '.join(reasons)[:200]}")
+        if task_id:
+            db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
+                 f"where id = {lit(task_id)}::uuid and status = 'pending'")
+        return {"status": "skipped", "note": f"🚫 제작회의 차단 — {'; '.join(reasons)[:400]}", "link": "",
+                "evidence": {"blocked": True,
+                             "gate": {"result": meeting.get("result") or "blocked", "model": meeting.get("model") or ""},
+                             "channel": conf["key"], "channel_name": conf["name"], "topic": topic[:150],
+                             "slot_key": slot_key, "rendered": False, "task_id": task_id, "publish_track": "shop23"}}
+    verdict = result.get("verdict") or {}
+    gate = (result.get("job") or {}).get("meeting") or {}
+    return {"status": "partial",
+            "note": (f"마크 1차 검수 불합격({verdict.get('overall')}) — {str(verdict.get('summary') or '')[:200]} · "
+                     "승인 대기로 올리지 않음"),
+            "link": result.get("video_url") or "",
+            "evidence": {"mp4_review_id": "", "mark_overall": verdict.get("overall") or "fail",
+                         "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
+                         "duration_sec": round(result.get("duration") or 0, 2), "channel": conf["key"],
+                         "slot_key": slot_key, "mark_failed": True, "publish_track": "shop23",
+                         "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
 
 
 # ====================================================================== 핸들러 진입점

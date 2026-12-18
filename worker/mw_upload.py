@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 """mw_upload.py — P2 승인본 채널별 업로드(dry-run 기본) + 홍보 후속 트리거 (2026-12-18)
 
+등대지기·벡터 '쇼핑 쇼츠'(meta.publish_track='shop23') 전용 — 2026-12-19 대표님 지시 #58085·#58097
+  · 대표님 승인(mp4_reviews pending → approved) 게이트 그대로 → 승인 뒤 업로드 시
+    publishAt = 매일 23:00 KST 의 가장 이른 빈 슬롯(하루 1편 · 이미 예약된 23:00 은 건너뜀, mw_publish.next_shop23_publish_at)
+  · 대가성 고지: 설명란 첫 줄 문구 + 고정댓글(프로필 life.market ○○ 구역) — 12-17 3채널 맞춤 쇼핑 쇼츠 기획
+  · 홍보 후속 task 는 SNS 게재 제외 규칙, W1 체크인 슬롯은 publish-2300-shop
+
 흐름
   mp4_reviews.status='approved' → upload_precheck(승인·해시·중복) → build_upload_payload(채널별)
   → upload_review: LAB_UPLOAD_MODE 기본 'dry' → 실제 YouTube API 호출 없이 payload 검증만 하고
@@ -21,7 +27,8 @@ import os
 from datetime import datetime
 
 from mw_core import KST, lit, log
-from mw_publish import next_publish_at, promo_slot_for_channel, to_publish_at_utc
+from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_shop23, next_publish_at,
+                        next_shop23_publish_at, promo_slot_for_channel, to_publish_at_utc)
 
 # 채널별 업로드 메타 (채널 ID·해시태그 등은 6채널 기준 요약 — 정규 채널 설정 화면 값을 그대로 쓴다)
 CHANNEL_UPLOAD_META = {
@@ -48,19 +55,54 @@ def _jsonb(value) -> str:
     return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
 
 
+# ---------------------------------------------------------------- 등대·벡터 쇼핑 쇼츠(23:00 트랙) 도우미
+SHOP23_DISCLOSURE = ("이 영상은 쿠팡 파트너스·알리익스프레스 어필리에이트 활동의 일환으로, "
+                     "구매 발생 시 일정액의 수수료를 받습니다.")
+SHOP23_ZONE = {"lighthouse": "등대지기", "vector": "벡터 라이더 랩"}
+
+
+def _shop23_reserved_publish(db, exclude_id: str = "") -> list[str]:
+    """이미 예약된 shop23 publish_at 목록 — 하루 1편 순차 배정에 쓴다."""
+    sql = ("select coalesce(meta->>'publish_at','') as publish_at from public.mp4_reviews "
+           "where coalesce(meta->>'publish_track','') = " + lit(SHOP23_TRACK) + " "
+           "and coalesce(upload_status,'') not in ('', 'failed') "
+           "and coalesce(meta->>'publish_at','') <> ''")
+    if exclude_id:
+        sql += " and id::text <> " + lit(str(exclude_id))
+    rows = db.q(sql)
+    out: list[str] = []
+    if isinstance(rows, list):
+        for r in rows:
+            val = str((r or {}).get("publish_at") or "").strip() if isinstance(r, dict) else ""
+            if val:
+                out.append(val)
+    return out
+
+
+def publish_target_at(db, row: dict):
+    """업로드 시 예약 공개 시각(KST datetime) — shop23 은 매일 23:00 빈 슬롯 순차, 그 외는 채널 정규 시간표."""
+    if is_shop23(row):
+        return next_shop23_publish_at(reserved=_shop23_reserved_publish(db, str(row.get("id") or "")))
+    return next_publish_at(str(row.get("channel") or ""))
+
+
 # ---------------------------------------------------------------- 채널별 업로드 파라미터
 def build_upload_payload(row: dict) -> dict:
     """mp4_reviews 행 → YouTube Data API videos.insert 요청 본문(snippet/status) 초안."""
     ch = row.get("channel") or "vector"
     meta = _meta(ch)
+    shop23 = is_shop23(row)
     title = str(row.get("title") or "").strip()[:100]
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
     hashtags = " ".join(meta["hashtags"])
     desc_lines = [title, "", f"{meta['name']} 쇼츠"]
     if link:
         desc_lines.append(f"참고: {link}")
-    if meta["shopping"]:
+    if meta["shopping"] or shop23:
         desc_lines.append("상품 링크는 프로필(인포크 life.market)에 있어요.")
+    if shop23:
+        # 12-17 기획 — 대가성 고지 3중 중 '설명란 첫 줄'(공정위 지침: 제목/첫 부분 표시)
+        desc_lines = [SHOP23_DISCLOSURE, ""] + desc_lines
     # 2026-12-19: 장면 사진 라이선스 표기(CC BY/BY-SA 등은 저작자·라이선스 명시) — meta.images[].credit
     credits: list[str] = []
     for item in ((row.get("meta") or {}) or {}).get("images") or []:
@@ -111,7 +153,12 @@ def build_pinned_comment(row: dict) -> str:
     meta = _meta(row.get("channel"))
     title = str(row.get("title") or "").strip()
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
-    if meta["shopping"]:
+    if is_shop23(row):
+        # 12-17 기획 대가성 고지 3중 중 '고정댓글' — 프로필 link(life.market) ○○ 구역 안내
+        zone = SHOP23_ZONE.get(str(row.get("channel") or ""), meta["name"])
+        tail = (f"영상 속 제품은 프로필 링크(life.market) {zone} 구역에 있어요. "
+                "이 링크로 구매하시면 제가 수수료를 받습니다.")
+    elif meta["shopping"]:
         tail = "상품 링크는 프로필 인포크(life.market)에 있어요. 광고·제휴 링크가 포함되어 있습니다."
     else:
         tail = "출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요."
@@ -161,7 +208,7 @@ def upload_review(db, row: dict) -> dict:
         scheduled_at = ""
         publish_at = ""
         if privacy == "private":
-            nxt = next_publish_at(channel)
+            nxt = publish_target_at(db, row)     # shop23 → 매일 23:00 빈 슬롯 순차(하루 1편) · 그 외 채널 정규 시간표
             if nxt:
                 publish_at = to_publish_at_utc(nxt)
                 payload["status"]["publishAt"] = publish_at
@@ -195,7 +242,7 @@ def upload_review(db, row: dict) -> dict:
                 "publish_at": scheduled_at, "publish_at_utc": publish_at,
                 "note": " | ".join(note_parts)[:300]}
     video_id = "dry-run-" + review_id[:8]
-    nxt = next_publish_at(str(row.get("channel") or ""))
+    nxt = publish_target_at(db, row)
     scheduled_at = nxt.isoformat() if nxt else ""
     log("INFO", f"업로드 dry-run 검증 완료 {review_id[:8]} · 예약공개(예정)={scheduled_at or '-'} · "
                 f"{payload['snippet']['title'][:50]}")
@@ -212,7 +259,15 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     video_id = str(upload.get("video_id") or "")
     link = str(((row.get("meta") or {}) or {}).get("link") or "")
     pin = build_pinned_comment(row)
-    if meta["shopping"]:
+    if is_shop23(row):
+        # 12-17 기획 — 등대·벡터 맞춤 쇼핑 쇼츠는 트래픽 탭·SNS 게재 제외(유튜브 쇼츠 단독)
+        rules = (
+            "■ 채널: 등대·벡터 쇼핑 쇼츠(23:00 공개) 규칙\n"
+            "- SNS 게재 제외(인스타·스레드·커뮤니티 게시 없음 · 트래픽 탭 별도 분리 없음)\n"
+            "- 유튜브 고정댓글(대가성 문구 포함) + 프로필 링크(life.market)만\n"
+            "- 대가성 고지 3중: 설명란 첫 줄·고정댓글(자동) · 화면 '광고' 배지(영상)\n"
+        )
+    elif meta["shopping"]:
         rules = (
             "■ 채널: 쇼핑 2곳 규칙\n"
             "- 인포크(life.market) 상품 등록·동기화 (scripts/sync_partner_counts.py)\n"
@@ -256,12 +311,16 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     # 비쇼핑 채널은 기존 시각 규칙(10시 전 → promo-1000, 그 뒤 → promo-1600).
     now = datetime.now(KST)
     run_date = now.date().isoformat()
-    slot_key = promo_slot_for_channel(row.get("channel")) or ("promo-1000" if now.hour < 10 else "promo-1600")
+    if is_shop23(row):
+        slot_key = SHOP23_PUBLISH_SLOT      # 23:00 하루 1편 공개 체크인
+    else:
+        slot_key = promo_slot_for_channel(row.get("channel")) or ("promo-1000" if now.hour < 10 else "promo-1600")
     note = (f"[홍보 후속 체크인] {meta['name']} · {title[:70]} → task #"
             + (task_id[:8] if task_id else "?"))
     ev = {"mp4_review_id": review_id, "promo_task_id": task_id, "upload_video_id": video_id,
           "channel": row.get("channel") or "", "upload_mode": upload.get("mode") or "",
-          "publish_at": upload.get("publish_at") or "", "publish_at_utc": upload.get("publish_at_utc") or ""}
+          "publish_at": upload.get("publish_at") or "", "publish_at_utc": upload.get("publish_at_utc") or "",
+          "publish_track": SHOP23_TRACK if is_shop23(row) else ""}
     db.q(
         "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
         "note, link_url, evidence, source, tries, updated_at) values ("

@@ -31,7 +31,7 @@
 5. **22:30 마감 점검**: 오늘 아직 🟢이 아닌 슬롯이 있으면 `⛔ [루틴 미완료]` 경고(슬롯당 1회, `evidence.alerted`).
 6. 20분 넘게 `running` 인 행은 중단으로 보고 `retry`/`failed` 로 정리한다. 23:30 이후엔 새 복구 실행을 시작하지 않는다.
 
-## 서버 러너 담당 슬롯 (12)
+## 서버 러너 담당 슬롯 (13)
 
 | 슬롯 | 시간 | 핸들러 | 하는 일 |
 |---|---|---|---|
@@ -43,6 +43,7 @@
 | traffic-1930 | 19:30 | `traffic_ideas` | `public.tasks` 에 모아 '[일일 트래픽 개선안]' 지시 등록 → 폴러 조사 보고 → 완료 대기 |
 | partner-2045 | 20:45 | `partner` | `scripts/sync_partner_counts.py` 실행 |
 | report-2055 | 20:55 | `traffic_report` | 오늘 스냅샷 첫/마지막 비교 + channel_counts 집계 → `routines/traffic-report-YYYY-MM-DD.json` |
+| shop23-produce-1030 | 10:30 매일 | `shop23` | 등대·벡터 쇼핑 쇼츠 — `[쇼핑쇼츠] <채널명> — <주제>` pending 1건 → A1 제작(제작회의·마크 검수) → `mp4_reviews` pending(대표 승인) → 승인 뒤 `mw_upload` 가 23:00 빈 슬롯(`publish-2300-shop`, 하루 1편 · `next_shop23_publish_at`)에 publishAt 예약 |
 
 ## 새 루틴 추가하는 법
 

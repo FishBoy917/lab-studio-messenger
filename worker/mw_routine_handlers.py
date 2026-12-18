@@ -849,6 +849,17 @@ def handle_promo(ctx: dict) -> dict:
     return res
 
 
+# ================================================================ ⑩ 등대·벡터 쇼핑 쇼츠 (23:00 트랙 · 2026-12-19 #58085·#58097)
+def handle_shop23(ctx: dict) -> dict:
+    """shop23-produce-1030 — 등대·벡터 쇼핑 쇼츠 대기열([쇼핑쇼츠] tasks) 1건을 A1 파이프라인으로 제작.
+
+    publish_track='shop23' → 대표님 승인(mp4_reviews pending → approved) 뒤
+    mw_a1_followup → mw_upload.upload_review 가 매일 23:00 의 가장 이른 빈 슬롯(하루 1편)을 publishAt 으로 예약한다.
+    """
+    from mw_a1_producer import run_shop23_production
+    return run_shop23_production(ctx["db"], ctx["slot"], ctx["slot_key"], ctx["run_date"])
+
+
 # ================================================================ ⑨ 사전 소싱 루프
 def handle_pre_source(ctx: dict) -> dict:
     """pre-source-2100 — 내일 01:00 쇼핑 4편(comma 2 + commafinds 2)을 위해 소싱→제작회의 핑퐁 루프(최대 3R)를 실행한다."""
@@ -957,4 +968,5 @@ HANDLERS = {
     "produce": handle_produce,
     "promo": handle_promo,
     "pre_source": handle_pre_source,
+    "shop23": handle_shop23,
 }

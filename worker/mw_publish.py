@@ -15,6 +15,13 @@
   · worker/mw_upload.py — upload_review(YouTube 예약 공개 publishAt) · promo_followup(홍보 슬롯 짝)
   · worker/mw_sns.py — run_promo(홍보 루틴 슬롯 → 채널)
   · sql/2026-12-19_0815_publish_timetable.sql · 2026-12-19_0835_publish_vector_1000.sql — schedule_plan kind='publish' 행(PUBLISH_SLOTS 와 같은 내용)
+
+등대지기·벡터 '쇼핑 쇼츠' 전용 트랙 — 2026-12-19 대표님 지시 #58085·#58097 (모아 #120e49a1 · 마크 #10873bd9 합의)
+  · 대표님 승인(mp4_reviews pending → approved) 뒤 업로드할 때만 이 트랙을 쓴다.
+  · 공개 시각은 정규 시간표(등대 12:00 · 벡터 10:00)가 아니라 **매일 23:00 KST**, 하루 1편.
+  · 이미 예약된 23:00(publish_at)은 건너뛰고 가장 이른 빈 23:00 으로 순차 배정한다(next_shop23_publish_at).
+  · 판별: mp4_reviews.meta.publish_track == 'shop23' (또는 slot_key 'shop23-…').
+  · sql/2026-12-19_0900_shop23_lighthouse_vector.sql — shop23-produce-1030 · publish-2300-shop 행
 """
 from __future__ import annotations
 
@@ -107,3 +114,65 @@ def promo_slot_for_channel(channel: str) -> str:
 def promo_channel_for_slot(slot_key: str, default: str = "comma") -> str:
     """홍보 루틴 슬롯(10:00/16:00)이 담당하는 채널 — promo-1000 → comma, promo-1600 → commafinds."""
     return PROMO_SLOT_CHANNEL.get(str(slot_key or "").strip(), default)
+
+
+# ---------------------------------------------------------------- 등대지기·벡터 쇼핑 쇼츠 23:00 트랙 (2026-12-19)
+SHOP23_TRACK = "shop23"
+SHOP23_TIME = "23:00"
+SHOP23_CHANNELS = ("lighthouse", "vector")
+SHOP23_PRODUCE_SLOT = "shop23-produce-1030"   # 매일 10:30 제작(대기열 1건 → mp4_reviews pending)
+SHOP23_PUBLISH_SLOT = "publish-2300-shop"     # 매일 23:00 공개(승인본 하루 1편)
+
+
+def is_shop23(value) -> bool:
+    """mp4_reviews 행(dict) 또는 meta dict 가 등대·벡터 쇼핑 쇼츠(23:00 트랙)인가."""
+    if not isinstance(value, dict):
+        return False
+    if str(value.get("publish_track") or "").strip() == SHOP23_TRACK:
+        return True
+    meta = value.get("meta")
+    if isinstance(meta, dict) and str(meta.get("publish_track") or "").strip() == SHOP23_TRACK:
+        return True
+    return str(value.get("slot_key") or "").strip().startswith("shop23-")
+
+
+def next_shop23_publish_at(now: datetime | None = None, reserved=(),
+                           lead_min: int = PUBLISH_LEAD_MIN) -> datetime | None:
+    """등대·벡터 쇼핑 쇼츠 예약 공개 시각(KST) — 매일 23:00, reserved(이미 예약된 publish_at)는 건너뛴다(하루 1편).
+
+    reserved 에는 지금까지 업로드한 shop23 행의 meta.publish_at(ISO, KST 또는 UTC)을 넘긴다.
+    now + lead_min 보다 뒤인 가장 이른 23:00 중 아직 아무도 잡지 않은 슬롯을 돌려준다.
+    """
+    now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    earliest = now.astimezone(KST) + timedelta(minutes=max(0, int(lead_min or 0)))
+    taken: set[str] = set()
+    for item in (reserved or ()):
+        text = str(item or "").strip()
+        if not text:
+            continue
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=KST)
+            taken.add(to_publish_at_utc(dt))
+        except ValueError:
+            taken.add(text)
+    hour, minute = (int(x) for x in SHOP23_TIME.split(":"))
+    for add in range(0, 60):
+        day = earliest.date() + timedelta(days=add)
+        cand = datetime(day.year, day.month, day.day, hour, minute, tzinfo=KST)
+        if cand < earliest:
+            continue
+        if to_publish_at_utc(cand) in taken:
+            continue
+        return cand
+    return None
+
+
+def shop23_publish_at_utc(now: datetime | None = None, reserved=(),
+                          lead_min: int = PUBLISH_LEAD_MIN) -> str:
+    """YouTube videos.insert `status.publishAt` 값(UTC ISO) — shop23 23:00 빈 슬롯. 없으면 ''."""
+    dt = next_shop23_publish_at(now=now, reserved=reserved, lead_min=lead_min)
+    return to_publish_at_utc(dt) if dt else ""
