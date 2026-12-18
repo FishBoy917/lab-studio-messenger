@@ -166,7 +166,7 @@
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     height: calc(100vh - 120px);
-    min-height: 560px;
+    min-height: 0;
   }
   #tab-office .workspace > .kpi { grid-column: 1; grid-row: 1; }
   #tab-office .workspace > .messenger {
@@ -187,7 +187,6 @@
     flex-direction: column;
     justify-content: flex-start;
     align-items: stretch;
-    overflow-y: auto;
   }
   #tab-office .studio .desks {
     align-content: start;
