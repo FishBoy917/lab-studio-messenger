@@ -90,10 +90,10 @@ MAX_FILE_CHARS = 40_000       # 파일 하나를 모델에 넣을 때 최대 길
 COMPACT_TOTAL_CHARS = 14_000  # Groq(TPM 8,000) 폴백용 축약 컨텍스트
 COMPACT_FILE_CHARS = 5_000
 MAX_MODEL_ATTEMPTS = 3        # 일시 오류(503·429) 때 다음 점검에서 다시 시도
-MAX_FAILS_PER_HOUR = 4        # 한 시간에 '적용 불가/보류'가 이만큼 나오면 쉰다
-COOLDOWN_MIN = 20             # 쉬는 시간(분)
+MAX_FAILS_PER_HOUR = 6        # 한 시간에 '적용 불가/보류'가 이만큼 나오면 쉰다
+COOLDOWN_MIN = 10             # 쉬는 시간(분)
 MAX_OUTPUT_TOKENS = 4000
-DEFAULT_INTERVAL = 30
+DEFAULT_INTERVAL = 10          # 대기 지시가 없을 때만 쉬는 간격(처리한 건이 있으면 바로 다음 건)
 DEFAULT_MAX_PER_HOUR = 6
 GIT_TIMEOUT = 120
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -463,6 +463,40 @@ def dev_status_rank() -> dict[str, int]:
     return {}
 
 
+def reset_stale_in_progress(db) -> str:
+    """중간에 끊긴 실행이 잡고 놓은(in_progress 이지만 검수대기 아님·10분 이상 경과) 전산팀 지시를 pending 으로 되돌린다."""
+    sql = f"""
+    select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
+      select t.id::text as id, t.title from public.tasks t
+      where t.status = 'in_progress' and t.assignee in {TEAM_ASSIGNEES_SQL}
+        and t.updated_at < now() - interval '10 minutes'
+        and coalesce((select e.details->>'review' from public.task_events e
+                      where e.task_id = t.id and e.event_type = 'status_changed'
+                      order by e.created_at desc limit 1), '') <> '검수대기'
+      order by t.updated_at limit 3) x
+    """
+    try:
+        rows = db.q(sql)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"멈춘 지시 확인 실패: {str(error)[:120]}")
+        return ""
+    data = rows[0].get("rows") if isinstance(rows, list) and rows else []
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = []
+    done = []
+    for item in data or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        set_status(db, item["id"], "pending", {"reason": "중단된 실행 복구 — pending 으로 되돌림"},
+                   from_status="in_progress")
+        log("WARN", f"멈춘 in_progress 지시 {item['id'][:8]} → pending 복구: {(item.get('title') or '')[:40]}")
+        done.append(item["id"][:8])
+    return ",".join(done)
+
+
 def select_task(db, task_hint: str = "", limit: int = 60) -> dict | None:
     """로기 pending 지시 1건 — dev-status 대기 목록 순서대로, 목록에 없는새 지시는 먼저."""
     where = [f"t.assignee in {TEAM_ASSIGNEES_SQL}", "t.status = 'pending'"]
@@ -472,6 +506,8 @@ def select_task(db, task_hint: str = "", limit: int = 60) -> dict | None:
     select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
       select t.id::text as id, t.title, coalesce(t.description, '') as description,
              t.status, t.assignee, t.created_at::text as created_at,
+             exists(select 1 from public.task_events e
+                    where e.task_id = t.id and e.to_status = 'on_hold') as had_hold,
              coalesce((select jsonb_agg(e.details)::text from public.task_events e
                        where e.task_id = t.id and e.event_type = 'created'), '[]') as created_details
       from public.tasks t
@@ -1707,13 +1743,17 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         task["assignee"] = member_name
 
     fails = int((state.get("task_fails") or {}).get(task_id, 0))
+    had_failure = fails >= 1 or bool(task.get("had_hold"))
     big = is_big_file_task(task)
 
     if dry_run:
         return run_api_patch(db, task, member, repo, repo_name, instruction, title, state, True) or "dry-run"
 
-    # ① 임시 유료 프리랜서(Aider + OpenRouter) — 큰 파일·UI 또는 2회 실패 건, OPENROUTER_API_KEY 가 있을 때만
-    if (freelance_ready() and engine_available(state, "freelance") and (big or fails >= 2)
+    # ① 임시 유료 프리랜서(Aider + OpenRouter) — 대표님 지시(2026-12-18):
+    #    UI·대형파일(app.js·index.html·Rider Log) 및 기존 실패 이력이 있는 건은
+    #    무료 모델에서 재시도하며 시간 끌지 말고 **즉시 프리랜서로 직행**한다.
+    #    (OPENROUTER_API_KEY 가 .env 에 있을 때만)
+    if (freelance_ready() and engine_available(state, "freelance") and (big or had_failure)
             and not (state.get("freelance_failed") or {}).get(task_id)):
         fr = run_aider_freelance(repo, repo_name, instruction, title, member, state)
         if fr.get("ok"):
@@ -1753,6 +1793,22 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     log("INFO", f"무료 엔진 모두 한도 휴식 중 {task_id[:8]} — pending 으로 되돌림(대기 없음)")
     return "blocked"
 
+def recent_runs(state: dict) -> list[str]:
+    """최근 1시간 자동 커밋 시각 목록(UTC ISO 로 저장되므로 시간대를 맞춰 비교한다)."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
+    out: list[str] = []
+    for item in state.get("runs", []) or []:
+        try:
+            ts = datetime.fromisoformat(str(item).replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            if ts > cutoff:
+                out.append(str(item))
+        except ValueError:
+            continue
+    return out
+
+
 def note_status(db, state: dict, text: str, status: str = "idle") -> None:
     """로기 상태 문구를 바꾼다(같은 문구면 다시 쓰지 않는다 — DB 부하 방지)."""
     if state.get("last_note") == text:
@@ -1783,7 +1839,7 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         write_state(state)
         return "none"
 
-    runs = [item for item in state.get("runs", []) if item > (datetime.now(KST) - timedelta(hours=1)).isoformat()]
+    runs = recent_runs(state)
     state["runs"] = runs
     limit = int(os.environ.get("ROGI_MAX_PER_HOUR", DEFAULT_MAX_PER_HOUR))
     if not dry_run and len(runs) >= limit:
@@ -1798,6 +1854,12 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
                 write_state(state)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"중단 실행 복구 실패: {str(error)[:160]}")
+
+    if not dry_run:  # 끊긴 실행이 잡고 놓은 지시(in_progress)를 pending 으로 되돌린다
+        try:
+            reset_stale_in_progress(db)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"멈춘 지시 복구 실패: {str(error)[:160]}")
 
     if not dry_run:  # 사람이 작업 중인 저장소를 건드리지 않는다 — 지시를 집기 전에 조용히 건너뛴다
         note = dirty_repo_note()
@@ -1871,14 +1933,19 @@ def start_loop(db, interval: int) -> None:
     import threading
 
     def worker() -> None:
-        time.sleep(8)  # 워커 기동 직후 첫 점검은 조금 뒤에
+        time.sleep(2)  # 워커 기동 직후 첫 점검
         while True:
+            result = "error"
             try:
-                check_once(db=db)
+                result = check_once(db=db)
             except Exception as error:
                 log("ERROR", f"점검 실패: {error}")
                 log("ERROR", traceback.format_exc(limit=2))
-            time.sleep(max(5, interval))
+            # 대기열 연속 처리 — 한 건을 처리했으면 쉬지 않고 바로 다음 pending 건으로 넘어간다
+            if result in ("review", "on_hold", "retry", "blocked", "dry-run"):
+                time.sleep(1)
+                continue
+            time.sleep(max(3, interval))
 
     thread = threading.Thread(target=worker, name="rogi_runner", daemon=True)
     thread.start()
