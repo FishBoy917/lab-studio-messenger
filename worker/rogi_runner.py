@@ -831,8 +831,32 @@ def tokens(text: str) -> set[str]:
     return {word.lower() for word in words}
 
 
+# 한글 지시 낱말 → 저장소 파일 이름 단서(영문). rider-manager(React TS)처럼 파일명이 영문인 저장소에서
+# 키워드 점수가 0이 되어 README 만 골라지는 문제를 막는다.
+KO_PATH_HINTS = {
+    "주간": ["week", "weekly"], "월간": ["month", "monthly"], "연간": ["annual", "year"],
+    "목표": ["goal", "target", "performance"], "출금": ["withdraw", "withdrawal"],
+    "방어": ["defense", "defend"], "일과": ["schedule", "daymanager", "day"],
+    "일과표": ["schedule", "daymanager"], "정산": ["settlement"], "지출": ["expense"],
+    "매출": ["revenue", "ledger"], "장부": ["ledger", "revenue"], "설정": ["settings"],
+    "요약": ["summary"], "헤더": ["header"], "탭": ["tab", "tabs"], "트래픽": ["traffic"],
+    "채널": ["channel"], "결제": ["payment"], "할부": ["installment"], "카드": ["card", "bills"],
+    "보험": ["insurance"], "날씨": ["weather"], "안전": ["safety", "riding"], "브리핑": ["brief", "briefing"],
+    "주차": ["week", "weekly"], "상단": ["header", "top"], "고정": ["sticky", "fixed"],
+    "다크": ["dark", "theme"], "사무실": ["office"], "제휴": ["affiliate"], "링크": ["link", "hub"],
+    "차트": ["chart", "traffic"], "스케줄": ["schedule"], "근무": ["schedule", "day"],
+    "로그인": ["login"], "메시지": ["message", "thread"], "하단": ["bottom", "nav"],
+    "버튼": ["button", "btn"], "모달": ["modal"], "정산서": ["settlement"], "상환": ["debt"],
+    "기상": ["wake", "schedule"], "게이지": ["progress", "gauge"],
+}
+
+
 def score_files(files: list[str], instruction: str, title: str) -> list[str]:
+    text = (instruction or "") + " " + (title or "")
     words = tokens(instruction) | tokens(title)
+    for ko, ens in KO_PATH_HINTS.items():
+        if ko in text:
+            words.update(ens)
     scored = []
     for rel in files:
         rel_low = rel.lower()
@@ -1398,7 +1422,12 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
         result["note"] = "aider 미설치"
         return result
     files = list_repo_files(repo)
-    picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES] if (repo / rel).exists()]
+    picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
+    if member == "cody":  # 관제실 UI 작업 — 큰 파일 app.js·index.html 은 반드시 후보에 넣는다
+        for rel in ("index.html", "app.js"):
+            if rel in files and rel not in picked and (repo / rel).exists():
+                picked.append(rel)
+    picked = picked[:MAX_FILES + 4]
     if not picked:
         result["note"] = "aider 에 넘길 파일을 찾지 못했습니다"
         return result
