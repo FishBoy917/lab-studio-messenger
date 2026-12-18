@@ -779,6 +779,24 @@ onEl("life-btns", "click", (e) => {
   if (!btn || btn.disabled || state.iotSendBusy) return;
   const mode = IOT_LIFE_MODES.find((m) => m.key === btn.dataset.mode);
   if (!mode) return;
+  
+  // 2-step confirmation for away/home/sleep modes
+  const needsConfirm = ["away", "home", "sleep"].includes(mode.key);
+  if (needsConfirm && !btn.dataset.confirmed) {
+    btn.dataset.confirmed = "true";
+    btn.classList.add("confirm");
+    const origText = btn.textContent;
+    btn.textContent = `${mode.label} (한 번 더)`;
+    setTimeout(() => {
+      delete btn.dataset.confirmed;
+      btn.classList.remove("confirm");
+      btn.textContent = origText;
+    }, 3000);
+    return;
+  }
+  
+  delete btn.dataset.confirmed;
+  btn.classList.remove("confirm");
   sendIotCommand("life_mode", { mode: mode.key, label: mode.label }, `${mode.label} 모드`);
 });
 
@@ -1563,6 +1581,8 @@ const IOT_LOCKED_SEATS = {
 };
 
 const IOT_LIFE_MODES = [
+  { key: "away", label: "외출", quiet: true },
+  { key: "home", label: "귀가", quiet: true },
   { key: "sleep", label: "취침", quiet: true },
   { key: "morning", label: "굿모닝" },
   { key: "rest", label: "휴식" },
@@ -1708,7 +1728,10 @@ function renderIotControls() {
       btn.className = "life-btn" + (mode.quiet ? " quiet" : "") + (mode.slim ? " slim" : "");
       btn.dataset.mode = mode.key;
       btn.textContent = mode.label;
-      btn.title = mode.quiet ? "집 전체 기기가 바뀝니다" : "누르면 3초 안에 실행됩니다";
+      const needsConfirm = ["away", "home", "sleep"].includes(mode.key);
+      btn.title = mode.quiet 
+        ? (needsConfirm ? "집 전체 기기가 바뀝니다 (한 번 더 누르기)" : "집 전체 기기가 바뀝니다")
+        : "누르면 3초 안에 실행됩니다";
       lifeWrap.append(btn);
     }
   }
