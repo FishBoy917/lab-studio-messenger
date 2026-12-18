@@ -273,12 +273,12 @@ function cellSummary(items) {
 }
 
 /* ---------- 렌더 ---------- */
-function renderUI() {
+async function renderUI() {
   const bar = document.querySelector('.week-header-bar');
   if (bar) document.documentElement.style.setProperty('--wk-top', bar.offsetHeight + 'px');
   renderHeader();
-  if (window.innerWidth >= 1024) renderGrid();
-  else renderMobile();
+  if (window.innerWidth >= 1024) await renderGrid();
+  else await renderMobile();
 }
 
 function renderHeader() {
@@ -315,7 +315,7 @@ async function cellInner(items) {
   return '<div class="week-cell-head sig-' + s.signal + '"><span class="week-cell-sig">' + sigEmoji + '</span>' + count + '</div>' + chips;
 }
 
-function renderGrid() {
+async function renderGrid() {
   const grid = $('week-grid');
   if (!grid) return;
   const today = kstDateStr();
@@ -338,7 +338,7 @@ function renderGrid() {
       const d = dates[i];
       const items = itemsForAlways(d);
       if (!items.length) { html += '<div class="week-cell week-cell-na" aria-hidden="true">·</div>'; continue; }
-      html += '<div class="week-cell week-always-cell" data-date="' + d + '" data-hour="0" data-always="1" role="button" tabindex="0" aria-label="' + d + ' 상시 루틴">' + cellInner(items) + '</div>';
+      html += '<div class="week-cell week-always-cell" data-date="' + d + '" data-hour="0" data-always="1" role="button" tabindex="0" aria-label="' + d + ' 상시 루틴">' + (await cellInner(items)) + '</div>';
     }
   }
 
@@ -353,14 +353,14 @@ function renderGrid() {
         html += '<div class="' + cls + ' is-empty" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 빈 슬롯 — 긴급 편성">'
           + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '">➕ 빈 슬롯</button></div>';
       } else {
-        html += '<div class="' + cls + '" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 계획 상세">' + cellInner(items) + '</div>';
+        html += '<div class="' + cls + '" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 계획 상세">' + (await cellInner(items)) + '</div>';
       }
     }
   }
   grid.innerHTML = html;
 }
 
-function renderMobile() {
+async function renderMobile() {
   const wrap = $('week-mobile');
   if (!wrap) return;
   const tabsEl = wrap.querySelector('.week-mobile-tabs');
@@ -384,7 +384,7 @@ function renderMobile() {
   const always = itemsForAlways(date);
   if (always.length) {
     html += '<div class="week-slot-card week-always-card" data-date="' + date + '" data-hour="0" data-always="1" role="button" tabindex="0">'
-      + '<div class="week-slot-time">상시 (24시간)</div>' + cellInner(always) + '</div>';
+      + '<div class="week-slot-time">상시 (24시간)</div>' + (await cellInner(always)) + '</div>';
   }
   for (let h = 0; h < 24; h++) {
     const items = itemsForCell(date, h);
@@ -395,7 +395,7 @@ function renderMobile() {
         + '<button type="button" class="week-empty-slot" data-date="' + date + '" data-hour="' + h + '">➕ 빈 슬롯</button></div>';
     } else {
       html += '<div class="week-slot-card" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
-        + '<div class="week-slot-time">' + hourLabel + '</div>' + cellInner(items) + '</div>';
+        + '<div class="week-slot-time">' + hourLabel + '</div>' + (await cellInner(items)) + '</div>';
     }
   }
   slotsEl.innerHTML = html;
