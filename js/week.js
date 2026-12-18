@@ -29,10 +29,23 @@ const STATE_META = {
 };
 const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개', always: '상시' };
 
+/* ---------- 영상제작 전용 필터 (2026-12-19 · 대표 지시 #56635 · 모아 #6af0edbd · 마크 #28fa703f 합의) ----------
+   이 탭은 '영상제작 스케줄 관리 전용'이다. schedule_plan/schedule_runs 행은 서버 worker/mw_routines.py 가
+   그대로 읽어 실행하므로 DB 는 한 줄도 건드리지 않고, 화면 표시만 아래 카테고리(화이트리스트)로 거른다.
+   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개(publish-*) · 홍보 · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
+   - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽·제휴 등 비제작 루틴 */
+const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '여유', '뉴스']);
+function isVideoRow(r) {
+  if (!r) return false;
+  if (r.layer === 'life' || r.kind === 'always') return false;
+  return VIDEO_CATEGORIES.has(r.category);
+}
+
 const state = {
   ready: false,
   weekStart: '',
   rpcRows: [],
+  hiddenCount: 0,
   rpcByDate: new Map(),
   planMap: new Map(),
   runMap: new Map(),
@@ -157,7 +170,10 @@ async function loadWeek() {
     if (planRes.error) throw planRes.error;
     if (runRes.error) throw runRes.error;
 
-    state.rpcRows = Array.isArray(rpcRes.data) ? rpcRes.data : [];
+    // 영상제작 전용 — get_schedule_week 결과 중 영상제작 파이프라인 행만 남긴다(planMap/runMap 은 상세 조회용으로 전체 유지).
+    const allRows = Array.isArray(rpcRes.data) ? rpcRes.data : [];
+    state.rpcRows = allRows.filter(isVideoRow);
+    state.hiddenCount = allRows.length - state.rpcRows.length;
     state.planMap = new Map((planRes.data || []).map((p) => [p.slot_key, p]));
     const rm = new Map();
     for (const r of (runRes.data || [])) {
@@ -252,6 +268,8 @@ function renderHeader() {
   const rate = (done + missed) > 0 ? Math.round((done / (done + missed)) * 100) + '%' : '-';
   const rateEl = $('week-rate');
   if (rateEl) rateEl.textContent = '🟢 완료 ' + done + ' · 🔴 누락 ' + missed + ' · 완료율 ' + rate;
+  const scopeEl = $('week-scope');
+  if (scopeEl) scopeEl.textContent = '🎬 영상제작 전용' + (state.hiddenCount > 0 ? ' · 개인 일정·인프라 ' + state.hiddenCount + '건 숨김' : '');
 }
 
 function cellInner(items) {
@@ -285,13 +303,15 @@ function renderGrid() {
       + '<div class="week-day-date">' + fmtShort(d) + '</div></div>';
   }
 
-  // 상시 행
-  html += '<div class="week-time-col week-always-head">상시</div>';
-  for (let i = 0; i < 7; i++) {
-    const d = dates[i];
-    const items = itemsForAlways(d);
-    if (!items.length) { html += '<div class="week-cell week-cell-na" aria-hidden="true">·</div>'; continue; }
-    html += '<div class="week-cell week-always-cell" data-date="' + d + '" data-hour="0" data-always="1" role="button" tabindex="0" aria-label="' + d + ' 상시 루틴">' + cellInner(items) + '</div>';
+  // 상시 행 — 영상제작 전용 필터에서 kind='always' 는 숨기므로, 표시할 상시 항목이 없으면 행 자체를 그리지 않는다.
+  if (dates.some((d) => itemsForAlways(d).length > 0)) {
+    html += '<div class="week-time-col week-always-head">상시</div>';
+    for (let i = 0; i < 7; i++) {
+      const d = dates[i];
+      const items = itemsForAlways(d);
+      if (!items.length) { html += '<div class="week-cell week-cell-na" aria-hidden="true">·</div>'; continue; }
+      html += '<div class="week-cell week-always-cell" data-date="' + d + '" data-hour="0" data-always="1" role="button" tabindex="0" aria-label="' + d + ' 상시 루틴">' + cellInner(items) + '</div>';
+    }
   }
 
   for (let h = 0; h < 24; h++) {

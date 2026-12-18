@@ -255,6 +255,7 @@
 .week-nav .btn { padding: 6px 12px; font-size: 13px; min-height: 36px; }
 .week-range { font-size: 14px; font-weight: 700; }
 .week-rate { font-size: 12.5px; color: var(--muted); }
+.week-scope { font-size: 11px; font-weight: 700; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 .week-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-left: auto; }
 .week-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
