@@ -32,6 +32,7 @@ const state = {
   busy: '',
   loadSeq: 0,
   focusId: '',
+  drafts: {},      // 입력 중인 코멘트 보존(15초 자동 새로고침에 덮이지 않게)
   timer: null
 };
 
@@ -71,6 +72,10 @@ export function initMp4Review() {
 
   const list = $('mp4-list');
   if (list) {
+    list.addEventListener('input', (e) => {
+      const ta = e.target.closest('.mp4-comment');
+      if (ta && ta.dataset.mid) state.drafts[ta.dataset.mid] = ta.value;
+    });
     list.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-mp4-act]');
       if (!btn) return;
@@ -106,6 +111,8 @@ export function renderMp4Review() {
 }
 
 export async function loadMp4(silent = false) {
+  // 입력 중인 코멘트(초안)가 있으면 자동 새로고침은 건넌다 — 타이핑이 지워지지 않게
+  if (silent && Object.keys(state.drafts).length) return;
   const seq = ++state.loadSeq;
   try {
     const { data, error } = await supabase
@@ -229,7 +236,7 @@ function cardHtml(r) {
     +   markBlock(r)
     +   uploadBlock(r)
     +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '">대표 코멘트 <em>(수정 요청 시 필수)</em></label>'
-    +   '<textarea id="mp4-c-' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="예: 첫 컷 숫자를 더 크게, 마지막 구독 문구 빼고…">' + esc(r.comment || '') + '</textarea>'
+    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="예: 첫 컷 숫자를 더 크게, 마지막 구독 문구 빼고…">' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : (r.comment || '')) + '</textarea>'
     +   '<div class="mp4-actions">'
     +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
     +     '<button type="button" class="btn small" data-mp4-act="hold"' + (r.status === 'hold' ? ' disabled' : '') + '>⏸ 보류</button>'
@@ -256,6 +263,7 @@ async function decide(id, status) {
   try {
     const { error } = await supabase.rpc('mp4_review_decide', { p_id: id, p_status: status, p_comment: comment });
     if (error) throw error;
+    delete state.drafts[id];
     const label = (STATUS_META[status] || {}).label || status;
     toast(status === 'approved' ? '✅ 승인 — 업로드 게이트로 넘겼습니다'
         : status === 'revision' ? '✏️ 수정 요청 — 워커가 코멘트대로 재제작·재검수합니다'
