@@ -104,6 +104,7 @@ DENY_NAMES = {".env", ".env.example", "state.json", "worker.log", "worker.log.1"
 DENY_DIRS = {".git", "__pycache__", "node_modules", "backup", ".venv", "venv", "dist", "build"}
 
 REPO_KEYWORDS = re.compile(r"rider|라이더|장부|ledger|배달|일과표|정산")
+REPO_HINT_RE = re.compile(r"대상\s*저장소\s*[:：]\s*([A-Za-z0-9_.\-/]+)")
 SKIP_TASK_RE = re.compile(r"^\s*\[?(?:P\d|R-\d|A\d|W\d)\]?\s*$")
 
 
@@ -531,6 +532,13 @@ def pick_repo(task: dict) -> tuple[Path, str]:
     text = (task.get("title") or "") + " " + (task.get("description") or "")
     default = Path(os.environ.get("ROGI_REPO") or BASE_DIR.parent).resolve()
     rider = Path(os.environ.get("ROGI_RIDER_REPO") or (BASE_DIR.parent.parent / "rider-manager")).resolve()
+    hint = REPO_HINT_RE.search(text)  # 지시문에 `대상 저장소: <이름>` 이 있으면 그 저장소를 먼저 믿는다
+    if hint:
+        name = hint.group(1).strip().strip("/").rstrip(".").strip()
+        target = rider if name == rider.name else default if name == default.name else None
+        if target is not None and target.exists():
+            return target, target.name
+        log("WARN", f"대상 저장소 지정을 적용하지 못했습니다({name}) — 기본 경로로 갑니다")
     if REPO_KEYWORDS.search(text) and rider.exists():
         return rider, "rider-manager"
     return default, default.name
