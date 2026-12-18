@@ -2023,7 +2023,7 @@ def set_task_status_event(db: DB, task_id: str, status: str, details: dict, agen
       from upd
       returning task_id
     )
-    select id::text as id from ev
+    select task_id::text as id from ev
     """
     try:
         db.q(sql)
@@ -2061,7 +2061,7 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
         "",
         "[우리 환경 — 확인된 사실]",
         "- Lab Studio: 대표님 1인 회사. 본업은 배달이고 수익 목표는 커머스(상품 판매)다. "
-        "유튜브 6채널(벡터 라이더 랩·등대지기·쉼표의자리·쉼표 직구템·가끔,상추·눈깜빡)은 유입로다. "
+        "유튜브 6채널(벡터 라이더 랩·등대기지·쉼표의자리·쉼표 직구템·가끔,상추·눈깜빡)은 유입로다. "
         "원칙은 0원 또는 최저 비용·최고 효율이다.",
         "- 집 서버: 미니PC K-AUTO-OFFICE (Windows 11, Intel N150). 저장소 "
         "D:\\LabStudio\\projects\\lab-studio-messenger(통합 관제실·사내 메신저·워커), "
