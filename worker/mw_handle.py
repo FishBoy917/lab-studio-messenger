@@ -46,6 +46,7 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     # 답장 직전 실시간 현황 주입 — Gems 개인 대화에는 사무실 DB/IoT 현황을 넣지 않는다
     if gem_tag(body):
         live = ""
+        ctx, dev = {}, {}  # Gems 대화에는 사무실 DB/IoT 현황을 넣지 않는다
     else:
         ctx = fetch_live_context(db, agent_key)
         dev = read_dev_status()
@@ -86,7 +87,7 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         reply = reply[:4000].rstrip() + " …"
     log("INFO", f"{AGENTS[agent_key]['name']} 답장({model}): {reply[:80]!r}")
     wants_task = (is_directive(body) and not is_status_check(body)
-                  and not message.get("task_id") and not prev_analysis)
+                  and not message.get("task_id") and not prev_analysis and not gem_tag(body))
     if dry_run:
         shown = reply
         if wants_task:
