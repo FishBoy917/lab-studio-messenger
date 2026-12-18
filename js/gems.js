@@ -206,4 +206,16 @@ function ensureGemsTabButton() {
 if ($("tab-gems")) {
   renderGemsTabContent();
   ensureGemsTabButton();
+    
+  // Ensure event bindings for existing elements (fix for #gem-send and #gem-input)
+  const inputEl = $("gem-input");
+  const sendEl = $("gem-send");
+  if (sendEl && !sendEl.dataset.bound) {
+    sendEl.dataset.bound = "1";
+    sendEl.addEventListener("click", sendGem);
+  }
+  if (inputEl && !inputEl.dataset.bound) {
+    inputEl.dataset.bound = "1";
+    inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendGem(); } });
+  }
 }
