@@ -77,9 +77,13 @@ TEAM_ASSIGNEES_SQL = "('로기', 'rogi', 'Rogi', '코디', '코디&프리랜서'
 # 전산팀 코디(프론트·대형파일) 무료 CLI — OpenCode 무료 모델(계정·키 불필요, 제로보존 모델만)
 DEFAULT_OPENCODE_MODELS = "opencode/deepseek-v4.1-flash-free,opencode/hy4-flash-free"
 # 임시 유료 프리랜서 — Aider + OpenRouter (OPENROUTER_API_KEY 가 .env 에 있을 때만)
-# 대표님 지시(2026-12-18): 잔액 보호 — sonnet-4.5(건당 ~$1) 대신 가성비 모델(약 1/10 비용) 기본값
-# deepseek-chat 은 일부 공급자(DeepInfra) 한도 32k 로 136k 프롬프트가 거부됨 → 1M 컨텍스트 저가 모델
-DEFAULT_FREELANCE_MODEL = "openrouter/google/gemini-2.5-flash-lite"
+# 대표님 결정(2026-12-18 14:47): 1줄 수정만 되던 flash-lite → 중급 코딩 모델로 상향(추가 결제 없이 잔액으로 시험).
+#   1순위 deepseek/deepseek-chat-v3-0324 — $0.25/$1.00 per 1M · 163k ctx(SiliconFlow) · aider 호환
+#   2순위 deepseek/deepseek-chat(V3.1) — $0.32/$0.89 per 1M · 163k ctx · 모델/공급자 오류일 때만 1회 재시도
+#   · google/gemini-2.5-flash 는 OpenRouter 모델 목록에서 내려가 ID 가 없음(2026-12-18 확인) → 제외
+#   · claude-sonnet-4.5 처럼 건당 $1 이상 나가는 고가 모델은 기본값으로 두지 않는다.
+DEFAULT_FREELANCE_MODEL = "openrouter/deepseek/deepseek-chat-v3-0324"
+DEFAULT_FREELANCE_FALLBACK = "openrouter/deepseek/deepseek-chat"
 
 STATE_NAME = "rogi_state.json"
 LOG_NAME = "rogi.log"
@@ -1617,6 +1621,29 @@ def freelance_model() -> str:
     return os.environ.get("ROGI_FREELANCE_MODEL", "").strip() or DEFAULT_FREELANCE_MODEL
 
 
+def freelance_models() -> list[str]:
+    """프리랜서 실행 순서(1순위 → 백업). ROGI_FREELANCE_MODELS(쉼표) 로 덮어쓸 수 있다."""
+    raw = os.environ.get("ROGI_FREELANCE_MODELS", "").strip()
+    if raw:
+        items = [item.strip() for item in raw.split(",") if item.strip()]
+    else:
+        items = [freelance_model(), DEFAULT_FREELANCE_FALLBACK]
+    out: list[str] = []
+    for item in items:
+        if item and item not in out:
+            out.append(item)
+    return out or [DEFAULT_FREELANCE_MODEL]
+
+
+# 모델·공급자 쪽 문제(다음 모델로 바꿔 볼 가치가 있는 오류)만 골라낸다.
+FREELANCE_MODEL_ERROR_RE = re.compile(
+    r"model.{0,60}(not found|not supported|unavailable|does not exist|no endpoints)"
+    r"|no endpoints found|invalid model|LLM Provider NOT provided|provider error"
+    r"|\b404\b|\b402\b|insufficient (credits|balance)|not a valid model",
+    re.I,
+)
+
+
 def freelance_ready() -> bool:
     return bool(os.environ.get("OPENROUTER_API_KEY", "").strip()) and env_flag("ROGI_FREELANCE", True)
 
@@ -1661,10 +1688,14 @@ def _cleanup_aider_artifacts(repo: Path) -> None:
 
 def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str,
                         member: str, state: dict) -> dict:
-    """Aider + OpenRouter 프리랜서 실행. 실패해도 예외 없이 사유만 돌려준다(→ 무료 팀 엔진으로 폴백)."""
-    model = freelance_model()
-    result = {"ok": False, "note": "", "files": [], "output": "", "engine": "freelance",
-              "model": model, "cost": None}
+    """Aider + OpenRouter 프리랜서 실행. 실패해도 예외 없이 사유만 돌려준다(→ 무료 팀 엔진으로 폴백).
+
+    모델·공급자 쪽 오류로 실패하면 다음 모델(백업)로 한 번 더 시도한다.
+    (지시 내용 자체가 어려워 변경 0건이면 다른 모델로 넘겨도 비용만 늘므로 그대로 돌려준다.)
+    """
+    models = freelance_models()
+    result: dict = {"ok": False, "note": "", "files": [], "output": "", "engine": "freelance",
+                    "model": models[0], "cost": None}
     if not env_flag("ROGI_FREELANCE", True):
         result["note"] = "ROGI_FREELANCE=0"
         return result
@@ -1676,6 +1707,22 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
     if not exe:
         result["note"] = "aider 미설치"
         return result
+    for index, model in enumerate(models):
+        result = _run_aider_once(repo, repo_name, instruction, title, member, exe, key, model)
+        if result.get("ok") or index + 1 >= len(models):
+            break
+        text = (result.get("output") or "") + " " + (result.get("note") or "")
+        if not FREELANCE_MODEL_ERROR_RE.search(text):
+            break  # 모델 문제가 아니면 다음 모델로 넘겨도 비용만 는다
+        log("WARN", f"프리랜서 모델 오류 → 다음 모델 시도: {model} ({result.get('note') or ''})"[:200])
+    return result
+
+
+def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
+                    member: str, exe: str, key: str, model: str) -> dict:
+    """한 모델로 aider 1회 실행."""
+    result = {"ok": False, "note": "", "files": [], "output": "", "engine": "freelance",
+              "model": model, "cost": None}
     files = list_repo_files(repo)
     picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
     # 워커 본체(약 70k 토큰)는 지시가 워커를 언급할 때만 후보로 — 프리랜서 프롬프트 토큰 절약
