@@ -563,7 +563,74 @@
     .aff-status.bad { color: var(--bad); background: var(--bad-soft); border-color: var(--bad-line); }
     .aff-note { padding: 0 14px 12px; }
 
-    /* ===== 탭 4 — 💻 개발현황 (임시 · 2026-12-17) =====
+    /* ===== 탭 4 — 🗓️ 주간 시간표 (W1 · 2026-12-17) ===== */
+    .week-header-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    .week-nav { display: flex; gap: 6px; }
+    .week-nav .btn { padding: 6px 12px; font-size: 13px; }
+    .week-range { font-size: 14px; font-weight: 700; }
+    .week-rate { margin-left: auto; font-size: 13px; color: var(--muted); }
+    .week-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; }
+    .week-legend-item { display: flex; align-items: center; gap: 4px; }
+    
+    /* PC 격자 */
+    .week-grid { display: grid; grid-template-columns: 80px repeat(7, 1fr); gap: 0; overflow-x: auto; }
+    .week-header { display: contents; position: sticky; top: 0; z-index: 3; }
+    .week-time-col { background: var(--panel-2); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px; font-size: 12px; font-weight: 600; text-align: center; position: sticky; left: 0; z-index: 2; }
+    .week-day-header { background: var(--panel); border-bottom: 2px solid var(--line); padding: 8px; text-align: center; position: sticky; top: 0; z-index: 1; }
+    .week-day-header.today { background: var(--brand-soft); border-bottom-color: var(--brand); }
+    .week-day-name { font-size: 13px; font-weight: 700; }
+    .week-day-date { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    
+    .week-row { display: contents; }
+    .week-cell { border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); padding: 4px; min-height: 60px; background: var(--surface); cursor: pointer; }
+    .week-cell:hover { background: var(--surface-2); }
+    .week-slot-empty { color: var(--muted); font-size: 11px; text-align: center; padding: 8px; }
+    
+    /* 모바일 */
+    .week-mobile-tabs { display: flex; gap: 4px; padding: 8px; background: var(--panel-2); overflow-x: auto; }
+    .week-mobile-tab { flex: 0 0 auto; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; font-weight: 600; cursor: pointer; }
+    .week-mobile-tab.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .week-mobile-tab.today { border-color: var(--brand); }
+    
+    .week-mobile-slots { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .week-slot-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; cursor: pointer; }
+    .week-slot-card:hover { border-color: var(--brand-line); }
+    .week-slot-time { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .week-slot-title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+    .week-slot-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+    .week-slot-assignee { color: var(--muted); }
+    .week-slot-state { font-weight: 600; }
+    
+    .week-empty { text-align: center; padding: 40px 20px; color: var(--muted); font-size: 13px; }
+    
+    /* 드로어 */
+    .drawer-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100; display: none; }
+    .drawer-overlay.open { display: block; }
+    .drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(480px, 90vw); background: var(--panel); box-shadow: -4px 0 24px rgba(0,0,0,0.2); transform: translateX(100%); transition: transform 0.3s; display: flex; flex-direction: column; }
+    .drawer-overlay.open .drawer { transform: translateX(0); }
+    .drawer-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+    .drawer-title { font-size: 16px; font-weight: 700; margin: 0; }
+    .drawer-close { border: 0; background: none; font-size: 28px; color: var(--muted); cursor: pointer; padding: 0; width: 32px; height: 32px; }
+    .drawer-close:hover { color: var(--ink); }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 20px; }
+    .drawer-section { margin-bottom: 24px; }
+    .drawer-section h3 { font-size: 14px; font-weight: 700; margin: 0 0 12px; }
+    .drawer-field { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line-soft); }
+    .drawer-field:last-child { border-bottom: 0; }
+    .drawer-label { font-size: 13px; color: var(--muted); }
+    .drawer-value { font-size: 13px; font-weight: 600; text-align: right; }
+    .drawer-link { color: var(--brand); text-decoration: underline; }
+    .drawer-actions { display: flex; gap: 8px; padding: 16px 20px; border-top: 1px solid var(--line); }
+    .drawer-actions .btn { flex: 1; }
+    
+    @media (max-width: 1023px) {
+      .week-grid { display: none; }
+    }
+    @media (min-width: 1024px) {
+      .week-mobile-tabs, .week-mobile-slots { display: none; }
+    }
+
+    /* ===== 탭 5 — 💻 개발현황 (임시 · 2026-12-17) =====
        로기 작업·개발 이력 대장. 상태·제목은 Supabase tasks 실시간, 나머지는 dev-status.json 보완.
        표(PC) ↔ 카드(모바일) 한 벌의 DOM으로 전환한다(td[data-label]). */
     .dev-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
@@ -805,6 +872,7 @@
       <button id="tab-btn-office" class="tab active" type="button" role="tab" aria-selected="true" data-tab="office">🏢 사무실</button>
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
+      <button id="tab-btn-week" class="tab" type="button" role="tab" aria-selected="false" data-tab="week">🗓️ 주간 시간표</button>
       <button id="tab-btn-dev" class="tab" type="button" role="tab" aria-selected="false" data-tab="dev">💻 개발현황<span class="n" id="tab-dev-badge"></span></button>
     </nav>
 
@@ -1043,7 +1111,35 @@
       </div>
     </section>
 
-    <!-- 탭 4: 💻 개발현황 (임시) — 로기 작업·개발 이력 대장 -->
+    <!-- 탭 4: 🗓️ 주간 시간표 -->
+    <section id="tab-week" class="tabpane hidden">
+      <div class="page">
+        <div class="week-header-bar">
+          <div class="week-nav">
+            <button id="week-prev" class="btn ghost small" type="button">◀</button>
+            <button id="week-today" class="btn small" type="button">이번 주</button>
+            <button id="week-next" class="btn ghost small" type="button">▶</button>
+          </div>
+          <span id="week-range" class="week-range"></span>
+          <span id="week-rate" class="week-rate"></span>
+          <div class="week-legend">
+            <span class="week-legend-item">🟢 완료</span>
+            <span class="week-legend-item">🟡 진행/예정</span>
+            <span class="week-legend-item">🔴 누락</span>
+            <span class="week-legend-item">⚪ 여유/건너뜀</span>
+          </div>
+        </div>
+        
+        <div id="week-grid" class="week-grid"></div>
+        
+        <div id="week-mobile">
+          <div class="week-mobile-tabs"></div>
+          <div class="week-mobile-slots"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 탭 5: 💻 개발현황 (임시) — 로기 작업·개발 이력 대장 -->
     <section id="tab-dev" class="tabpane hidden">
       <div class="page">
         <div class="page-bar">
@@ -1115,7 +1211,11 @@
     })();
   </script>
 
-  <script type="module" src="./app.js?v=35"></script>
+  <script type="module">
+    import { initSchedule, renderSchedule, markDone, markSkipped } from './schedule.js';
+    window.scheduleModule = { initSchedule, renderSchedule, markDone, markSkipped };
+  </script>
+  <script type="module" src="./app.js?v=36"></script>
   <script>
     // 헤더 우측 🌙/☀️ 전환 — 선택은 localStorage('ls-theme')에 남는다.
     (function () {

@@ -542,6 +542,7 @@ function setTab(name, { updateHash = true } = {}) {
   $("tab-office").classList.toggle("hidden", state.tab !== "office");
   $("tab-traffic").classList.toggle("hidden", state.tab !== "traffic");
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
+  $("tab-week")?.classList.toggle("hidden", state.tab !== "week");
   $("tab-dev")?.classList.toggle("hidden", state.tab !== "dev");
   $("tab-gems")?.classList.toggle("hidden", state.tab !== "gems");
   for (const btn of document.querySelectorAll(".tab")) {
@@ -557,6 +558,11 @@ function setTab(name, { updateHash = true } = {}) {
     if (!state.iotCommands.length) loadIotCommands();
   }
   if (state.tab === "traffic") renderTraffic();
+  if (state.tab === "week") {
+    if (typeof window.scheduleModule !== 'undefined' && window.scheduleModule.renderSchedule) {
+      window.scheduleModule.renderSchedule();
+    }
+  }
   if (state.tab === "dev") renderDev();
 }
 
