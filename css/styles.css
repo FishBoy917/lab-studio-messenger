@@ -170,8 +170,8 @@
   }
   #tab-office .workspace > .kpi { grid-column: 1; grid-row: 1; }
   #tab-office .workspace > .messenger {
-    grid-column: 1;
-    grid-row: 2;
+    grid-column: 2;
+    grid-row: 1 / span 2;
     height: 100%;
     min-height: 0;
     display: flex;
@@ -179,8 +179,8 @@
     overflow: hidden;
   }
   #tab-office .workspace > .studio {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-column: 1;
+    grid-row: 2;
     height: 100%;
     min-height: 0;
     display: flex;
