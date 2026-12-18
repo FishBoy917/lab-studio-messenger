@@ -307,8 +307,8 @@ def cover(img: Image.Image, w: int, h: int) -> Image.Image:
 def gradient_bg(w: int, h: int, accent: tuple[int, int, int]) -> Image.Image:
     """어두운 세로 그라데이션 + 강조색 기운 (시니어 기준: 고대비·눈부심 없음)"""
     base = Image.new("RGB", (1, h))
-    top = (14, 18, 28)
-    bottom = (6, 8, 12)
+    top = (24, 30, 48)
+    bottom = (10, 13, 22)
     for y in range(h):
         k = y / max(h - 1, 1)
         px = tuple(int(top[i] + (bottom[i] - top[i]) * k) for i in range(3))
@@ -316,11 +316,13 @@ def gradient_bg(w: int, h: int, accent: tuple[int, int, int]) -> Image.Image:
     img = base.resize((w, h))
     glow = Image.new("RGB", (w, h), (0, 0, 0))
     d = ImageDraw.Draw(glow)
-    r = int(min(w, h) * 0.55)
-    d.ellipse([w // 2 - r, int(h * 0.08) - r // 2, w // 2 + r, int(h * 0.08) + r],
-              fill=tuple(int(c * 0.22) for c in accent))
-    glow = glow.filter(ImageFilter.GaussianBlur(140))
-    return Image.blend(img, glow, 0.55)
+    r = int(min(w, h) * 0.62)
+    d.ellipse([w // 2 - r, int(h * 0.10) - r // 2, w // 2 + r, int(h * 0.10) + r],
+              fill=tuple(int(c * 0.55) for c in accent))
+    d.ellipse([w // 2 - r // 2, int(h * 0.72) - r // 3, w // 2 + r // 2, int(h * 0.72) + r // 3],
+              fill=tuple(int(c * 0.28) for c in accent))
+    glow = glow.filter(ImageFilter.GaussianBlur(120))
+    return Image.blend(img, glow, 0.62)
 
 
 def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw) -> list[str]:

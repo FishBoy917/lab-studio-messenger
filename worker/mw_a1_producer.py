@@ -221,6 +221,9 @@ def _validate_script(data: dict) -> bool:
     last = data["scenes"][-1]
     if not re.search(r"\d", first.get("text", "") + first.get("tts", "")):
         return False
+    first_tts = str(first.get("tts") or first.get("text") or "")
+    if not re.search(r"\d", first_tts[:12]):          # 마크 지적: 첫 2초 안에 숫자가 들려야 한다
+        return False
     tail_text = last.get("text", "") or ""
     tail = tail_text + " " + (last.get("tts", "") or "")
     if "구독" not in tail_text:                       # 마크 지적: 화면에도 구독 안내가 있어야 한다
