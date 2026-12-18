@@ -180,8 +180,9 @@ def _commons_credit(page: dict, title: str, lic: str) -> str:
     return f"Wikimedia Commons — {title} ({lic})"
 
 
-def _from_commons(queries: list[str], out: Path) -> dict | None:
-    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도."""
+def _from_commons(queries: list[str], out: Path, skip: set | None = None) -> dict | None:
+    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도(이미 쓴 사진은 건너뜀)."""
+    skip = skip or set()
     for query in queries:
         if not query.strip():
             continue
@@ -208,6 +209,8 @@ def _from_commons(queries: list[str], out: Path) -> dict | None:
             lic = str((meta.get("LicenseShortName") or {}).get("value") or "").strip()
             if not _license_ok(lic):
                 continue
+            if title in skip:
+                continue
             if int(info.get("width") or 0) < 800 or int(info.get("height") or 0) < 600:
                 continue
             thumb = str(info.get("thumburl") or "")
@@ -229,8 +232,8 @@ def _from_commons(queries: list[str], out: Path) -> dict | None:
     return None
 
 
-def build_queries(scene: dict, conf: dict, topic: str) -> list[str]:
-    """Wikimedia 검색 쿼리 후보(앞이 장면 맞춤, 뒤가 채널 기본)."""
+def build_queries(scene: dict, conf: dict, topic: str, index: int = 0) -> list[str]:
+    """Wikimedia 검색 쿼리 후보(앞이 장면 맞춤, 뒤가 채널 기본 — 장면마다 순서를 돌려 같은 사진이 반복되지 않게)."""
     out: list[str] = []
     iq = str(scene.get("image_query") or "").strip()
     if iq:
@@ -242,7 +245,10 @@ def build_queries(scene: dict, conf: dict, topic: str) -> list[str]:
             hits.append(en)
     if hits:
         out.append(" ".join(hits[:3]))
-    out.extend(CHANNEL_QUERIES.get(conf.get("key") or "", []))
+    base_q = CHANNEL_QUERIES.get(conf.get("key") or "", [])
+    if base_q:
+        k = index % len(base_q)
+        out.extend(base_q[k:] + base_q[:k])
     seen: set[str] = set()
     uniq = []
     for q in out:
@@ -293,6 +299,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
     outdir.mkdir(parents=True, exist_ok=True)
     topic = str(topic or "")
     results: list[dict] = []
+    used_titles: set[str] = set()
     for i, sc in enumerate(scenes):
         out = outdir / f"scene_{i + 1:02d}.jpg"
         prompt = build_prompt(sc, conf, topic, i)
@@ -304,9 +311,12 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             continue
         seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
         # ① Wikimedia Commons 실사(빠름·무료) → ② Pollinations 무료 AI(45초 1장 한도라 느림) → ③ 로컬 실사 풀
-        got = _from_commons(build_queries(sc, conf, topic), out)
+        got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles)
         if got:
             rec.update(path=str(out), **got)
+            ct = str(got.get("credit") or "")
+            if " — " in ct:
+                used_titles.add(ct.split(" — ")[-1].rsplit(" (", 1)[0])
         elif _from_pollinations(prompt, seed, out):
             rec.update(path=str(out), source="pollinations")
         else:
