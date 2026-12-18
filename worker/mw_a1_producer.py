@@ -129,6 +129,11 @@ def ffprobe_duration(path: Path) -> float:
         return 0.0
 
 
+def _rate_pct(rate: str) -> int:
+    m = re.search(r"([+-]?\d+)", str(rate or "0"))
+    return int(m.group(1)) if m else 0
+
+
 def _char_rate(conf: dict) -> float:
     """한국어 TTS 대략 초당 글자 수(공백 제외) — 기본 5.0자/초, rate(%) 반영."""
     m = re.search(r"([+-]?\d+)", str(conf.get("rate") or "0"))
@@ -322,14 +327,15 @@ def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
     return str(files[idx])
 
 
-def render_video(script: dict, conf: dict, video_id: str, channel_label: str) -> tuple[Path, Path, str, str]:
+def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
+                 rate_override: str | None = None) -> tuple[Path, Path, str, str]:
     """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt)."""
     DRAFT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
     bgm = _pick_bgm(conf.get("bgm", ""), video_id) if script.get("bgm") is not False else None
     script_json = {
         "title": script.get("title") or video_id,
-        "voice": conf["voice"], "rate": conf["rate"], "volume": "+0%",
+        "voice": conf["voice"], "rate": rate_override or conf["rate"], "volume": "+0%",
         "accent": conf["accent"],
         "bgm": bgm,
         "bgm_volume": BGM_VOLUME,      # 나레이션 대비 약 -20dB (정의 -18~-22dB)
@@ -552,9 +558,22 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     # 길이 보정 1회: 범위를 벗어나면 대본 분량을 다시 조정해 한 번 더 렌더한다.
     retries = 0
+    rate_pct = _rate_pct(conf["rate"])
     while (duration < conf["min_s"] or duration > conf["max_s"]) and retries < 2:
         retries += 1
         target = (float(conf["min_s"]) + float(conf["max_s"])) / 2
+        if duration > conf["max_s"]:
+            # 길면: 대본을 다시 써 달라고 하기보다 말 빠르기(rate)를 결정적으로 올려 길이를 맞춘다.
+            new_pct = int(round((1 + rate_pct / 100.0) * (duration / target) * 100 - 100))
+            new_pct = max(-20, min(45, new_pct))
+            if new_pct > rate_pct:
+                rate_pct = new_pct
+                mp4, draft_json, render_out, bgm_used = render_video(
+                    script, conf, video_id, channel_name, rate_override=f"{rate_pct:+d}%")
+                job["bgm_used"] = bgm_used
+                duration = ffprobe_duration(mp4)
+                log("INFO", f"A1 렌더 재시도 {video_id[:8]} · 속도 {rate_pct:+d}% · {duration:.2f}초")
+                continue
         chars = int(round(target * _char_rate(conf)))
         prev_chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or ""))) for s in (script.get("scenes") or []))
         verb = "늘려라" if duration < conf["min_s"] else "줄여라"
