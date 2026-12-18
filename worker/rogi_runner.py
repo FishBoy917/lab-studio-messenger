@@ -743,7 +743,8 @@ def recover_interrupted(db, state: dict) -> str:
         out = repo_dirty(repo)
         if not out:
             continue
-        files = [line[3:].strip() for line in out.splitlines() if line.strip()]
+        files = [parse_porcelain_path(line) for line in out.splitlines() if line.strip()]
+        files = [rel for rel in files if rel]
         if files:
             git(repo, "checkout", "--", *files)
             reverted.append(f"{repo.name}:{len(files)}")
@@ -1088,6 +1089,26 @@ def cli_prompt(instruction: str, title: str, repo_name: str, member: str = "rogi
     )
 
 
+def parse_porcelain_path(line: str) -> str:
+    """git status --porcelain 한 줄에서 경로만 뽑는다.
+
+    git() 이 출력 전체에 .strip() 을 걸어 첫 줄의 앞 공백이 사라질 수 있어
+    둘 다(" M app.js" / "M app.js") 안전하게 처리한다. (예전엔 첫 수정 파일이 'pp.js' 로 잘렸다.)
+    """
+    text = (line or "").rstrip("\r\n")
+    if not text.strip():
+        return ""
+    if len(text) > 3 and text[2] == " " and text[:2].strip():
+        rel = text[3:]
+    else:
+        parts = text.strip().split(None, 1)
+        rel = parts[1] if len(parts) > 1 else ""
+    rel = rel.strip().strip('"')
+    if " -> " in rel:  # rename
+        rel = rel.split(" -> ")[-1].strip().strip('"')
+    return rel.replace("\\", "/")
+
+
 def cli_changed_files(repo: Path) -> tuple[list[str], list[str]]:
     """CLI 작업 뒤 워킹트리 변경을 (쓸 수 있는 파일, 금지된 파일) 로 나눈다."""
     code, out = git(repo, "status", "--porcelain")
@@ -1098,10 +1119,7 @@ def cli_changed_files(repo: Path) -> tuple[list[str], list[str]]:
     for line in out.splitlines():
         if not line.strip():
             continue
-        rel = line[3:].strip().strip('"')
-        if " -> " in rel:  # rename
-            rel = rel.split(" -> ")[-1].strip().strip('"')
-        rel = rel.replace("\\", "/")
+        rel = parse_porcelain_path(line)
         safe = safe_relpath(rel)
         if (not safe or Path(safe).name in DENY_NAMES
                 or Path(safe).suffix.lower() not in ALLOW_EXT
@@ -1157,10 +1175,9 @@ def worktree_paths(repo: Path) -> set[str]:
     for line in out.splitlines():
         if not line.strip():
             continue
-        rel = line[3:].strip().strip('"')
-        if " -> " in rel:
-            rel = rel.split(" -> ")[-1].strip().strip('"')
-        paths.add(rel.replace("\\", "/"))
+        rel = parse_porcelain_path(line)
+        if rel:
+            paths.add(rel)
     return paths
 
 
