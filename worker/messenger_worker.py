@@ -244,6 +244,12 @@ def main() -> None:
             log("INFO", f"로기 자동개발 실행기 연결 — {args.rogi_interval}s 간격")
         except Exception as error:
             log("WARN", f"로기 자동개발 실행기를 붙이지 못했습니다(답장은 계속): {error}")
+    try:  # 🔊 구글 미니 스피커 로컬 볼륨 — 이 서버(집과 같은 Wi-Fi)가 pychromecast 로 실행한다(#829772e2 Step C)
+        import mw_mini_speaker
+        mw_mini_speaker.start_loop(db)
+        log("INFO", f"구글 미니 스피커 워커 연결 — {mw_mini_speaker.POLL_INTERVAL:g}s 간격")
+    except Exception as error:
+        log("WARN", f"구글 미니 스피커 워커를 붙이지 못했습니다(답장은 계속): {error}")
     try:
         backoff = 0
         while True:
