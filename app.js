@@ -137,6 +137,7 @@ function setSignedIn(session) {
   }
   $("account").textContent = session.user.email;
   if (!state.channel) subscribe();
+  if (window.IotSpeakerLocal) window.IotSpeakerLocal.init({ supabase });
   // 탭 밖의 해시(옛 #affiliate 링크 등)는 사무실로 열고 주소도 #office 로 정리한다.
   setTab(initialHash.replace(/^#/, "") || "office");
   refreshAll();
@@ -555,6 +556,7 @@ function setTab(name, { updateHash = true } = {}) {
   if (updateHash) history.replaceState(null, "", `#${state.tab}`);
   if (state.tab === "iot") {
     renderIot();
+    if (window.IotSpeakerLocal) window.IotSpeakerLocal.refresh();
     if (!state.iotCommands.length) loadIotCommands();
   }
   if (state.tab === "traffic") renderTraffic();
@@ -1930,7 +1932,7 @@ function renderIotCommandLog() {
     when.textContent = d ? shortWhen(d.toISOString()).replace("오늘 ", "") : "-";
     const kind = document.createElement("span");
     kind.className = "k";
-    kind.textContent = IOT_KIND_LABELS[cmd.kind] || cmd.kind;
+    kind.textContent = cmd.payload && cmd.payload.local ? "구글 미니 볼륨" : (IOT_KIND_LABELS[cmd.kind] || cmd.kind);
     const result = document.createElement("span");
     result.className = "r";
     result.textContent = cmd.result_text || iotCmdTitle(cmd);

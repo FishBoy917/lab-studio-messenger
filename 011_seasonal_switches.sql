@@ -39,9 +39,9 @@ comment on table public.iot_seasonal_switches is
 comment on column public.iot_seasonal_switches.seat is '멀티탭 구멍 표기(예: 5-3). 플러그·IR 기기는 비어 있다.';
 comment on column public.iot_seasonal_switches.note is '화면에 그대로 보여 주는 한 줄 설명(끄면 무엇이 멈추는지).';
 
--- 2) 초기값 — 2026-12-14 대표님 확정 / 2026-12-18 제빙기 추가 ----------------
+-- 2) 초기값 — 2026-12-14 대표님 확정 / 2026-12-18 제빙기 추가
 --   가습기 OFF(아직 5-3에 꺼내 연결하지 않음) · 에어컨(냉방) OFF(겨울) · 온풍기 ON(겨울 사용 중) · 전기장판 ON
---   제빙기 ON(여름 26.5°C 이상 ON · 25.0°C 이하 OFF · 5-4)
+--   제빙기 ON(여름 26.5°C 이상 ON · 25.0°C 이하 OFF · 5시간 자동 OFF 안전장치 · 겨울은 전기포트 좌석)
 insert into public.iot_seasonal_switches (key, label, seat, note, enabled, sort_order) values
   ('humidifier', '가습기', '5-3',
    '실내 습도 45% 이하에서 켜고 55% 이상에서 끄는 자동 제어를 멈춥니다.', false, 10),
@@ -79,7 +79,7 @@ begin
   if not public.is_representative() then
     raise exception '대표 계정만 계절 가전 스위치를 바꿀 수 있습니다' using errcode = '42501';
   end if;
-  if p_key is null or p_key not in ('humidifier', 'cooling', 'heater', 'blanket') then
+  if p_key is null or p_key not in ('humidifier', 'cooling', 'heater', 'blanket', 'ice_maker') then
     raise exception '알 수 없는 계절 가전입니다: %', coalesce(p_key, 'null') using errcode = '22023';
   end if;
   if p_enabled is null then
