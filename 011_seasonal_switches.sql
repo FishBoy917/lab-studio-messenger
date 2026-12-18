@@ -35,7 +35,7 @@ create table if not exists public.iot_seasonal_switches (
 );
 
 comment on table public.iot_seasonal_switches is
-  '계절 가전 자동화 스위치 4종(가습기·에어컨(냉방)·온풍기·전기장판). enabled=false 면 자동 제어에서 빠진다.';
+  '계절 가전 자동화 스위치 5종(가습기·에어컨(냉방)·온풍기·전기장판·제빙기). enabled=false 면 자동 제어에서 빠진다.';
 comment on column public.iot_seasonal_switches.seat is '멀티탭 구멍 표기(예: 5-3). 플러그·IR 기기는 비어 있다.';
 comment on column public.iot_seasonal_switches.note is '화면에 그대로 보여 주는 한 줄 설명(끄면 무엇이 멈추는지).';
 
@@ -79,6 +79,7 @@ begin
   if not public.is_representative() then
     raise exception '대표 계정만 계절 가전 스위치를 바꿀 수 있습니다' using errcode = '42501';
   end if;
+  -- Updated keys to include 'ice_maker'
   if p_key is null or p_key not in ('humidifier', 'cooling', 'heater', 'blanket', 'ice_maker') then
     raise exception '알 수 없는 계절 가전입니다: %', coalesce(p_key, 'null') using errcode = '22023';
   end if;
@@ -106,6 +107,13 @@ grant execute on function public.set_iot_seasonal_switch(text, boolean) to authe
 
 -- 5) VM(데몬·워커·MCP) → 스위치 읽기 -----------------------------------------
 --   iot_snapshots 푸시와 같은 토큰(sha256). claim_iot_commands 와 같은 방식이다.
+--   VM의 iot_automation_daemon.py는 이 함수를 호출하여 계절별 규칙을 적용한다.
+--   - 여름(6~9월): 'ice_maker'와 'cooling'이 활성화된 경우, 실내 온도에 따라 5-4(제빙기) 또는 에어컨(냉방)을 제어한다.
+--     - 제빙기: 26.5°C 이상 ON, 25.0°C 이하 OFF. 5시간(18000초) countdown 안전장치.
+--     - 에어컨(냉방): 26.5°C 이상 ON, 25.0°C 이하 OFF.
+--   - 겨울(10~5월): 'heater'와 'blanket'이 활성화된 경우, 목표 온도에 따라 온풍기/전기장판을 제어한다.
+--     - 5-4 구멍은 겨울에 전기포트(주전자)가 사용되므로, 제빙기 규칙은 이 기간에 비활성화된다.
+--       (iot_mcp_server.py의 winter_kettle_rule과 충돌 방지 로직 필요)
 create or replace function public.get_iot_seasonal_switches(p_token_hash text)
 returns table (
   key text,
