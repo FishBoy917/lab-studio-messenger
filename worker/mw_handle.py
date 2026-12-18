@@ -43,10 +43,13 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     agent_key, reason = pick_agent(body)
     log("INFO", f"새 글 {message['id'][:8]} → {AGENTS[agent_key]['name']} ({reason}): {body[:60]!r}")
     history = [] if message.get("_no_history") else fetch_history(db, message["created_at"])
-    # 답장 직전 실시간 현황 주입 — "조회 불가/못 받았다" 답을 없앤다
-    ctx = fetch_live_context(db, agent_key)
-    dev = read_dev_status()
-    live = format_live_context(ctx, dev, agent_key)
+    # 답장 직전 실시간 현황 주입 — Gems 개인 대화에는 사무실 DB/IoT 현황을 넣지 않는다
+    if gem_tag(body):
+        live = ""
+    else:
+        ctx = fetch_live_context(db, agent_key)
+        dev = read_dev_status()
+        live = format_live_context(ctx, dev, agent_key)
     video_urls = extract_youtube_urls(body) if agent_key == "mark" else []
     # 이미 분석·정리한 영상이면 Gemini 영상 입력을 또 쓰지 않는다(중복 호출 방지)
     prev_analysis = find_previous_analysis(db, video_urls) if video_urls else None
