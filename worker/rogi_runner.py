@@ -77,7 +77,8 @@ TEAM_ASSIGNEES_SQL = "('로기', 'rogi', 'Rogi', '코디', '코디&프리랜서'
 # 전산팀 코디(프론트·대형파일) 무료 CLI — OpenCode 무료 모델(계정·키 불필요, 제로보존 모델만)
 DEFAULT_OPENCODE_MODELS = "opencode/deepseek-v4.1-flash-free,opencode/hy4-flash-free"
 # 임시 유료 프리랜서 — Aider + OpenRouter (OPENROUTER_API_KEY 가 .env 에 있을 때만)
-DEFAULT_FREELANCE_MODEL = "openrouter/anthropic/claude-sonnet-4.5"
+# 대표님 지시(2026-12-18): 잔액 보호 — sonnet-4.5(건당 ~$1) 대신 가성비 모델(약 1/10 비용) 기본값
+DEFAULT_FREELANCE_MODEL = "openrouter/deepseek/deepseek-chat"
 
 STATE_NAME = "rogi_state.json"
 LOG_NAME = "rogi.log"
