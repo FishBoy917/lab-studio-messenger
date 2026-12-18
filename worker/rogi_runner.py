@@ -1292,25 +1292,55 @@ def _cli_engine_env() -> dict:
     return env
 
 
+def _run_tree(argv: list[str], cwd: str, timeout: int, env: dict | None = None):
+    """subprocess.run 대체 — 시간 초과 시 자식 프로세스 트리까지 taskkill(Windows).
+    (.cmd → node 자식이 stdout 파이프를 쥔 채 남아 communicate() 가 영원히 멈추는 것 방지)
+    반환: (returncode | None, stdout bytes, stderr bytes, 오류문자열/'timeout'/'')."""
+    kwargs = {"cwd": cwd, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+              "stdin": subprocess.DEVNULL, **proc_flags()}
+    if env is not None:
+        kwargs["env"] = env
+    try:
+        proc = subprocess.Popen(argv, **kwargs)
+    except OSError as error:
+        return None, b"", b"", str(error)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out or b"", err or b"", ""
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            try:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                               capture_output=True, timeout=30)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            out, err = proc.communicate(timeout=10)
+        except Exception:  # noqa: BLE001
+            out, err = b"", b""
+        return -9, out or b"", err or b"", "timeout"
+
+
 def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, timeout: int,
                     result: dict) -> dict:
     """CLI 엔진 공통 실행·검증 — 워킹트리 변경만 남기고 금지 경로는 되돌린다."""
     result["engine"] = kind
     log("INFO", f"{kind} 실행 — {repo_name} (timeout {timeout}s)")
     before = worktree_paths(repo)  # 실행 전부터 있던 잔파일은 로기 변경으로 치지 않는다
-    try:
-        proc = subprocess.run(argv, cwd=str(repo), capture_output=True, timeout=timeout,
-                              env=_cli_engine_env(), **proc_flags())
-    except subprocess.TimeoutExpired:
+    rc, out_b, err_b, terr = _run_tree(argv, str(repo), timeout, _cli_engine_env())
+    if terr == "timeout":
         result["note"] = f"{kind} 시간 초과({timeout}s)"
         log("WARN", result["note"])
         return result
-    except OSError as error:
-        result["note"] = f"{kind} 실행 실패: {error}"
+    if rc is None:
+        result["note"] = f"{kind} 실행 실패: {terr}"
         log("WARN", result["note"])
         return result
-    out = ((proc.stdout or b"").decode("utf-8", "replace")
-           + (proc.stderr or b"").decode("utf-8", "replace")).strip()
+    out = (out_b.decode("utf-8", "replace") + err_b.decode("utf-8", "replace")).strip()
     result["output"] = out[-4000:]
     good, bad = cli_changed_files(repo)
     if before:
@@ -1321,7 +1351,7 @@ def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, time
         log("WARN", f"금지 경로만 되돌림({kind}): {', '.join(bad[:4])}")
         good = [rel for rel in good if rel not in set(bad)]
     if not good:
-        result["note"] = f"변경 0건 (rc={proc.returncode})" + (f" · 금지경로 {len(bad)}개" if bad else "")
+        result["note"] = f"변경 0건 (rc={rc})" + (f" · 금지경로 {len(bad)}개" if bad else "")
         log("INFO", f"{kind} 쓸 만한 변경 없음 — 다음 엔진으로 폴백 · {out[-200:]}")
         return result
     if len(good) > MAX_FILES + 1:
@@ -1467,20 +1497,17 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
     env["OPENROUTER_API_KEY"] = key
     env["PYTHONIOENCODING"] = "utf-8"
     log("INFO", f"프리랜서(aider) 실행 — {repo_name} · {model} · 파일 {len(picked)}개 (timeout {timeout}s)")
-    try:
-        proc = subprocess.run(argv, cwd=str(repo), capture_output=True, timeout=timeout,
-                              env=env, **proc_flags())
-    except subprocess.TimeoutExpired:
+    rc, out_b, err_b, terr = _run_tree(argv, str(repo), timeout, env)
+    if terr == "timeout":
         result["note"] = f"aider 시간 초과({timeout}s)"
         log("WARN", result["note"])
         _cleanup_aider_artifacts(repo)
         return result
-    except OSError as error:
-        result["note"] = f"aider 실행 실패: {error}"
+    if rc is None:
+        result["note"] = f"aider 실행 실패: {terr}"
         log("WARN", result["note"])
         return result
-    out = ((proc.stdout or b"").decode("utf-8", "replace")
-           + (proc.stderr or b"").decode("utf-8", "replace")).strip()
+    out = (out_b.decode("utf-8", "replace") + err_b.decode("utf-8", "replace")).strip()
     result["output"] = out[-4000:]
     costs = re.findall(r"Cost:\s*\$([0-9]+(?:\.[0-9]+)?)", out)
     if costs:
@@ -1491,6 +1518,8 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
     _cleanup_aider_artifacts(repo)
     good, bad = cli_changed_files(repo)
     good = [rel for rel in good if not Path(rel).name.startswith(".aider")]
+    if not good:  # 실패 원인 파악용 — aider 출력 앞부분도 남긴다
+        log("INFO", f"프리랜서 출력(앞) · {out[:500]}")
     if before:
         good = [rel for rel in good if rel not in before]
         bad = [rel for rel in bad if rel not in before]
@@ -1499,7 +1528,7 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
         log("WARN", f"금지 경로만 되돌림(aider): {', '.join(bad[:4])}")
         good = [rel for rel in good if rel not in set(bad)]
     if not good:
-        result["note"] = f"변경 0건 (rc={proc.returncode})"
+        result["note"] = f"변경 0건 (rc={rc})"
         log("INFO", f"프리랜서 쓸 만한 변경 없음 — 무료 팀 엔진으로 폴백 · {out[-200:]}")
         return result
     if len(good) > MAX_FILES + 2:
