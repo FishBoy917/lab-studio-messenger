@@ -154,6 +154,20 @@ def classify_member(task: dict) -> str:
     return "rogi"
 
 
+def _recently_failed_freelance(state: dict, task_id: str, seconds: int = 300) -> bool:
+    """같은 지시를 방금(5분 내) 프리랜서로 시도해 실패했는가 — 곧바로 재과금하지 않게."""
+    at = (state.get("freelance_failed") or {}).get(task_id)
+    if not at:
+        return False
+    try:
+        ts = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc) - ts).total_seconds() < seconds
+
+
 def is_big_file_task(task: dict) -> bool:
     """큰 파일(app.js·index.html)·Rider Log·관제실 UI 수정인가 — 프리랜서(유료) 우선 대상."""
     text = ((task.get("title") or "") + " " + (task.get("description") or ""))
@@ -720,6 +734,12 @@ def pick_repo(task: dict) -> tuple[Path, str]:
         if target is not None and target.exists():
             return target, target.name
         log("WARN", f"대상 저장소 지정을 적용하지 못했습니다({name}) — 기본 경로로 갑니다")
+    # 관제실(lab-studio-messenger) 단서가 뚜렷하면 그쪽 — 본문에 rider-manager 가 스쳐 언급돼도 넘어가지 않는다
+    rider_specific = re.search(r"rider\s*log|라이더\s*로그|rider-manager\s*(앱|UI|저장소|화면)|주간\s*목표\s*탭", text, re.I)
+    if rider_specific and rider.exists():
+        return rider, "rider-manager"
+    if re.search(r"lab-studio-messenger|관제실|app\.js|index\.html", text, re.I):
+        return default, default.name
     if REPO_KEYWORDS.search(text) and rider.exists():
         return rider, "rider-manager"
     return default, default.name
@@ -1338,6 +1358,8 @@ def run_opencode_cli(repo: Path, repo_name: str, instruction: str, title: str,
         return result
     timeout = int(os.environ.get("ROGI_OPENCODE_TIMEOUT", str(CLI_TIMEOUT)))
     prompt = cli_prompt(instruction, title, repo_name, member=member)
+    # Windows .cmd(cmd.exe) 는 여러 줄 인자를 자른다 — 한 줄로 펼쳐서 넘긴다(작업지시 본문이 사라지던 원인)
+    prompt = " ".join(prompt.splitlines())
     argv = [exe, "run", "--model", model, "--auto", "--dir", str(repo), prompt]
     result = _run_cli_engine("opencode", argv, repo, repo_name, timeout, result)
     result["engine"] = f"opencode:{model.split('/')[-1]}"
@@ -1783,7 +1805,7 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     #    무료 모델에서 재시도하며 시간 끌지 말고 **즉시 프리랜서로 직행**한다.
     #    (OPENROUTER_API_KEY 가 .env 에 있을 때만)
     if (freelance_ready() and engine_available(state, "freelance") and (big or had_failure)
-            and not (state.get("freelance_failed") or {}).get(task_id)):
+            and not _recently_failed_freelance(state, task_id)):
         fr = run_aider_freelance(repo, repo_name, instruction, title, member, state)
         if fr.get("ok"):
             cost = fr.get("cost")
