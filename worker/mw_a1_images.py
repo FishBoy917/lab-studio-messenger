@@ -6,9 +6,9 @@
     0원 경로로 장면마다 주제와 맞는 이미지 1장을 구해 script_json.scenes[].image 로 넘긴다.
 
 소싱 순서 (모두 0원·키 불필요)
-  1) Pollinations image API — 무료 AI 실사풍 생성 (1080×2048 요청 → 상단 정렬 1080×1920 크롭으로
-     하단의 pollinations.ai 워터마크 제거). 장면별 영문 프롬프트(LLM image_prompt 우선).
-  2) Wikimedia Commons — 실사 사진. 사진(jpg/png) + CC0/Public domain 라이선스만 채택(출처 표기 불필요).
+  1) Wikimedia Commons — 실사 사진. 사진(jpg/png) + CC0/PD/CC BY/BY-SA(NC·ND 제외) 라이선스, 출처·라이선스 기록.
+  2) Pollinations image API — 무료 AI 실사풍 생성(무료 한도 45초에 1장 → 한 번만 대기·재시도).
+     1080×2048 요청 → 상단 정렬 1080×1920 크롭으로 하단 워터마크 제거. nologo/model 인자는 유료(402)라 안 씀.
   3) 로컬 실사 풀 — D:\\LabStudio\\videos\\assets\\pool\\<channel>\\*.jpg (예: 가끔,상추 Pexels License 실사 2장).
   4) 모두 실패 → 이미지 없음(source='none') → 호출부는 기존 그라데이션으로 렌더하고 WARN 로그.
 
@@ -303,16 +303,16 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             results.append(rec)
             continue
         seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
-        if _from_pollinations(prompt, seed, out):
+        # ① Wikimedia Commons 실사(빠름·무료) → ② Pollinations 무료 AI(45초 1장 한도라 느림) → ③ 로컬 실사 풀
+        got = _from_commons(build_queries(sc, conf, topic), out)
+        if got:
+            rec.update(path=str(out), **got)
+        elif _from_pollinations(prompt, seed, out):
             rec.update(path=str(out), source="pollinations")
         else:
-            got = _from_commons(build_queries(sc, conf, topic), out)
+            got = _from_pool(conf.get("key") or "", i, out)
             if got:
                 rec.update(path=str(out), **got)
-            else:
-                got = _from_pool(conf.get("key") or "", i, out)
-                if got:
-                    rec.update(path=str(out), **got)
         if rec["path"]:
             _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i + 1} ← {rec['source']}")
         else:
