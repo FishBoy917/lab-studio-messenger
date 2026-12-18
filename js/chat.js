@@ -80,6 +80,8 @@ export function renderChat() {
   $("chat-title").title = task ? task.title : "전체 채널";
 
   const root = $("msgs");
+  const wasScrolledToBottom = root.scrollHeight - root.scrollTop - root.clientHeight < 50;
+  
   root.replaceChildren();
   if (!state.messages.length) {
     const empty = document.createElement("div");
@@ -110,7 +112,11 @@ export function renderChat() {
     chars.push(m.id);
   }
   root.dataset.lastId = chars[chars.length - 1] ?? "";
-  root.scrollTop = root.scrollHeight;
+  
+  // Auto-scroll only if user was near bottom or it's a new message
+  if (wasScrolledToBottom || state.tab === "office") {
+    root.scrollTop = root.scrollHeight;
+  }
 }
 
 export function renderDeliveries() {
