@@ -2028,6 +2028,8 @@ def main() -> None:
                         help="public.lab_deploy 와 로컬 파일 해시만 비교하고 종료")
     parser.add_argument("--sync-deploy", action="store_true",
                         help="지금 한 번 자동 배포를 강제로 돌리고 종료")
+    parser.add_argument("--traffic-check", action="store_true",
+                        help="트래픽·클릭 집계 연동 점검 (traffic_diagnostics.py)")
     args = parser.parse_args()
 
     ref = os.environ.get("LAB_REF", DEFAULT_REF).strip()
@@ -2046,6 +2048,17 @@ def main() -> None:
     if args.sync_deploy:
         state["deploy_checked_at"] = 0
         print("sync_deploy:", sync_deploy_files(db, state))
+        return
+    if args.traffic_check:
+        try:
+            import traffic_diagnostics
+            report = traffic_diagnostics.run_diagnostics(
+                type("Args", (), {"all": True, "infocreate": False, "channels": False,
+                                  "coupang_ali": False, "sns": False, "output": str(traffic_diagnostics.REPORT_PATH)})()
+            )
+            print(json.dumps(report, ensure_ascii=False, indent=1))
+        except Exception as error:
+            log("ERROR", f"트래픽 점검 실패: {error}")
         return
 
     if args.once or args.dry_run:
