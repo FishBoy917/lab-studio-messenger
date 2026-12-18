@@ -205,17 +205,21 @@
             <div class="life-btns" id="life-btns"></div>
           </div>
           <div class="ctrl-row">
-            <span class="ctrl-k">빅스비 스피커</span>
+            <span class="ctrl-k">구글 미니 스피커</span>
             <div class="spk-box">
-              <div class="spk-presets" id="spk-presets">
-                <button type="button" data-vol="18">18%</button>
-                <button type="button" data-vol="45">45%</button>
-                <button type="button" data-vol="65">65%</button>
+              <div class="spk-state">
+                <strong id="spk-status">—</strong>
+                <span class="spk-pill" id="spk-mute">음소거 상태 -</span>
+                <span class="meta" id="spk-name"></span>
               </div>
-              <input id="spk-range" class="spk-range" type="range" min="0" max="100" step="5" value="45" aria-label="빅스비 스피커 볼륨">
-              <b class="spk-val" id="spk-val">45%</b>
-              <button id="spk-apply" class="btn small primary" type="button">볼륨 적용</button>
-              <button id="spk-stop" class="btn small danger" type="button">⏹ 재생 정지</button>
+              <div class="spk-actions">
+                <button id="spk-down" class="btn small ghost" type="button" aria-label="볼륨 10% 내리기">−10%</button>
+                <input id="spk-range" class="spk-range" type="range" min="0" max="100" step="5" value="45" aria-label="구글 미니 스피커 볼륨">
+                <b class="spk-val" id="spk-val">—</b>
+                <button id="spk-mute-btn" class="btn small" type="button">음소거</button>
+                <button id="spk-apply" class="btn small primary" type="button">볼륨 적용</button>
+              </div>
+              <p class="meta spk-note">야간(22:30~07:00) 조정 금지 · 미니PC와 같은 Wi-Fi에서만 실행됩니다.</p>
             </div>
           </div>
           <div id="ctrl-status" class="ctrl-status" role="status" aria-live="polite"></div>
@@ -380,3 +384,38 @@
   <script src="./js/theme.js"></script>
 </body>
 </html>
+.spk-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.spk-state strong {
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.spk-pill {
+  background: var(--bg-surface);
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.spk-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.spk-note {
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+[data-theme="dark"] .spk-pill {
+  background: var(--bg-surface-dark);
+}
