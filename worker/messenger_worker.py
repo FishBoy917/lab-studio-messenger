@@ -748,6 +748,10 @@ WORK_VERB_RE = re.compile(
     r"세팅|셋팅|정리해|검토|보고서|리서치|소싱|대본|기획|컴파일|실행|처리해|"
     r"넣어|추가|삭제|지워|바꿔|보내|발송|전송|적용|반영"
 )
+# 직원 상태 메모('(메신저 답장 완료 — 12:30)')를 답장에 그대로 옮기지 않도록 지우는 잡음.
+STATUS_NOTE_NOISE_RE = re.compile(
+    r"\s*[\(\[]\s*(?:메신저\s*)?(?:답장\s*완료|릴레이|전\s*직원\s*호출\s*응답|지시\s*조사\s*중)[^\)\]]*[\)\]]"
+)
 
 
 def is_broadcast(body: str) -> bool:
@@ -1924,6 +1928,7 @@ def handle_broadcast(db: DB, message: dict, state: dict, dry_run: bool = False) 
             text, model = broadcast_fallback(agent_key, ctx), "fallback:현황 한 줄"
         text = TASK_MARKER_RE.sub("", (text or "").strip())
         text = RELAY_MARKERS_RE.sub("", text).strip()  # 단계 표시 제거 → 릴레이 방지
+        text = STATUS_NOTE_NOISE_RE.sub("", text).strip()  # 직원 상태 메모 구절 제거
         if not text:
             text, model = broadcast_fallback(agent_key, ctx), "fallback:현황 한 줄"
         return agent_key, text[:BROADCAST_MAX_CHARS], model, ctx
