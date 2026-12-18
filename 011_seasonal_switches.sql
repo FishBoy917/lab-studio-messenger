@@ -1,10 +1,18 @@
--- Lab Studio 관제실 — 🌡️ 계절 가전 자동화 스위치 (2026-12-14 대표님 지시)
+-- Lab Studio 관제실 — 🌡️ 계절 가전 자동화 스위치 (2026-12-14 대표님 지시 / 2026-12-18 제빙기 추가)
 -- 별도 Supabase 프로젝트(lab-messenger)에만 적용. Rider Log와 무관.
 --
 -- 왜 필요한가
---   에어컨·가습기처럼 계절에 따라 꺼 두는 가전은, 옵션이 ON일 때만 습도·온도 조건에 따라
+--   에어컨·가습기·제빙기처럼 계절에 따라 꺼 두는 가전은, 옵션이 ON일 때만 습도·온도 조건에 따라
 --   자동 제어되고 OFF면 자동 제어에서 빠져야 한다(대표님 지시). 스위치 상태는 여기 표에 남기고,
 --   GCP VM `iot_automation_daemon.py`·`iot_mcp_server.py`가 토큰 RPC로 읽어 판단에 쓴다.
+--
+-- 제빙기 (2026-12-18)
+--   - 좌석: 5번 멀티탭 4구(5-4)
+--   - 계절: 여름(6~9월)만 자동 제어
+--   - 온도: 26.5°C 이상 ON, 25.0°C 이하 OFF
+--   - 안전장치: Tuya countdown 5시간(18000초) 자동 OFF
+--   - 겨울 충돌 방지: 5-4는 겨울에 전기포트(굿모닝 05:00-10:59, 10분 자동 OFF)
+--     → VM 규칙에서 계절 게이트로 분리 필요
 --
 -- 구조
 --   브라우저(대표 로그인)  --set_iot_seasonal_switch()-->  public.iot_seasonal_switches
@@ -31,8 +39,9 @@ comment on table public.iot_seasonal_switches is
 comment on column public.iot_seasonal_switches.seat is '멀티탭 구멍 표기(예: 5-3). 플러그·IR 기기는 비어 있다.';
 comment on column public.iot_seasonal_switches.note is '화면에 그대로 보여 주는 한 줄 설명(끄면 무엇이 멈추는지).';
 
--- 2) 초기값 — 2026-12-14 대표님 확정 -----------------------------------------
+-- 2) 초기값 — 2026-12-14 대표님 확정 / 2026-12-18 제빙기 추가 ----------------
 --   가습기 OFF(아직 5-3에 꺼내 연결하지 않음) · 에어컨(냉방) OFF(겨울) · 온풍기 ON(겨울 사용 중) · 전기장판 ON
+--   제빙기 ON(여름 26.5°C 이상 ON · 25.0°C 이하 OFF · 5-4)
 insert into public.iot_seasonal_switches (key, label, seat, note, enabled, sort_order) values
   ('humidifier', '가습기', '5-3',
    '실내 습도 45% 이하에서 켜고 55% 이상에서 끄는 자동 제어를 멈춥니다.', false, 10),
@@ -41,7 +50,9 @@ insert into public.iot_seasonal_switches (key, label, seat, note, enabled, sort_
   ('heater', '온풍기', null,
    '시간대별 목표 온도(아침·점심·저녁·심야)에 맞춘 자동 켜기·끄기를 멈춥니다.', true, 30),
   ('blanket', '전기장판', null,
-   '자동으로 켜지 않고, 취침 감지 판정에서도 뺍니다(끄는 정리는 그대로).', true, 40)
+   '자동으로 켜지 않고, 취침 감지 판정에서도 뺍니다(끄는 정리는 그대로).', true, 40),
+  ('ice_maker', '제빙기', '5-4',
+   '여름(6~9월) 26.5°C 이상 ON · 25.0°C 이하 OFF · 5시간 자동 OFF 안전장치 · 겨울은 전기포트 좌석', true, 50)
 on conflict (key) do nothing;
 
 -- 3) RLS ---------------------------------------------------------------------

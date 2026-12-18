@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-18T10:05:52+09:00",
+  "updated": "2026-12-18T10:09:56+09:00",
   "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태·제목은 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
   "items": [
     {
@@ -310,10 +310,11 @@
       "scope": "전체",
       "purpose": "여름 온도 기준으로 5번 멀티탭 4구(5-4) 제빙기를 켜고 끄는 규칙 추가",
       "reviewer": "루다",
-      "progress": 0,
-      "period": "2026-12-18 ~",
+      "progress": 90,
+      "period": "2026-12-18",
       "task": "4f3dadfa",
-      "status": "pending"
+      "status": "in_progress",
+      "note": "개발완료 · 루다 검수대기"
     },
     {
       "code": "P5",
