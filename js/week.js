@@ -1,0 +1,574 @@
+/* =====================================================================
+   🗓️ W1 주간 시간표 (js/week.js) — 2026-12-18
+   - 월~일 × 시간대(00~23시) 스케줄표. 상태 판정은 Supabase RPC get_schedule_week(서버 시각) 결과를 그대로 쓴다.
+   - 실데이터만 사용: get_schedule_week + schedule_plan(detail) + schedule_runs(note·evidence·시각)
+   - 계획 칸 클릭 → 드로어(drawer.js openDrawer 재사용) · 빈 칸 ➕ 클릭 → 긴급 영상제작 편성 모달
+   - 긴급 편성 저장 → RPC schedule_emergency → public.tasks(제작 대기열) + public.schedule_plan(once_date 슬롯)
+   연결: js/main.js → js/schedule-bridge.js → 이 파일 · js/tabs.js(setTab("week")) · index.html(#tab-week)
+   ===================================================================== */
+import { supabase } from './core.js';
+import { openDrawer, closeDrawer } from '../drawer.js';
+
+const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
+const CHANNELS = [
+  { key: 'gakkeum', name: '가끔,상추' },
+  { key: 'vector', name: '벡터 라이더 랩' },
+  { key: 'lighthouse', name: '등대지기' },
+  { key: 'comma', name: '쉼표의자리' },
+  { key: 'nyunkkambbak', name: '눈깜빡' },
+  { key: 'commafinds', name: '쉼표 직구템' }
+];
+const STATE_META = {
+  done:    { icon: '🟢', label: '완료', cls: 'done' },
+  pending: { icon: '🟡', label: '진행', cls: 'pending' },
+  planned: { icon: '🟡', label: '예정', cls: 'planned' },
+  missed:  { icon: '🔴', label: '누락', cls: 'missed' },
+  failed:  { icon: '🔴', label: '실패', cls: 'failed' },
+  rest:    { icon: '⚪', label: '건너뜀', cls: 'rest' }
+};
+const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개', always: '상시' };
+
+const state = {
+  ready: false,
+  weekStart: '',
+  rpcRows: [],
+  rpcByDate: new Map(),
+  planMap: new Map(),
+  runMap: new Map(),
+  selectedDay: 0,
+  loadSeq: 0,
+  emg: { date: '', hour: 0, saving: false },
+  resizeTimer: null
+};
+
+const $ = (id) => document.getElementById(id);
+
+/* ---------- KST 날짜 도우미 (UTC toISOString 금지) ---------- */
+function pad2(n) { return String(n).padStart(2, '0'); }
+export function kstDateStr(d = new Date()) {
+  const k = new Date(d.getTime() + 9 * 3600 * 1000);
+  return k.toISOString().slice(0, 10);
+}
+function kstHourNow() {
+  return Math.floor(((Date.now() + 9 * 3600 * 1000) % 86400000) / 3600000);
+}
+function addDaysStr(dateStr, n) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function dowIdx(dateStr) {
+  return (new Date(dateStr + 'T00:00:00Z').getUTCDay() + 6) % 7; // 0=월 … 6=일
+}
+function mondayOf(dateStr) {
+  return addDaysStr(dateStr, -dowIdx(dateStr));
+}
+function fmtHM(min) { return pad2(Math.floor(min / 60)) + ':' + pad2(min % 60); }
+function fmtShort(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  return (d.getUTCMonth() + 1) + '/' + d.getUTCDate();
+}
+function dateLabel(dateStr) {
+  return dateStr + '(' + WEEKDAYS[dowIdx(dateStr)] + ')';
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function fmtTs(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  try {
+    return d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch (_) { return d.toISOString().replace('T', ' ').slice(5, 16); }
+}
+function shortTitle(t) {
+  const s = String(t || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  return s.length > 26 ? s.slice(0, 25) + '…' : s;
+}
+
+/* ---------- 초기화 ---------- */
+export function initSchedule() {
+  if (state.ready) return;
+  state.ready = true;
+  state.weekStart = mondayOf(kstDateStr());
+  state.selectedDay = dowIdx(kstDateStr());
+
+  $('week-prev')?.addEventListener('click', () => { state.weekStart = addDaysStr(state.weekStart, -7); loadWeek(); });
+  $('week-next')?.addEventListener('click', () => { state.weekStart = addDaysStr(state.weekStart, 7); loadWeek(); });
+  $('week-today')?.addEventListener('click', () => {
+    state.weekStart = mondayOf(kstDateStr());
+    state.selectedDay = dowIdx(kstDateStr());
+    loadWeek();
+  });
+
+  $('week-grid')?.addEventListener('click', onWeekClick);
+  $('week-mobile')?.addEventListener('click', onWeekClick);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target;
+    if (t && t.matches && t.matches('[role="button"][data-date]')) { e.preventDefault(); t.click(); }
+  });
+  window.addEventListener('resize', () => {
+    clearTimeout(state.resizeTimer);
+    state.resizeTimer = setTimeout(() => { if (state.rpcRows.length) renderUI(); }, 150);
+  });
+}
+
+export function renderSchedule() {
+  if (!state.ready) initSchedule();
+  loadWeek();
+}
+
+function onWeekClick(e) {
+  const tab = e.target.closest('.week-mobile-tab');
+  if (tab) { state.selectedDay = Number(tab.dataset.day) || 0; renderMobile(); return; }
+  const emptyBtn = e.target.closest('.week-empty-slot');
+  if (emptyBtn) {
+    e.stopPropagation();
+    openEmergencyModal(emptyBtn.dataset.date, Number(emptyBtn.dataset.hour));
+    return;
+  }
+  const cell = e.target.closest('[data-date][data-hour]');
+  if (!cell) return;
+  const date = cell.dataset.date;
+  if (cell.dataset.always) { openCellDrawer(date, null); return; }
+  const hour = Number(cell.dataset.hour);
+  if (cell.classList.contains('is-empty')) openEmergencyModal(date, hour);
+  else openCellDrawer(date, hour);
+}
+
+/* ---------- 데이터 ---------- */
+async function loadWeek() {
+  const seq = ++state.loadSeq;
+  const ws = state.weekStart;
+  const we = addDaysStr(ws, 6);
+  try {
+    const [rpcRes, planRes, runRes] = await Promise.all([
+      supabase.rpc('get_schedule_week', { p_week_start: ws }),
+      supabase.from('schedule_plan').select('slot_key,kind,layer,weekdays,start_min,end_min,title,detail,category,assignee,action_name,grace_min,judged,sort_order,once_date,enabled'),
+      supabase.from('schedule_runs').select('slot_key,run_date,attempt,status,started_at,finished_at,note,link_url,evidence,source,tries,next_retry_at').gte('run_date', ws).lte('run_date', we)
+    ]);
+    if (seq !== state.loadSeq) return;
+    if (rpcRes.error) throw rpcRes.error;
+    if (planRes.error) throw planRes.error;
+    if (runRes.error) throw runRes.error;
+
+    state.rpcRows = Array.isArray(rpcRes.data) ? rpcRes.data : [];
+    state.planMap = new Map((planRes.data || []).map((p) => [p.slot_key, p]));
+    const rm = new Map();
+    for (const r of (runRes.data || [])) {
+      const k = r.slot_key + '|' + String(r.run_date).slice(0, 10);
+      const prev = rm.get(k);
+      if (!prev || betterRun(r, prev)) rm.set(k, r);
+    }
+    state.runMap = rm;
+    const byDate = new Map();
+    for (const r of state.rpcRows) {
+      const d = String(r.run_date).slice(0, 10);
+      if (!byDate.has(d)) byDate.set(d, []);
+      byDate.get(d).push(r);
+    }
+    state.rpcByDate = byDate;
+    renderUI();
+  } catch (err) {
+    if (seq !== state.loadSeq) return;
+    console.error('[week] load failed', err);
+    const grid = $('week-grid');
+    if (grid) grid.innerHTML = `<div class="week-empty">주간 시간표를 불러오지 못했습니다: ${esc(err && err.message ? err.message : err)}</div>`;
+    const slots = document.querySelector('#week-mobile .week-mobile-slots');
+    if (slots) slots.innerHTML = `<div class="week-empty">주간 시간표를 불러오지 못했습니다.</div>`;
+  }
+}
+
+// attempt>1 이 섞여도 대표 기록 1건 선택: done/partial 우선 → attempt 큰 것 → finished_at 늦은 것
+function betterRun(a, b) {
+  const good = (r) => r.status === 'done' || r.status === 'partial';
+  if (good(a) !== good(b)) return good(a);
+  if ((a.attempt || 0) !== (b.attempt || 0)) return (a.attempt || 0) > (b.attempt || 0);
+  return String(a.finished_at || '') > String(b.finished_at || '');
+}
+
+function toItem(r) {
+  return {
+    row: r,
+    plan: state.planMap.get(r.slot_key) || null,
+    run: state.runMap.get(r.slot_key + '|' + String(r.run_date).slice(0, 10)) || null
+  };
+}
+function itemsForCell(dateStr, hour) {
+  return (state.rpcByDate.get(dateStr) || [])
+    .filter((r) => r.start_min != null && Math.floor(r.start_min / 60) === hour)
+    .map(toItem)
+    .sort((a, b) => (a.row.start_min - b.row.start_min) || String(a.row.slot_key).localeCompare(String(b.row.slot_key)));
+}
+function itemsForAlways(dateStr) {
+  return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
+}
+function slotVisual(it) {
+  const r = it.row;
+  if (r.kind === 'rest') return { icon: '⚪', label: '여유', cls: 'rest' };
+  if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
+  const m = STATE_META[r.state] || { icon: '⚪', label: String(r.state || ''), cls: 'rest' };
+  return { icon: m.icon, label: m.label, cls: m.cls };
+}
+function cellSummary(items) {
+  const slots = items.filter((it) => it.row.kind === 'slot');
+  const total = slots.length;
+  const done = slots.filter((it) => it.row.state === 'done').length;
+  let signal = 'none';
+  if (total > 0) {
+    if (slots.some((it) => it.row.state === 'missed' || it.row.state === 'failed')) signal = 'red';
+    else if (done === total) signal = 'green';
+    else signal = 'yellow';
+  }
+  return { total, done, signal };
+}
+
+/* ---------- 렌더 ---------- */
+function renderUI() {
+  const bar = document.querySelector('.week-header-bar');
+  if (bar) document.documentElement.style.setProperty('--wk-top', bar.offsetHeight + 'px');
+  renderHeader();
+  if (window.innerWidth >= 1024) renderGrid();
+  else renderMobile();
+}
+
+function renderHeader() {
+  const ws = state.weekStart;
+  const we = addDaysStr(ws, 6);
+  const range = $('week-range');
+  if (range) range.textContent = fmtShort(ws) + ' ~ ' + fmtShort(we);
+
+  let done = 0, missed = 0;
+  for (const r of state.rpcRows) {
+    if (r.kind !== 'slot') continue;
+    if (r.state === 'done') done += 1;
+    if (r.state === 'missed' || r.state === 'failed') missed += 1;
+  }
+  const rate = (done + missed) > 0 ? Math.round((done / (done + missed)) * 100) + '%' : '-';
+  const rateEl = $('week-rate');
+  if (rateEl) rateEl.textContent = '🟢 완료 ' + done + ' · 🔴 누락 ' + missed + ' · 완료율 ' + rate;
+}
+
+function cellInner(items) {
+  const s = cellSummary(items);
+  const sigEmoji = s.signal === 'green' ? '🟢' : s.signal === 'red' ? '🔴' : s.signal === 'yellow' ? '🟡' : '⚪';
+  const count = s.total > 0
+    ? '<span class="week-cell-count">완료 ' + s.done + '/' + s.total + '</span>'
+    : '<span class="week-cell-count week-muted">' + (items.some((it) => it.row.kind === 'publish') ? '공개' : '여유') + '</span>';
+  const chips = items.map((it) => {
+    const v = slotVisual(it);
+    const time = it.row.start_min != null ? '<span class="week-slot-time">' + fmtHM(it.row.start_min) + '</span> ' : '';
+    return '<div class="week-slot state-' + v.cls + '" title="' + esc(it.row.title) + '">'
+      + time + '<span class="week-slot-title">' + v.icon + ' ' + esc(shortTitle(it.row.title)) + '</span></div>';
+  }).join('');
+  return '<div class="week-cell-head sig-' + s.signal + '"><span class="week-cell-sig">' + sigEmoji + '</span>' + count + '</div>' + chips;
+}
+
+function renderGrid() {
+  const grid = $('week-grid');
+  if (!grid) return;
+  const today = kstDateStr();
+  const nowHour = kstHourNow();
+  const dates = [];
+  for (let i = 0; i < 7; i++) dates.push(addDaysStr(state.weekStart, i));
+
+  let html = '<div class="week-time-col week-corner">시간</div>';
+  for (let i = 0; i < 7; i++) {
+    const d = dates[i];
+    html += '<div class="week-day-header' + (d === today ? ' today' : '') + '">'
+      + '<div class="week-day-name">' + WEEKDAYS[i] + '</div>'
+      + '<div class="week-day-date">' + fmtShort(d) + '</div></div>';
+  }
+
+  // 상시 행
+  html += '<div class="week-time-col week-always-head">상시</div>';
+  for (let i = 0; i < 7; i++) {
+    const d = dates[i];
+    const items = itemsForAlways(d);
+    if (!items.length) { html += '<div class="week-cell week-cell-na" aria-hidden="true">·</div>'; continue; }
+    html += '<div class="week-cell week-always-cell" data-date="' + d + '" data-hour="0" data-always="1" role="button" tabindex="0" aria-label="' + d + ' 상시 루틴">' + cellInner(items) + '</div>';
+  }
+
+  for (let h = 0; h < 24; h++) {
+    const now = h === nowHour;
+    html += '<div class="week-time-col' + (now ? ' now' : '') + '">' + pad2(h) + ':00' + (now ? ' <b class="week-now-tag">지금</b>' : '') + '</div>';
+    for (let i = 0; i < 7; i++) {
+      const d = dates[i];
+      const items = itemsForCell(d, h);
+      const cls = 'week-cell' + (d === today ? ' today' : '') + (now ? ' now' : '');
+      if (!items.length) {
+        html += '<div class="' + cls + ' is-empty" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 빈 슬롯 — 긴급 편성">'
+          + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '">➕ 빈 슬롯</button></div>';
+      } else {
+        html += '<div class="' + cls + '" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 계획 상세">' + cellInner(items) + '</div>';
+      }
+    }
+  }
+  grid.innerHTML = html;
+}
+
+function renderMobile() {
+  const wrap = $('week-mobile');
+  if (!wrap) return;
+  const tabsEl = wrap.querySelector('.week-mobile-tabs');
+  const slotsEl = wrap.querySelector('.week-mobile-slots');
+  if (!tabsEl || !slotsEl) return;
+  const today = kstDateStr();
+  const nowHour = kstHourNow();
+  const dates = [];
+  for (let i = 0; i < 7; i++) dates.push(addDaysStr(state.weekStart, i));
+  if (state.selectedDay < 0 || state.selectedDay > 6) state.selectedDay = dowIdx(today);
+
+  tabsEl.innerHTML = dates.map((d, i) =>
+    '<button type="button" class="week-mobile-tab' + (i === state.selectedDay ? ' active' : '') + (d === today ? ' today' : '') + '" data-day="' + i + '">'
+    + WEEKDAYS[i] + ' ' + fmtShort(d) + '</button>').join('');
+
+  const date = dates[state.selectedDay];
+  let html = '';
+  const always = itemsForAlways(date);
+  if (always.length) {
+    html += '<div class="week-slot-card week-always-card" data-date="' + date + '" data-hour="0" data-always="1" role="button" tabindex="0">'
+      + '<div class="week-slot-time">상시 (24시간)</div>' + cellInner(always) + '</div>';
+  }
+  for (let h = 0; h < 24; h++) {
+    const items = itemsForCell(date, h);
+    const hourLabel = pad2(h) + ':00' + (h === nowHour && date === today ? ' · 지금' : '');
+    if (!items.length) {
+      html += '<div class="week-slot-card is-empty" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
+        + '<div class="week-slot-time">' + hourLabel + '</div>'
+        + '<button type="button" class="week-empty-slot" data-date="' + date + '" data-hour="' + h + '">➕ 빈 슬롯</button></div>';
+    } else {
+      html += '<div class="week-slot-card" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
+        + '<div class="week-slot-time">' + hourLabel + '</div>' + cellInner(items) + '</div>';
+    }
+  }
+  slotsEl.innerHTML = html;
+}
+
+/* ---------- 드로어 ---------- */
+function openCellDrawer(dateStr, hour) {
+  const items = hour == null ? itemsForAlways(dateStr) : itemsForCell(dateStr, hour);
+  if (!items.length) return;
+  const title = hour == null ? ('상시 루틴 · ' + dateLabel(dateStr)) : (dateLabel(dateStr) + ' ' + pad2(hour) + '시');
+  openDrawer(title, items.map(slotDetailHtml).join('<hr class="wk-sep">'));
+  bindDrawerButtons();
+}
+
+function evidenceHtml(ev) {
+  let txt;
+  try { txt = JSON.stringify(ev, null, 1); } catch (_) { txt = String(ev); }
+  if (txt.length > 1600) txt = txt.slice(0, 1600) + '\n… (생략)';
+  return '<details class="wk-evidence"><summary>evidence · 근거 데이터</summary><pre>' + esc(txt) + '</pre></details>';
+}
+
+function slotDetailHtml(it) {
+  const r = it.row;
+  const p = it.plan || {};
+  const d = p.detail || {};
+  const run = it.run;
+  const v = slotVisual(it);
+  const parts = [];
+  const when = r.start_min != null
+    ? dateLabel(String(r.run_date).slice(0, 10)) + ' ' + fmtHM(r.start_min) + '~' + fmtHM(r.end_min)
+    : dateLabel(String(r.run_date).slice(0, 10)) + ' 상시 (24시간)';
+  parts.push('<div class="drawer-section">'
+    + '<div class="wk-d-title">' + esc(r.title) + '</div>'
+    + '<div class="wk-d-badges">'
+    + '<span class="wk-badge state-' + v.cls + '">' + v.icon + ' ' + esc(v.label) + '</span>'
+    + '<span class="wk-badge">' + esc(KIND_LABEL[r.kind] || r.kind) + '</span>'
+    + (r.category ? '<span class="wk-badge">' + esc(r.category) + '</span>' : '')
+    + (r.assignee && r.assignee !== '—' ? '<span class="wk-badge">담당 ' + esc(r.assignee) + '</span>' : '')
+    + '</div>'
+    + '<div class="wk-d-row"><span>일시</span><b>' + esc(when) + (r.judged ? ' <em class="week-muted">(유예 +' + esc(p.grace_min != null ? p.grace_min : 90) + '분)</em>' : '') + '</b></div>'
+    + (d.note ? '<div class="wk-d-row"><span>메모</span><b>' + esc(d.note) + '</b></div>' : '')
+    + (p.action_name ? '<div class="wk-d-row"><span>예약 액션</span><b>' + esc(p.action_name) + '</b></div>' : '')
+    + '<div class="wk-d-row"><span>실행 주체</span><b>' + (d.runner === 'server' ? ('집 서버 루틴 · ' + esc(d.handler || '')) : (d.emergency ? '긴급 편성 (수동)' : '수동')) + '</b></div>'
+    + '</div>');
+
+  if (d.emergency) {
+    const link = d.link || (/^https?:\/\//i.test(d.topic || '') ? d.topic : '');
+    parts.push('<div class="drawer-section"><h3>🚨 긴급 편성</h3>'
+      + '<div class="wk-d-row"><span>채널</span><b>' + esc(d.channel_name || '') + (d.channel ? ' (' + esc(d.channel) + ')' : '') + '</b></div>'
+      + (d.topic ? '<div class="wk-d-row"><span>주제/링크</span><b>' + esc(d.topic) + '</b></div>' : '')
+      + (link ? '<div class="wk-d-row"><span>링크</span><b><a class="drawer-link" href="' + esc(link) + '" target="_blank" rel="noopener">' + esc(link) + '</a></b></div>' : '')
+      + (d.memo ? '<div class="wk-d-row"><span>메모</span><b>' + esc(d.memo) + '</b></div>' : '')
+      + (d.task_id ? '<div class="wk-d-row"><span>연계 작업</span><b>#' + esc(String(d.task_id).slice(0, 8)) + '</b></div>' : '')
+      + '</div>');
+  }
+
+  if (run) {
+    const ev = run.evidence && Object.keys(run.evidence || {}).length ? evidenceHtml(run.evidence) : '';
+    parts.push('<div class="drawer-section"><h3>실행 내역</h3>'
+      + '<div class="wk-d-row"><span>상태</span><b>' + esc(run.status) + ' · 시도 ' + esc(run.tries != null ? run.tries : '-') + '회</b></div>'
+      + '<div class="wk-d-row"><span>시작</span><b>' + esc(fmtTs(run.started_at)) + '</b></div>'
+      + '<div class="wk-d-row"><span>종료</span><b>' + esc(fmtTs(run.finished_at)) + '</b></div>'
+      + '<div class="wk-d-row"><span>출처</span><b>' + esc(run.source || '-') + '</b></div>'
+      + (run.note ? '<div class="wk-d-note">' + esc(run.note) + '</div>' : '')
+      + (run.link_url ? '<div class="wk-d-row"><span>링크</span><b><a class="drawer-link" href="' + esc(run.link_url) + '" target="_blank" rel="noopener">' + esc(run.link_url) + '</a></b></div>' : '')
+      + ev
+      + '</div>');
+  } else {
+    parts.push('<div class="drawer-section"><h3>실행 내역</h3><div class="week-muted">실행 기록 없음 (상태: ' + esc(v.label) + ')</div></div>');
+  }
+
+  if (r.kind === 'slot' || r.kind === 'always') {
+    const sk = esc(r.slot_key);
+    const rd = esc(String(r.run_date).slice(0, 10));
+    parts.push('<div class="drawer-actions">'
+      + '<button type="button" class="btn primary small" data-act="done" data-slot="' + sk + '" data-date="' + rd + '">✅ 완료로 표시</button>'
+      + '<button type="button" class="btn ghost small" data-act="skip" data-slot="' + sk + '" data-date="' + rd + '">⏭ 건너뜀</button>'
+      + '</div>');
+  }
+  return '<div class="wk-slot-detail">' + parts.join('') + '</div>';
+}
+
+function bindDrawerButtons() {
+  const body = document.querySelector('#drawer .drawer-body');
+  if (!body || body.dataset.w1bound) return;
+  body.dataset.w1bound = '1';
+  body.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const slotKey = btn.dataset.slot;
+    const runDate = btn.dataset.date;
+    if (btn.dataset.act === 'done') markDone(slotKey, runDate);
+    else if (btn.dataset.act === 'skip') markSkipped(slotKey, runDate);
+  });
+}
+
+/* ---------- 수동 기록 ---------- */
+export async function markDone(slotKey, runDate) { return markRun(slotKey, runDate, 'done'); }
+export async function markSkipped(slotKey, runDate) { return markRun(slotKey, runDate, 'skipped'); }
+
+async function markRun(slotKey, runDate, status) {
+  if (!slotKey || !runDate) return;
+  const row = {
+    slot_key: slotKey,
+    run_date: runDate,
+    attempt: 1,
+    status: status,
+    finished_at: new Date().toISOString(),
+    note: status === 'done' ? '대표 화면 수동 · 완료로 표시' : '대표 화면 수동 · 건너뜀',
+    source: 'manual'
+  };
+  const { error } = await supabase.from('schedule_runs').upsert(row, { onConflict: 'slot_key,run_date,attempt' });
+  if (error) { toast('표시 저장 실패: ' + error.message, true); return; }
+  closeDrawer();
+  await loadWeek();
+  toast(status === 'done' ? '🟢 완료로 표시했습니다' : '⚪ 건너뜀으로 표시했습니다');
+}
+
+/* ---------- 긴급 영상제작 편성 모달 ---------- */
+function ensureModal() {
+  if (document.getElementById('emg-overlay')) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'emg-overlay';
+  wrap.className = 'emg-overlay hidden';
+  wrap.innerHTML = ''
+    + '<div class="emg-modal" role="dialog" aria-modal="true" aria-labelledby="emg-title">'
+    + '  <div class="emg-head"><h3 id="emg-title">🚨 긴급 영상제작 편성</h3>'
+    + '    <button type="button" id="emg-close" class="drawer-close" aria-label="닫기">×</button></div>'
+    + '  <form id="emg-form" class="emg-form">'
+    + '    <p class="emg-when" id="emg-when"></p>'
+    + '    <label class="emg-label" for="emg-channel">채널</label>'
+    + '    <select id="emg-channel">' + CHANNELS.map((c) => '<option value="' + c.key + '">' + esc(c.name) + '</option>').join('') + '</select>'
+    + '    <label class="emg-label" for="emg-topic">주제 / 뉴스 링크 <span class="emg-req">(필수)</span></label>'
+    + '    <input id="emg-topic" type="text" required maxlength="200" autocomplete="off" placeholder="예) 기초연금 감액 기준 뉴스 링크 또는 주제">'
+    + '    <label class="emg-label" for="emg-memo">한 줄 메모 <span class="emg-req">(선택)</span></label>'
+    + '    <input id="emg-memo" type="text" maxlength="200" autocomplete="off" placeholder="예) 오늘 저녁 공개 목표">'
+    + '    <p class="emg-error" id="emg-error" role="alert"></p>'
+    + '    <div class="emg-actions">'
+    + '      <button type="button" id="emg-cancel" class="btn ghost">취소</button>'
+    + '      <button type="submit" id="emg-save" class="btn primary">편성 등록</button>'
+    + '    </div>'
+    + '  </form></div>';
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeEmergencyModal(); });
+  wrap.querySelector('#emg-close').addEventListener('click', closeEmergencyModal);
+  wrap.querySelector('#emg-cancel').addEventListener('click', closeEmergencyModal);
+  wrap.querySelector('#emg-form').addEventListener('submit', submitEmergency);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !wrap.classList.contains('hidden')) closeEmergencyModal();
+  });
+}
+
+function openEmergencyModal(dateStr, hour) {
+  ensureModal();
+  state.emg.date = dateStr;
+  state.emg.hour = hour;
+  const endLabel = hour === 23 ? '24:00' : fmtHM((hour + 1) * 60);
+  const when = $('emg-when');
+  if (when) when.textContent = dateLabel(dateStr) + ' ' + pad2(hour) + ':00 ~ ' + endLabel + ' · 빈 슬롯에 긴급 영상제작을 편성합니다';
+  const err = $('emg-error');
+  if (err) err.textContent = '';
+  const topic = $('emg-topic');
+  if (topic) { topic.value = ''; }
+  const memo = $('emg-memo');
+  if (memo) memo.value = '';
+  const ch = $('emg-channel');
+  if (ch) ch.selectedIndex = 0;
+  const overlay = $('emg-overlay');
+  if (overlay) overlay.classList.remove('hidden');
+  if (topic) setTimeout(() => topic.focus(), 30);
+}
+
+function closeEmergencyModal() {
+  const overlay = $('emg-overlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
+async function submitEmergency(e) {
+  e.preventDefault();
+  if (state.emg.saving) return;
+  const channelKey = ($('emg-channel') || {}).value || CHANNELS[0].key;
+  const ch = CHANNELS.find((c) => c.key === channelKey) || { key: channelKey, name: channelKey };
+  const topic = (($('emg-topic') || {}).value || '').trim();
+  const memo = (($('emg-memo') || {}).value || '').trim();
+  const errEl = $('emg-error');
+  if (!topic) { if (errEl) errEl.textContent = '주제 또는 뉴스 링크를 입력해 주세요.'; return; }
+
+  state.emg.saving = true;
+  const saveBtn = $('emg-save');
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const { data, error } = await supabase.rpc('schedule_emergency', {
+      p_date: state.emg.date,
+      p_start_min: state.emg.hour * 60,
+      p_channel: channelKey,
+      p_channel_name: ch.name,
+      p_topic: topic,
+      p_memo: memo
+    });
+    if (error) throw error;
+    state.emg.saving = false;
+    if (saveBtn) saveBtn.disabled = false;
+    closeEmergencyModal();
+    await loadWeek();
+    const taskId = data && data.task_id ? '#' + String(data.task_id).slice(0, 8) : '';
+    toast('🚨 긴급 편성 등록 · ' + ch.name + ' · ' + dateLabel(state.emg.date) + ' ' + pad2(state.emg.hour) + ':00 ' + taskId);
+  } catch (err2) {
+    state.emg.saving = false;
+    if (saveBtn) saveBtn.disabled = false;
+    if (errEl) errEl.textContent = '등록 실패: ' + (err2 && err2.message ? err2.message : err2);
+  }
+}
+
+/* ---------- 토스트 ---------- */
+let toastTimer = null;
+function toast(msg, bad) {
+  let el = document.getElementById('week-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'week-toast';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.className = 'week-toast' + (bad ? ' bad' : '') + ' show';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); }, 3600);
+}

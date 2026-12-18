@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0c1424">
   <title>Lab Studio · 통합 관제실</title>
   <link rel="stylesheet" href="css/base.css?v=1">
-  <link rel="stylesheet" href="css/styles.css?v=1">
+  <link rel="stylesheet" href="css/styles.css?v=2">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -286,9 +286,10 @@
           <span id="week-rate" class="week-rate"></span>
           <div class="week-legend">
             <span class="week-legend-item">🟢 완료</span>
-            <span class="week-legend-item">🟡 진행/예정</span>
-            <span class="week-legend-item">🔴 누락</span>
+            <span class="week-legend-item">🟡 예정/진행</span>
+            <span class="week-legend-item">🔴 누락/실패</span>
             <span class="week-legend-item">⚪ 여유/건너뜀</span>
+            <span class="week-legend-item">➕ 빈 슬롯 = 긴급 영상제작 편성</span>
           </div>
         </div>
         <div id="week-grid" class="week-grid"></div>
@@ -373,7 +374,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=40"></script>
+  <script type="module" src="./js/main.js?v=41"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
