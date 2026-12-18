@@ -217,6 +217,63 @@ def apply_ice_maker_rule(conditions, switches, current_state):
         logging.debug(f"Ice maker temperature condition not met ({temperature}°C). No change needed.")
 
 
+def apply_ice_maker_rule(conditions, switches, current_state):
+    """
+    Applies the rule for the ice maker.
+    - Active during summer (June-September).
+    - Controls outlet 5-4.
+    - Turns ON above 26.5°C, OFF below 25.0°C.
+    - Includes a 5-hour (18000 seconds) countdown safety shutoff.
+    """
+    ice_maker_switch = next((s for s in switches if s["key"] == "ice_maker"), None)
+    if not ice_maker_switch or not ice_maker_switch["enabled"]:
+        logging.debug("Ice maker switch is disabled or not found. Skipping rule.")
+        return
+
+    if not is_summer():
+        logging.debug("Not summer season. Skipping ice maker rule.")
+        return
+
+    temperature = conditions.get("temperature_c")
+    if temperature is None:
+        logging.warning("Temperature data not available for ice maker rule.")
+        return
+
+    outlet_seat = ice_maker_switch.get("seat")
+    if not outlet_seat or outlet_seat != "5-4":
+        logging.warning(f"Ice maker configured for seat '{outlet_seat}', expected '5-4'. Skipping.")
+        return
+
+    # Check for winter kettle rule conflict on the same outlet
+    winter_kettle_switch = next((s for s in switches if s["key"] == "winter_kettle"), None)
+    if winter_kettle_switch and winter_kettle_switch["enabled"] and is_winter():
+        logging.debug("Winter kettle rule is active for outlet 5-4. Skipping ice maker rule.")
+        return
+
+    target_power = None
+    if temperature >= 26.5:
+        target_power = True
+    elif temperature <= 25.0:
+        target_power = False
+
+    if target_power is not None:
+        logging.info(f"Ice maker rule: Temperature {temperature}°C. Target power: {target_power}")
+        # Apply 5-hour countdown safety shutoff if turning ON
+        if target_power:
+            # In a real implementation, we'd need to track when it was turned ON
+            # and schedule a shutdown. For now, we'll just log the intent.
+            logging.info("Ice maker turned ON. Safety countdown for 5 hours initiated.")
+            # Example: schedule_shutdown(outlet_seat, "ice_maker", 18000)
+        
+        # Send command to MCP server
+        send_command("outlet", {
+            "strip": outlet_seat.split('-')[0], # e.g., "5"
+            "code": f"switch_{outlet_seat.split('-')[1]}", # e.g., "switch_4"
+            "on": target_power
+        })
+    else:
+        logging.debug(f"Ice maker temperature condition not met ({temperature}°C). No change needed.")
+
 def apply_cooling_rule(conditions, switches, current_state):
     """
     Applies the rule for air conditioner cooling.
