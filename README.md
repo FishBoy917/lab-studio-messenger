@@ -90,11 +90,8 @@ python3 scripts/sync_partner_counts.py --instagram 2 --threads 2 --youtube-commu
 | `008_traffic_cron_phases.sql` | 트래픽 자동 수집 3단계(pg_cron·pg_net) |
 | `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 + `device_seq`(기기 순차 제어) |
 | `011_seasonal_switches.sql` | `iot_seasonal_switches`(계절 가전 자동화 스위치 4종)·`set_iot_seasonal_switch()`(대표 계정)·`get_iot_seasonal_switches()`(VM 토큰) |
-| `013_iot_local_speaker.sql` | `iot_local_speaker`(구글 미니 로컬 상태 1행)·`push_local_speaker()`(토큰 RPC)·대표 읽기 RLS/Realtime |
-| `014_iot_local_claim.sql` | `claim_local_iot_commands()`(미니PC 전용)·기존 `claim_iot_commands()`에서 `payload.local=true` 제외 |
-| `iot-speaker-local*.js` | IoT 현황 구글 미니 스피커 로컬 볼륨 카드(상태·슬라이더·±10%·음소거·실패 사유) |
-| `worker/home_cast_bridge.py` | `tools/home_cast` 공유 탐색 어댑터 + pychromecast 폴백 |
-| `worker/local_speaker_agent.py` | 미니PC 로컬 에이전트(명령 claim → 볼륨 실행 → 상태/결과 push, 야간·상한 가드) |
+| `sql/2026-12-18_1740_iot_mini_speaker.sql` | `mini_speaker_volume` kind 허용 · enqueue 야간(22:30~07:00) 차단 · `claim_iot_commands()`(VM)에서 제외 · `claim_mini_speaker_commands()`(미니PC 전용) |
+| `worker/mw_mini_speaker.py` | 구글 미니 스피커 로컬 볼륨 워커(미니PC · pychromecast 14.1.1 · 3초 폴링 · 야간 잠금 · 실패 사유 기록) |
 
 > `002~005`는 이미 Supabase에 적용되어 있습니다. 새 환경을 만들 때만 `scripts/sql_exec.py`로 다시 실행합니다.
 
@@ -135,21 +132,15 @@ LAB_MESSENGER_IOT_PUSH_TOKEN="$LAB_MESSENGER_IOT_PUSH_TOKEN" \
 - **빅스비 스피커**: 볼륨 18/45/65% 프리셋 + 슬라이더 + 재생 정지. 볼륨은 보낸 뒤 실제 값을 다시 읽어 `실제 %`로 보여 줍니다.
 - VM 설치·확인: `projects/stackchan-iot-bridge/install_iot_command_worker.sh`, `journalctl -u iot-command-worker.service`
 
-## 🔊 구글 미니 스피커 로컬 볼륨 (2026-12-18 미니PC 이후)
+## 🔊 구글 미니 스피커 로컬 볼륨 (2026-12-18 · #829772e2)
 
-구글 홈 API는 비공개 게이트라 클라우드 경로로 볼륨을 못 바꿉니다. 12/18 미니PC가 집 Wi-Fi에 들어오면 `pychromecast`로 mDNS `_googlecast._tcp`(UDP 5353) 탐색 → 로컬 8009 연결로 볼륨·음소거를 읽고 씁니다. 토리(GCP VM)는 집 LAN 밖이라 실행하지 않고, 관제실·Supabase가 명령 전달과 기록만 맡습니다.
+구글 홈 API는 비공개라 클라우드로 볼륨을 못 바꿉니다. 미니PC(N150, K-AUTO-OFFICE)가 집과 같은 Wi-Fi에 있어 `pychromecast`로 mDNS `_googlecast._tcp` 탐색 → 로컬 8009 연결로 Google Nest Mini 볼륨·음소거를 바꿉니다. 토리(GCP VM)는 집 LAN 밖이라 실행하지 않고, 관제실·Supabase가 명령 전달과 기록만 맡습니다.
 
-- **명령 흐름**: `iot_commands`의 기존 `speaker_volume` 큐를 그대로 쓰고 payload에 `local:true`를 붙입니다. `014_iot_local_claim.sql`이 VM claim에서 이 명령을 빼고 미니PC `claim_local_iot_commands()`만 가져가게 합니다. 완료는 기존 `complete_iot_command()`를 재사용합니다.
-- **상태 표시**: `iot_local_speaker` 1행을 카드가 실시간으로 읽어 볼륨(%)·음소거·온라인·실패 사유(오프라인·다른 방 기기·Wi-Fi 불일치·pychromecast 미설치)를 보여 줍니다.
-- **안전장치**: `home_cast` 방송 허용시간과 같은 **07:00~22:30 KST**에는 볼륨 변경 가능, 야간에는 조정 잠금(음소거만 허용). 상한은 기본 **80%**(`HOME_CAST_MAX_VOLUME`로 조정). 화면과 에이전트 양쪽에서 막습니다.
-- **미니PC 실행**:
-  ```powershell
-  pip install pychromecast
-  # worker/.env 에 LAB_MESSENGER_IOT_PUSH_TOKEN 설정. 필요 시 HOME_CAST_DEVICE_NAME / HOME_CAST_MAX_VOLUME
-  python worker\local_speaker_agent.py
-  ```
-  탐색·연결은 `HOME_CAST_SHARED_DIR`(또는 형제 `rider-manager/tools/home_cast`)의 공유 코드를 먼저 쓰고, 없을 때만 pychromecast로 폴백합니다. 방화벽에서 UDP 5353·TCP 8009 허용, 스피커는 구글 홈 앱 등록 상태여야 합니다.
-- **확인**: `390`(모바일 프리뷰)·`1280` 폭과 다크모드에서 카드 줄바꿈·대비를 확인한 뒤 배포합니다.
+- **화면**: 🏠 IoT 현황 → 🎛️ 원격으로 제어 의 **`구글 미니`** 행(`#mini-spk-*`) — 현재 값 표시 · −10% · 슬라이더(0~100) · 음소거 · 볼륨 적용.
+- **명령 흐름**: `enqueue_iot_command('mini_speaker_volume', { volume, mute, label })` → `iot_commands`(pending) → 미니PC `worker/mw_mini_speaker.py` 가 `claim_mini_speaker_commands()` 로 집어 실행 → `complete_iot_command()` 로 `done`/`failed` + 결과문. GCP VM 의 `claim_iot_commands()` 는 이 kind 를 가져가지 않습니다.
+- **안전장치**: **22:30~07:00 KST** 야간에는 볼륨을 바꿀 수 없습니다(화면 · DB enqueue · 워커 세 곳에서 같은 문구로 차단). pychromecast 미설치 · 미탐색 · 연결 실패 사유는 `result_text` 에 그대로 남습니다.
+- **미니PC 실행**: `pip install pychromecast`(14.1.1 설치됨) · `messenger_worker.py` 가 같은 프로세스에서 `mw_mini_speaker.start_loop(db)` 를 3초 간격으로 돌립니다. 단독 시험: `python worker\mw_mini_speaker.py --once`.
+- **환경변수(선택)**: `MINI_SPEAKER_NAME`(기본 비움 → Google/Nest 우선) · `MINI_SPEAKER_POLL`(3) · `MINI_SPEAKER_DISCOVER_TIMEOUT`(10).
 
 ## 🌡️ 계절 가전 자동화 스위치 (2026-12-14)
 
