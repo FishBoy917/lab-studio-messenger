@@ -315,7 +315,7 @@ def post_comment(channel: str, video_id: str, text: str) -> dict:
     if not acc:
         return {"ok": False, "reason": f"채널 계정 매핑 없음: {channel}"}
     try:
-        token = get_access_token(acc)
+        token = get_access_token(acc, channel=channel)
     except YouTubeOAuthError as error:
         return {"ok": False, "reason": "oauth_missing: " + str(error)[:180]}
     except Exception as error:  # noqa: BLE001
