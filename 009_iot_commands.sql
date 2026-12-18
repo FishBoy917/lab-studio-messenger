@@ -51,8 +51,6 @@ immutable
 set search_path = ''
 as $$
   select case
-    when p_strip = '1' and p_code = 'switch_2'
-      then '공유기 전원(Wi-Fi) — 끊기면 집 전체 인터넷과 IoT 제어가 함께 끊깁니다'
     when p_strip = '3' and p_code = 'switch_4'
       then '로봇청소기 충전 도크 — 끊기면 청소기가 충전되지 않습니다'
     when p_strip = '3' and p_code = 'switch_3'
