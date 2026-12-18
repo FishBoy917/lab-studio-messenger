@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
 """mw_publish.py — 확정 공개 시간표(2026-12-19) 단일 기준.
 
-대표님 확정(2026-12-19 08:02 KST · 현업 회의안 · 모아 #d1d9f098 · 마크 #6319f2aa 합의)
+대표님 확정(2026-12-19 08:02 KST · 현업 회의안 · 모아 #d1d9f098 · 마크 #6319f2aa 합의 · 08:2x 정정 #58062)
   - 쇼핑 2채널: 쉼표의자리(comma) 매일 10:00 / 쉼표 직구템(commafinds) 매일 16:00
-  - 비쇼핑 4채널(12:00 / 18:30 분산):
+  - 비쇼핑 4채널(10:00 / 12:00 / 16:00 체계 · 모아 #5bb182a6 · 마크 #7185606c 합의):
       눈깜빡(nyunkkambbak)      매일 12:00
       등대지기(lighthouse)      화·금 12:00   (제작 03:00 화·금 유지)
-      벡터 라이더 랩(vector)    월·목 18:30   (제작 03:00 월·목 유지)
-      가끔,상추(gakkeum)        정규 편성 없음 — 소재 생길 때 수시/긴급 편성(다음 비쇼핑 공개 시각 12:00·18:30)
-  - 기존 21:00·23:00 상품 공개 타임 폐지.
+      벡터 라이더 랩(vector)    월·목 10:00   (제작 03:00 월·목 유지 — 라이더는 10~20시에 오토바이 위에서 본다, 18:30은 저녁 피크라 부적합)
+      가끔,상추(gakkeum)        정규 편성 없음 — 소재 생길 때 수시/긴급 편성(다음 비쇼핑 공개 시각 10:00·12:00·16:00 중 가장 빠른 것)
+  - 기존 21:00·23:00 상품 공개 타임 폐지 · 18:30 슬롯 없음(벡터 10:00 이동으로 폐지).
   - 홍보팀 10:00/16:00 루틴 연동: promo-1000 ↔ comma(10:00 공개) · promo-1600 ↔ commafinds(16:00 공개).
 
 쓰는 곳
   · worker/mw_upload.py — upload_review(YouTube 예약 공개 publishAt) · promo_followup(홍보 슬롯 짝)
   · worker/mw_sns.py — run_promo(홍보 루틴 슬롯 → 채널)
-  · sql/2026-12-19_0815_publish_timetable.sql — schedule_plan kind='publish' 행(PUBLISH_SLOTS 와 같은 내용)
+  · sql/2026-12-19_0815_publish_timetable.sql · 2026-12-19_0835_publish_vector_1000.sql — schedule_plan kind='publish' 행(PUBLISH_SLOTS 와 같은 내용)
 """
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ PUBLISH_SCHEDULE = {
     "commafinds":   {"times": ("16:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1600"},
     "nyunkkambbak": {"times": ("12:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7)},
     "lighthouse":   {"times": ("12:00",), "weekdays": (2, 5)},
-    "vector":       {"times": ("18:30",), "weekdays": (1, 4)},
+    "vector":       {"times": ("10:00",), "weekdays": (1, 4)},
     # 가끔,상추 — 정규 편성 없음(수시/긴급 편성분만 다음 비쇼핑 공개 시각에 공개)
-    "gakkeum":      {"times": ("12:00", "18:30"), "weekdays": (1, 2, 3, 4, 5, 6, 7)},
+    "gakkeum":      {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7)},
 }
 
 # 2026-12-19 확정 전 21·23시 포함 구 공개 슬롯 (schedule_plan 에서 삭제)
@@ -40,14 +40,14 @@ OLD_PUBLISH_SLOTS = ("publish-0830", "publish-0930", "publish-1200", "publish-15
 PUBLISH_SLOTS = (
     {"slot_key": "publish-1000", "weekdays": (1, 2, 3, 4, 5, 6, 7), "time": "10:00", "channel": "comma",
      "title": "쉼표의자리 공개"},
+    {"slot_key": "publish-1000-vector", "weekdays": (1, 4), "time": "10:00", "channel": "vector",
+     "title": "벡터 라이더 랩 공개"},
     {"slot_key": "publish-1200", "weekdays": (1, 2, 3, 4, 5, 6, 7), "time": "12:00", "channel": "nyunkkambbak",
      "title": "눈깜빡 공개"},
     {"slot_key": "publish-1200-lighthouse", "weekdays": (2, 5), "time": "12:00", "channel": "lighthouse",
      "title": "등대지기 공개"},
     {"slot_key": "publish-1600", "weekdays": (1, 2, 3, 4, 5, 6, 7), "time": "16:00", "channel": "commafinds",
      "title": "쉼표 직구템 공개"},
-    {"slot_key": "publish-1830-vector", "weekdays": (1, 4), "time": "18:30", "channel": "vector",
-     "title": "벡터 라이더 랩 공개"},
 )
 
 # 홍보팀 10:00 / 16:00 루틴 ↔ 공개 채널 짝
