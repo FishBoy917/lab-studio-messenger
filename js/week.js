@@ -326,6 +326,9 @@ function renderMobile() {
   tabsEl.innerHTML = dates.map((d, i) =>
     '<button type="button" class="week-mobile-tab' + (i === state.selectedDay ? ' active' : '') + (d === today ? ' today' : '') + '" data-day="' + i + '">'
     + WEEKDAYS[i] + ' ' + fmtShort(d) + '</button>').join('');
+  // 선택한 요일 탭(오늘)이 화면 밖이면 탭 줄만 가로로 가운데로 옮긴다(세로 스크롤은 건드리지 않음)
+  const actTab = tabsEl.querySelector('.week-mobile-tab.active');
+  if (actTab) tabsEl.scrollLeft = Math.max(0, actTab.offsetLeft - Math.max(0, (tabsEl.clientWidth - actTab.offsetWidth) / 2));
 
   const date = dates[state.selectedDay];
   let html = '';
