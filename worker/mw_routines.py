@@ -329,8 +329,14 @@ def start_loop(db: DB) -> None:
     thread.start()
 
 
-if __name__ == "__main__":  # 단독 점검: python mw_routines.py [--once] [--slot <slot_key>] [--force]
+if __name__ == "__main__":  # 단독 점검: python mw_routines.py [--once] [--slot <slot_key>] [--dry]
     import argparse
+
+    try:  # Windows 콘솔(cp1252)에서도 한글 출력이 깨지지 않게
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
 
     from mw_core import load_env
 
