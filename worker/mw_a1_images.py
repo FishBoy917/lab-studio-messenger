@@ -48,13 +48,13 @@ CHANNEL_THEME = {
     "commafinds": "useful household item on a clean desk, unboxing, bright home, realistic photo",
     "nyunkkambbak": "minimal optical illusion shapes, clean bright background, geometric",
 }
-CHANNEL_QUERY = {
-    "gakkeum": "hydroponic lettuce",
-    "vector": "delivery rider scooter",
-    "lighthouse": "plant seedling home",
-    "comma": "home organization",
-    "commafinds": "household item",
-    "nyunkkambbak": "geometric illusion",
+CHANNEL_QUERIES = {
+    "gakkeum": ["hydroponic lettuce", "hydroponic vegetables", "lettuce plants", "lettuce growing"],
+    "vector": ["delivery scooter", "food delivery motorcycle", "motorcycle helmet", "Seoul street scooter"],
+    "lighthouse": ["senior citizen Korea", "home paperwork documents", "Korean village senior", "pension documents"],
+    "comma": ["home organization", "small apartment interior", "kitchen shelf", "laundry room"],
+    "commafinds": ["household items", "storage basket", "kitchen gadget", "home products"],
+    "nyunkkambbak": ["optical illusion", "geometric pattern", "optical illusion circles"],
 }
 # 한국어 주제·자막 → 영문 프롬프트 키워드 (한영 사전)
 KO_EN = [
@@ -130,12 +130,13 @@ def build_prompt(scene: dict, conf: dict, topic: str, index: int = 0) -> str:
 
 
 def _from_pollinations(prompt: str, seed: int, out: Path) -> bool:
+    """무료 Pollinations — nologo/model 파라미터는 유료(402)라 빼고, 무료 한도(45초에 1장)는 기다렸다 1회만 재시도."""
     q = urllib.parse.quote(prompt, safe="")
-    url = f"{POLLINATIONS}{q}?width={W}&height=2048&nologo=true&seed={seed}&model=flux"
-    for attempt in range(2):                      # 1회 재시도
+    url = f"{POLLINATIONS}{q}?width={W}&height=2048&seed={seed}"
+    for attempt in range(2):
         try:
             req = urllib.request.Request(url, headers=UA)
-            with urllib.request.urlopen(req, timeout=50) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 data = resp.read()
             if len(data) < 8000:
                 raise ValueError("응답 이미지가 너무 작음")
@@ -148,61 +149,107 @@ def _from_pollinations(prompt: str, seed: int, out: Path) -> bool:
                 return True
             tmp.unlink(missing_ok=True)
             raise ValueError("빈 이미지")
+        except urllib.error.HTTPError as error:
+            if attempt == 0 and error.code in (402, 429, 503):
+                wait = 20
+                try:
+                    msg = error.read(400).decode("utf-8", "replace")
+                    mm = __import__("re").search(r"Retry after (\d+)", msg)
+                    if mm:
+                        wait = min(50, int(mm.group(1)) + 2)
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(wait)
+                continue
+            return False
         except Exception:  # noqa: BLE001
             if attempt == 0:
                 time.sleep(1.5)
     return False
 
 
-_ALLOWED_LICENSES = ("cc0", "public domain", "pd")
+def _license_ok(lic: str) -> bool:
+    """CC0 · Public domain · CC BY · CC BY-SA 만 (NC·ND 제외 — 상업 채널 사용 불가)."""
+    lic = str(lic or "").strip().lower()
+    if "nc" in lic or "nd" in lic:
+        return False
+    return any(lic.startswith(x) for x in ("cc0", "public domain", "pd", "cc by", "cc-by"))
 
 
-def _from_commons(query: str, out: Path) -> dict | None:
-    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/Public domain 만."""
-    if not query.strip():
-        return None
-    params = {
-        "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
-        "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
-        "iiurlwidth": "1280", "format": "json",
-    }
-    url = COMMONS_API + "?" + urllib.parse.urlencode(params)
-    try:
-        req = urllib.request.Request(url, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001
-        return None
-    pages = ((data.get("query") or {}).get("pages") or {}).values()
-    for page in pages:
-        title = str(page.get("title") or "")
-        low = title.lower()
-        if not low.endswith((".jpg", ".jpeg", ".png")):
+def _commons_credit(page: dict, title: str, lic: str) -> str:
+    return f"Wikimedia Commons — {title} ({lic})"
+
+
+def _from_commons(queries: list[str], out: Path) -> dict | None:
+    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도."""
+    for query in queries:
+        if not query.strip():
             continue
-        info = (page.get("imageinfo") or [{}])[0]
-        meta = info.get("extmetadata") or {}
-        lic = str((meta.get("LicenseShortName") or {}).get("value") or "").strip().lower()
-        if not any(lic.startswith(x) for x in _ALLOWED_LICENSES):
-            continue
-        if int(info.get("width") or 0) < 800 or int(info.get("height") or 0) < 600:
-            continue
-        thumb = str(info.get("thumburl") or "")
-        if not thumb:
-            continue
+        params = {
+            "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
+            "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
+            "iiurlwidth": "1280", "format": "json",
+        }
+        url = COMMONS_API + "?" + urllib.parse.urlencode(params)
         try:
-            req = urllib.request.Request(thumb, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                raw = resp.read()
-            im = _to_vertical(Image.open(io.BytesIO(raw)))
-            tmp = out.with_suffix(".tmp.jpg")
-            im.save(tmp, "JPEG", quality=88, optimize=True)
-            if _valid_image(tmp):
-                os.replace(tmp, out)
-                return {"source": "wikimedia", "credit": f"{title} ({lic})"}
-            tmp.unlink(missing_ok=True)
+            req = urllib.request.Request(url, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
         except Exception:  # noqa: BLE001
             continue
+        pages = ((data.get("query") or {}).get("pages") or {}).values()
+        for page in pages:
+            title = str(page.get("title") or "")
+            low = title.lower()
+            if not low.endswith((".jpg", ".jpeg", ".png")):
+                continue
+            info = (page.get("imageinfo") or [{}])[0]
+            meta = info.get("extmetadata") or {}
+            lic = str((meta.get("LicenseShortName") or {}).get("value") or "").strip()
+            if not _license_ok(lic):
+                continue
+            if int(info.get("width") or 0) < 800 or int(info.get("height") or 0) < 600:
+                continue
+            thumb = str(info.get("thumburl") or "")
+            if not thumb:
+                continue
+            try:
+                req = urllib.request.Request(thumb, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    raw = resp.read()
+                im = _to_vertical(Image.open(io.BytesIO(raw)))
+                tmp = out.with_suffix(".tmp.jpg")
+                im.save(tmp, "JPEG", quality=88, optimize=True)
+                if _valid_image(tmp):
+                    os.replace(tmp, out)
+                    return {"source": "wikimedia", "credit": _commons_credit(page, title, lic)[:200]}
+                tmp.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001
+                continue
     return None
+
+
+def build_queries(scene: dict, conf: dict, topic: str) -> list[str]:
+    """Wikimedia 검색 쿼리 후보(앞이 장면 맞춤, 뒤가 채널 기본)."""
+    out: list[str] = []
+    iq = str(scene.get("image_query") or "").strip()
+    if iq:
+        out.append(iq)
+    text = " ".join(str(x or "") for x in (topic, scene.get("text"), scene.get("tts")))
+    hits: list[str] = []
+    for ko, en in KO_EN:
+        if ko.lower() in text.lower() and en not in hits:
+            hits.append(en)
+    if hits:
+        out.append(" ".join(hits[:3]))
+    out.extend(CHANNEL_QUERIES.get(conf.get("key") or "", []))
+    seen: set[str] = set()
+    uniq = []
+    for q in out:
+        if q and q not in seen:
+            seen.add(q)
+            uniq.append(q)
+    return uniq
 
 
 def _from_pool(channel_key: str, index: int, out: Path) -> dict | None:
@@ -259,12 +306,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         if _from_pollinations(prompt, seed, out):
             rec.update(path=str(out), source="pollinations")
         else:
-            query = " ".join(str(sc.get("image_query") or "").split()) or (
-                CHANNEL_QUERY.get(conf.get("key") or "", "") + " " + " ".join(
-                    en for ko, en in KO_EN if ko in (topic + " " + str(sc.get("text") or ""))
-                )[:60]
-            )
-            got = _from_commons(query.strip(), out)
+            got = _from_commons(build_queries(sc, conf, topic), out)
             if got:
                 rec.update(path=str(out), **got)
             else:
