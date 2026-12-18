@@ -1858,6 +1858,25 @@ def try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, st
     return None
 
 
+def hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run, files, why="") -> str:
+    """② 대형 파일 0줄 편집 — Groq 축약 컨텍스트 폴백을 끊고 명확한 실패 사유를 남긴다(on_hold)."""
+    task_id = task["id"]
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    reason = "대형 파일 편집 0줄 — Groq 폴백 생략" + (f" ({why})" if why else "")
+    log("WARN", f"수정안 생성 중단 {task_id[:8]}: {reason}"
+                + (f" · 대상 {', '.join(files)[:120]}" if files else ""))
+    if not dry_run:
+        state.get("retry", {}).pop(task_id, None)
+        set_status(db, task_id, "on_hold",
+                   {"reason": reason[:400], "safety": "big_file_groq_skip", "groq_fallback": False,
+                    "files": files[:6], "repo": repo_name},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[{member_name}] 대형 파일({', '.join(files)[:80] or '대형'}) — {why or '한도 휴식'}이라 "
+                f"Groq 재시도 없이 중단했습니다. 한도 회복 후 다시 지시해 주시면 바로 재시도하겠습니다.",
+            task_id, agent_key=member)
+    return "on_hold"
+
+
 def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run):
     """무료 API(Gemini API → Groq) 패치 경로. 시도할 API 엔진이 하나도 없으면 None(다른 엔진으로 인계)."""
     task_id = task["id"]
@@ -1874,9 +1893,9 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
         log("INFO", "무료 API 엔진(gemini·groq) 모두 한도 휴식 중 — 다른 엔진으로 인계")
         return None
     if big_task and not engine_available(state, "gemini"):
-        # ② 대형 파일은 Groq 축약 컨텍스트로 수정해도 0줄 실패만 반복한다 → Groq 폴백 생략
-        log("INFO", "대형 파일 지시 — Gemini 한도 휴식 중이라 Groq 폴백 생략하고 다른 엔진으로 인계")
-        return None
+        # ② 대형 파일은 Groq 축약 컨텍스트로 수정해도 0줄 실패만 반복한다 → Groq 폴백 생략, 사유 남기고 중단
+        return hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run, [],
+                                       "Gemini 무료 한도 휴식 중")
 
     picked, pick_reason = plan_files(instruction, title, files, state, allow_groq=not big_task)
     contents = {rel: read_text(repo, rel) for rel in picked}
@@ -1885,9 +1904,8 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
     large_files = is_large_context(contents)
     allow_groq = not (big_task or large_files)
     if not allow_groq and not engine_available(state, "gemini"):
-        log("INFO", f"대형 파일({', '.join(large_files or picked) or title[:30]}) — "
-                    f"Gemini 한도 휴식 중이라 Groq 폴백 생략하고 인계")
-        return None
+        return hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run, large_files or picked,
+                                       "Gemini 무료 한도 휴식 중")
 
     try:
         data, model = make_patch(instruction, title, contents, repo, state, allow_groq=allow_groq)
@@ -1896,18 +1914,9 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
         return None
     except GroqFallbackSkipped as error:
         # ② 대형 파일 편집이 0줄로 실패한 뒤 Groq 로 넘겨도 같은 실패만 반복 → 루프를 끊고 사유를 남긴다
-        reason = f"대형 파일 편집 0줄 — {error}"
-        log("WARN", f"수정안 생성 중단 {task_id[:8]}: {reason[:200]}")
-        if not dry_run:
-            state.get("retry", {}).pop(task_id, None)
-            set_status(db, task_id, "on_hold",
-                       {"reason": reason[:400], "safety": "big_file_groq_skip", "groq_fallback": False,
-                        "files": large_files or picked, "repo": repo_name},
-                       from_status="in_progress", agent_key=member)
-            say(db, f"[{member_name}] 대형 파일({', '.join(large_files or picked)[:80]}) 편집 0줄 — "
-                    f"Groq 재시도 없이 중단했습니다. Gemini 한도 회복 후 다시 시도합니다.",
-                task_id, agent_key=member)
-        return "on_hold"
+        log("WARN", f"Groq 폴백 생략 {task_id[:8]}: {str(error)[:200]}")
+        return hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run,
+                                       large_files or picked, "Gemini 모델 호출 실패")
     except Exception as error:
         attempts = int(state.get("retry", {}).get(task_id, 0)) + 1
         if not dry_run and attempts < MAX_MODEL_ATTEMPTS:
