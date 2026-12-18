@@ -766,6 +766,26 @@ def dirty_repo_note() -> str:
     return ""
 
 
+def auto_clean_dirty_repos() -> str:
+    """직전 작업이 남긴 미커밋 변경(추적 파일 수정)을 안전하게 stash 해 두고 작업을 계속한다.
+
+    대표님 지시(2026-12-18): 잔여물 때문에 '저장소 미커밋 변경 대기'로 종일 멈추지 않는다.
+    유실 방지 — `git stash push -u` 로 보관하므로 나중에 `git stash list` 로 꺼낼 수 있다.
+    """
+    cleaned = []
+    for repo in repos_to_check():
+        out = repo_dirty(repo)
+        if not out:
+            continue
+        code, res = git(repo, "stash", "push", "-u", "-m", "auto-clean before task")
+        if code == 0 and "No local changes" not in res:
+            cleaned.append(repo.name)
+            log("WARN", f"미커밋 잔여 변경 stash 보관 — {repo.name}: {(res.splitlines()[0] if res else '')[:100]}")
+        else:
+            log("WARN", f"미커밋 잔여 stash 실패 — {repo.name}: {res[:160]}")
+    return ",".join(cleaned)
+
+
 def recover_interrupted(db, state: dict) -> str:
     """프로세스가 바뀌었을 때(재기동 등) 앞선 실행이 남긴 변경을 정리한다.
 
@@ -1952,14 +1972,19 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         except Exception as error:  # noqa: BLE001
             log("WARN", f"멈춘 지시 복구 실패: {str(error)[:160]}")
 
-    if not dry_run:  # 사람이 작업 중인 저장소를 건드리지 않는다 — 지시를 집기 전에 조용히 건너뛴다
+    if not dry_run:  # 대표님 지시(2026-12-18): 잔여 미커밋 변경은 stash 로 치워 두고 즉시 다음 pending 으로 진행
         note = dirty_repo_note()
         if note:
-            log("INFO", f"저장소에 미커밋 변경이 있어 이번 점검은 건너뜁니다 — {note}")
-            note_status(db, state, f"저장소 미커밋 변경 대기 — {note[:80]}")
-            state["last_check"] = now_iso()
-            write_state(state)
-            return "none"
+            log("INFO", f"저장소에 미커밋 변경 감지 — stash 후 진행 시도: {note}")
+            cleaned = auto_clean_dirty_repos()
+            note = dirty_repo_note()
+            if note:  # stash 로도 안 풀리는 경우(잠금·충돌 등)만 대기
+                log("INFO", f"stash 후에도 미커밋 변경이 남아 이번 점검은 건너뜁니다 — {note}")
+                note_status(db, state, f"저장소 미커밋 변경 대기 — {note[:80]}")
+                state["last_check"] = now_iso()
+                write_state(state)
+                return "none"
+            log("INFO", f"미커밋 잔여 stash 완료({cleaned or '정리됨'}) — 바로 다음 지시로 진행")
 
     task = select_task(db, task_hint)
     if not task:
