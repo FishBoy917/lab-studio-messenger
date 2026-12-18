@@ -129,6 +129,13 @@ def ffprobe_duration(path: Path) -> float:
         return 0.0
 
 
+def _char_rate(conf: dict) -> float:
+    """한국어 TTS 대략 초당 글자 수(공백 제외) — 기본 5.0자/초, rate(%) 반영."""
+    m = re.search(r"([+-]?\d+)", str(conf.get("rate") or "0"))
+    pct = int(m.group(1)) if m else 0
+    return 5.0 * (1.0 + pct / 100.0)
+
+
 def _channel(channel_key: str) -> dict:
     key = channel_key if channel_key in CHANNELS else NAME_TO_KEY.get(channel_key or "", "")
     if not key:
@@ -209,8 +216,11 @@ def _validate_script(data: dict) -> bool:
     last = data["scenes"][-1]
     if not re.search(r"\d", first.get("text", "") + first.get("tts", "")):
         return False
-    tail = (last.get("text", "") or "") + (last.get("tts", "") or "")
-    if ("구독" not in tail) and "?" not in tail and "요?" not in tail and "까?" not in tail:
+    tail_text = last.get("text", "") or ""
+    tail = tail_text + " " + (last.get("tts", "") or "")
+    if "구독" not in tail_text:                       # 마크 지적: 화면에도 구독 안내가 있어야 한다
+        return False
+    if "?" not in tail and "요?" not in tail and "까?" not in tail and "나요" not in tail and "세요" not in tail:
         return False
     return True
 
@@ -259,9 +269,9 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         + (f"추가 지시: {extra_hint}\n" if extra_hint else "")
         + f"\n조건:\n"
         f"- 장면 3~5개. 각 장면은 {{\"text\": 화면 자막(짧게, 24자 이내), \"tts\": 낭독 문장(자연스러운 한국어, 40자 이내)}}\n"
-        f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. 한국어 TTS 는 1초에 약 5음절.\n"
+        f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. 한국어 TTS 는 1초에 약 {_char_rate(conf):.1f}글자 → 전체 tts 글자 수(공백 제외)를 약 {int(round(target_sec * _char_rate(conf)))}자로 맞춰라.\n"
         f"- 첫 장면 text·tts에는 반드시 숫자(금액·일수·개수 등)를 넣어라.\n"
-        f"- 마지막 장면에는 시청자 질문과 '구독' 안내를 넣어라.\n"
+        f"- 마지막 장면에는 시청자 질문과 '구독' 안내를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
         f"- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
         f"- 출력: {{\"title\": \"제목\", \"scenes\": [{{\"text\": \"...\", \"tts\": \"...\"}}]}}"
     )
@@ -541,10 +551,16 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes")
 
     # 길이 보정 1회: 범위를 벗어나면 대본 분량을 다시 조정해 한 번 더 렌더한다.
-    if duration < conf["min_s"] or duration > conf["max_s"]:
-        ratio = (float(conf["min_s"]) + float(conf["max_s"])) / 2 / max(duration, 0.5)
-        hint = (f"이전 대본은 실제 렌더 {duration:.1f}초였다(허용 {conf['min_s']}~{conf['max_s']}초). "
-                f"문장 분량을 약 {ratio:.2f}배로 조정하라.")
+    retries = 0
+    while (duration < conf["min_s"] or duration > conf["max_s"]) and retries < 2:
+        retries += 1
+        target = (float(conf["min_s"]) + float(conf["max_s"])) / 2
+        chars = int(round(target * _char_rate(conf)))
+        prev_chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or ""))) for s in (script.get("scenes") or []))
+        verb = "늘려라" if duration < conf["min_s"] else "줄여라"
+        hint = (f"이전 대본은 실제 렌더 {duration:.1f}초(전체 tts {prev_chars}자)였다. 허용 범위는 {conf['min_s']}~{conf['max_s']}초다. "
+                f"전체 낭독 시간이 정확히 {target:.1f}초가 되도록 tts 글자 수(공백 제외)를 약 {chars}자로 {verb}. "
+                f"장면 수는 그대로 두고 문장만 조정하라.")
         script, script_src = compose_script(job, conf, extra_hint=hint)
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
         mp4, draft_json, render_out, bgm_used = render_video(script, conf, video_id, channel_name)
