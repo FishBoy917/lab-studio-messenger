@@ -131,13 +131,13 @@
             <span id="tr-baseline" class="base-chip hidden"></span>
             <span class="meta" id="tr-headmeta"></span>
           </div>
-          <!-- 📊 채널 운영 평가 — 스냅샷 eval_summary 3줄(흐름·주의·진행) -->
-          <div class="eval-box hidden" id="tr-eval" role="status" aria-live="polite">
-            <div class="eval-head"><b>📊 채널 운영 평가</b><span id="tr-eval-when">-</span></div>
-            <div class="eval-list" id="tr-eval-list"></div>
-          </div>
         </div>
-        <div class="stat-grid">
+        <!-- 📊 채널 운영 평가 — 스냅샷 eval_summary 3줄(흐름·주의·진행) -->
+        <div class="eval-box hidden" id="tr-eval" role="status" aria-live="polite">
+          <div class="eval-head"><b>📊 채널 운영 평가</b><span id="tr-eval-when">-</span></div>
+          <div class="eval-list" id="tr-eval-list"></div>
+        </div>
+        <div class="stat-grid" role="group" aria-label="오늘 현황">
           <div class="stat"><span>채널 조회 합계</span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em><div id="tr-views-delta" class="delta-line"></div></div>
           <div class="stat"><span>인포크</span><strong id="tr-inpock">-</strong><em id="tr-inpock-sub">-</em><div id="tr-inpock-delta" class="delta-line"></div><em id="tr-inpock-count" class="stat-count">-</em></div>
           <div class="stat"><span>쿠팡 파트너스</span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em><div id="tr-coupang-delta" class="delta-line"></div><em id="tr-coupang-count" class="stat-count">-</em></div>
@@ -235,7 +235,6 @@
             <button id="lspk-down" class="btn small ghost" type="button" aria-label="볼륨 10% 내리기">−10%</button>
             <input id="lspk-range" class="spk-range" type="range" min="0" max="80" step="5" value="45" aria-label="구글 미니 스피커 볼륨">
             <b class="spk-val" id="lspk-val">—</b>
-            <button id="lspk-up" class="btn small ghost" type="button" aria-label="볼륨 10% 올리기">+10%</button>
             <button id="lspk-mute-btn" class="btn small" type="button">음소거</button>
             <button id="lspk-apply" class="btn small primary" type="button">볼륨 적용</button>
           </div>
