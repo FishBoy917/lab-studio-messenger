@@ -1,0 +1,198 @@
+# -*- coding: utf-8 -*-
+"""mw_upload.py — P2 승인본 채널별 업로드(dry-run 기본) + 홍보 후속 트리거 (2026-12-18)
+
+흐름
+  mp4_reviews.status='approved' → upload_precheck(승인·해시·중복) → build_upload_payload(채널별)
+  → upload_review: LAB_UPLOAD_MODE 기본 'dry' → 실제 YouTube API 호출 없이 payload 검증만 하고
+    가짜 video id(`dry-run-…`)를 돌려준다. 'live' 는 YouTube Data API v3 OAuth 리프레시 토큰 필요(서버에 아직 없음).
+  → promo_followup: 홍보팀(모아) 후속 task + W1 `schedule_runs` done 체크인(오늘의 promo-1000 / promo-1600)
+
+연결: worker/mw_a1_followup.py (20초 주기) · worker/mw_youtube.upload_precheck
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime
+
+from mw_core import KST, lit, log
+
+# 채널별 업로드 메타 (채널 ID·해시태그 등은 6채널 기준 요약 — 정규 채널 설정 화면 값을 그대로 쓴다)
+CHANNEL_UPLOAD_META = {
+    "comma": {"name": "쉼표의자리", "shopping": True, "category_id": "26",
+              "hashtags": ["#쉼표의자리", "#생활꿀템", "#자취꿀템", "#원룸살림"]},
+    "commafinds": {"name": "쉼표 직구템", "shopping": True, "category_id": "26",
+                   "hashtags": ["#쉼표직구템", "#알리직구", "#직구꿀템", "#가성비템"]},
+    "vector": {"name": "벡터 라이더 랩", "shopping": False, "category_id": "27",
+               "hashtags": ["#배달라이더", "#라이더정보", "#배달수수료", "#벡터라이더랩"]},
+    "lighthouse": {"name": "등대지기", "shopping": False, "category_id": "27",
+                   "hashtags": ["#등대지기", "#시니어정보", "#복지혜택", "#2026년"]},
+    "gakkeum": {"name": "가끔,상추", "shopping": False, "category_id": "22",
+                "hashtags": ["#가끔상추", "#수경재배", "#상추키우기", "#집에서키우기"]},
+    "nyunkkambbak": {"name": "눈깜빡", "shopping": False, "category_id": "24",
+                     "hashtags": ["#눈깜빡", "#착시", "#opticalillusion", "#shorts"]},
+}
+
+
+def _meta(channel: str) -> dict:
+    return CHANNEL_UPLOAD_META.get(channel or "vector", CHANNEL_UPLOAD_META["vector"])
+
+
+def _jsonb(value) -> str:
+    return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
+
+
+# ---------------------------------------------------------------- 채널별 업로드 파라미터
+def build_upload_payload(row: dict) -> dict:
+    """mp4_reviews 행 → YouTube Data API videos.insert 요청 본문(snippet/status) 초안."""
+    ch = row.get("channel") or "vector"
+    meta = _meta(ch)
+    title = str(row.get("title") or "").strip()[:100]
+    link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
+    hashtags = " ".join(meta["hashtags"])
+    desc_lines = [title, "", f"{meta['name']} 쇼츠"]
+    if link:
+        desc_lines.append(f"참고: {link}")
+    if meta["shopping"]:
+        desc_lines.append("상품 링크는 프로필(인포크 life.market)에 있어요.")
+    desc_lines += ["", "이 영상은 AI 음성·편집이 사용되었습니다.", hashtags]
+    description = "\n".join(desc_lines)[:5000]
+    return {
+        "snippet": {
+            "title": title or meta["name"],
+            "description": description,
+            "tags": list(meta["hashtags"]),
+            "categoryId": meta["category_id"],
+            "defaultLanguage": "ko",
+            "defaultAudioLanguage": "ko",
+        },
+        "status": {
+            "privacyStatus": "private",          # 공개 예약(08:30 / 21:30)은 별도 공개 전환 규칙이 맡는다
+            "madeForKids": False,
+            "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": True,      # AI 고지 ON (6채널 공통)
+        },
+    }
+
+
+def validate_payload(payload: dict) -> list[str]:
+    errors = []
+    snippet = payload.get("snippet") or {}
+    title = str(snippet.get("title") or "")
+    if not title.strip():
+        errors.append("제목 없음")
+    if len(title) > 100:
+        errors.append("제목 100자 초과")
+    if len(str(snippet.get("description") or "")) > 5000:
+        errors.append("설명 5000자 초과")
+    if len(",".join(snippet.get("tags") or [])) > 500:
+        errors.append("태그 500자 초과")
+    if not snippet.get("categoryId"):
+        errors.append("categoryId 없음")
+    return errors
+
+
+def build_pinned_comment(row: dict) -> str:
+    """업로드 후 홍보팀이 고정댓글로 달 초안."""
+    meta = _meta(row.get("channel"))
+    title = str(row.get("title") or "").strip()
+    link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
+    if meta["shopping"]:
+        tail = "상품 링크는 프로필 인포크(life.market)에 있어요. 광고·제휴 링크가 포함되어 있습니다."
+    else:
+        tail = "출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요."
+    return f"📌 {title}\n{tail}" + (f"\n{link}" if link else "")
+
+
+# ---------------------------------------------------------------- 업로드 (dry-run 기본)
+def upload_review(db, row: dict) -> dict:
+    """승인된 mp4_reviews 행을 채널에 업로드한다. 기본은 dry-run(실제 API 호출 없음)."""
+    import mw_youtube
+    review_id = str(row.get("id") or "")
+    pre = mw_youtube.upload_precheck(db, review_id)
+    if not pre.get("ok"):
+        return {"ok": False, "reason": pre.get("reason") or "업로드 게이트 불통과"}
+    payload = build_upload_payload(row)
+    errors = validate_payload(payload)
+    if errors:
+        return {"ok": False, "reason": "업로드 파라미터 오류: " + "; ".join(errors)}
+
+    mode = (os.environ.get("LAB_UPLOAD_MODE") or "dry").strip().lower()
+    if mode == "live":
+        refresh = (os.environ.get("YOUTUBE_OAUTH_REFRESH_TOKEN") or "").strip()
+        client_id = (os.environ.get("YOUTUBE_OAUTH_CLIENT_ID") or "").strip()
+        client_secret = (os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET") or "").strip()
+        if not (refresh and client_id and client_secret):
+            return {"ok": False, "reason": "YouTube OAuth 토큰 없음 — YOUTUBE_OAUTH_* 환경변수 필요"}
+        return {"ok": False, "reason": "live 업로드는 아직 배선 전(YouTube OAuth 붙임 후 사용) — dry 모드로 검증하세요"}
+    video_id = "dry-run-" + review_id[:8]
+    log("INFO", f"업로드 dry-run 검증 완료 {review_id[:8]} · {payload['snippet']['title'][:50]}")
+    return {"ok": True, "mode": "dry_run", "video_id": video_id, "url": "", "payload": payload}
+
+
+# ---------------------------------------------------------------- 홍보팀 후속 + W1 체크인
+def promo_followup(db, row: dict, upload: dict) -> dict:
+    """업로드 완료 → 홍보팀(모아) 후속 task + 오늘의 promo 슬롯 schedule_runs done 체크인."""
+    meta = _meta(row.get("channel"))
+    review_id = str(row.get("id") or "")
+    title = str(row.get("title") or "")
+    video_id = str(upload.get("video_id") or "")
+    link = str(((row.get("meta") or {}) or {}).get("link") or "")
+    pin = build_pinned_comment(row)
+    if meta["shopping"]:
+        rules = (
+            "■ 채널: 쇼핑 2곳 규칙\n"
+            "- 인포크(life.market) 상품 등록·동기화 (scripts/sync_partner_counts.py)\n"
+            "- @comma.seat 인스타 릴스·스레드 게시 (상품 실물 노출 필수)\n"
+            "- 유튜브 고정댓글: 제휴 링크 + 출처\n"
+        )
+    else:
+        rules = (
+            "■ 채널: 정보성 4곳 규칙\n"
+            "- 유튜브 고정댓글 게시: 출처·링크\n"
+            "- 유튜브 커뮤니티 게시(커뮤니티 글쓰기 탭 사용 가능한 계정만)\n"
+        )
+    desc = "\n".join([
+        "■ P2 승인 → 업로드 완료 자동 후속 (홍보팀)",
+        f"- 채널: {meta['name']} ({row.get('channel') or ''})",
+        f"- 제목: {title}",
+        f"- 업로드 영상 ID: {video_id}" + (" (dry-run 검증)" if upload.get("mode") == "dry_run" else ""),
+        f"- 업로드 링크: {upload.get('url') or '(dry-run — 실제 링크 없음)'}",
+        f"- mp4_review_id: {review_id}",
+        f"- W1 슬롯: {row.get('slot_key') or '-'} · {row.get('run_date') or '-'}",
+        "",
+        rules.strip(),
+        "",
+        "■ 고정댓글 초안",
+        pin,
+        ("\n■ 참고 링크: " + link) if link else "",
+    ])[:4000]
+    task_title = f"[홍보 후속] {meta['name']} · {title}"[:190]
+    created_by = "(select representative_user_id from app_private.settings where singleton)"
+    data = db.q(
+        "insert into public.tasks (title, description, status, assignee, created_by) values ("
+        + lit(task_title) + ", " + lit(desc) + ", 'pending', '모아', " + created_by + ") returning id::text as id"
+    )
+    task_id = str(data[0]["id"]) if isinstance(data, list) and data else ""
+
+    # W1 schedule_runs done 체크인 — 오늘의 홍보 슬롯(10시 전 → promo-1000, 그 뒤 → promo-1600)
+    now = datetime.now(KST)
+    run_date = now.date().isoformat()
+    slot_key = "promo-1000" if now.hour < 10 else "promo-1600"
+    note = (f"[홍보 후속 체크인] {meta['name']} · {title[:70]} → task #"
+            + (task_id[:8] if task_id else "?"))
+    ev = {"mp4_review_id": review_id, "promo_task_id": task_id, "upload_video_id": video_id,
+          "channel": row.get("channel") or "", "upload_mode": upload.get("mode") or ""}
+    db.q(
+        "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
+        "note, link_url, evidence, source, tries, updated_at) values ("
+        + lit(slot_key) + ", " + lit(run_date) + "::date, 1, 'done', now(), now(), " + lit(note)
+        + ", " + lit(str(upload.get("url") or "")) + ", " + _jsonb(ev) + ", 'cron', 1, now()) "
+        "on conflict (slot_key, run_date, attempt) do update set "
+        "status = 'done', finished_at = now(), updated_at = now(), "
+        "note = case when public.schedule_runs.note = '' then excluded.note "
+        "            else public.schedule_runs.note || ' | ' || excluded.note end, "
+        "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence"
+    )
+    log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} + W1 {slot_key} done 체크인 ({run_date})")
+    return {"task_id": task_id, "slot_key": slot_key, "run_date": run_date}

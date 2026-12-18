@@ -267,6 +267,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - 슬롯 하나가 실패해도 나머지는 계속 본다
             log("ERROR", f"루틴 판단 오류 {slot_key}: {str(error)[:200]}")
 
+    # 2026-12-18: P2 승인/수정 후속 루프 (mp4_reviews) — 매 tick(≈20초) 확인
+    try:
+        from mw_a1_followup import tick_followup
+        tick_followup(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속 루프 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
     return ran
 

@@ -437,7 +437,7 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
 
 # ---------------------------------------------------------------- mux
 def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
-                fps: int, bgm: str | None, bgm_volume: float) -> None:
+                fps: int, bgm: str | None, bgm_volume: float, motion: bool = False) -> None:
     ff = need_tool("ffmpeg")
     vlist = work / "video_list.txt"
     vlist.write_text("".join(
@@ -455,6 +455,17 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
          "-vf", f"scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p",
          "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-t", f"{total:.3f}", str(tmp_v)],
         "영상 프레임 합치기")
+
+    if motion:
+        # F6 구도·짜임새 게이트(정지 화면 금지): 전체 타임라인에 약한 줌인을 건다(장면 전환은 그대로).
+        w, h = _SIZE["w"], _SIZE["h"]
+        tmp_m = work / "video_motion.mp4"
+        run([ff, "-y", "-v", "error", "-i", str(tmp_v),
+             "-vf", (f"zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                     f":d=1:s={w}x{h}:fps={fps},format=yuv420p"),
+             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-t", f"{total:.3f}", str(tmp_m)],
+            "움직임(줌) 적용")
+        tmp_v = tmp_m
 
     have_audio = any(sc.audio for sc in scenes)
     tmp_a = work / "audio_only.m4a"
@@ -519,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workdir", default=None)
     ap.add_argument("--keep", action="store_true", help="중간 파일 보관")
     ap.add_argument("--srt", action="store_true", help="옆에 .srt 자막도 남긴다")
+    ap.add_argument("--motion", action="store_true", help="약한 줌(움직임)을 넣는다(F6 정지 화면 방지)")
     args = ap.parse_args(argv)
 
     need_tool("ffmpeg")
@@ -544,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
-    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume)
+    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, motion=args.motion)
 
     if args.srt:
         write_srt(p.scenes, out.with_suffix(".srt"))

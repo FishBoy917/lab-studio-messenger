@@ -1,0 +1,182 @@
+# -*- coding: utf-8 -*-
+"""mw_a1_followup.py — P2 결재 후속 루프 (20초 주기 · mw_routines.tick 끝에서 호출, 2026-12-18)
+
+① status='revision' · followup_state='' → 대표 코멘트를 읽어 재제작(같은 채널) → 마크 재검수
+   → 통과하면 새 mp4_reviews 행(status pending · revision_round+1 · parent_id=원본) 생성
+   → 원본 followup_state='revised'. 실패면 원본 followup_state='failed'.
+② status='approved' · upload_status='' → upload_precheck → mw_upload.upload_review(dry-run 기본)
+   → upload_status/upload_video_id/upload_url 기록 → promo_followup(홍보팀 task + W1 promo 슬롯 done 체크인)
+   → followup_state='promo_done'.
+③ hold · pending → 자동 동작 없음(대표 재결재 대기).
+
+동시성: `update … where id=… and followup_state=''` (또는 upload_status='') 조건부 update 로 한 번만 집는다.
+"""
+from __future__ import annotations
+
+import json
+
+from mw_core import lit, log
+
+MAX_REVISION_ROUND = 3
+
+
+def _rows(db, sql: str) -> list:
+    data = db.q(sql)
+    if isinstance(data, list) and data:
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        return value or []
+    return []
+
+
+def _jsonb(value) -> str:
+    return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
+
+
+# ---------------------------------------------------------------- ① 수정 요청 → 재제작
+def _run_revisions(db) -> int:
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, channel, channel_name, title, coalesce(comment,'') as comment,
+             revision_round, coalesce(slot_key,'') as slot_key, coalesce(run_date::text,'') as run_date,
+             coalesce(meta,'{}'::jsonb) as meta
+      from public.mp4_reviews
+      where status = 'revision' and followup_state = ''
+      order by updated_at limit 2
+    ) r
+    """)
+    done = 0
+    for row in rows:
+        rid = row["id"]
+        claimed = db.q(
+            "update public.mp4_reviews set followup_state = 'revising', updated_at = now() "
+            f"where id = {lit(rid)}::uuid and followup_state = '' returning id::text as id"
+        )
+        if not isinstance(claimed, list) or not claimed:
+            continue
+        done += 1
+        try:
+            if int(row.get("revision_round") or 0) >= MAX_REVISION_ROUND:
+                db.q(
+                    "update public.mp4_reviews set followup_state = 'failed', updated_at = now(), "
+                    "meta = coalesce(meta, '{}'::jsonb) || '{\"followup_error\":\"revision_limit\"}'::jsonb "
+                    f"where id = {lit(rid)}::uuid"
+                )
+                log("WARN", f"P2 수정 요청 {rid[:8]} — 최대 {MAX_REVISION_ROUND}회 재제작 도달, 수동 검토 필요")
+                continue
+            from mw_a1_producer import produce_video
+            meta = row.get("meta") or {}
+            comment = row.get("comment") or ""
+            job = {
+                "channel": row.get("channel"), "channel_name": row.get("channel_name"),
+                "topic": meta.get("topic") or row.get("title") or "",
+                "memo": meta.get("memo") or "", "link": meta.get("link") or "",
+                "task_id": meta.get("task_id") or "", "slot_key": row.get("slot_key") or "",
+                "run_date": row.get("run_date") or "", "source": "revision",
+            }
+            log("INFO", f"P2 수정 요청 {rid[:8]} → 재제작 시작 · 코멘트: {comment[:60]!r}")
+            result = produce_video(
+                db, job, revision_round=int(row.get("revision_round") or 0) + 1,
+                parent_id=rid, revision_note=comment, comment=comment,
+            )
+            if result.get("ok"):
+                db.q(
+                    "update public.mp4_reviews set followup_state = 'revised', updated_at = now() "
+                    f"where id = {lit(rid)}::uuid"
+                )
+                log("INFO", f"P2 수정 요청 {rid[:8]} → 새 pending #{str(result.get('review_id'))[:8]} 등록 완료")
+            else:
+                verdict = result.get("verdict") or {}
+                err = {"followup_error": "mark_fail", "mark_summary": verdict.get("summary") or "",
+                       "mark_model": verdict.get("model") or "", "new_video_url": result.get("video_url") or ""}
+                db.q(
+                    "update public.mp4_reviews set followup_state = 'failed', updated_at = now(), "
+                    f"meta = coalesce(meta, '{{}}'::jsonb) || {_jsonb(err)} where id = {lit(rid)}::uuid"
+                )
+                log("WARN", f"P2 수정 요청 {rid[:8]} 재제작 → 마크 재검수 불합격: {str(verdict.get('summary') or '')[:120]}")
+        except Exception as error:  # noqa: BLE001
+            log("ERROR", f"P2 수정 재제작 실패 {rid[:8]}: {type(error).__name__}: {str(error)[:200]}")
+            db.q(
+                "update public.mp4_reviews set followup_state = 'failed', updated_at = now(), "
+                f"meta = coalesce(meta, '{{}}'::jsonb) || {_jsonb({'followup_error': str(error)[:300]})} "
+                f"where id = {lit(rid)}::uuid"
+            )
+    return done
+
+
+# ---------------------------------------------------------------- ② 승인 → 업로드 → 홍보
+def _run_approved(db) -> int:
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, channel, channel_name, title, file_path, file_hash, slot_key,
+             coalesce(run_date::text,'') as run_date, coalesce(meta,'{}'::jsonb) as meta
+      from public.mp4_reviews
+      where status = 'approved' and upload_status = ''
+        and followup_state in ('', 'approved_ready')
+      order by updated_at limit 2
+    ) r
+    """)
+    done = 0
+    for row in rows:
+        rid = row["id"]
+        claimed = db.q(
+            "update public.mp4_reviews set followup_state = 'uploading', updated_at = now() "
+            f"where id = {lit(rid)}::uuid and status = 'approved' and upload_status = '' "
+            "returning id::text as id"
+        )
+        if not isinstance(claimed, list) or not claimed:
+            continue
+        done += 1
+        try:
+            from mw_upload import upload_review, promo_followup
+            res = upload_review(db, row)
+            if not res.get("ok"):
+                reason = str(res.get("reason") or "업로드 실패")
+                db.q(
+                    "update public.mp4_reviews set upload_status = 'failed', followup_state = 'failed', "
+                    "updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                    f"{_jsonb({'upload_error': reason[:300]})} where id = {lit(rid)}::uuid"
+                )
+                log("WARN", f"P2 업로드 실패 {rid[:8]} — {reason[:160]}")
+                continue
+            db.q(
+                "update public.mp4_reviews set upload_status = " + lit(res.get("mode") or "dry_run")
+                + ", upload_video_id = " + lit(res.get("video_id") or "")
+                + ", upload_url = " + lit(res.get("url") or "")
+                + ", uploaded_at = now(), updated_at = now() where id = " + lit(rid) + "::uuid"
+            )
+            row2 = {**row, "upload_status": res.get("mode"), "upload_video_id": res.get("video_id")}
+            promo = promo_followup(db, row2, res)
+            db.q(
+                "update public.mp4_reviews set promo_task_id = " + (lit(promo["task_id"]) + "::uuid" if promo.get("task_id") else "null")
+                + ", promoted_at = now(), followup_state = 'promo_done', updated_at = now() where id = " + lit(rid) + "::uuid"
+            )
+            log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')}) → 홍보 후속 task #{str(promo.get('task_id'))[:8]}")
+        except Exception as error:  # noqa: BLE001
+            log("ERROR", f"P2 승인 후속 실패 {rid[:8]}: {type(error).__name__}: {str(error)[:200]}")
+            db.q(
+                "update public.mp4_reviews set followup_state = 'failed', updated_at = now(), "
+                f"meta = coalesce(meta, '{{}}'::jsonb) || {_jsonb({'upload_error': str(error)[:300]})} "
+                f"where id = {lit(rid)}::uuid"
+            )
+    return done
+
+
+# ---------------------------------------------------------------- tick
+def tick_followup(db) -> dict:
+    """mw_routines.tick 끝에서 매 tick(≈20초) 호출."""
+    rev = 0
+    app = 0
+    try:
+        rev = _run_revisions(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(revision) 오류: {str(error)[:160]}")
+    try:
+        app = _run_approved(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(approved) 오류: {str(error)[:160]}")
+    return {"revisions": rev, "approved": app}

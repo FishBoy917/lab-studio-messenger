@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -13,6 +15,43 @@ from datetime import datetime
 
 from mw_core import DB, KST, MOA_BRIEF_PATH, UA, lit, log
 from mw_config import TASK_MARKER_RE
+
+# ---------------------------------------------------------------- P2 MP4 업로드 게이트 (2026-12-18)
+UUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+
+
+def upload_precheck(db: DB, review_id: str, current_hash: str | None = None) -> dict:
+    """P2 업로드 게이트 — approved 확정 + 파일 해시 일치 + 아직 업로드 안 한 건만 통과.
+
+    mp4_reviews.status != 'approved' / 해시 불일치(승인 뒤 파일 바뀜) / upload_video_id 있음 → {"ok": False, "reason"}.
+    """
+    if not review_id or not UUID_RE.match(str(review_id)):
+        return {"ok": False, "reason": "잘못된 review_id"}
+    rows = db.q(
+        "select id::text, status, coalesce(file_hash,'') as file_hash, coalesce(file_path,'') as file_path, "
+        "coalesce(upload_video_id,'') as upload_video_id from public.mp4_reviews "
+        f"where id = {lit(str(review_id))}::uuid"
+    )
+    if not isinstance(rows, list) or not rows:
+        return {"ok": False, "reason": "검수 행 없음"}
+    row = rows[0]
+    if row.get("status") != "approved":
+        return {"ok": False, "reason": "승인되지 않음 (status=" + str(row.get("status")) + ")"}
+    if str(row.get("upload_video_id") or "").strip():
+        return {"ok": False, "reason": "이미 업로드됨 (" + str(row.get("upload_video_id")) + ")"}
+    stored = str(row.get("file_hash") or "")
+    digest = current_hash
+    if not digest:
+        path = str(row.get("file_path") or "")
+        if path and os.path.exists(path):
+            h = hashlib.sha256()
+            with open(path, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    h.update(chunk)
+            digest = h.hexdigest()
+    if stored and digest and digest != stored:
+        return {"ok": False, "reason": "승인 뒤 파일이 바뀜"}
+    return {"ok": True, "reason": "업로드 가능", "row": row}
 
 # ---------------------------------------------------------------- 유튜브 링크 (마크)
 YT_URL_RE = re.compile(

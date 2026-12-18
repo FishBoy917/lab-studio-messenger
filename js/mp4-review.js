@@ -1,0 +1,294 @@
+/* =====================================================================
+   🎬 mp4-review.js — P2: 최종 MP4 검수·승인 결재 화면 (2026-12-18)
+   - Supabase public.mp4_reviews 실데이터를 읽어 카드(영상 미리보기·마크 1차 검수·정보)로 보여 준다.
+   - 대표가 [✅ 승인] [⏸ 보류] [✏️ 수정 + 코멘트] → RPC mp4_review_decide → 상태 전이.
+   - approved 만 업로드 가능(그 외엔 "업로드 불가" 표시). 승인 후 워커가 업로드(dry-run 검증)·홍보 후속을 집는다.
+   연결: js/tabs.js(setTab('mp4')→renderMp4Review) · index.html(#tab-mp4) · js/week.js(드로어 → window.mp4Review.focus)
+   ===================================================================== */
+import { supabase } from './core.js';
+
+const CHANNEL_NAMES = {
+  gakkeum: '가끔,상추', vector: '벡터 라이더 랩', lighthouse: '등대지기',
+  comma: '쉼표의자리', nyunkkambbak: '눈깜빡', commafinds: '쉼표 직구템'
+};
+const STATUS_META = {
+  pending:  { icon: '⏳', label: '승인 대기', cls: 'pending' },
+  approved: { icon: '✅', label: '승인',      cls: 'approved' },
+  hold:     { icon: '⏸', label: '보류',      cls: 'hold' },
+  revision: { icon: '✏️', label: '수정 요청', cls: 'revision' }
+};
+const FILTERS = [
+  { key: 'all', label: '전체' },
+  { key: 'pending', label: '⏳ 승인 대기' },
+  { key: 'approved', label: '✅ 승인' },
+  { key: 'hold', label: '⏸ 보류' },
+  { key: 'revision', label: '✏️ 수정' }
+];
+
+const state = {
+  ready: false,
+  rows: [],
+  filter: 'all',
+  busy: '',
+  loadSeq: 0,
+  focusId: '',
+  timer: null
+};
+
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function fmtTs(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  try {
+    return d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch (_) { return d.toISOString().replace('T', ' ').slice(5, 16); }
+}
+function fmtDur(sec) {
+  const n = Number(sec);
+  if (!isFinite(n) || n <= 0) return '-';
+  return (Math.round(n * 10) / 10).toFixed(1) + '초';
+}
+function fmtSize(b) {
+  const n = Number(b);
+  if (!isFinite(n) || n <= 0) return '-';
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + 'MB';
+  return Math.round(n / 1024) + 'KB';
+}
+function channelName(r) {
+  return r.channel_name || CHANNEL_NAMES[r.channel] || r.channel || '-';
+}
+
+/* ---------- 초기화 ---------- */
+export function initMp4Review() {
+  if (state.ready) return;
+  state.ready = true;
+
+  const list = $('mp4-list');
+  if (list) {
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mp4-act]');
+      if (!btn) return;
+      const card = btn.closest('[data-mp4-id]');
+      if (!card) return;
+      decide(card.dataset.mp4Id, btn.dataset.mp4Act);
+    });
+  }
+  const filters = $('mp4-summary');
+  if (filters) {
+    filters.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mp4-filter]');
+      if (!btn) return;
+      state.filter = btn.dataset.mp4Filter || 'all';
+      paint();
+    });
+  }
+  $('mp4-refresh')?.addEventListener('click', () => loadMp4());
+
+  // 이 탭이 보일 때만 15초마다 자동 재조회 (워커가 승인/수정 후속을 반영한 결과를 따라간다)
+  clearInterval(state.timer);
+  state.timer = setInterval(() => {
+    const pane = $('tab-mp4');
+    if (!pane || pane.classList.contains('hidden')) return;
+    if (state.busy) return;
+    loadMp4(true);
+  }, 15000);
+}
+
+export function renderMp4Review() {
+  initMp4Review();
+  loadMp4();
+}
+
+export async function loadMp4(silent = false) {
+  const seq = ++state.loadSeq;
+  try {
+    const { data, error } = await supabase
+      .from('mp4_reviews')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(60);
+    if (seq !== state.loadSeq) return;
+    if (error) throw error;
+    state.rows = Array.isArray(data) ? data : [];
+    paint();
+  } catch (err) {
+    if (seq !== state.loadSeq) return;
+    const box = $('mp4-list');
+    if (box && !silent) {
+      box.innerHTML = '<div class="mp4-empty">목록을 불러오지 못했습니다: ' + esc(err && err.message ? err.message : err) + '</div>';
+    }
+  }
+}
+
+/* ---------- 그리기 ---------- */
+function counts() {
+  const c = { all: state.rows.length, pending: 0, approved: 0, hold: 0, revision: 0 };
+  for (const r of state.rows) if (c[r.status] != null) c[r.status] += 1;
+  return c;
+}
+
+function paint() {
+  const c = counts();
+  const sum = $('mp4-summary');
+  if (sum) {
+    sum.innerHTML = FILTERS.map((f) => (
+      '<button type="button" class="mp4-sum-chip mp4-sum-' + f.key + (state.filter === f.key ? ' on' : '') +
+      '" data-mp4-filter="' + f.key + '" aria-pressed="' + (state.filter === f.key) + '">' +
+      esc(f.label) + ' <b>' + c[f.key] + '</b></button>'
+    )).join('');
+  }
+  const meta = $('mp4-meta');
+  if (meta) meta.textContent = state.rows.length ? ('최근 ' + state.rows.length + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '아직 검수 대기 MP4가 없습니다';
+
+  const box = $('mp4-list');
+  if (!box) return;
+  const rows = state.rows.filter((r) => state.filter === 'all' || r.status === state.filter);
+  if (!rows.length) {
+    box.innerHTML = '<div class="mp4-empty">' + (state.rows.length ? '이 상태의 MP4가 없습니다.' : '아직 등록된 MP4가 없습니다. W1 긴급 편성이나 사전제작 슬롯이 영상을 만들고 마크 1차 검수를 통과하면 여기에 승인 대기로 올라옵니다.') + '</div>';
+    return;
+  }
+  box.innerHTML = rows.map(cardHtml).join('');
+
+  // W1 드로어에서 넘어온 카드 강조
+  if (state.focusId) {
+    const el = document.getElementById('mp4-card-' + state.focusId);
+    if (el) {
+      el.classList.add('is-focus');
+      try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      state.focusId = '';
+    }
+  }
+}
+
+function markBlock(r) {
+  if (!r.mark_overall) return '';
+  const ok = r.mark_overall === 'pass';
+  const badge = ok ? '✅ 통과' : '❌ 불합격';
+  const detail = r.mark_result && Object.keys(r.mark_result || {}).length
+    ? '<details class="mp4-mark-detail"><summary>마크 1차 검수 항목 자세히</summary><pre>' + esc(JSON.stringify(r.mark_result, null, 1).slice(0, 4000)) + '</pre></details>'
+    : '';
+  return '<div class="mp4-mark ' + (ok ? 'pass' : 'fail') + '">'
+    + '<div class="mp4-mark-head"><span class="mp4-mark-badge">마크 1차 시청각 검수 ' + badge + '</span>'
+    + '<span class="mp4-mark-model">' + esc(r.mark_model || '') + '</span></div>'
+    + (r.mark_summary ? '<div class="mp4-mark-sum">' + esc(r.mark_summary) + '</div>' : '')
+    + detail + '</div>';
+}
+
+function uploadBlock(r) {
+  if (r.status !== 'approved') {
+    return '<div class="mp4-gate off">🔒 승인 확정 건만 업로드할 수 있습니다 (현재 ' + esc((STATUS_META[r.status] || {}).label || r.status) + ')</div>';
+  }
+  let bits = [];
+  if (r.upload_status === 'uploaded') bits.push('📤 업로드 완료 · ' + (r.upload_video_id ? '<code>' + esc(r.upload_video_id) + '</code>' : ''));
+  else if (r.upload_status === 'dry_run') bits.push('🧪 업로드 검증(dry-run) 완료 · <code>' + esc(r.upload_video_id || '') + '</code>');
+  else if (r.upload_status === 'failed') bits.push('⚠️ 업로드 실패 · ' + esc((r.meta && r.meta.upload_error) || ''));
+  else bits.push('⏳ 승인됨 — 업로드 게이트 대기중 (워커가 20초 안에 집습니다)');
+  if (r.upload_url) bits.push('<a class="drawer-link" href="' + esc(r.upload_url) + '" target="_blank" rel="noopener">유튜브 링크</a>');
+  if (r.promo_task_id) bits.push('📣 홍보 후속 task <code>#' + esc(String(r.promo_task_id).slice(0, 8)) + '</code>');
+  return '<div class="mp4-gate on">🔓 업로드 가능 — ' + bits.join(' · ') + '</div>';
+}
+
+function cardHtml(r) {
+  const st = STATUS_META[r.status] || { icon: '·', label: r.status, cls: 'pending' };
+  const video = r.video_url
+    ? '<video class="mp4-video" controls playsinline preload="metadata"' + (r.thumb_url ? ' poster="' + esc(r.thumb_url) + '"' : '') + ' src="' + esc(r.video_url) + '"></video>'
+    : '<div class="mp4-novideo">영상 URL 없음</div>';
+  const slot = r.slot_key
+    ? '<span class="mp4-slot">W1 <b>' + esc(r.slot_key) + '</b>' + (r.run_date ? ' · ' + esc(String(r.run_date).slice(0, 10)) : '') + '</span>'
+    : '';
+  const rev = r.revision_round > 0
+    ? '<span class="mp4-badge rev">수정 ' + esc(r.revision_round) + '차' + (r.parent_id ? ' · 원본 #' + esc(String(r.parent_id).slice(0, 8)) : '') + '</span>'
+    : '';
+  const note = r.revision_note
+    ? '<div class="mp4-revnote">✏️ 수정 요청: ' + esc(r.revision_note) + '</div>'
+    : '';
+  return '<article class="mp4-card st-' + esc(st.cls) + '" id="mp4-card-' + esc(r.id) + '" data-mp4-id="' + esc(r.id) + '">'
+    + '<div class="mp4-media">' + video + '</div>'
+    + '<div class="mp4-body">'
+    +   '<div class="mp4-head">'
+    +     '<span class="mp4-ch">' + esc(channelName(r)) + '</span>'
+    +     '<span class="mp4-st st-' + esc(st.cls) + '">' + st.icon + ' ' + esc(st.label) + '</span>'
+    +     rev
+    +   '</div>'
+    +   '<h3 class="mp4-title">' + esc(r.title) + '</h3>'
+    +   '<div class="mp4-info">'
+    +     '<span>🕒 ' + esc(fmtTs(r.created_at)) + '</span>'
+    +     '<span>⏱ ' + esc(fmtDur(r.duration_sec)) + '</span>'
+    +     '<span>💾 ' + esc(fmtSize(r.size_bytes)) + '</span>'
+    +     slot
+    +   '</div>'
+    +   (r.file_path ? '<div class="mp4-path">' + esc(r.file_path) + '</div>' : '')
+    +   note
+    +   markBlock(r)
+    +   uploadBlock(r)
+    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '">대표 코멘트 <em>(수정 요청 시 필수)</em></label>'
+    +   '<textarea id="mp4-c-' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="예: 첫 컷 숫자를 더 크게, 마지막 구독 문구 빼고…">' + esc(r.comment || '') + '</textarea>'
+    +   '<div class="mp4-actions">'
+    +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
+    +     '<button type="button" class="btn small" data-mp4-act="hold"' + (r.status === 'hold' ? ' disabled' : '') + '>⏸ 보류</button>'
+    +     '<button type="button" class="btn warn small" data-mp4-act="revision">✏️ 수정 요청</button>'
+    +     '<span class="mp4-reviewed">' + (r.reviewed_at ? '결재 ' + esc(fmtTs(r.reviewed_at)) + (r.reviewed_by ? ' · ' + esc(r.reviewed_by) : '') : '아직 결재 전') + '</span>'
+    +   '</div>'
+    + '</div>'
+    + '</article>';
+}
+
+/* ---------- 결재 ---------- */
+async function decide(id, status) {
+  if (!id || !status || state.busy) return;
+  const card = document.getElementById('mp4-card-' + id);
+  const ta = card ? card.querySelector('.mp4-comment') : null;
+  const comment = ta ? ta.value.trim() : '';
+  if (status === 'revision' && !comment) {
+    toast('✏️ 수정 요청에는 코멘트를 적어 주세요', true);
+    if (ta) ta.focus();
+    return;
+  }
+  state.busy = id;
+  if (card) card.classList.add('is-busy');
+  try {
+    const { error } = await supabase.rpc('mp4_review_decide', { p_id: id, p_status: status, p_comment: comment });
+    if (error) throw error;
+    const label = (STATUS_META[status] || {}).label || status;
+    toast(status === 'approved' ? '✅ 승인 — 업로드 게이트로 넘겼습니다'
+        : status === 'revision' ? '✏️ 수정 요청 — 워커가 코멘트대로 재제작·재검수합니다'
+        : status === 'hold' ? '⏸ 보류로 두었습니다' : '⏳ ' + label);
+    await loadMp4();
+  } catch (err) {
+    toast('결재 저장 실패: ' + (err && err.message ? err.message : err), true);
+  } finally {
+    state.busy = '';
+    if (card) card.classList.remove('is-busy');
+  }
+}
+
+/* ---------- W1 드로어에서 선택 카드로 이동 ---------- */
+export function focusMp4Review(id) {
+  if (!id) return;
+  state.filter = 'all';
+  state.focusId = String(id);
+  renderMp4Review();
+}
+
+let toastTimer = null;
+function toast(msg, bad) {
+  let el = document.getElementById('mp4-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'mp4-toast';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.className = 'mp4-toast' + (bad ? ' bad' : '') + ' show';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); }, 3800);
+}
+
+window.mp4Review = { focus: focusMp4Review, render: renderMp4Review, reload: loadMp4 };

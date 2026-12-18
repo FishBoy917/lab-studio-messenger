@@ -811,6 +811,15 @@ def handle_scout(ctx: dict) -> dict:
                          "candidates": len(stats)}}
 
 
+# ================================================================ A1 영상 사전제작 (2026-12-18)
+def handle_produce(ctx: dict) -> dict:
+    """W1 슬롯(긴급 편성 `schedule_emergency` 또는 계획 슬롯) 1건 → 대본 → TTS·FFmpeg
+    → 마크(GEMINI_API_KEY) 1차 시청각 검수 → mp4_reviews pending(대표 승인 대기).
+    러너가 반환 evidence(mp4_review_id·video_url·mark_overall) 를 schedule_runs 에 그대로 남긴다."""
+    from mw_a1_producer import run_production
+    return run_production(ctx["db"], ctx["slot"], ctx["slot_key"], ctx["run_date"])
+
+
 # ================================================================ 등록표
 HANDLERS = {
     "ledger": handle_ledger,
@@ -821,4 +830,5 @@ HANDLERS = {
     "grok": handle_grok,
     "news": handle_news,
     "scout": handle_scout,
+    "produce": handle_produce,
 }

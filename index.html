@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0c1424">
   <title>Lab Studio · 통합 관제실</title>
   <link rel="stylesheet" href="css/base.css?v=1">
-  <link rel="stylesheet" href="css/styles.css?v=2">
+  <link rel="stylesheet" href="css/styles.css?v=3">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -46,6 +46,7 @@
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
       <button id="tab-btn-week" class="tab" type="button" role="tab" aria-selected="false" data-tab="week">🗓️ 주간 시간표</button>
+      <button id="tab-btn-mp4" class="tab" type="button" role="tab" aria-selected="false" data-tab="mp4">🎬 MP4 결재<span class="n" id="tab-mp4-badge"></span></button>
       <button id="tab-btn-dev" class="tab" type="button" role="tab" aria-selected="false" data-tab="dev">💻 개발현황<span class="n" id="tab-dev-badge"></span></button>
       <button id="tab-btn-gems" class="tab" type="button" role="tab" aria-selected="false" data-tab="gems">💎 Gems</button>
     </nav>
@@ -299,6 +300,21 @@
         </div>
       </div>
     </section>
+    <!-- 🎬 MP4 검수·승인 결재 (P2) -->
+    <section id="tab-mp4" class="tabpane hidden">
+      <div class="page">
+        <div class="page-bar mp4-bar">
+          <h2>🎬 MP4 검수·승인 결재</h2>
+          <span class="badge">승인 확정 건만 업로드</span>
+          <span class="meta" id="mp4-meta"></span>
+          <div class="spacer" style="flex:1"></div>
+          <button id="mp4-refresh" class="btn ghost small" type="button">새로고침</button>
+        </div>
+        <div id="mp4-summary" class="mp4-summary" role="group" aria-label="결재 상태 요약·필터"></div>
+        <div id="mp4-list" class="mp4-list"></div>
+        <p class="meta" id="mp4-foot">마크(제미나이) 1차 시청각 검수를 통과한 MP4가 승인 대기로 올라옵니다. 대표님이 승인(approved)한 건만 업로드 게이트를 통과하고, 수정(revision)은 코멘트대로 재제작·재검수 후 다시 승인 대기로 돌아옵니다.</p>
+      </div>
+    </section>
     <!-- 탭 5: 💻 개발현황 (임시) — 로기 작업·개발 이력 대장 -->
     <section id="tab-dev" class="tabpane hidden">
       <div class="page">
@@ -374,7 +390,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=41"></script>
+  <script type="module" src="./js/main.js?v=42"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>

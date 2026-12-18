@@ -1,0 +1,598 @@
+# -*- coding: utf-8 -*-
+"""mw_a1_producer.py — A1 영상 사전제작 파이프라인 (2026-12-18)
+
+흐름
+  W1 슬롯(긴급 편성 `schedule_emergency` 또는 계획 슬롯) → job
+  → 대본(Gemini 무료 텍스트, 실패 시 템플릿) → TTS·FFmpeg (`scripts/shorts_assembler.py`)
+  → `D:\\LabStudio\\videos\\01_draft` → `02_review` → Supabase Storage(mp4-reviews)
+  → 마크(GEMINI_API_KEY) 1차 시청각 검수 → 통과 시 `public.mp4_reviews` 에 pending(대표 승인 대기)
+  → 핸들러 반환 evidence(mp4_review_id …) → 루틴 러너가 `schedule_runs` done(🟢) 기록
+
+연결
+  · worker/mw_routine_handlers.handle_produce(ctx) → run_production(...)
+  · worker/mw_a1_followup.py (revision 재제작) → produce_video(...)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from mw_core import KST, REPO_ROOT, lit, log, proc_flags
+
+VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
+DRAFT_DIR = VIDEO_ROOT / "01_draft"
+REVIEW_DIR = VIDEO_ROOT / "02_review"
+AUDIO_ROOT = Path(os.environ.get("LAB_AUDIO_ROOT") or r"D:\LabStudio\audio")
+ASSEMBLER = REPO_ROOT / "scripts" / "shorts_assembler.py"
+
+SUPABASE_URL = os.environ.get("LAB_SUPABASE_URL") or "https://odqxvjmllpmpbqgrdeyv.supabase.co"
+SUPABASE_PUBLISHABLE = os.environ.get("LAB_SUPABASE_PUBLISHABLE") or "sb_publishable_C-tvYUG7dEcsb9mD3qygqA_0g58WkJk"
+STORAGE_BUCKET = "mp4-reviews"
+
+# W1 채널 키 → 제작 설정 (notes/channel-formats-spec.json · 6채널 기준 요약)
+CHANNELS = {
+    "gakkeum": {"name": "가끔,상추", "voice": "ko-KR-SunHiNeural", "rate": "-8%", "accent": "#96EC84",
+                "bgm": "sangchu/sangchu-01.mp3", "min_s": 15, "max_s": 20,
+                "target": "수경재배·반려식물을 좋아하는 40~50대 여성"},
+    "vector": {"name": "벡터 라이더 랩", "voice": "ko-KR-InJoonNeural", "rate": "+12%", "accent": "#FFCA2E",
+               "bgm": "vector/vector-01.mp3", "min_s": 15, "max_s": 30,
+               "target": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더"},
+    "lighthouse": {"name": "등대지기", "voice": "ko-KR-SunHiNeural", "rate": "-5%", "accent": "#964832",
+                   "bgm": "beacon/beacon-01.mp3", "min_s": 50, "max_s": 58,
+                   "target": "복지·제도 정보가 필요한 40~70대 시니어"},
+    "comma": {"name": "쉼표의자리", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
+              "bgm": "comma/comma-01.mp3", "min_s": 16, "max_s": 20,
+              "target": "원룸·살림·생활용품을 직접 사는 20~40대 여성"},
+    "nyunkkambbak": {"name": "눈깜빡", "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
+                     "bgm": "blinking/blinking-01.mp3", "min_s": 8, "max_s": 10,
+                     "target": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
+    "commafinds": {"name": "쉼표 직구템", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
+                   "bgm": "jikgu/jikgu-01.mp3", "min_s": 16, "max_s": 20,
+                   "target": "알리·1688 직구 생활꿈템을 찾는 20~40대 여성"},
+}
+NAME_TO_KEY = {
+    "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
+    "등대지기": "lighthouse", "등대": "lighthouse", "쉼표의자리": "comma", "쉼표 직구템": "commafinds",
+    "쉼표직구템": "commafinds", "눈깜빡": "nyunkkambbak",
+}
+
+GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
+GEMINI_VIDEO_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash")
+
+
+# ====================================================================== 공통 도우미
+def _env(key: str) -> str:
+    return (os.environ.get(key) or "").strip()
+
+
+def _rows(db, sql: str) -> list:
+    data = db.q(sql)
+    if isinstance(data, list) and data:
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        return value or []
+    return []
+
+
+def _one(db, sql: str) -> dict:
+    rows = _rows(db, sql)
+    return rows[0] if rows else {}
+
+
+def _jsonb(value) -> str:
+    return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _tool(name: str) -> str:
+    found = shutil.which(name)
+    if not found:
+        raise RuntimeError(f"'{name}' 를 찾을 수 없습니다 (PATH 확인)")
+    return found
+
+
+def ffprobe_duration(path: Path) -> float:
+    out = subprocess.run(
+        [_tool("ffprobe"), "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", str(path)],
+        capture_output=True, encoding="utf-8", errors="replace", **proc_flags(),
+    )
+    try:
+        return float((out.stdout or "0").strip())
+    except ValueError:
+        return 0.0
+
+
+def _channel(channel_key: str) -> dict:
+    key = channel_key if channel_key in CHANNELS else NAME_TO_KEY.get(channel_key or "", "")
+    if not key:
+        key = "vector"
+    conf = dict(CHANNELS[key])
+    conf["key"] = key
+    return conf
+
+
+# ====================================================================== job (W1 슬롯 → 제작 단위)
+def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
+    """W1 슬롯(schedule_plan 행)에서 제작 job 을 만든다. 긴급 편성은 detail 에 소재가 들어 있다."""
+    d = slot.get("detail") or {}
+    base = {"slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or ""}
+    if d.get("emergency"):
+        ch = d.get("channel") or "vector"
+        conf = _channel(ch)
+        return {**base, "channel": conf["key"], "channel_name": d.get("channel_name") or conf["name"],
+                "topic": str(d.get("topic") or "").strip(),
+                "memo": str(d.get("memo") or "").strip(),
+                "link": str(d.get("link") or "").strip(),
+                "task_id": str(d.get("task_id") or ""),
+                "source": "emergency"}
+    return {**base, "channel": "", "channel_name": "", "topic": "", "memo": "", "link": "",
+            "task_id": "", "source": "plan"}
+
+
+def _pending_queue_jobs(db, base: dict) -> list:
+    """계획 슬롯용: 대기열(tasks)의 [긴급 영상제작]/[영상제작] pending 1건을 job 으로."""
+    jobs = []
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (
+      select id::text as id, title, coalesce(description,'') as description, created_at::text as created_at
+      from public.tasks
+      where status = 'pending'
+        and (title like '[긴급 영상제작]%' or title like '[영상제작]%')
+        and created_at > now() - interval '1 day'
+      order by created_at limit 4
+    ) t
+    """)
+    for r in rows:
+        text = (r.get("title") or "").replace("[긴급 영상제작]", "").replace("[영상제작]", "").strip()
+        name, _, topic = text.partition(" — ")
+        if not topic:
+            name, topic = "가끔,상추", text
+        conf = _channel(name.strip())
+        jobs.append({**base, "channel": conf["key"], "channel_name": conf["name"],
+                     "topic": topic.strip(), "memo": "", "link": "", "task_id": r.get("id") or "",
+                     "source": "plan"})
+    return jobs
+
+
+def _draft_scripts() -> list[Path]:
+    try:
+        return sorted([p for p in DRAFT_DIR.glob("*.json") if p.is_file()], key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return []
+
+
+# ====================================================================== 대본
+def _validate_script(data: dict) -> bool:
+    if not isinstance(data, dict):
+        return False
+    scenes = data.get("scenes")
+    if not isinstance(scenes, list) or len(scenes) < 2:
+        return False
+    clean = []
+    for s in scenes[:8]:
+        if not isinstance(s, dict):
+            return False
+        text = str(s.get("text") or "").strip()
+        tts = str(s.get("tts") or "").strip()
+        if not text or not (tts or text):
+            return False
+        clean.append({"text": text[:90], "tts": (tts or text)[:220]})
+    data["scenes"] = clean
+    first = data["scenes"][0]
+    last = data["scenes"][-1]
+    if not re.search(r"\d", first.get("text", "") + first.get("tts", "")):
+        return False
+    tail = (last.get("text", "") or "") + (last.get("tts", "") or "")
+    if ("구독" not in tail) and "?" not in tail and "요?" not in tail and "까?" not in tail:
+        return False
+    return True
+
+
+def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
+    topic = (job.get("topic") or job.get("title") or conf["name"] + " 새 소식").strip()
+    topic = re.sub(r"^https?://\S+$", "새로 나온 소식", topic)
+    memo = (job.get("memo") or "").strip()
+    nums = re.findall(r"\d[\d,\.]*", topic + " " + memo)
+    number = nums[0] if nums else "3"
+    scenes = [
+        {"text": f"{number}, 바로 확인해 보세요", "tts": f"{number}. {topic}. 지금 바로 확인해 보세요."},
+        {"text": topic[:40], "tts": f"{topic}에 대해 짧게 정리해 드립니다."},
+        {"text": "핵심만 짚어 드렸어요", "tts": "핵심만 빠르게 짚어 드렸어요. 직접 확인해 보시면 좋습니다."},
+        {"text": "궁금하셨나요? 구독해 주세요", "tts": "여러분은 어떻게 생각하세요? 궁금하셨다면 구독하고 다음 편도 봐 주세요."},
+    ]
+    if target_sec >= 40:
+        scenes = scenes[:1] + [
+            {"text": "무엇이 바뀌었을까요?", "tts": "오늘 바뀐 내용을 쉬운 말로 하나씩 설명해 드릴게요."},
+            {"text": topic[:40], "tts": f"{topic} 내용입니다. 어렵게 느껴지셨다면 이제 달라요."},
+            {"text": "신청 방법도 간단해요", "tts": "신청 방법은 생각보다 간단해요. 가까운 주민센터나 누리집에서 확인하시면 돼요."},
+            {"text": "주변에도 꼭 알려 주세요", "tts": "주변에도 꼭 알려 주세요. 부모님 댁도 한번 챙겨 보시고요."},
+            {"text": "기한을 꼭 지켜 주세요", "tts": "기한을 꼭 지켜 주세요. 지나면 받기 어려울 수 있어요."},
+            {"text": "더 자세한 내용은 공식 누리집에서", "tts": "더 자세한 내용은 공식 누리집에서 확인해 보세요."},
+            {"text": "궁금하셨나요? 구독해 주세요", "tts": "도움이 되셨나요? 궁금한 점은 댓글로 알려 주시고 구독해 두세요."},
+        ]
+        scenes = scenes[:1] + scenes[1:]
+    return {"title": topic[:70], "scenes": scenes}
+
+
+def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_hint: str = "") -> tuple[dict, str]:
+    """LLM(Gemini 무료 텍스트)로 대본 JSON 을 만들고, 검증 실패 시 템플릿으로 폴백한다."""
+    if target_sec is None:
+        target_sec = int(round((conf["min_s"] + conf["max_s"]) / 2))
+    topic = job.get("topic") or job.get("title") or job.get("slot_title") or ""
+    memo = job.get("memo") or ""
+    comment = job.get("comment") or ""
+    link = job.get("link") or ""
+    persona = ("당신은 유튜브 쇼츠 대본 작가입니다. 반드시 JSON 하나만 출력하세요.")
+    prompt = (
+        f"채널: {conf['name']} — 타겟: {conf['target']}\n"
+        f"주제: {topic}\n"
+        f"메모: {memo or '(없음)'}\n"
+        + (f"참고 링크: {link}\n" if link else "")
+        + (f"대표 수정 코멘트(반드시 반영): {comment}\n" if comment else "")
+        + (f"추가 지시: {extra_hint}\n" if extra_hint else "")
+        + f"\n조건:\n"
+        f"- 장면 3~5개. 각 장면은 {{\"text\": 화면 자막(짧게, 24자 이내), \"tts\": 낭독 문장(자연스러운 한국어, 40자 이내)}}\n"
+        f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. 한국어 TTS 는 1초에 약 5음절.\n"
+        f"- 첫 장면 text·tts에는 반드시 숫자(금액·일수·개수 등)를 넣어라.\n"
+        f"- 마지막 장면에는 시청자 질문과 '구독' 안내를 넣어라.\n"
+        f"- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
+        f"- 출력: {{\"title\": \"제목\", \"scenes\": [{{\"text\": \"...\", \"tts\": \"...\"}}]}}"
+    )
+    try:
+        from mw_gemini import call_gemini
+        for model in GEMINI_TEXT_MODELS:
+            try:
+                raw = call_gemini(model, persona, prompt)
+                m = re.search(r"\{.*\}", raw, re.S)
+                data = json.loads(m.group(0)) if m else None
+                if _validate_script(data):
+                    data = {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}
+                    return data, f"gemini:{model}"
+            except Exception as error:  # noqa: BLE001 - 다음 모델로
+                log("WARN", f"A1 대본 {model} 실패: {str(error)[:140]}")
+        raw = call_groq_safe(persona, prompt)
+        if raw:
+            m = re.search(r"\{.*\}", raw, re.S)
+            data = json.loads(m.group(0)) if m else None
+            if _validate_script(data):
+                return {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}, "groq"
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"A1 대본 LLM 실패 → 템플릿 폴백: {str(error)[:160]}")
+    return _fallback_script(job, conf, target_sec), "template"
+
+
+def call_groq_safe(persona: str, prompt: str) -> str:
+    try:
+        from mw_gemini import call_groq
+        return call_groq(persona, prompt)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# ====================================================================== 렌더 (shorts_assembler)
+def render_video(script: dict, conf: dict, video_id: str, channel_label: str) -> tuple[Path, Path, str]:
+    """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt)."""
+    DRAFT_DIR.mkdir(parents=True, exist_ok=True)
+    REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    bgm = AUDIO_ROOT / conf["bgm"] if conf.get("bgm") else None
+    script_json = {
+        "title": script.get("title") or video_id,
+        "voice": conf["voice"], "rate": conf["rate"], "volume": "+0%",
+        "accent": conf["accent"],
+        "bgm": str(bgm) if bgm and bgm.exists() else None,
+        "bgm_volume": 0.16,
+        "scenes": script["scenes"],
+    }
+    draft_json = DRAFT_DIR / f"{video_id}.json"
+    draft_json.write_text(json.dumps(script_json, ensure_ascii=False, indent=1), encoding="utf-8")
+    draft_mp4 = DRAFT_DIR / f"{video_id}.mp4"
+    cmd = [sys.executable, str(ASSEMBLER), "--script", str(draft_json), "--out", str(draft_mp4),
+           "--channel", channel_label, "--srt", "--motion"]
+    run = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                         timeout=420, **proc_flags())
+    if run.returncode != 0 or not draft_mp4.exists():
+        raise RuntimeError("shorts_assembler 실패: " + ((run.stderr or run.stdout or "")[-600:]))
+    review_mp4 = REVIEW_DIR / f"{video_id}.mp4"
+    shutil.move(str(draft_mp4), str(review_mp4))
+    srt_src = draft_mp4.with_suffix(".srt")
+    if srt_src.exists():
+        shutil.move(str(srt_src), str(review_mp4.with_suffix(".srt")))
+    return review_mp4, draft_json, (run.stdout or "")[-500:]
+
+
+# ====================================================================== Storage
+def upload_to_storage(local_path: Path, key: str) -> str:
+    url = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{key}"
+    data = local_path.read_bytes()
+    req = urllib.request.Request(url, data=data, method="POST", headers={
+        "apikey": SUPABASE_PUBLISHABLE,
+        "Authorization": "Bearer " + SUPABASE_PUBLISHABLE,
+        "Content-Type": "video/mp4",
+        "x-upsert": "true",
+        "User-Agent": "lab-studio-a1/1.0",
+    })
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        resp.read()
+    return f"{SUPABASE_URL}/storage/v1/object/public/{STORAGE_BUCKET}/{key}"
+
+
+# ====================================================================== 마크(Gemini) 1차 시청각 검수
+AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '마크'입니다. 첨부한 영상을 처음부터 끝까지 직접 보고 들은 것만 판정하세요. 추측 금지. JSON 외 텍스트는 절대 쓰지 마세요.
+영상 정보: 채널 {channel_name} · 제목 "{title}" · 요구 길이 {min_s}~{max_s}초 · 타겟 {target}
+대본(내레이션 순서): {script}
+
+① 재생·규격: 영상이 정상 재생되고 세로 9:16(1080×1920) 영상인가?
+② 길이: 실제 길이가 요구 범위 {min_s}~{max_s}초 안인가?
+③ 자막: 화면 자막이 잘리거나 겹치지 않고 읽히는가? 오탈자는 없는가?
+④ 음성: 음성이 들리고 발음이 명료한가? 무음·깨짐 구간이 있는가?
+⑤ 첫 2초 훅: 첫 2초 안에 숫자가 화면·음성에 나오는가?
+⑥ 마지막 2초: 시청자 질문과 구독 안내가 화면·음성에 있는가?
+⑦ 움직임: 영상이 완전히 멈춘 정지 화면으로만 이어지지 않고 장면 전환이나 움직임이 있는가?
+⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
+
+[판정 규칙] ①~⑧ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요.
+출력은 반드시 아래 JSON 하나만:
+{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}}}},"fatal_defects":[]}}
+"""
+
+
+def _gemini_key() -> str:
+    key = _env("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY 없음")
+    return key
+
+
+def _gemini_upload_video(path: Path, key: str) -> str:
+    size = path.stat().st_size
+    start = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/upload/v1beta/files?key={key}",
+        data=json.dumps({"file": {"display_name": path.name}}).encode(),
+        headers={"X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+                 "X-Goog-Upload-Header-Content-Length": str(size),
+                 "X-Goog-Upload-Header-Content-Type": "video/mp4",
+                 "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(start, timeout=120) as resp:
+        upload_url = resp.headers["X-Goog-Upload-URL"]
+    data = path.read_bytes()
+    up = urllib.request.Request(upload_url, data=data, headers={
+        "Content-Length": str(size), "X-Goog-Upload-Offset": "0",
+        "X-Goog-Upload-Command": "upload, finalize",
+    })
+    with urllib.request.urlopen(up, timeout=600) as resp:
+        fobj = json.loads(resp.read().decode("utf-8")).get("file") or {}
+    name = fobj.get("name") or ""
+    if not name:
+        raise RuntimeError("Gemini 파일 업로드 응답에 name 없음")
+    uri = fobj.get("uri") or ""
+    state = fobj.get("state")
+    for _ in range(90):
+        if state == "ACTIVE" and uri:
+            break
+        if state == "FAILED":
+            raise RuntimeError("Gemini 파일 처리 실패")
+        time.sleep(2)
+        with urllib.request.urlopen(f"https://generativelanguage.googleapis.com/v1beta/{name}?key={key}", timeout=60) as resp:
+            f2 = json.loads(resp.read().decode("utf-8"))
+        state = f2.get("state")
+        uri = f2.get("uri") or uri
+    if state != "ACTIVE":
+        raise RuntimeError(f"Gemini 파일이 ACTIVE 되지 않음: state={state}")
+    return uri
+
+
+def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float | None = None) -> dict:
+    """마크(Gemini) 1차 시청각 검수 → {overall, summary, items, model, fatal_defects, raw}."""
+    key = _gemini_key()
+    narr = " ".join(f"({'%d' % i}) {s.get('tts') or s.get('text')}" for i, s in enumerate(script.get("scenes") or [], 1))
+    prompt = AUDIT_PROMPT.format(
+        channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
+        min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
+    )
+    uri = _gemini_upload_video(path, key)
+    last_err = ""
+    for model in GEMINI_VIDEO_MODELS:
+        body = json.dumps({
+            "contents": [{"role": "user", "parts": [
+                {"file_data": {"mime_type": "video/mp4", "file_uri": uri}},
+                {"text": prompt},
+            ]}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096},
+        }).encode()
+        req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+            data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=420) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+            m = re.search(r"\{.*\}", txt, re.S)
+            verdict = json.loads(m.group(0)) if m else None
+            if not isinstance(verdict, dict) or "overall" not in verdict:
+                last_err = "JSON 판정 없음: " + txt[:200]
+                continue
+            overall = "pass" if str(verdict.get("overall", "")).lower() == "pass" else "fail"
+            # ①~⑧ 중 하나라도 pass 아니면 강제 fail
+            items = verdict.get("items") or {}
+            if overall == "pass":
+                for k, v in items.items():
+                    if isinstance(v, dict) and v.get("pass") is False:
+                        overall = "fail"
+                        verdict.setdefault("fatal_defects", []).append(k)
+            verdict["overall"] = overall
+            verdict["summary"] = str(verdict.get("summary") or "")[:600]
+            verdict["model"] = model
+            verdict["duration_probe"] = round(duration or 0, 2)
+            return verdict
+        except urllib.error.HTTPError as error:
+            detail = error.read(200).decode("utf-8", "replace")
+            last_err = f"{model}: HTTP {error.code} {detail[:120]}"
+            log("WARN", f"마크 검수 {last_err}")
+            if error.code in (429, 403):
+                continue
+            continue
+        except Exception as error:  # noqa: BLE001
+            last_err = f"{model}: {str(error)[:160]}"
+            log("WARN", f"마크 검수 오류 {last_err}")
+            continue
+    raise RuntimeError("마크 검수 실패 — " + last_err[:260])
+
+
+# ====================================================================== mp4_reviews insert
+def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: Path,
+                  video_url: str, verdict: dict, duration: float, sha: str,
+                  revision_round: int = 0, parent_id: str = "", revision_note: str = "",
+                  source: str = "") -> str:
+    meta = {
+        "video_id": video_id, "script": job.get("script_meta") or {},
+        "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
+        "task_id": job.get("task_id") or "", "slot_title": job.get("slot_title") or "",
+    }
+    sql = f"""
+    insert into public.mp4_reviews
+      (id, channel, channel_name, title, file_path, video_url, duration_sec, size_bytes, file_hash,
+       status, mark_overall, mark_summary, mark_result, mark_model, slot_key, run_date, source,
+       revision_round, parent_id, revision_note, meta)
+    values (
+      {lit(video_id)}::uuid, {lit(conf['key'])}, {lit(conf['name'])}, {lit(title[:190])},
+      {lit(str(mp4))}, {lit(video_url)}, {round(float(duration), 2)}, {int(mp4.stat().st_size)},
+      {lit(sha)}, 'pending', {lit(verdict.get('overall') or 'fail')},
+      {lit(verdict.get('summary') or '')}, {_jsonb(verdict)},
+      {lit(verdict.get('model') or '')}, {lit(job.get('slot_key') or '')},
+      {(lit(job.get('run_date')) + '::date') if job.get('run_date') else 'null'},
+      {lit(source or job.get('source') or '')}, {int(revision_round or 0)},
+      {(lit(parent_id) + '::uuid') if parent_id else 'null'}, {lit(revision_note or '')},
+      {_jsonb(meta)}
+    )
+    returning id::text as id
+    """
+    data = db.q(sql)
+    if isinstance(data, list) and data:
+        return str(data[0].get("id") or video_id)
+    return video_id
+
+
+# ====================================================================== 제작 1편
+def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = "",
+                  revision_note: str = "", comment: str = "", extra_hint: str = "") -> dict:
+    """job 1건 → 대본 → 렌더 → Storage → 마크 검수 → (pass) mp4_reviews pending."""
+    conf = _channel(job.get("channel") or "vector")
+    channel_name = job.get("channel_name") or conf["name"]
+    job = {**job, "channel": conf["key"], "channel_name": channel_name, "comment": comment or job.get("comment") or ""}
+    topic = job.get("topic") or job.get("title") or job.get("slot_title") or "새 영상"
+    video_id = str(uuid.uuid4())
+    log("INFO", f"A1 제작 시작 {video_id[:8]} · {conf['name']} · {topic[:50]} (수정 {revision_round}차)")
+
+    script, script_src = compose_script(job, conf, extra_hint=extra_hint)
+    job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
+
+    mp4, draft_json, render_out = render_video(script, conf, video_id, channel_name)
+    duration = ffprobe_duration(mp4)
+    log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes")
+
+    # 길이 보정 1회: 범위를 벗어나면 대본 분량을 다시 조정해 한 번 더 렌더한다.
+    if duration < conf["min_s"] or duration > conf["max_s"]:
+        ratio = (float(conf["min_s"]) + float(conf["max_s"])) / 2 / max(duration, 0.5)
+        hint = (f"이전 대본은 실제 렌더 {duration:.1f}초였다(허용 {conf['min_s']}~{conf['max_s']}초). "
+                f"문장 분량을 약 {ratio:.2f}배로 조정하라.")
+        script, script_src = compose_script(job, conf, extra_hint=hint)
+        job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
+        mp4, draft_json, render_out = render_video(script, conf, video_id, channel_name)
+        duration = ffprobe_duration(mp4)
+        log("INFO", f"A1 렌더 재시도 {video_id[:8]} · {duration:.2f}초")
+
+    sha = _sha256(mp4)
+    storage_key = f"{video_id[:8]}-{conf['key']}-{datetime.now(KST).strftime('%Y%m%d-%H%M%S')}.mp4"
+    video_url = upload_to_storage(mp4, storage_key)
+
+    verdict = audit_video(mp4, job, conf, script, duration)
+    log("INFO", f"마크 검수 {video_id[:8]} → {verdict.get('overall')} ({verdict.get('model')})")
+
+    title = (script.get("title") or topic)[:120]
+    if verdict.get("overall") != "pass":
+        return {"ok": False, "video_id": video_id, "reason": "mark_fail", "verdict": verdict,
+                "mp4": str(mp4), "video_url": video_url, "duration": duration,
+                "job": job, "title": title, "script": script}
+
+    review_id = insert_review(
+        db, video_id=video_id, job=job, conf=conf, title=title, mp4=mp4, video_url=video_url,
+        verdict=verdict, duration=duration, sha=sha, revision_round=revision_round,
+        parent_id=parent_id, revision_note=revision_note,
+    )
+    return {"ok": True, "review_id": review_id, "video_id": video_id, "video_url": video_url,
+            "duration": duration, "verdict": verdict, "title": title, "sha": sha,
+            "file_path": str(mp4), "job": job}
+
+
+# ====================================================================== 핸들러 진입점
+def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
+    """mw_routine_handlers.handle_produce → W1 슬롯 1건을 영상 1편으로."""
+    job = job_from_slot(db, slot, slot_key, run_date)
+    if not job.get("channel"):
+        # 계획 슬롯: 대기열([긴급 영상제작]/[영상제작]) 또는 01_draft 대본 JSON 에서 소재를 찾는다.
+        jobs = _pending_queue_jobs(db, job)
+        if jobs:
+            job = jobs[0]
+        else:
+            drafts = _draft_scripts()
+            if drafts:
+                try:
+                    raw = json.loads(drafts[0].read_text(encoding="utf-8"))
+                    ch = _channel(raw.get("channel") or "vector")
+                    job.update({"channel": ch["key"], "channel_name": ch["name"],
+                                "topic": raw.get("title") or drafts[0].stem, "source": "plan"})
+                except Exception as error:  # noqa: BLE001
+                    log("WARN", f"01_draft 대본 읽기 실패: {str(error)[:120]}")
+            if not job.get("channel"):
+                return {"status": "partial",
+                        "note": "제작 대기 소재 없음 — 대기열([긴급 영상제작])·01_draft 대본이 비어 있어 이번 슬롯은 제작할 영상이 없습니다.",
+                        "link": "", "evidence": {"produced": 0, "queue": 0, "drafts": len(drafts)}}
+
+    try:
+        result = produce_video(db, job)
+    except Exception as error:  # noqa: BLE001
+        log("ERROR", f"A1 제작 실패 {slot_key}: {type(error).__name__}: {str(error)[:200]}")
+        raise
+
+    if not result.get("ok"):
+        verdict = result.get("verdict") or {}
+        return {"status": "partial",
+                "note": f"마크 1차 검수 불합격({verdict.get('overall')}) — {str(verdict.get('summary') or '')[:200]} · 승인 대기로 올리지 않음",
+                "link": result.get("video_url") or "",
+                "evidence": {"mp4_review_id": "", "mark_overall": verdict.get("overall") or "fail",
+                             "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
+                             "duration_sec": round(result.get("duration") or 0, 2), "channel": job.get("channel") or "",
+                             "slot_key": slot_key, "mark_failed": True}}
+
+    verdict = result["verdict"]
+    note = (f"A1 제작 → 마크 1차 시청각 검수 {verdict.get('overall')} → 승인 대기(pending) 등록 · "
+            f"{result['title'][:60]} · {result['duration']:.1f}초 · review #{result['review_id'][:8]}")
+    return {"status": "done", "note": note, "link": result["video_url"] or "",
+            "evidence": {"mp4_review_id": result["review_id"], "video_url": result["video_url"],
+                         "mark_overall": verdict.get("overall"), "mark_model": verdict.get("model"),
+                         "duration_sec": round(result["duration"], 2), "channel": result["job"].get("channel"),
+                         "slot_key": slot_key, "title": result["title"], "file_path": result["file_path"]}}
