@@ -33,9 +33,16 @@ import json
 import os
 import re
 import sys
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+
+try:  # Windows(집 서버)에서 시스템 인증서 저장소에 중간 CA가 없어 SSL 검증이 실패하는 호스트 대응
+    import certifi
+    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except Exception:  # noqa: BLE001 - certifi 없으면 기본 검증 그대로
+    SSL_CONTEXT = None
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
@@ -57,7 +64,7 @@ MIN_EXPECTED_PRODUCTS = 5      # 이보다 적게 나오면 페이지 구조 변
 def fetch_page(url: str = PAGE_URL) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
             if resp.status != 200:
                 raise SystemExit(f"인포크 페이지 응답 HTTP {resp.status}")
             raw = resp.read()
