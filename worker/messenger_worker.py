@@ -734,6 +734,8 @@ BROADCAST_RE = re.compile(
 )
 BROADCAST_ORDER = ("moa", "mark", "grok", "rogi")
 BROADCAST_MAX_CHARS = 260
+# 글머리에 특정 직원 이름을 부른 글("모아, …")은 그 직원에게만 보낸 글 — 전 직원 호출로 보지 않는다.
+ADDRESSED_RE = re.compile(r"^\s*(?:모아|마크|그록|로기|코디|토리)(?:\s*님)?\s*[,，:]?\s*")
 # 단순 확인·안부·출석·상태 질문 — 일을 시키는 '지시'가 아니다([지시 등록] 금지).
 STATUS_CHECK_RE = re.compile(
     r"안녕하세|안녕하십|반갑|잘\s*있(?:나요|는지|어요|습니까|니|냐)|잘\s*지내|"
@@ -755,8 +757,15 @@ STATUS_NOTE_NOISE_RE = re.compile(
 
 
 def is_broadcast(body: str) -> bool:
-    """여러 직원을 한꺼번에 부르는 글인가(전 직원·다들·모두 대답·출석 체크)."""
-    return bool(BROADCAST_RE.search(body or ""))
+    """여러 직원을 한꺼번에 부르는 글인가(전 직원·다들·모두 대답·출석 체크).
+
+    "모아, …"처럼 글머리에 한 직원을 부른 글이면, 본문에 '전 직원'이 언급되더라도
+    그 직원에게만 보낸 글로 보고 전 직원 호출로 보지 않는다.
+    """
+    text = body or ""
+    if not BROADCAST_RE.search(text):
+        return False
+    return not ADDRESSED_RE.match(text)
 
 
 def is_status_check(body: str) -> bool:
