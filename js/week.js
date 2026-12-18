@@ -224,12 +224,40 @@ function itemsForCell(dateStr, hour) {
 function itemsForAlways(dateStr) {
   return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
 }
-function slotVisual(it) {
+async function slotVisual(it) {
   const r = it.row;
   if (r.kind === 'rest') return { icon: '⚪', label: '여유', cls: 'rest' };
   if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
+  
+  // Check MP4 review status if this is a done slot with mp4_review_id
+  let mp4Status = '';
+  if (r.state === 'done' && it.run?.evidence?.mp4_review_id) {
+    try {
+      const { data } = await supabase
+        .from('mp4_reviews')
+        .select('status')
+        .eq('id', it.run.evidence.mp4_review_id)
+        .single();
+      mp4Status = data?.status || '';
+    } catch (_) {}
+  }
+
   const m = STATE_META[r.state] || { icon: '⚪', label: String(r.state || ''), cls: 'rest' };
-  return { icon: m.icon, label: m.label, cls: m.cls };
+  let label = m.label;
+  let cls = m.cls;
+  
+  if (mp4Status === 'pending') {
+    label += ' [결재대기]';
+    cls += ' mp4-pending';
+  } else if (mp4Status === 'hold') {
+    label += ' [보류]'; 
+    cls += ' mp4-hold';
+  } else if (mp4Status === 'revision') {
+    label += ' [수정중]';
+    cls += ' mp4-revision';
+  }
+  
+  return { icon: m.icon, label, cls };
 }
 function cellSummary(items) {
   const slots = items.filter((it) => it.row.kind === 'slot');
@@ -272,18 +300,18 @@ function renderHeader() {
   if (scopeEl) scopeEl.textContent = '🎬 영상제작 전용' + (state.hiddenCount > 0 ? ' · 개인 일정·인프라 ' + state.hiddenCount + '건 숨김' : '');
 }
 
-function cellInner(items) {
+async function cellInner(items) {
   const s = cellSummary(items);
   const sigEmoji = s.signal === 'green' ? '🟢' : s.signal === 'red' ? '🔴' : s.signal === 'yellow' ? '🟡' : '⚪';
   const count = s.total > 0
     ? '<span class="week-cell-count">완료 ' + s.done + '/' + s.total + '</span>'
     : '<span class="week-cell-count week-muted">' + (items.some((it) => it.row.kind === 'publish') ? '공개' : '여유') + '</span>';
-  const chips = items.map((it) => {
-    const v = slotVisual(it);
+  const chips = (await Promise.all(items.map(async (it) => {
+    const v = await slotVisual(it);
     const time = it.row.start_min != null ? '<span class="week-slot-time">' + fmtHM(it.row.start_min) + '</span> ' : '';
     return '<div class="week-slot state-' + v.cls + '" title="' + esc(it.row.title) + '">'
       + time + '<span class="week-slot-title">' + v.icon + ' ' + esc(shortTitle(it.row.title)) + '</span></div>';
-  }).join('');
+  }))).join('');
   return '<div class="week-cell-head sig-' + s.signal + '"><span class="week-cell-sig">' + sigEmoji + '</span>' + count + '</div>' + chips;
 }
 

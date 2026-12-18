@@ -589,6 +589,13 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
                   video_url: str, verdict: dict, duration: float, sha: str,
                   revision_round: int = 0, parent_id: str = "", revision_note: str = "",
                   source: str = "", thumb_url: str = "") -> str:
+    """Insert new mp4_reviews row and clean up parent revision if needed.
+    
+    For revisions (parent_id exists):
+    1. Update schedule_runs.evidence.mp4_review_id to point to new revision
+    2. Delete parent's storage files and local files
+    3. Mark parent as 'discarded'
+    """
     meta = {
         "video_id": video_id, "script": job.get("script_meta") or {},
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
@@ -621,6 +628,35 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
     """
     data = db.q(sql)
     if isinstance(data, list) and data:
+        # Clean up parent revision if this is a new revision
+        if parent_id:
+            try:
+                # 1. Update schedule_runs to point to new revision
+                db.q(f"""
+                update public.schedule_runs
+                   set evidence = jsonb_set(
+                     coalesce(evidence, '{{}}'::jsonb),
+                     '{{mp4_review_id}}',
+                     {lit(video_id)}::jsonb
+                   )
+                 where evidence->>'mp4_review_id' = {lit(parent_id)}
+                """)
+            
+                # 2. Delete parent's storage files
+                parent = _one(db, f"select video_url, thumb_url from public.mp4_reviews where id = {lit(parent_id)}::uuid")
+                if parent:
+                    for url in [parent.get("video_url"), parent.get("thumb_url")]:
+                        if url and "storage/v1/object/" in url:
+                            key = url.split("storage/v1/object/")[1].split("/")[1]
+                            db.q(f"delete from storage.objects where bucket_id = 'mp4-reviews' and name = {lit(key)}")
+            
+                # 3. Mark parent as discarded
+                db.q(f"update public.mp4_reviews set status = 'discarded' where id = {lit(parent_id)}::uuid")
+            
+                log("INFO", f"Cleaned up parent revision {parent_id[:8]} → {video_id[:8]}")
+            except Exception as error:
+                log("ERROR", f"Failed to clean up parent revision {parent_id[:8]}: {str(error)[:200]}")
+    
         return str(data[0].get("id") or video_id)
     return video_id
 

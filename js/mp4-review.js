@@ -15,7 +15,8 @@ const STATUS_META = {
   pending:  { icon: '⏳', label: '승인 대기', cls: 'pending' },
   approved: { icon: '✅', label: '승인',      cls: 'approved' },
   hold:     { icon: '⏸', label: '보류',      cls: 'hold' },
-  revision: { icon: '✏️', label: '수정 요청', cls: 'revision' }
+  revision: { icon: '✏️', label: '수정 요청', cls: 'revision' },
+  discarded: { icon: '🗑️', label: '폐기', cls: 'discarded' }
 };
 const FILTERS = [
   { key: 'all', label: '전체' },
@@ -168,7 +169,9 @@ function paint() {
 
   const box = $('mp4-list');
   if (!box) return;
-  const rows = state.rows.filter((r) => state.filter === 'all' || r.status === state.filter);
+  const rows = state.rows.filter((r) => 
+    r.status !== 'discarded' && (state.filter === 'all' || r.status === state.filter)
+  );
   if (!rows.length) {
     const empty = state.filter === 'pending'
       ? '승인 대기 중인 영상이 없습니다 — 지금 확인하실 건이 없습니다.'
