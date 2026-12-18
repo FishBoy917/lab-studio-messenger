@@ -55,7 +55,7 @@ select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
          finished_at::text as finished_at,
          next_retry_at::text as next_retry_at,
          coalesce(note, '') as note,
-         coalesce(evidence, '{}'::jsonb) as evidence
+         coalesce(evidence, '{{}}'::jsonb) as evidence
   from public.schedule_runs
   where run_date = {date}::date and attempt = 1
 ) r
