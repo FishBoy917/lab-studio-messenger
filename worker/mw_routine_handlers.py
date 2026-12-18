@@ -1,0 +1,824 @@
+# -*- coding: utf-8 -*-
+"""mw_routine_handlers.py — 공통 루틴 러너(mw_routines.py)가 부르는 루틴별 작은 핸들러.
+
+핸들러 계약
+  f(ctx) -> {"status": "done"|"partial", "note": str, "link": str, "evidence": dict}
+  ctx = {"db": DB, "slot_key": str, "slot": dict, "run_date": "YYYY-MM-DD", "now": datetime(KST)}
+실패는 예외를 던진다 → 러너가 retry(5분×최대 3) → failed + 메신저 경고로 처리한다.
+
+이관 대상(피클 scheduled-actions → 집 서버) 7종 / 12 슬롯
+  ① night-ledger-0400               → handle_ledger       새벽 영상 정리·기록 (YouTube Data API 실측·판정)
+  ② dash-0900 · dash-1400 · dash-2000 → handle_dashboard  관제실 대시보드 자료 갱신 (스냅샷·eval_summary)
+  ③ partner-2045                     → handle_partner      제휴 상품 수 동기화 (인포크 → channel_counts)
+  ④ traffic-1930                     → handle_traffic_ideas  트래픽 개선안 조사 (모아 일일 지시 등록)
+    report-2055                      → handle_traffic_report 트래픽 보고서 준비 (오늘 숫자 집계·기록)
+  ⑤ dawn-grok-0500                   → handle_grok         해외 AI·테크 트렌드 (RSS + Gemini/Groq 요약)
+  ⑥ news-0915 · news-1300 · news-2015 → handle_news        등대지기·벡터 뉴스 이슈 체크 (RSS + 긴급 판독)
+  ⑦ scout-1430                       → handle_scout        유튜브 노하우 자동 탐사 (YouTube 검색 + 요약)
+
+서버에서 못 하는 부분(노션 연결·브라우저 로그인·YouTube Studio 비공개 전환)은
+각 핸들러가 evidence.manual 에 '수동 확인 필요'로 남겨 화면에서 보이게 한다.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+from mw_core import KST, REPO_ROOT, UA, lit, log, proc_flags
+from mw_gemini import call_gemini, call_groq
+from mw_messages import insert_reply
+
+WORKSPACE = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace")
+ROUTINE_DIR = WORKSPACE / "routines"
+SCOUT_DIR = WORKSPACE / "mark-scout"
+
+YT = "https://www.googleapis.com/youtube/v3/"
+GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
+
+CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
+
+
+# ================================================================ 공통 도우미
+def _load_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _save_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _http_get(url: str, timeout: int = 25) -> bytes:
+    req = urllib.request.Request(url, headers={
+        "User-Agent": (UA + " Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+        "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _llm(persona: str, prompt: str) -> tuple[str, str]:
+    """Gemini 무료 모델 순차 → Groq 폴백. (본문, 모델 라벨)"""
+    errors = []
+    for model in GEMINI_MODELS:
+        try:
+            return call_gemini(model, persona, prompt), f"gemini:{model}"
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"{model}: {str(error)[:80]}")
+    try:
+        label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+        text = call_groq(persona, prompt)
+        if text and text.strip():
+            return text.strip(), f"groq:{label}"
+    except Exception as error:  # noqa: BLE001
+        errors.append(f"groq: {str(error)[:80]}")
+    raise RuntimeError("LLM 실패 — " + " | ".join(errors))
+
+
+# ---------------------------------------------------------------- YouTube
+def _yt_key(db) -> str:
+    rows = db.q("select app_private.yt_api_key() as k")
+    key = ""
+    if isinstance(rows, list) and rows:
+        key = str(rows[0].get("k") or "")
+    if not key:
+        raise RuntimeError("YouTube API 키(Supabase Vault youtube_traffic_sync)가 없습니다")
+    return key
+
+
+def _yt(path: str, params: dict, key: str) -> dict:
+    query = dict(params)
+    query["key"] = key
+    url = YT + path + "?" + urllib.parse.urlencode(query)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as error:  # noqa: BLE001
+        raise RuntimeError(f"YouTube API {path} 실패: {str(error)[:200]}")
+
+
+def _channels(db) -> list[dict]:
+    rows = db.q("select coalesce(json_agg(row_to_json(c) order by c.ord), '[]'::json) as rows "
+                "from app_private.yt_channels() c")
+    data = rows[0].get("rows") if isinstance(rows, list) and rows else []
+    if isinstance(data, str):
+        data = json.loads(data)
+    return data or []
+
+
+def _yt_duration_seconds(value: str) -> int:
+    match = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", value or "")
+    if not match:
+        return 0
+    hours, minutes, seconds = (int(g or 0) for g in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _ts_kst(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(KST)
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- RSS
+def _feed_date(raw: str) -> datetime | None:
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(KST)
+    except (TypeError, ValueError):
+        pass
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(KST)
+    except ValueError:
+        return None
+
+
+def _rss_items(url: str, timeout: int = 20) -> list[dict]:
+    """RSS/Atom → [{title, link, published(datetime KST|None), summary}] (실패 시 빈 목록)."""
+    try:
+        raw = _http_get(url, timeout=timeout)
+        root = ET.fromstring(raw)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"RSS 실패 {url[:80]}: {str(error)[:120]}")
+        return []
+    items = []
+    for elem in root.iter():
+        tag = elem.tag.split("}")[-1]
+        if tag not in ("item", "entry"):
+            continue
+        title = link = pub = summary = ""
+        for child in elem:
+            ctag = child.tag.split("}")[-1]
+            text = (child.text or "").strip()
+            if ctag == "title" and text:
+                title = text
+            elif ctag == "link":
+                if text:
+                    link = text
+                elif child.attrib.get("href"):
+                    link = child.attrib["href"].strip()
+            elif ctag in ("pubDate", "published", "updated", "date") and text:
+                pub = text
+            elif ctag in ("description", "summary") and text:
+                summary = re.sub(r"<[^>]+>", " ", text)[:400]
+        if title:
+            items.append({"title": re.sub(r"\s+", " ", title)[:200], "link": link,
+                          "published": _feed_date(pub), "summary": summary})
+    return items
+
+
+# ================================================================ ① 새벽 영상 정리
+def handle_ledger(ctx: dict) -> dict:
+    """night-ledger-0400 — 6채널 2026년 공개 영상을 YouTube Data API 로 재고 D+3·300회 퇴출을 판정한다."""
+    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+    key = _yt_key(db)
+    channels = _channels(db)
+    campaign_start = datetime(2026, 1, 1, tzinfo=KST)
+    videos = []
+    settings_issues = []
+
+    for ch in channels:
+        channel_id = ch["channel_id"]
+        uploads = "UU" + channel_id[2:]
+        playlist = _yt("playlistItems", {"part": "contentDetails", "maxResults": 50,
+                                          "playlistId": uploads}, key)
+        ids = [it.get("contentDetails", {}).get("videoId")
+               for it in playlist.get("items", []) if it.get("contentDetails", {}).get("videoId")]
+        for i in range(0, len(ids), 50):
+            chunk = ids[i:i + 50]
+            data = _yt("videos", {"part": "snippet,statistics,contentDetails,status",
+                                  "id": ",".join(chunk)}, key)
+            for v in data.get("items", []):
+                snippet = v.get("snippet") or {}
+                published = _ts_kst(snippet.get("publishedAt") or "")
+                if not published or published < campaign_start:
+                    continue  # 2025년 구작은 비교 대상 제외(기존 결정)
+                statistics = v.get("statistics") or {}
+                views = int(statistics.get("viewCount") or 0)
+                comments = int(statistics.get("commentCount") or 0)
+                status = v.get("status") or {}
+                details = v.get("contentDetails") or {}
+                age_hours = (now - published).total_seconds() / 3600.0
+                if age_hours >= 72:
+                    verdict = "evict" if views < 300 else "survive"
+                else:
+                    verdict = "watch"
+                if status.get("privacyStatus") != "public":
+                    settings_issues.append(f"{ch['name']} {v.get('id')} 비공개")
+                if status.get("madeForKids"):
+                    settings_issues.append(f"{ch['name']} {v.get('id')} 아동용 표시")
+                if details.get("regionRestriction"):
+                    settings_issues.append(f"{ch['name']} {v.get('id')} 지역 제한")
+                videos.append({
+                    "channel": ch["name"], "channel_key": ch["key"], "id": v.get("id"),
+                    "title": (snippet.get("title") or "")[:100], "views": views,
+                    "comments": comments, "published": published.strftime("%Y-%m-%d %H:%M"),
+                    "published_iso": published.isoformat(),
+                    "d3": (published + timedelta(hours=72)).strftime("%Y-%m-%d"),
+                    "duration_sec": _yt_duration_seconds(details.get("duration") or ""),
+                    "verdict": verdict,
+                })
+
+    evict = [v for v in videos if v["verdict"] == "evict"]
+    survive = [v for v in videos if v["verdict"] == "survive"]
+    watch = [v for v in videos if v["verdict"] == "watch"]
+    missing_pinned = [v for v in videos if v["comments"] == 0]
+
+    out_path = ROUTINE_DIR / f"ledger-{run_date}.json"
+    _save_json(out_path, {"at": now.isoformat(timespec="seconds"), "videos": videos,
+                          "evict": [v["id"] for v in evict]})
+
+    parts = [f"2026년 공개 {len(videos)}편", f"퇴출 후보 {len(evict)}",
+             f"생존 {len(survive)}", f"관찰중 {len(watch)}"]
+    if missing_pinned:
+        parts.append(f"고정댓글 없음 {len(missing_pinned)}편")
+    note = " · ".join(parts)
+    if evict:
+        names = ", ".join(f"{v['channel']} '{v['title'][:20]}'({v['id']}, {v['views']}회)" for v in evict[:5])
+        note += f" — 퇴출 대상: {names} (비공개 전환·관리대장 갱신은 수동 확인)"
+        try:
+            insert_reply(db, "ruda",
+                         f"🧹 [새벽 영상 정리] D+3(72시간) 경과·300회 미만 퇴출 대상 {len(evict)}편 — {names}. "
+                         f"유튜브 스튜디오 비공개 전환과 노션 관리대장 갱신은 수동/피클 확인이 필요합니다.", None)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"새벽 정리 알림 저장 실패: {str(error)[:120]}")
+    note += " · 서버 자동 범위: 측정·판정·기록(비공개 전환·노션 대장은 수동)"
+
+    return {
+        "status": "done", "note": note, "link": "",
+        "evidence": {
+            "total": len(videos), "evict": evict[:20], "survive": len(survive), "watch": len(watch),
+            "missing_pinned": [{"id": v["id"], "channel": v["channel"], "title": v["title"]}
+                               for v in missing_pinned[:20]],
+            "settings_issues": settings_issues[:20], "path": str(out_path),
+            "manual": ["YouTube 스튜디오 비공개 전환", "노션 관리대장 조회수·상태 갱신"],
+        },
+    }
+
+
+# ================================================================ ② 대시보드 갱신
+def _snapshot_totals(payload: dict) -> tuple[int, int, dict]:
+    channels = payload.get("channels") or []
+    per = {}
+    total = 0
+    subs = 0
+    for ch in channels:
+        views = sum(int(v.get("views") or 0) for v in (ch.get("videos") or []))
+        name = ch.get("name") or ch.get("key") or "?"
+        per[name] = views
+        total += views
+        subs += int(ch.get("subs_total") or 0)
+    return total, subs, per
+
+
+def handle_dashboard(ctx: dict) -> dict:
+    """dash-0900·1400·2000 — 최신 트래픽 스냅샷·IoT·제휴 수치 상태를 점검하고 eval_summary 3줄을 갱신한다."""
+    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+
+    def latest_snapshot():
+        rows = db.q("select id::text as id, captured_at::text as captured_at, payload::text as payload "
+                    "from public.traffic_snapshots order by created_at desc limit 2")
+        return rows if isinstance(rows, list) else []
+
+    snaps = latest_snapshot()
+    if not snaps:
+        raise RuntimeError("traffic_snapshots 가 비어 있습니다")
+    captured = _ts_kst(snaps[0].get("captured_at") or "") or now
+    age_min = (now - captured).total_seconds() / 60.0
+    triggered = False
+    if age_min > 45:
+        # 30분 자동 수집이 밀렸다 → 지금 한 번 수집을 건다(pg_cron 의 yt_start_batch 와 같은 함수)
+        try:
+            db.q("select app_private.yt_start_batch() as batch")
+            triggered = True
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"트래픽 수집 요청 실패: {str(error)[:160]}")
+        deadline = time.time() + 110
+        while time.time() < deadline:
+            time.sleep(10)
+            snaps = latest_snapshot()
+            captured = _ts_kst(snaps[0].get("captured_at") or "") or now
+            if (now - captured).total_seconds() / 60.0 <= 45:
+                break
+        age_min = (now - captured).total_seconds() / 60.0
+        if age_min > 70:
+            raise RuntimeError(f"트래픽 스냅샷이 {age_min:.0f}분째 갱신되지 않았습니다")
+
+    payload = json.loads(snaps[0].get("payload") or "{}")
+    prev_payload = json.loads(snaps[1].get("payload") or "{}") if len(snaps) > 1 else {}
+    total, subs, per = _snapshot_totals(payload)
+    prev_total, _, prev_per = _snapshot_totals(prev_payload) if prev_payload else (None, 0, {})
+
+    ranked = sorted(per.items(), key=lambda kv: -kv[1])
+    line_up = f"{len(per)}채널 추적 {total:,}회 · 구독 {subs}명 — " + " · ".join(
+        f"{name} {views:,}" for name, views in ranked)
+
+    if prev_total is not None:
+        delta = total - prev_total
+        diffs = sorted(((name, per[name] - prev_per.get(name, 0)) for name in per),
+                       key=lambda kv: -abs(kv[1]))
+        top = ", ".join(f"{name} {d:+d}" for name, d in diffs[:2] if d != 0) or "변화 없음"
+        prev_time = (_ts_kst(snaps[1].get("captured_at") or "") or now).strftime("%H:%M")
+        line_warn = f"{prev_time} 대비 {delta:+d} — {top}"
+    else:
+        line_warn = "이전 스냅샷이 없어 증감 비교 없음"
+
+    next_min = 28 if now.minute < 28 else (58 if now.minute < 58 else 28)
+    next_hour = now.hour if now.minute < 58 else (now.hour + 1) % 24
+    line_next = (f"30분마다 Supabase 자동 수집 · 다음 회차 {next_hour:02d}:{next_min:02d} · "
+                 f"상품 수는 20:45 제휴 동기화 슬롯이 갱신")
+
+    eval_lines = [{"kind": "up", "text": line_up},
+                  {"kind": "warn", "text": line_warn},
+                  {"kind": "next", "text": line_next}]
+    eval_json = json.dumps({"lines": eval_lines}, ensure_ascii=False)
+    db.q(f"update public.traffic_snapshots set payload = jsonb_set(payload, '{{eval_summary}}', "
+         f"{lit(eval_json)}::jsonb) where id = {lit(snaps[0]['id'])}::uuid")
+
+    iot = db.q("select updated_at::text as updated_at from public.iot_snapshots order by updated_at desc limit 1")
+    iot_at = _ts_kst((iot[0].get("updated_at") if isinstance(iot, list) and iot else "") or "")
+    iot_age = int((now - iot_at).total_seconds() / 60) if iot_at else None
+    counts = db.q("select max(updated_at)::text as updated_at, sum(case when platform in ('coupang','aliexpress') "
+                  "then count else 0 end) as products from public.channel_counts")
+    cc_at = _ts_kst((counts[0].get("updated_at") if isinstance(counts, list) and counts else "") or "")
+    cc_products = int((counts[0].get("products") if isinstance(counts, list) and counts else 0) or 0)
+
+    note = (f"스냅샷 {captured.strftime('%H:%M')} 기준 {len(per)}채널 추적 {total:,}회 · 구독 {subs}명 · "
+            f"IoT {'-' if iot_age is None else str(iot_age) + '분 전'} · "
+            f"제휴 상품 {cc_products}개({cc_at.strftime('%m-%d %H:%M') if cc_at else '-'} 갱신)")
+    if iot_age is not None and iot_age > 15:
+        note += " · ⚠ IoT 스냅샷 지연"
+
+    return {
+        "status": "done", "note": note, "link": "",
+        "evidence": {"snapshot_id": snaps[0]["id"], "captured_at": captured.isoformat(timespec="seconds"),
+                     "tracked_total": total, "subs": subs, "channels": per,
+                     "eval_lines": eval_lines, "triggered_collect": triggered,
+                     "iot_age_min": iot_age, "channel_counts_products": cc_products,
+                     "channel_counts_at": cc_at.isoformat(timespec="seconds") if cc_at else ""},
+    }
+
+
+# ================================================================ ③ 제휴 상품 수
+def handle_partner(ctx: dict) -> dict:
+    """partner-2045 — scripts/sync_partner_counts.py (인포크 페이지 → channel_counts) 를 실행한다."""
+    db = ctx["db"]
+    script = REPO_ROOT / "scripts" / "sync_partner_counts.py"
+    if not script.exists():
+        raise RuntimeError(f"스크립트 없음: {script}")
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    proc = subprocess.run([sys.executable, str(script)], cwd=str(REPO_ROOT), env=env,
+                          capture_output=True, timeout=180, **proc_flags())
+    out = (proc.stdout or b"").decode("utf-8", "replace")
+    err = (proc.stderr or b"").decode("utf-8", "replace")
+    if proc.returncode != 0:
+        raise RuntimeError(f"sync_partner_counts rc={proc.returncode}: {(err or out).strip()[:300]}")
+    summary = {}
+    pos = out.find("{")
+    if pos >= 0:
+        try:
+            summary, _ = json.JSONDecoder().raw_decode(out[pos:])
+        except ValueError:
+            summary = {}
+    total = summary.get("inpock_total")
+    coupang = summary.get("coupang")
+    aliexpress = summary.get("aliexpress")
+    delta = summary.get("delta")
+    note = (f"인포크 상품 {total}개 (쿠팡 {coupang} / 알리 {aliexpress}) · "
+            f"직전 대비 {'-' if delta is None else f'{delta:+d}'}")
+    if delta is not None and (delta <= -10 or delta >= 20):
+        note += " · ⚠ 큰 변동 — 페이지 확인 필요"
+        try:
+            insert_reply(db, "ruda",
+                         f"🛒 [제휴 상품 수] 인포크 상품이 직전 대비 {delta:+d}개({total}개)로 바뀌었습니다 — "
+                         f"실제 변동인지 페이지 확인이 필요합니다.", None)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"status": "done", "note": note, "link": "",
+            "evidence": {"summary": summary, "tail": out.strip()[-300:]}}
+
+
+# ================================================================ ④-1 트래픽 개선안
+def handle_traffic_ideas(ctx: dict) -> dict:
+    """traffic-1930 — 오늘의 '모아 일일 트래픽 개선안' 지시를 public.tasks 에 등록하고 보고를 기다린다."""
+    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+    rows = db.q("select id::text as id, status from public.tasks "
+                f"where title like '[일일 트래픽 개선안] {run_date}%' order by created_at desc limit 1")
+    created = False
+    if isinstance(rows, list) and rows:
+        task_id, status = rows[0]["id"], rows[0]["status"]
+    else:
+        snap = db.q("select captured_at::text as captured_at, payload::text as payload "
+                    "from public.traffic_snapshots order by created_at desc limit 1")
+        snap_line = ""
+        if isinstance(snap, list) and snap:
+            payload = json.loads(snap[0].get("payload") or "{}")
+            total, subs, per = _snapshot_totals(payload)
+            snap_line = (f"{snap[0].get('captured_at', '')[:16]} · 6채널 추적 {total:,}회 · 구독 {subs}명 — "
+                         + " · ".join(f"{k} {v:,}" for k, v in sorted(per.items(), key=lambda kv: -kv[1])))
+        title = (f"[일일 트래픽 개선안] {run_date} — 소형 채널 급상승 쇼츠의 첫 2초 훅·제목·고정댓글 처방")
+        description = (
+            "■ 배경\n"
+            "매일 19:30 '일일 트래픽 개선안 조사·검수' (피클 scheduled-actions 📈-일일-트래픽-개선안-조사 → "
+            "집 서버 스케줄 슬롯 traffic-1930 이관).\n\n"
+            "■ 요청\n"
+            "유튜브 6채널(쉼표의자리·쉼표 직구템·벡터 라이더 랩·등대지기·가끔,상추·눈깜빡) 트래픽 상승을 위해 "
+            "오늘 숫자를 바탕으로 개선안을 정리하세요.\n"
+            "1. 구독자 5천 이하 소형 채널에서 최근 급상승한 쇼츠 사례 1~2개를 골라 우리 채널에 적용할 처방을 도출.\n"
+            "2. ① 첫 2초 훅 ② 제목 ③ 고정댓글 중 당장 다음 제작(01:00 쇼핑 · 03:00 비쇼핑)에 바로 적용할 1~2개만 "
+            "결론 2~3줄로 정리.\n"
+            "3. 출처 URL을 적고, 숫자는 확인된 것만(지어내지 말 것).\n\n"
+            f"[오늘 스냅샷] {snap_line}\n"
+        )
+        ins = db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                   f"{lit(title)}, {lit(description)}, 'pending', '모아', "
+                   "(select representative_user_id from app_private.settings where singleton=true)) "
+                   "returning id::text as id")
+        task_id = ins[0]["id"]
+        status = "pending"
+        created = True
+
+    deadline = time.time() + 100
+    while status in ("pending", "in_progress") and time.time() < deadline:
+        time.sleep(5)
+        got = db.q(f"select status from public.tasks where id = {lit(task_id)}::uuid")
+        status = got[0]["status"] if isinstance(got, list) and got else status
+
+    summary_line = ""
+    if status == "completed":
+        msg = db.q(f"select left(body, 500) as body from public.messages where task_id = {lit(task_id)}::uuid "
+                   "and body like '%조사 보고%' order by created_at desc limit 1")
+        if isinstance(msg, list) and msg:
+            lines = [ln.strip() for ln in (msg[0].get("body") or "").splitlines() if ln.strip()]
+            summary_line = next((ln for ln in lines[2:6] if ln and not ln.startswith("[")), "")
+            summary_line = summary_line[:200]
+
+    note = (f"모아 일일 트래픽 개선안 지시 #{task_id[:8]} {'신규 등록' if created else '기존 재사용'} — "
+            f"상태 {status}" + (f" · {summary_line}" if summary_line else ""))
+    return {"status": "done", "note": note, "link": "",
+            "evidence": {"task_id": task_id, "task_status": status, "created": created,
+                         "summary": summary_line}}
+
+
+# ================================================================ ④-2 트래픽 보고서
+def handle_traffic_report(ctx: dict) -> dict:
+    """report-2055 — 오늘 traffic_snapshots 첫/마지막 비교 + channel_counts 로 트래픽 보고 자료를 남긴다."""
+    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+    rows = db.q("select captured_at::text as captured_at, payload::text as payload "
+                "from public.traffic_snapshots "
+                f"where (captured_at at time zone 'Asia/Seoul')::date = {lit(run_date)}::date "
+                "order by created_at asc")
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError(f"{run_date} traffic_snapshots 가 없습니다")
+
+    def payload_of(row):
+        try:
+            return json.loads(row.get("payload") or "{}")
+        except ValueError:
+            return {}
+
+    first_payload = payload_of(rows[0])
+    last_payload = payload_of(rows[-1])
+    first_total, _, _ = _snapshot_totals(first_payload)
+    last_total, subs, per = _snapshot_totals(last_payload)
+
+    counts = db.q("select platform, label, count, updated_at::text as updated_at "
+                  "from public.channel_counts order by platform")
+    counts = counts if isinstance(counts, list) else []
+    products = {c["platform"]: int(c.get("count") or 0) for c in counts
+                if c.get("platform") in ("coupang", "aliexpress")}
+    sns = {c["platform"]: int(c.get("count") or 0) for c in counts
+           if c.get("platform") in ("instagram", "threads", "youtube_community")}
+    last_eval = (last_payload.get("eval_summary") or {})
+
+    report = {
+        "date": run_date, "generated_at": now.isoformat(timespec="seconds"),
+        "snapshots": len(rows),
+        "first_captured": rows[0].get("captured_at"), "last_captured": rows[-1].get("captured_at"),
+        "first_total": first_total, "last_total": last_total, "delta": last_total - first_total,
+        "subs": subs, "channels": per,
+        "products": products, "products_total": sum(products.values()),
+        "sns": sns, "eval_summary": last_eval,
+        "manual": ["쿠팡 파트너스·알리 어필리에이트·인포크 관리자 수치(클릭·수익)는 서버 로그인 불가 — 수동 확인"],
+    }
+    out_path = ROUTINE_DIR / f"traffic-report-{run_date}.json"
+    _save_json(out_path, report)
+
+    note = (f"오늘 스냅샷 {len(rows)}회 · 6채널 추적 {last_total:,}회(첫 대비 {last_total - first_total:+d}) · "
+            f"구독 {subs}명 · 상품 {sum(products.values())}개(쿠팡 {products.get('coupang', 0)} / "
+            f"알리 {products.get('aliexpress', 0)}) · SNS {sum(sns.values())}건")
+    return {"status": "done", "note": note, "link": "",
+            "evidence": {"path": str(out_path), "delta": last_total - first_total,
+                         "last_total": last_total, "subs": subs,
+                         "channels": per, "products": products, "sns": sns,
+                         "manual": report["manual"]}}
+
+
+# ================================================================ ⑤ 그록 트렌드
+GROK_FEEDS = [
+    ("Hacker News", "https://hnrss.org/frontpage"),
+    ("TechCrunch", "https://techcrunch.com/feed/"),
+    ("The Verge", "https://www.theverge.com/rss/index.xml"),
+    ("MIT Tech Review", "https://www.technologyreview.com/feed/"),
+]
+
+
+def handle_grok(ctx: dict) -> dict:
+    """dawn-grok-0500 — 해외 AI·테크 RSS 최근 48시간 새 항목을 골라 Gemini/Groq 로 한국어 요약한다."""
+    now, run_date = ctx["now"], ctx["run_date"]
+    seen_path = ROUTINE_DIR / "grok_seen.json"
+    seen = _load_json(seen_path, {}) or {}
+    cutoff = now - timedelta(hours=48)
+    fresh = []
+    for source, url in GROK_FEEDS:
+        for item in _rss_items(url):
+            title = item["title"]
+            if not title or not item.get("link"):
+                continue
+            published = item.get("published")
+            if published and published < cutoff:
+                continue
+            key = _hash(item["link"] or title)
+            if key in seen:
+                continue
+            fresh.append({"key": key, "source": source, "title": title,
+                          "link": item["link"], "published": published.isoformat() if published else ""})
+    # 중복 링크 제거
+    dedup = {}
+    for item in fresh:
+        dedup.setdefault(item["key"], item)
+    fresh = list(dedup.values())[:15]
+
+    if not fresh:
+        return {"status": "done", "note": "최근 48시간 새 항목 없음(중복 제외)", "link": "",
+                "evidence": {"new": 0}}
+
+    listing = "\n".join(f"- [{it['source']}] {it['title']} ({it['link']})" for it in fresh)
+    persona = ("너는 Lab Studio(1인 AI 회사)의 해외 AI·테크 트렌드 리서처다. 한국어로 짧고 실무적으로 답한다. "
+               "없는 사실·수치·링크를 지어내지 않는다.")
+    prompt = (
+        "다음은 최근 48시간 해외 AI·테크 뉴스 RSS 제목이다.\n"
+        f"{listing}\n\n"
+        "아래 형식으로만 정리해:\n"
+        "■ 한 줄 흐름: (지금 뜨는 해외 AI·테크 흐름 2~3줄)\n"
+        "■ Lab Studio 적용 후보: (유튜브 6채널·쇼츠 자동화(FFmpeg·Gemini·Groq·파이썬)·커머스 제휴·무료 AI 툴 도입에 "
+        "도움될 항목만 3~5개 — '제목 — 한 줄 적용 포인트'. 비용이 드는 건 [유료] 표시)\n"
+        "전체 1200자 이내."
+    )
+    text, model = _llm(persona, prompt)
+
+    out_path = ROUTINE_DIR / f"grok-{run_date}.md"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    body = [f"# 해외 AI·테크 트렌드 {run_date} ({model})", "", text, "", "## 수집 원문"]
+    body += [f"- [{it['source']}] {it['title']} — {it['link']}" for it in fresh]
+    out_path.write_text("\n".join(body), encoding="utf-8")
+
+    stamp = run_date
+    for item in fresh:
+        seen[item["key"]] = stamp
+    old_cut = (now - timedelta(days=30)).date().isoformat()
+    seen = {k: v for k, v in seen.items() if str(v) >= old_cut}
+    _save_json(seen_path, seen)
+
+    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:200]
+    return {"status": "done",
+            "note": f"해외 AI·테크 RSS 신규 {len(fresh)}건 정리 — {first_line}",
+            "link": "",
+            "evidence": {"model": model, "new": len(fresh), "path": str(out_path),
+                         "items": fresh[:15]}}
+
+
+# ================================================================ ⑥ 뉴스 이슈 체크
+NEWS_QUERIES = [
+    ("등대지기", "기초연금 when:2d"),
+    ("등대지기", "국민연금 제도 변경 when:2d"),
+    ("등대지기", "기초생활수급 지원금 when:2d"),
+    ("등대지기", "정부 지원금 신청 마감 when:2d"),
+    ("벡터", "배달 수수료 when:2d"),
+    ("벡터", "배달 라이더 when:2d"),
+    ("벡터", "배달의민족 쿠팡이츠 when:2d"),
+    ("벡터", "이륜차 안전 정책 when:2d"),
+]
+NEWS_KEYWORDS = (
+    "기초연금", "국민연금", "기초생활", "수급", "지원금", "복지", "건강보험", "통신비", "감면",
+    "에너지바우처", "난방비", "장기요양", "의료비", "긴급복지", "연말정산", "종합소득세", "전기요금", "가스요금",
+    "배달", "배민", "쿠팡이츠", "라이더", "이륜차", "오토바이", "수수료", "배달료", "단가", "교통안전", "도로", "산재", "플랫폼",
+)
+
+
+def handle_news(ctx: dict) -> dict:
+    """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈를 모으고 Gemini 로 긴급/핵심만 판독한다."""
+    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+    seen_path = ROUTINE_DIR / "news_seen.json"
+    seen = _load_json(seen_path, {}) or {}
+    cutoff = now - timedelta(hours=36)
+    fresh = {}
+    for group, query in NEWS_QUERIES:
+        url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(query)
+               + "&hl=ko&gl=KR&ceid=KR:ko")
+        for item in _rss_items(url):
+            title = item["title"]
+            if len(title) < 12 or not item.get("link"):
+                continue
+            published = item.get("published")
+            if published and published < cutoff:
+                continue
+            if not any(kw in title for kw in NEWS_KEYWORDS):
+                continue
+            key = _hash(item["link"] or title)
+            if key in seen or key in fresh:
+                continue
+            fresh[key] = {"key": key, "group": group, "title": title, "link": item["link"],
+                          "published": published.isoformat() if published else ""}
+    items = list(fresh.values())[:20]
+
+    stamp = run_date
+    for key in fresh:
+        seen[key] = stamp
+    old_cut = (now - timedelta(days=30)).date().isoformat()
+    seen = {k: v for k, v in seen.items() if str(v) >= old_cut}
+    _save_json(seen_path, seen)
+
+    if not items:
+        return {"status": "done", "note": "새 뉴스 이슈 없음(중복 제외)", "link": "",
+                "evidence": {"new": 0}}
+
+    listing = "\n".join(f"{i + 1}. [{it['group']}] {it['title']}" for i, it in enumerate(items))
+    persona = ("너는 Lab Studio 뉴스 데스크 판독가다. 두 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고른다. "
+               "추측하지 않는다.")
+    prompt = (
+        "채널: ① 등대지기(40~70대 복지·연금·지원금·경제) ② 벡터 라이더 랩(배달 플랫폼·수수료·단가·도로·안전 정책)\n"
+        f"오늘 수집한 뉴스 제목:\n{listing}\n\n"
+        "이 중 당일 새로 뜬 파급력 큰 정책 변경·지원금 마감/신설·배달 플랫폼/단가/법규 이슈만 골라 "
+        "'[그룹] 제목 — 한 줄 이유' 형식으로 최대 3건. 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
+    )
+    urgent_lines = []
+    model = ""
+    try:
+        text, model = _llm(persona, prompt)
+        for line in text.splitlines():
+            line = line.strip()
+            if line and "NONE" not in line.upper():
+                urgent_lines.append(line[:200])
+    except Exception as error:  # noqa: BLE001 - 판독 실패해도 수집 기록은 남긴다
+        log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
+
+    urgent_lines = urgent_lines[:3]
+    if urgent_lines:
+        try:
+            insert_reply(db, "ruda",
+                         "📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines)
+                         + "  (제작·검수는 별도 확인 필요)", None)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
+        note = f"신규 후보 {len(items)}건 · 긴급/핵심 {len(urgent_lines)}건 — " + " / ".join(urgent_lines)[:300]
+    else:
+        note = f"신규 후보 {len(items)}건 · 긴급/핵심 없음 — " + ", ".join(it["title"][:40] for it in items[:3])
+    return {"status": "done", "note": note, "link": "",
+            "evidence": {"new": len(items), "urgent": urgent_lines, "model": model, "items": items}}
+
+
+# ================================================================ ⑦ 유튜브 노하우 탐사
+# YouTube search.list 는 긴 질의어 + publishedAfter 조합이면 결과를 0개로 돌려준다(실측 2026-12-18).
+# 짧은 핵심어 2개 군으로 검색한다.
+SCOUT_GROUPS = {
+    2: ("화요일 — 채널 운영·영상 제작", ["유튜브 쇼츠 알고리즘", "유튜브 편집 노하우"]),
+    4: ("목요일 — 쿠팡·알리 소싱·SNS 제휴 전환", ["쿠팡 소싱", "스레드 쿠팡 파트너스"]),
+    6: ("토요일 — AI 자동화·커머스 실전", ["FFmpeg 자동화", "쿠팡 셀러 정산"]),
+}
+SCOUT_FUNNEL_RE = re.compile(r"단톡방|무료\s*상담|1:1\s*코칭|VOD|고액\s*강의")
+
+
+def handle_scout(ctx: dict) -> dict:
+    """scout-1430 — 화·목·토 키워드군으로 YouTube 를 검색(14일)하고 상위 1~2편을 Gemini 로 요약한다."""
+    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+    weekday = now.isoweekday()
+    if weekday not in SCOUT_GROUPS:
+        return {"status": "done", "note": "오늘은 탐사 요일 아님(화·목·토)", "link": "", "evidence": {}}
+    label, queries = SCOUT_GROUPS[weekday]
+    key = _yt_key(db)
+    seen_path = ROUTINE_DIR / "scout_seen.json"
+    seen = _load_json(seen_path, {}) or {}
+    after = (now - timedelta(days=14)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    candidates = {}
+    for query in queries:
+        try:
+            data = _yt("search", {"part": "snippet", "type": "video", "q": query, "order": "viewCount",
+                                  "publishedAfter": after, "relevanceLanguage": "ko", "maxResults": 8}, key)
+        except Exception as error:  # noqa: BLE001 - 검색 하나 실패해도 계속
+            log("WARN", f"유튜브 탐사 검색 실패 '{query}': {str(error)[:120]}")
+            continue
+        for item in data.get("items", []):
+            vid = (item.get("id") or {}).get("videoId")
+            snippet = item.get("snippet") or {}
+            title = snippet.get("title") or ""
+            if not vid or vid in seen or vid in candidates:
+                continue
+            if SCOUT_FUNNEL_RE.search(title):
+                continue
+            candidates[vid] = {"id": vid, "title": title, "channel": snippet.get("channelTitle") or "",
+                               "description": (snippet.get("description") or "")[:400],
+                               "query": query}
+
+    for vid in list(candidates)[:20]:
+        seen[vid] = run_date
+
+    stats = []
+    if candidates:
+        ids = list(candidates)[:20]
+        data = _yt("videos", {"part": "statistics,contentDetails", "id": ",".join(ids)}, key)
+        for v in data.get("items", []):
+            c = candidates.get(v.get("id"))
+            if not c:
+                continue
+            st = v.get("statistics") or {}
+            c["views"] = int(st.get("viewCount") or 0)
+            c["comments"] = int(st.get("commentCount") or 0)
+            c["duration_sec"] = _yt_duration_seconds((v.get("contentDetails") or {}).get("duration") or "")
+            stats.append(c)
+    stats.sort(key=lambda x: -x.get("views", 0))
+
+    old_cut = (now - timedelta(days=60)).date().isoformat()
+    seen = {k: v for k, v in seen.items() if str(v) >= old_cut}
+    _save_json(seen_path, seen)
+
+    if not stats:
+        return {"status": "done", "note": f"{label} — 최근 14일 신규 후보 없음(중복 제외)", "link": "",
+                "evidence": {"group": label, "queries": queries, "new": 0}}
+
+    top = stats[:2]
+    listing = "\n\n".join(
+        f"[영상 {i + 1}] {v['title']}\n채널: {v['channel']} · 조회수 {v.get('views', 0):,} · 길이 {v.get('duration_sec', 0)}초\n"
+        f"https://youtu.be/{v['id']}\n설명: {v.get('description', '')[:300]}"
+        for i, v in enumerate(top))
+    persona = ("너는 유튜브 실전 노하우 분석가다. 0원 도구 우선 원칙을 지키고, 확인된 정보만 쓴다. "
+               "고액 강의·단톡방 영업 퍼널은 평가하지 않는다.")
+    prompt = (
+        f"{listing}\n\n"
+        "각 영상에 대해 ① 지금 우리 환경(무료 도구)에서 바로 적용할 노하우 ② 비용이 들더라도 향후 도입할 가치(비용 대비 효율) "
+        "③ 우리 6채널·쇼츠 제작에 적용할 포인트 1줄 — 각 2~3줄로 정리. 전체 1200자 이내."
+    )
+    text, model = _llm(persona, prompt)
+
+    out_path = SCOUT_DIR / f"scout-{run_date}.md"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    body = [f"# 유튜브 노하우 탐사 {run_date} — {label} ({model})", "", text, "", "## 후보"]
+    for v in stats[:10]:
+        body.append(f"- [{v.get('views', 0):,}회] {v['title']} — https://youtu.be/{v['id']} ({v['channel']})")
+    out_path.write_text("\n".join(body), encoding="utf-8")
+
+    first = top[0]
+    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:200]
+    return {"status": "done",
+            "note": (f"{label} — 신규 후보 {len(stats)}편 중 상위 {len(top)}편 분석: "
+                     f"'{first['title'][:40]}' ({first.get('views', 0):,}회) — {first_line}"),
+            "link": "",
+            "evidence": {"group": label, "queries": queries, "model": model, "path": str(out_path),
+                         "picked": [{"id": v["id"], "title": v["title"], "views": v.get("views", 0)}
+                                    for v in top],
+                         "candidates": len(stats)}}
+
+
+# ================================================================ 등록표
+HANDLERS = {
+    "ledger": handle_ledger,
+    "dashboard": handle_dashboard,
+    "partner": handle_partner,
+    "traffic_ideas": handle_traffic_ideas,
+    "traffic_report": handle_traffic_report,
+    "grok": handle_grok,
+    "news": handle_news,
+    "scout": handle_scout,
+}

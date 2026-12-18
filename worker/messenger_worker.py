@@ -250,6 +250,12 @@ def main() -> None:
         log("INFO", f"구글 미니 스피커 워커 연결 — {mw_mini_speaker.POLL_INTERVAL:g}s 간격")
     except Exception as error:
         log("WARN", f"구글 미니 스피커 워커를 붙이지 못했습니다(답장은 계속): {error}")
+    try:  # 🗓️ 공통 루틴 러너 — schedule_plan/schedule_runs(스케줄 레지스트리)를 읽어 루틴을 실행·체크한다
+        import mw_routines
+        mw_routines.start_loop(db)
+        log("INFO", f"공통 루틴 러너 연결 — {mw_routines.POLL_SECONDS}s 간격 · 재시도 {mw_routines.RETRY_MINUTES}분×{mw_routines.MAX_TRIES}")
+    except Exception as error:
+        log("WARN", f"공통 루틴 러너를 붙이지 못했습니다(답장은 계속): {error}")
     try:
         backoff = 0
         while True:
