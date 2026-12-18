@@ -137,7 +137,7 @@ def upload_review(db, row: dict) -> dict:
         if not account:
             return {"ok": False, "reason": f"YouTube 계정 매핑 없음 — 채널 '{channel}'"}
         try:
-            access = get_access_token(account)
+            access = get_access_token(account, channel=channel)
         except YouTubeOAuthError as error:
             detail = str(error)
             if "없음" in detail:

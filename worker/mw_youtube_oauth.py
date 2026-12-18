@@ -60,6 +60,7 @@ def load_credentials() -> dict:
     cid = (os.environ.get("YOUTUBE_OAUTH_CLIENT_ID") or "").strip()
     sec = (os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET") or "").strip()
     accounts: dict[str, dict] = {}
+    channels: dict[str, dict] = {}
     for acc in ("fishboy917", "lighthouse"):
         tok = (os.environ.get(f"YOUTUBE_OAUTH_REFRESH_TOKEN_{acc.upper()}") or "").strip()
         if tok:
@@ -78,9 +79,12 @@ def load_credentials() -> dict:
                     accounts.setdefault(key, {"refresh_token": str(val["refresh_token"]).strip()})
                 elif isinstance(val, str) and val.strip():
                     accounts.setdefault(key, {"refresh_token": val.strip()})
+            for key, val in (data.get("channels") or {}).items():
+                if isinstance(val, dict) and str(val.get("refresh_token") or "").strip():
+                    channels.setdefault(key, {"refresh_token": str(val["refresh_token"]).strip()})
         except Exception:  # noqa: BLE001 - 깨진 파일은 없는 것으로 본다
             pass
-    return {"client_id": cid, "client_secret": sec, "accounts": accounts, "file": str(path)}
+    return {"client_id": cid, "client_secret": sec, "accounts": accounts, "channels": channels, "file": str(path)}
 
 
 def oauth_status() -> dict:
@@ -111,16 +115,22 @@ def missing_message(channel: str) -> str:
 _token_cache: dict[str, tuple[str, float]] = {}
 
 
-def get_access_token(account: str) -> str:
-    """리프레시 토큰 → 액세스 토큰(메모리 캐시, 만료 60초 전 재발급)."""
+def get_access_token(account: str, channel: str = "") -> str:
+    """리프레시 토큰 → 액세스 토큰(메모리 캐시, 만료 60초 전 재발급). 채널별 토큰 우선."""
     acc = str(account or "").strip()
-    cached = _token_cache.get(acc)
+    ch = str(channel or "").strip()
+    cache_key = f"ch:{ch}" if ch else acc
+    cached = _token_cache.get(cache_key)
     if cached and cached[1] > time.time():
         return cached[0]
     cred = load_credentials()
     if not cred["client_id"] or not cred["client_secret"]:
         raise YouTubeOAuthError("YouTube OAuth 클라이언트 ID/시크릿 없음 (YOUTUBE_OAUTH_CLIENT_ID/SECRET 또는 youtube_oauth.json)")
-    refresh = str((cred["accounts"].get(acc) or {}).get("refresh_token") or "").strip()
+    refresh = ""
+    if ch:
+        refresh = str((cred.get("channels") or {}).get(ch, {}).get("refresh_token") or "").strip()
+    if not refresh:
+        refresh = str((cred["accounts"].get(acc) or {}).get("refresh_token") or "").strip()
     if not refresh:
         raise YouTubeOAuthError("YouTube OAuth 리프레시 토큰 없음 — 계정 " + acc + "(" + ACCOUNT_EMAIL.get(acc, "") + ")")
     body = urllib.parse.urlencode({
@@ -141,7 +151,7 @@ def get_access_token(account: str) -> str:
     if not token:
         raise YouTubeOAuthError(f"토큰 응답에 access_token 없음({acc})")
     ttl = int(data.get("expires_in") or 3600)
-    _token_cache[acc] = (token, time.time() + max(60, ttl - 60))
+    _token_cache[cache_key] = (token, time.time() + max(60, ttl - 60))
     return token
 
 

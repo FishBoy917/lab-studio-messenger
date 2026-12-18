@@ -183,7 +183,7 @@ def cmd_check(args) -> int:
         if not st["accounts"].get(acc):
             continue
         try:
-            token = YO.get_access_token(acc)
+            token = YO.get_access_token(acc, channel=ch)
             ver = YO.verify_channel(ch, token)
         except YO.YouTubeOAuthError as error:
             print(f"  - {YO.EXPECTED_CHANNEL.get(ch, ch)} ({ch}): 실패 {str(error)[:120]}")
