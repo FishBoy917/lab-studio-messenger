@@ -16,7 +16,7 @@
 
 DB 규칙 (2026-12-18_1900_schedule_routines.sql)
   · schedule_runs 는 (slot_key, run_date, attempt=1) 한 행을 upsert — 같은 날 여러 번 돌아도 줄이 늘지 않는다.
-  · status: running(🟡 시작) · retry(재시도 대기) · done/partial(🟢) · failed(🔴) · skipped(쉼)
+  · status: running(🟡 시작) · retry(재시도 대기) · done/partial(🟢) · failed(🔴) · skipped(쉼 — 제작회의 차단 포함)
   · tries: 시작할 때마다 +1. evidence.alerted=true 는 22:30 미완료 경고를 이미 보냈다는 표시.
 """
 from __future__ import annotations
@@ -200,7 +200,9 @@ def _run_slot(db: DB, plan: dict, run_date: str, now: datetime, tries_so_far: in
             "db": db, "slot_key": slot_key, "slot": plan, "run_date": run_date, "now": now,
         }) or {}
         status = result.get("status") or "done"
-        if status not in ("done", "partial"):
+        if status == "blocked":          # 제작회의 등 사전 차단 → skipped 로 기록 (2026-12-19)
+            status = "skipped"
+        if status not in ("done", "partial", "skipped"):
             status = "done"
         note = str(result.get("note") or "")[:1500]
         link = str(result.get("link") or "")[:500]

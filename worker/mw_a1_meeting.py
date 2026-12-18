@@ -1,0 +1,352 @@
+# -*- coding: utf-8 -*-
+"""mw_a1_meeting.py — '제작회의' 게이트 (2026-12-19, 대표님 지시 #56661)
+
+소싱 → A1 영상제작 직전에 소재 1건을 3가지로 점검한다.
+  ① 시기·유행·시의성 — 유효기간(valid_until)·지금 올려도 되는지
+  ② 실물/공식 이미지 또는 장면 시각 자료 확보 여부 — 채널별 요건 (하드 규칙)
+  ③ 채널 타겟·수익/조회 관점 적합성 — 벡터는 '뉴스 헤드라인 요약' 금지,
+     배달 노동자 생계·현장 영향(단가·수수료·배달료·사고·안전·세무·정산 등) 다각도 검증 필수
+
+기준 미달이면 렌더링(대본·장면 이미지 소싱·TTS·FFmpeg·업로드·마크 검수) 전에 차단한다.
+반환: {"result": "pass"|"blocked", "reasons": [...], "checks": {...}, "model": "...", "checked_at": "..."}
+
+연결
+  · mw_a1_producer.produce_video() 첫머리 — blocked 면 {"ok": False, "reason": "meeting_blocked", "meeting": ...}
+  · mw_a1_producer.run_production() — blocked → status "skipped" + schedule_runs.evidence.gate + 메신저 1줄 경고
+  · 수정 요청(revision) 재제작은 bypass (이미 통과한 소재를 대표 코멘트로 고치는 것)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import date, datetime
+
+from mw_core import KST, log
+
+MEETING_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
+MIN_IMAGE_BYTES = 4000
+
+IMAGE_URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+\.(?:jpe?g|png|webp)(?:\?[^\s\"'<>)\]]*)?", re.I)
+URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.I)
+OFFICIAL_HOST_RE = re.compile(r"https?://(?:[a-z0-9-]+\.)+(?:go\.kr|or\.kr|gov|gokr|gov\.kr)(?::\d+)?(?:[/?#]|$)", re.I)
+OFFICIAL_WORD_RE = re.compile(r"공고문?|포스터|공식|official|poster|보도자료|공문|안내문|notice|announcement|leaflet", re.I)
+WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\"'<>|\r\n]+\.(?:jpe?g|png|webp)", re.I)
+
+# 채널별 시각 자료 요건 (하드 규칙 — LLM 이 뒤집을 수 없다)
+VISUAL_POLICY = {
+    "comma": {"kind": "product", "label": "실물 상품 사진/샘플",
+              "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"},
+    "commafinds": {"kind": "product", "label": "실물 상품 사진/샘플",
+                   "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"},
+    "lighthouse": {"kind": "official", "label": "정부·지자체 공식 포스터/공고문",
+                   "fail_reason": "정부·지자체 공식 포스터/공고문 이미지 미확보"},
+    "vector": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
+    "gakkeum": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
+    "nyunkkambbak": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
+}
+
+MEETING_PERSONA = ("당신은 Lab Studio의 '제작회의' 심의자입니다. 영상제작 직전에 소재 1건을 점검해 "
+                   "pass 또는 blocked 를 판정합니다. 추측 금지, 아래 입력만 근거로 씁니다. JSON 하나만 출력하세요.")
+
+MEETING_PROMPT = """당신은 Lab Studio의 '제작회의' 심의자입니다. 영상제작 직전에 소재 1건을 점검해 통과(pass) 또는 차단(blocked)을 판정합니다. JSON 외 텍스트를 쓰지 마세요.
+
+[오늘] {today} (KST)
+[채널] {channel_name} — 타겟: {target}
+[주제] {topic}
+[메모] {memo}
+[참고 링크] {link}
+[확보한 시각 자료] {images_desc}
+[시각 자료 요건] {visual_label} — 이 요건은 프로그램이 이미 확인해 통과시켰다.
+
+점검 기준 (2가지만 판정):
+① timeliness 시기·유행·시의성 — 이 주제를 지금(오늘) 영상으로 올려도 되는가?
+   유효기간·마감(신청 기간·행사일·계절·시즌·뉴스 시점)이 지났거나, 지나간 유행·철지난 소재·이미 끝난 이벤트면 fail.
+   시의성에 의문이 있으면 보수적으로 fail.
+② fit 채널 타겟·수익/조회 적합성 — 채널 고정 타겟과 수익/조회 관점에 맞는가?
+   · 벡터 라이더 랩: 뉴스 헤드라인 요약만 있으면 fail. 그 이슈가 배달 노동자의 생계·현장에 미치는 영향
+     (단가·수수료·배달료·사고·안전·세무·정산 등)을 여러 방면으로 확인·검증한 내용이어야 pass.
+   · 등대지기: 40~70대 시니어의 복지·경제에 직접 쓸모 있는 공식 근거 중심이어야 pass.
+   · 쉼표의자리·쉼표 직구템: 20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.
+   · 가끔,상추: 40~50대 여성의 수경재배·반려식물 취미에 맞아야 pass.
+   · 눈깜빡: 착시·시각 실험 등 심심한 사람 누구나 볼 소재여야 pass.
+   타겟을 벗어나거나 주제와 무관한 내용이면 fail.
+
+[판정 규칙] ①·② 모두 통과일 때만 result="pass" 입니다. 하나라도 미달이면 result="blocked" 이고 reasons 에 사유를 적으세요.
+출력 JSON 하나만:
+{{"result":"pass"|"blocked","checks":{{"timeliness":{{"pass":true,"reason":".."}},"fit":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
+
+
+# ---------------------------------------------------------------- 작은 도우미
+def _now_text() -> str:
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+
+
+def _parse_date(value) -> date | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    m = re.search(r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})", text)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _as_items(value) -> list:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _candidate_from_item(item, default_kind: str) -> dict:
+    if isinstance(item, dict):
+        src = str(item.get("src") or item.get("path") or item.get("url") or item.get("file") or "").strip()
+        kind = str(item.get("kind") or item.get("type") or default_kind or "").strip().lower()
+        return {"src": src, "kind": kind, "note": str(item.get("note") or "")[:200]}
+    return {"src": str(item or "").strip(), "kind": str(default_kind or "").strip().lower(), "note": ""}
+
+
+def _validate_src(src: str, kind: str) -> tuple[bool, str]:
+    s = str(src or "").strip()
+    if not s:
+        return False, "빈 값"
+    if s.lower().startswith(("http://", "https://")):
+        if kind == "official":
+            return True, "official-url"
+        if IMAGE_URL_RE.match(s):
+            return True, "image-url"
+        return False, "이미지 URL 아님"
+    try:
+        if os.path.isfile(s) and os.path.splitext(s)[1].lower() in IMAGE_EXT and os.path.getsize(s) >= MIN_IMAGE_BYTES:
+            return True, "file"
+    except OSError:
+        pass
+    return False, "로컬 파일 없음/이미지 아님"
+
+
+def _kind_of(src: str, explicit: str, context: str, channel_key: str) -> str:
+    kind = (explicit or "").strip().lower()
+    if kind in ("product", "official", "scene"):
+        # 주소가 공식(.go.kr·.or.kr·.gov)이면 explicit 보다 official 우선
+        if OFFICIAL_HOST_RE.search(src) and kind != "official":
+            return "official"
+        return kind
+    if OFFICIAL_HOST_RE.search(src) or OFFICIAL_WORD_RE.search(src):
+        return "official"
+    if channel_key in ("comma", "commafinds"):
+        return "product"
+    if channel_key == "lighthouse":
+        return "scene"          # 등대지기는 공식(official) 이미지만 요건 충족
+    return "scene"
+
+
+def collect_images(job: dict, channel_key: str) -> list[dict]:
+    """job 에서 시각 자료 후보를 모은다(명시 필드 → memo·link·description 텍스트)."""
+    items: list[dict] = []
+    default_kind = str(job.get("image_kind") or "").strip().lower()
+    for key in ("images", "image", "source_images", "photos",
+                "poster", "poster_url", "official_image", "official_image_url"):
+        for raw in _as_items(job.get(key)):
+            cand = _candidate_from_item(raw, default_kind)
+            if not cand["src"]:
+                continue
+            if "official" in key or "poster" in key:
+                cand["kind"] = "official"
+            items.append(cand)
+
+    context = " ".join(str(job.get(k) or "") for k in ("memo", "link", "description"))
+    for m in WIN_PATH_RE.findall(context):
+        items.append({"src": m, "kind": "", "note": "text-path"})
+    for m in URL_RE.findall(context):
+        if IMAGE_URL_RE.match(m) or OFFICIAL_HOST_RE.match(m):
+            items.append({"src": m, "kind": "", "note": "text-url"})
+
+    seen: set[str] = set()
+    out: list[dict] = []
+    for it in items:
+        src = it["src"].strip()
+        if not src or src.lower() in seen:
+            continue
+        seen.add(src.lower())
+        kind = _kind_of(src, it.get("kind") or "", context, channel_key)
+        valid, detail = _validate_src(src, kind)
+        out.append({"src": src[:300], "kind": kind, "note": it.get("note") or "",
+                    "valid": valid, "detail": detail})
+    return out
+
+
+def _auto_scene_available(channel_key: str) -> bool:
+    """A1 장면 이미지 자동 소싱(mw_a1_images.CHANNEL_QUERIES)이 이 채널에 준비돼 있는가."""
+    try:
+        from mw_a1_images import CHANNEL_QUERIES
+        return bool(CHANNEL_QUERIES.get(channel_key))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def check_visual_assets(job: dict, conf: dict) -> dict:
+    """② 시각 자료 확보 여부 — 채널별 요건(하드 규칙)."""
+    channel_key = str(conf.get("key") or job.get("channel") or "").strip()
+    policy = VISUAL_POLICY.get(channel_key) or VISUAL_POLICY["vector"]
+    required = policy["kind"]
+    images = collect_images(job, channel_key)
+    valid = [img for img in images if img.get("valid")]
+    if required == "official":
+        hit = [img for img in valid if img["kind"] == "official"]
+    elif required == "product":
+        hit = [img for img in valid if img["kind"] == "product"]
+    else:
+        hit = valid
+    auto_scene = required == "scene" and _auto_scene_available(channel_key)
+    passed = bool(hit) or auto_scene
+    if passed:
+        reason = ("확보 이미지 " + str(len(hit)) + "장 — " + ", ".join(sorted({i["kind"] for i in hit}) or ["auto_scene"])
+                  if hit else "A1 장면 이미지 자동 실사 소싱 가능")
+    else:
+        reason = policy.get("fail_reason") or f"{policy.get('label')} 미확보"
+        if images and not hit:
+            reason += f" · 후보 {len(images)}개가 요건({required})에 맞지 않거나 파일이 없음"
+    return {"pass": passed, "required_kind": required, "label": policy.get("label") or "",
+            "reason": reason, "found": images[:8], "auto_scene": auto_scene}
+
+
+# ---------------------------------------------------------------- LLM 판독 (① 시의성 · ③ 적합성)
+def _parse_verdict(raw: str) -> dict | None:
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    result = str(data.get("result") or "").strip().lower()
+    if result not in ("pass", "blocked"):
+        return None
+    checks = data.get("checks") if isinstance(data.get("checks"), dict) else {}
+    timeliness = checks.get("timeliness") if isinstance(checks.get("timeliness"), dict) else {}
+    fit = checks.get("fit") if isinstance(checks.get("fit"), dict) else {}
+    reasons: list[str] = []
+    if isinstance(data.get("reasons"), list):
+        reasons = [str(r)[:200] for r in data["reasons"] if str(r).strip()]
+    for label, item in (("시의성", timeliness), ("적합성", fit)):
+        if item.get("pass") is False:
+            txt = str(item.get("reason") or "").strip()[:200]
+            reasons.append(f"{label}: {txt}" if txt else f"{label} 기준 미달")
+    blocked = result == "blocked" or timeliness.get("pass") is False or fit.get("pass") is False
+    return {"blocked": blocked,
+            "timeliness": {"pass": timeliness.get("pass") is not False, "reason": str(timeliness.get("reason") or "")[:300]},
+            "fit": {"pass": fit.get("pass") is not False, "reason": str(fit.get("reason") or "")[:300]},
+            "reasons": reasons}
+
+
+def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict | None, str]:
+    from mw_gemini import call_gemini, call_groq
+    images_desc = ", ".join(f"{i['kind']}:{str(i['src'])[:80]}" for i in (visual.get("found") or []) if i.get("valid"))[:400]
+    if visual.get("auto_scene") and not images_desc:
+        images_desc = "A1 장면 이미지 자동 실사 소싱으로 확보(확보 이미지 0장)"
+    prompt = MEETING_PROMPT.format(
+        today=today.isoformat(),
+        channel_name=conf.get("name") or job.get("channel_name") or job.get("channel") or "",
+        target=conf.get("target") or "",
+        topic=str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:300],
+        memo=str(job.get("memo") or "")[:500] or "(없음)",
+        link=str(job.get("link") or "")[:300] or "(없음)",
+        images_desc=images_desc or "(없음)",
+        visual_label=visual.get("label") or "",
+    )
+    errors: list[str] = []
+    for model in MEETING_MODELS:
+        try:
+            raw = call_gemini(model, MEETING_PERSONA, prompt)
+            verdict = _parse_verdict(raw)
+            if verdict:
+                return verdict, f"gemini:{model}"
+            errors.append(f"{model}: JSON 판정 없음")
+        except Exception as error:  # noqa: BLE001 - 다음 모델로
+            errors.append(f"{model}: {str(error)[:120]}")
+            log("WARN", f"제작회의 판독 {model} 실패: {str(error)[:140]}")
+    try:
+        raw = call_groq(MEETING_PERSONA, prompt)
+        verdict = _parse_verdict(raw)
+        if verdict:
+            return verdict, "groq"
+        errors.append("groq: JSON 판정 없음")
+    except Exception as error:  # noqa: BLE001
+        errors.append(f"groq: {str(error)[:120]}")
+    return None, " | ".join(errors)[:400]
+
+
+# ---------------------------------------------------------------- 게이트 진입점
+def run_production_meeting(db, job: dict, conf: dict, today: date | None = None) -> dict:
+    """제작회의 게이트 — 반환 result 가 'pass' 일 때만 렌더링으로 넘긴다."""
+    conf = conf or {}
+    channel_key = str(conf.get("key") or job.get("channel") or "").strip()
+    today = today or datetime.now(KST).date()
+    checks: dict = {}
+    reasons: list[str] = []
+
+    # ① 유효기간 (하드 규칙) — valid_until·expires_at·deadline 이 오늘보다 이전이면 차단
+    raw_valid = str(job.get("valid_until") or job.get("expires_at") or job.get("deadline") or "").strip()
+    valid_until = _parse_date(raw_valid)
+    if valid_until:
+        ok = today <= valid_until
+        checks["valid_until"] = {"pass": ok, "value": valid_until.isoformat(), "today": today.isoformat()}
+        if not ok:
+            reasons.append(f"유효기간 만료(valid_until={valid_until.isoformat()} · 오늘 {today.isoformat()})")
+
+    # ② 시각 자료 (하드 규칙) — 채널별 요건
+    visual = check_visual_assets(job, conf)
+    checks["visual"] = {"pass": visual["pass"], "required_kind": visual["required_kind"],
+                        "label": visual["label"], "reason": visual["reason"],
+                        "auto_scene": visual["auto_scene"],
+                        "found": [{"src": i["src"], "kind": i["kind"], "valid": i["valid"],
+                                   "detail": i["detail"]} for i in (visual.get("found") or [])]}
+    if not visual["pass"]:
+        reasons.append(visual["reason"])
+
+    base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
+            "topic": str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:150],
+            "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text(),
+            "today": today.isoformat()}
+
+    if reasons:      # 하드 규칙에서 이미 차단 — LLM 호출 없이 끝낸다(토큰·비용 절약)
+        log("INFO", f"제작회의 차단(하드 규칙): {base['channel_name']} · {base['topic'][:50]} — {reasons[0][:120]}")
+        return {**base, "result": "blocked", "reasons": reasons, "checks": checks,
+                "model": "rules", "stage": "rules"}
+
+    # ③ 시기·유행·시의성 + 채널 타겟·수익/조회 적합성 — LLM 판독
+    verdict, model = _llm_judge(job, conf, today, visual)
+    if verdict is None:
+        reason = "제작회의 판독 불가(모델 호출 실패) — 보수적 차단: " + model[:200]
+        checks["timeliness"] = {"pass": False, "reason": reason}
+        checks["fit"] = {"pass": False, "reason": reason}
+        log("WARN", f"제작회의 판독 불가 — 차단: {base['channel_name']} · {base['topic'][:50]}")
+        return {**base, "result": "blocked", "reasons": [reason], "checks": checks,
+                "model": "unavailable", "stage": "llm", "error": model[:300]}
+
+    checks["timeliness"] = verdict["timeliness"]
+    checks["fit"] = verdict["fit"]
+    if verdict["blocked"]:
+        reasons = verdict["reasons"] or ["제작회의 기준 미달"]
+        log("INFO", f"제작회의 차단(LLM): {base['channel_name']} · {base['topic'][:50]} — {' / '.join(reasons)[:160]}")
+        return {**base, "result": "blocked", "reasons": reasons, "checks": checks,
+                "model": model, "stage": "llm"}
+    log("INFO", f"제작회의 통과: {base['channel_name']} · {base['topic'][:50]} ({model})")
+    return {**base, "result": "pass", "reasons": [], "checks": checks, "model": model, "stage": "llm"}
+
+
+def meeting_summary(meeting: dict) -> str:
+    """로그·노트용 한 줄 요약."""
+    result = str((meeting or {}).get("result") or "")
+    reasons = meeting.get("reasons") or []
+    if result == "pass":
+        return "제작회의 통과"
+    return "제작회의 차단 — " + ("; ".join(str(r) for r in reasons)[:300] or "사유 없음")

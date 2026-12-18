@@ -102,3 +102,23 @@ python worker\rogi_runner.py                         # 단독 상시 (30초)
 - 관제실 5분 감시(`scheduled-actions/💬-사내-메신저-지시-수신-감시/`)는 안전망으로 같은 워커를 `--once` 로 돌린다 — 중복 답장은 `worker_claims`, 중복 지시 등록은 `worker_claims` 다음 단계에서 막힌다.
 - 상태 파일 위치는 `WORKER_STATE_DIR`(기본: 이 폴더)로 바꿀 수 있다 — 읽기 전용 마운트에서 도는 크론용.
 
+
+## 제작회의 게이트 (2026-12-19 · 대표님 지시 #56661)
+
+소싱 → A1 영상제작 **직전**에 소재 1건을 `worker/mw_a1_meeting.py::run_production_meeting()` 로 점검한다.
+`mw_a1_producer.produce_video()` 첫머리에서 호출하고, `run_production()` 은 차단 시 렌더링(대본·장면 이미지 소싱·TTS·FFmpeg·업로드·마크 검수) 없이
+`{"status": "skipped", …}` 를 돌려준다. 러너가 `schedule_runs.status='skipped'` · `note='🚫 제작회의 차단 — …'` ·
+`evidence.gate` 에 판정 전체를 남기고, 사내 메신저에 루다 명의 1줄 경고를 남긴다. 수정 재제작(revision)은 게이트를 생략한다.
+
+| 점검 | 방식 | 기준 |
+|---|---|---|
+| ① 유효기간 | 하드 규칙 | `detail.valid_until`(또는 `expires_at`·`deadline`)이 오늘(KST)보다 이전이면 차단 |
+| ② 시각 자료 | 하드 규칙 | **쉼표의자리·쉼표 직구템** = 실물 상품 사진(`product`) 1장 이상 필수 · **등대지기** = 정부·지자체 공식 포스터/공고문(`official`) 1장 이상 필수 · **벡터·가끔,상추·눈깜빡** = 확보 이미지 또는 `mw_a1_images.CHANNEL_QUERIES` 자동 실사 소싱 |
+| ③ 시의성·적합성 | Gemini 무료 텍스트 판독 (전부 실패 시 보수적 차단) | 시기·유행·시의성(지금 올려도 되는지) + 채널 타겟·수익/조회 적합성. **벡터 = 뉴스 헤드라인 요약이면 fail, 배달 노동자 생계·현장 영향 다각도 검증이어야 pass** |
+
+- 입력은 `schedule_plan.detail` 의 선택 필드 `images`(`["경로 또는 URL", …]` 또는 `[{"src","kind","note"}]`) · `image_kind`(`product`/`official`/`scene`) · `valid_until`(YYYY-MM-DD) · `image` · `poster_url` · `official_image_url`.
+  필드가 없어도 `memo`·`link`·연결 task description 안의 `D:\…\*.jpg|png|webp` 경로, 이미지 URL, `*.go.kr`·`*.or.kr` 공식 URL 을 주워 온다.
+- 로컬 경로는 **서버에 실제 파일이 있고**(4KB 이상 이미지) URL 은 이미지 URL(공식 요건은 `official` 이면 공식 URL 허용)이어야 인정한다.
+- **마크 1차 시청각 검수**(`AUDIT_PROMPT`)에 ⑨ 사물·실사 이미지 항목이 추가됐다 — 배경 그라데이션·자막만 있고 주제에 맞는 사물/실사 이미지가 보이지 않으면 무조건 fail.
+  `meta.images` 유효 이미지가 **0장이면 렌더 직후(업로드·검수 전) 사전 차단**(`reason='no_images'`, verdict `overall=fail`, fatal_defects `no_images`) · `audit_video()` 도 Gemini 를 부르지 않고 사전 불합격을 돌려준다.
+- 소싱 규칙은 `mw_config.SOURCING_RULES`(→ `SYSTEM_RULES`)로 전 직원 프롬프트에 고정 — 쇼핑 2채널 실물 이미지/샘플 필수 · 등대지기 공식 포스터/공고문 필수 · 벡터 생계·현장 영향 다각도 검증.

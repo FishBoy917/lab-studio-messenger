@@ -82,6 +82,7 @@ def _run_revisions(db) -> int:
             result = produce_video(
                 db, job, revision_round=int(row.get("revision_round") or 0) + 1,
                 parent_id=rid, revision_note=comment, comment=comment,
+                bypass_meeting=True,     # 수정 재제작은 이미 통과한 소재 — 제작회의 재판정 생략(2026-12-19)
             )
             if result.get("ok"):
                 db.q(

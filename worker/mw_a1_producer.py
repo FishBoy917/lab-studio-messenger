@@ -158,12 +158,23 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
     if d.get("emergency"):
         ch = d.get("channel") or "vector"
         conf = _channel(ch)
+        # 제작회의 게이트 입력(선택) — 소싱에서 확보한 실물/공식 이미지·유효기간을 그대로 넘긴다.
+        extra: dict = {}
+        for key in ("images", "image", "source_images", "photos", "poster", "poster_url",
+                    "official_image", "official_image_url", "image_kind", "valid_until"):
+            if d.get(key) not in (None, "", []):
+                extra[key] = d.get(key)
+        if not extra.get("valid_until"):
+            for key in ("expires_at", "deadline"):
+                if d.get(key):
+                    extra["valid_until"] = d.get(key)
+                    break
         return {**base, "channel": conf["key"], "channel_name": d.get("channel_name") or conf["name"],
                 "topic": str(d.get("topic") or "").strip(),
                 "memo": str(d.get("memo") or "").strip(),
                 "link": str(d.get("link") or "").strip(),
                 "task_id": str(d.get("task_id") or ""),
-                "source": "emergency"}
+                "source": "emergency", **extra}
     return {**base, "channel": "", "channel_name": "", "topic": "", "memo": "", "link": "",
             "task_id": "", "source": "plan"}
 
@@ -189,6 +200,7 @@ def _pending_queue_jobs(db, base: dict) -> list:
         conf = _channel(name.strip())
         jobs.append({**base, "channel": conf["key"], "channel_name": conf["name"],
                      "topic": topic.strip(), "memo": "", "link": "", "task_id": r.get("id") or "",
+                     "description": r.get("description") or "",      # 제작회의 게이트가 이미지·유효기간을 찾는다
                      "source": "plan"})
     return jobs
 
@@ -419,6 +431,7 @@ def make_thumbnail(mp4: Path) -> Path:
 # ====================================================================== 마크(Gemini) 1차 시청각 검수
 AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '마크'입니다. 첨부한 영상을 처음부터 끝까지 직접 보고 들은 것만 판정하세요. 추측 금지. JSON 외 텍스트는 절대 쓰지 마세요.
 영상 정보: 채널 {channel_name} · 제목 "{title}" · 요구 길이 {min_s}~{max_s}초 · 타겟 {target}
+장면 이미지: {images_note}
 대본(내레이션 순서): {script}
 
 ① 재생·규격: 영상이 정상 재생되고 세로 9:16(1080×1920) 영상인가?
@@ -429,15 +442,12 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 ⑥ 마지막 2초: 시청자 질문과 구독 안내가 화면·음성에 있는가?
 ⑦ 움직임: 영상이 완전히 멈춘 정지 화면으로만 이어지지 않고 장면 전환이나 움직임이 있는가?
 ⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
-⑨ 실사 사물: 장면마다 주제에 맞는 실제 사물(실사 사진·영상)이 보이는가? 단색·그라데이션 배경과 자막만 있고 사물이 없는 장면이 하나라도 있으면 **무조건 fail**이다.
+⑨ 사물·실사 이미지: 장면마다 주제에 맞는 사물/실사 이미지가 실제로 보이는가? 배경 그라데이션·단색 바탕에 자막만 있고 주제에 맞는 사물/실사 이미지가 보이지 않으면 무조건 fail 이다.
 
-[판정 규칙] ①~⑨ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨(배경만 있고 사물이 없는 영상)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
+[판정 규칙] ①~⑨ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요.
 출력은 반드시 아래 JSON 하나만:
-{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}}}},"fatal_defects":[]}}
+{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":".."}}}},"fatal_defects":[]}}
 """
-
-# ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
-REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused")
 
 
 def _gemini_key() -> str:
@@ -486,33 +496,34 @@ def _gemini_upload_video(path: Path, key: str) -> str:
     return uri
 
 
+def _valid_images(images_meta) -> list:
+    """meta.images 에서 실제 파일이 있는 유효 이미지(행)만 센다 — 2026-12-19 제작회의·마크 사전 차단 기준."""
+    out = []
+    for row in images_meta or []:
+        if isinstance(row, dict) and row.get("path") and str(row.get("source") or "none").strip().lower() not in ("none", ""):
+            out.append(row)
+    return out
+
+
 def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float | None = None) -> dict:
     """마크(Gemini) 1차 시청각 검수 → {overall, summary, items, model, fatal_defects, raw}.
 
-    2026-12-19: 대표님 지짐(#56509 '영상 자체에 사물이 없어요') — 배경만 있고 사물이 없는 영상은
-    무조건 반려. 프롬프트 항목 ⑨와 함께, 장면 이미지가 실제 사진 소스가 하나도 없으면
-    Gemini 를 부르기 전에 코드에서 바로 fail 로 돌려보낸다.
+    2026-12-19(#7e8f050f): meta.images 에 유효 이미지가 0장이면 Gemini 를 부르지 않고 사전 불합격.
     """
-    images_meta = [im for im in (job.get("images_meta") or []) if isinstance(im, dict)]
-    real_images = [im for im in images_meta
-                   if str(im.get("source") or "").strip().lower() in REAL_IMAGE_SOURCES]
-    if not real_images:
-        sources = [str(im.get("source") or "none") for im in images_meta]
-        log("WARN", f"마크 검수 생략 — 실사 사물 이미지 0장 (소스 {sources}) → 무조건 반려")
-        return {
-            "overall": "fail",
-            "summary": "장면에 실사 사물 이미지가 하나도 없어(배경·그라데이션만) 검수 없이 반려합니다.",
-            "items": {"item9_visual_objects": {"pass": False, "evidence": "images_meta 에 실사 사진 소스 0장"}},
-            "fatal_defects": ["no_scene_images"],
-            "model": "code:no_scene_images",
-            "duration_probe": round(duration or 0, 2),
-            "raw": "",
-        }
+    images_meta = job.get("images_meta") or []
+    valid_images = _valid_images(images_meta)
+    if not valid_images:
+        return {"overall": "fail",
+                "summary": "장면 실사/시각 이미지 0장(meta.images 0장) — 배경 그라데이션만 있는 영상은 마크 검수 전 사전 불합격",
+                "items": {}, "fatal_defects": ["no_images"], "model": "precheck:no_images",
+                "duration_probe": round(duration or 0, 2)}
     key = _gemini_key()
     narr = " ".join(f"({'%d' % i}) {s.get('tts') or s.get('text')}" for i, s in enumerate(script.get("scenes") or [], 1))
+    images_note = f"{len(valid_images)}장 / {len(images_meta)}장 (장면별 실사·시각 이미지)"
     prompt = AUDIT_PROMPT.format(
         channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
         min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
+        images_note=images_note,
     )
     uri = _gemini_upload_video(path, key)
     last_err = ""
@@ -605,13 +616,47 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
 
 
 # ====================================================================== 제작 1편
+def _meeting_alert(db, text: str) -> None:
+    """제작회의 차단을 사내 메신저에 루다 명의 1줄로 남긴다."""
+    try:
+        from mw_messages import insert_reply
+        insert_reply(db, "ruda", text[:3500], None)
+    except Exception as error:  # noqa: BLE001 - 알림 저장 실패가 차단 기록을 막지 않는다
+        log("WARN", f"제작회의 차단 알림 저장 실패: {str(error)[:120]}")
+
+
 def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = "",
-                  revision_note: str = "", comment: str = "", extra_hint: str = "") -> dict:
-    """job 1건 → 대본 → 렌더 → Storage → 마크 검수 → (pass) mp4_reviews pending."""
+                  revision_note: str = "", comment: str = "", extra_hint: str = "",
+                  bypass_meeting: bool = False, meeting: dict | None = None) -> dict:
+    """job 1건 → [제작회의 게이트] → 대본 → 렌더 → Storage → 마크 검수 → (pass) mp4_reviews pending.
+
+    2026-12-19(#56661): 렌더링 전에 제작회의 게이트(mw_a1_meeting)를 거친다 — 기준 미달이면
+    {"ok": False, "reason": "meeting_blocked", "meeting": {...}} 로 렌더 없이 돌아간다.
+    수정 요청(revision_round>0)·bypass_meeting 은 이미 통과한 소재의 재제작이라 게이트를 생략한다.
+    """
     conf = _channel(job.get("channel") or "vector")
     channel_name = job.get("channel_name") or conf["name"]
     job = {**job, "channel": conf["key"], "channel_name": channel_name, "comment": comment or job.get("comment") or ""}
     topic = job.get("topic") or job.get("title") or job.get("slot_title") or "새 영상"
+
+    # ---- 제작회의 게이트 (2026-12-19, 대표님 지시 #56661) — 렌더·대본·이미지 소싱 전에 차단 ----
+    if meeting is None and not bypass_meeting and int(revision_round or 0) == 0:
+        try:
+            from mw_a1_meeting import run_production_meeting
+            meeting = run_production_meeting(db, job, conf)
+        except Exception as error:  # noqa: BLE001 - 게이트 오류는 보수적 차단
+            log("WARN", f"제작회의 게이트 오류: {type(error).__name__}: {str(error)[:160]}")
+            meeting = {"result": "blocked", "checks": {},
+                       "reasons": [f"제작회의 판정 오류 — 보수적 차단: {type(error).__name__}: {str(error)[:160]}"],
+                       "model": "error", "stage": "error"}
+        if meeting.get("result") != "pass":
+            log("INFO", f"A1 제작 차단(제작회의) · {conf['name']} · {topic[:50]} — "
+                        f"{'; '.join(str(r) for r in (meeting.get('reasons') or []))[:160]}")
+            return {"ok": False, "reason": "meeting_blocked", "meeting": meeting, "job": job,
+                    "channel": conf["key"], "topic": topic}
+        job["meeting"] = meeting
+        log("INFO", f"제작회의 통과 · {conf['name']} · {topic[:50]} ({meeting.get('model')})")
+
     video_id = str(uuid.uuid4())
     log("INFO", f"A1 제작 시작 {video_id[:8]} · {conf['name']} · {topic[:50]} (수정 {revision_round}차)")
 
@@ -657,6 +702,17 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         job["images_meta"] = images
         duration = ffprobe_duration(mp4)
         log("INFO", f"A1 렌더 재시도 {video_id[:8]} · {duration:.2f}초")
+
+    # ---- meta.images 0장 사전 차단 (2026-12-19 #7e8f050f) — 업로드·마크 검수 전에 거른다 ----
+    if not _valid_images(images):
+        verdict = {"overall": "fail",
+                   "summary": "장면 실사/시각 이미지 0장(meta.images 0장) — 배경 그라데이션만 있는 영상은 사전 차단",
+                   "items": {}, "fatal_defects": ["no_images"], "model": "precheck:no_images",
+                   "duration_probe": round(duration or 0, 2)}
+        log("WARN", f"A1 이미지 0장 사전 차단 {video_id[:8]} · {conf['name']} · {topic[:40]}")
+        return {"ok": False, "video_id": video_id, "reason": "no_images", "verdict": verdict,
+                "mp4": str(mp4), "video_url": "", "thumb_url": "", "duration": duration,
+                "job": job, "title": (script.get("title") or topic)[:120], "script": script}
 
     sha = _sha256(mp4)
     storage_key = f"{video_id[:8]}-{conf['key']}-{datetime.now(KST).strftime('%Y%m%d-%H%M%S')}.mp4"
@@ -717,21 +773,39 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         log("ERROR", f"A1 제작 실패 {slot_key}: {type(error).__name__}: {str(error)[:200]}")
         raise
 
+    # ---- 제작회의 차단 → 렌더링 전 사전 차단(skipped) + 사유 기록 (2026-12-19 #56661) ----
+    if not result.get("ok") and result.get("reason") == "meeting_blocked":
+        meeting = result.get("meeting") or {}
+        reasons = [str(r) for r in (meeting.get("reasons") or []) if str(r).strip()]
+        reason_text = "; ".join(reasons)[:300] or "제작회의 기준 미달"
+        ch_name = job.get("channel_name") or _channel(job.get("channel") or "vector")["name"]
+        topic = str(job.get("topic") or job.get("slot_title") or "").strip()
+        _meeting_alert(db, f"🚫 [제작회의 차단] {ch_name} · {topic[:60]} — {reason_text[:200]}")
+        log("INFO", f"제작회의 차단 기록 {slot_key} — {reason_text[:160]}")
+        return {"status": "skipped", "note": f"🚫 제작회의 차단 — {reason_text[:400]}", "link": "",
+                "evidence": {"blocked": True, "gate": meeting, "channel": job.get("channel") or "",
+                             "channel_name": ch_name, "slot_key": slot_key, "topic": topic[:150],
+                             "reason": reason_text, "rendered": False}}
+
     if not result.get("ok"):
         verdict = result.get("verdict") or {}
+        gate = (result.get("job") or {}).get("meeting") or {}
         return {"status": "partial",
                 "note": f"마크 1차 검수 불합격({verdict.get('overall')}) — {str(verdict.get('summary') or '')[:200]} · 승인 대기로 올리지 않음",
                 "link": result.get("video_url") or "",
                 "evidence": {"mp4_review_id": "", "mark_overall": verdict.get("overall") or "fail",
                              "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
                              "duration_sec": round(result.get("duration") or 0, 2), "channel": job.get("channel") or "",
-                             "slot_key": slot_key, "mark_failed": True}}
+                             "slot_key": slot_key, "mark_failed": True,
+                             "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
 
     verdict = result["verdict"]
+    gate = (result.get("job") or {}).get("meeting") or {}
     note = (f"A1 제작 → 마크 1차 시청각 검수 {verdict.get('overall')} → 승인 대기(pending) 등록 · "
             f"{result['title'][:60]} · {result['duration']:.1f}초 · review #{result['review_id'][:8]}")
     return {"status": "done", "note": note, "link": result["video_url"] or "",
             "evidence": {"mp4_review_id": result["review_id"], "video_url": result["video_url"],
                          "thumb_url": result.get("thumb_url") or "", "mark_overall": verdict.get("overall"), "mark_model": verdict.get("model"),
                          "duration_sec": round(result["duration"], 2), "channel": result["job"].get("channel"),
-                         "slot_key": slot_key, "title": result["title"], "file_path": result["file_path"]}}
+                         "slot_key": slot_key, "title": result["title"], "file_path": result["file_path"],
+                         "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
