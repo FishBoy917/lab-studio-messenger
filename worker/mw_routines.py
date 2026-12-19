@@ -41,6 +41,10 @@ RETRY_DELAYS_MIN = [0, 5, 15]  # 재시도 지연 시간(분) - 즉시, 5분, 15
 STALE_RUNNING_MIN = 20          # running 인 채 이만큼 지나면 '중단'으로 보고 복구한다
 CATCHUP_CUTOFF_MIN = 23 * 60 + 30   # 23:30 이후엔 새 복구 실행을 시작하지 않는다(자정 넘김 방지)
 MISSED_SCAN_MIN = 7 * 60 + 15   # 07:15 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관하는 일일 스캔 (2026-12-19)
+# 2026-12-19 ② 제작 실패 자동복구 루프 — 일시(transient) 반환 실패 재시도: 즉시 → 5분 → 15분, 최대 3회
+RETRY_DELAYS_MIN = (0, 5, 15)
+FAIL_MAX_RETRIES = 3
+DAILY_RETRY_CAP = 50
 
 PLAN_SQL = """
 select coalesce(json_agg(row_to_json(p) order by p.sort_order), '[]'::json) as rows from (
@@ -406,6 +410,7 @@ def _reschedule_missed(db: DB, plans: list, runs: dict, now: datetime, run_date:
     """07:15 일일 스캔 — 오늘 missed 된 제작 슬롯을 오늘의 빈 공실(rest)로 자동 이관한다(조용히·멱등).
 
     · 대상: detail.reschedule=true · detail.rescheduled_from 없음(원래 슬롯만) · 오늘 status='missed'
+      (② 자동 재시도로 status='retry'/'failed' 가 된 행은 대상이 아니다 — 이중 실행 없음)
     · 이미 오늘 대체 슬롯(detail.rescheduled_from = slot_key, once_date=오늘)이 있으면 건너뛴다
     · 배치: 오늘 요일의 kind='rest' 슬롯 중 start_min >= 현재 minute 인 가장 이른 것
     """
@@ -501,6 +506,10 @@ def _run_slot(db: DB, plan: dict, run_date: str, now: datetime, tries_so_far: in
         evidence = dict(result.get("evidence") or {})
         evidence["elapsed_s"] = round(time.time() - started, 1)
         evidence["handler"] = handler_name
+        if status in ("partial", "skipped") and str(evidence.get("failure_class") or "") == "transient":
+            # ② 자동복구 루프: 반환된 일시(transient) 실패도 즉시 → 5분 → 15분 재시도(최대 3회)
+            _handle_transient_failure(db, plan, run_date, now, tries, note, evidence, status)
+            return
         _finish_run(db, slot_key, run_date, status, note, link, evidence)
         log("INFO", f"루틴 완료 {slot_key} — {status} · {note[:140]!r}")
         if status == "done" and str(plan.get("once_date") or "").strip():
@@ -567,8 +576,9 @@ def tick(db: DB, now: datetime | None = None) -> int:
                 next_at = _parse_ts(row.get("next_retry_at"))
                 if next_at and now < next_at:
                     continue
-                if int(row.get("tries") or 0) >= MAX_TRIES:
-                    continue  # 이미 MAX_TRIES 소진 — 다음 tick 에서 failed 로 정리된다
+                _fail_ev = ((row.get("evidence") or {}).get("fail") or {}) if isinstance(row.get("evidence"), dict) else {}
+                if not _fail_ev and int(row.get("tries") or 0) >= MAX_TRIES:
+                    continue  # 기존 예외 재시도 MAX_TRIES 소진 — 다음 tick 에서 failed 로 정리된다
             if not row and minute > window_end:
                 if _is_produce_plan(plan):
                     # 2026-12-19: 예정+유예 경과 무기록 → catch-up 대신 missed 로 조용히 마킹
