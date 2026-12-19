@@ -91,6 +91,8 @@ def parse_request(task: dict) -> dict:
                     result["slugs"] = list(marker["slugs"])
                 if "plan_b_allowed" in marker:
                     result["plan_b_allowed"] = bool(marker["plan_b_allowed"])
+                if "source" in marker:
+                    result["source"] = str(marker.get("source") or "task")
                 return result
         except (json.JSONDecodeError, ValueError):
             pass
@@ -337,6 +339,37 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
                         }
                         break
         
+        # Plan B — 알리익스프레스 직구(국내 1688·도매꾹 원가 미확보 후보만)
+        fx_info = None
+        if not cost and req.get("plan_b_allowed") and cand.get("url"):
+            al = _call("aliexpress_product", {"url": cand["url"]}, counts)
+            if al.get("needs_login"):
+                needs_login.append("aliexpress.com")
+            elif al.get("ok") and isinstance(al.get("data"), dict):
+                ad = al["data"]
+                p_num = ad.get("price")
+                if isinstance(p_num, (int, float)) and p_num > 0:
+                    cur = str(ad.get("currency") or "USD").upper()
+                    ship = ad.get("shipping") if isinstance(ad.get("shipping"), (int, float)) else 0
+                    if cur == "KRW":
+                        cost = int(math.ceil(p_num + ship))
+                    else:
+                        fx = fx_rate("USD") or {}
+                        usd_krw = float(fx.get("USD_KRW") or 0) or 1380.0
+                        rate = float(fx.get("CNY_KRW") or 0) if cur == "CNY" else usd_krw
+                        if not rate:
+                            rate = usd_krw
+                        cost = int(math.ceil((p_num + ship) * rate))
+                        fx_info = {"USD_KRW": usd_krw, "currency": cur, "rate": rate,
+                                   "fetched_at": fx.get("fetched_at")}
+                    cand["wholesale"] = {"source": "aliexpress", "price": p_num, "currency": cur,
+                                         "shipping": ship, "price_krw": cost,
+                                         "url": ad.get("url") or cand.get("url") or ""}
+                    if isinstance(ad.get("images"), list) and ad["images"]:
+                        cand["aliexpress_images"] = list(ad["images"])[:5]
+                        if not cand.get("image_url"):
+                            cand["image_url"] = ad["images"][0]
+
         if not cost:
             blocked.append({
                 "title": cand["title"],
@@ -405,7 +438,8 @@ URL: {detail_url}
             continue
             
         # ⑤ 이미지 다운로드
-        img_urls = list({u for u in page_images + ([cand["image_url"]] if cand.get("image_url") else []) if u})
+        img_urls = list({u for u in (page_images + ([cand["image_url"]] if cand.get("image_url") else [])
+                                     + list(cand.get("aliexpress_images") or [])) if u})
         saved_images = []
         ch = cand["channel"]
         
@@ -446,7 +480,11 @@ URL: {detail_url}
             
         # ⑥ upsert
         cost = cand["cost"]
-        price = max(cost + 100, int(math.ceil(cost * 1.5 / 100.0)) * 100)
+        is_affiliate = (cand.get("wholesale") or {}).get("source") == "aliexpress"
+        if is_affiliate:
+            price = cost                      # 직구(제휴)는 원가=판매가 허용 — margin_mode='affiliate'
+        else:
+            price = max(cost + 100, int(math.ceil(cost * 1.5 / 100.0)) * 100)
         payload = {
             "channel": ch,
             "slug": slug,
@@ -469,6 +507,7 @@ URL: {detail_url}
                 if draft.get("affiliate_platform") in ("coupang","aliexpress","other") 
                 else "other",
             "sort_order": 0,
+            "margin_mode": ("affiliate" if is_affiliate else "resale"),
             "source": "moa",
             "sourcing_evidence": {
                 "steps": {
@@ -479,7 +518,7 @@ URL: {detail_url}
                 "checked_at": datetime.now(KST).isoformat(),
                 "task_id": task_id,
                 "model": SOURCING_MODEL,
-                "fx": None
+                "fx": fx_info
             }
         }
         
