@@ -148,6 +148,13 @@ def _run_approved(db) -> int:
             if res.get("publish_at"):
                 # 2026-12-19 확정 공개 시간표 — YouTube 예약 공개(publishAt) 시각 기록
                 extra_meta = {"publish_at": res.get("publish_at"), "publish_at_utc": res.get("publish_at_utc") or ""}
+            if res.get("mode") == "uploaded":
+                # 2026-12-19: 고정댓글 상태 — 게시 시각(publish_at 또는 업로드)+1분 뒤 post_due_pinned_comments 가 작성·등록
+                extra_meta.update({"pinned_pending": bool(res.get("pinned_pending")),
+                                   "pinned_due_at": res.get("pinned_due_at") or "",
+                                   "pinned_status": "waiting" if res.get("pinned_pending") else "",
+                                   "pinned_attempts": 0, "pinned_error": "",
+                                   "comment_id": res.get("comment_id") or ""})
             db.q(
                 "update public.mp4_reviews set upload_status = " + lit(res.get("mode") or "dry_run")
                 + ", upload_video_id = " + lit(res.get("video_id") or "")
@@ -344,4 +351,10 @@ def tick_followup(db) -> dict:
         dis = _run_discards(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(discarded) 오류: {str(error)[:160]}")
-    return {"revisions": rev, "approved": app, "discarded": dis}
+    pinned_due = 0
+    try:  # 2026-12-19: 고정댓글은 게시 시각(publish_at 또는 업로드)+1분에 홍보팀 카피 작성·등록
+        from mw_upload import post_due_pinned_comments
+        pinned_due = post_due_pinned_comments(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(고정댓글 예약) 오류: {str(error)[:160]}")
+    return {"revisions": rev, "approved": app, "discarded": dis, "pinned_comments": pinned_due}

@@ -101,6 +101,89 @@ AD_PERSONA = (
 )
 
 
+PINNED_HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
+
+PINNED_PERSONA = (
+    "너는 유튜브 쇼츠 고정댓글을 쓰는 홍보팀 카피라이터다. 규칙: "
+    "1) 실제로 겪지 않은 일을 겪은 것처럼 쓰지 않는다(허위 체험담 금지). 과장·최상급·효과 보장·근거 없는 수치 금지. "
+    "2) 첫 줄은 '📌 ' 로 시작해 영상 제목을 자연스럽게 다듬은 한 줄, 그 아래 핵심 내용을 담백한 존댓말 단문 2~3줄로 요약하고, "
+    "마지막에 공감을 부르는 질문 한 줄로 끝낸다. "
+    "3) 쇼핑(쇼핑 2채널·쇼핑 쇼츠)은 상품·가격·혜택을 주어진 사실만 쓰고 대가성 고지 문구를 반드시 포함한다"
+    "('※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.' 또는 '※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.'). "
+    "4) 정보성 채널은 공감·구독 유도 톤으로 쓴다. "
+    "5) 링크 주소는 쓰지 않는다(링크는 시스템이 붙인다). 6) 400자 이내. "
+    "7) 결과는 고정댓글 본문 하나만 출력한다(설명·따옴표·코드블록 없이)."
+)
+
+
+def pinned_channel_kind(channel: str, shop23: bool = False) -> str:
+    """고정댓글 유형 — english / shop23 / shopping / info."""
+    conf = CHANNEL_CONFIG.get(str(channel or "").strip()) or {}
+    if conf.get("english") or str(conf.get("language") or "").lower().startswith("en"):
+        return "english"
+    if shop23:
+        return "shop23"
+    if conf.get("shopping"):
+        return "shopping"
+    return "info"
+
+
+def build_pinned_prompt(data: dict) -> str:
+    data = data or {}
+    ch = str(data.get("channel") or "").strip()
+    kind = pinned_channel_kind(ch, bool(data.get("shop23")))
+    conf = CHANNEL_CONFIG.get(ch) or {}
+    name = str(data.get("channel_name") or conf.get("name") or ch)
+    lines = [f"영상 채널: {name} ({ch}) · 유형: {kind}",
+             f"제목: {str(data.get('title') or '').strip()[:200]}"]
+    summary = str(data.get("summary") or "").strip()
+    if summary:
+        lines.append(f"요약: {summary[:600]}")
+    link = str(data.get("link") or "").strip()
+    if link:
+        lines.append(f"참고 링크(본문에 쓰지 말고 시스템이 붙임): {link}")
+    if kind == "english":
+        lines.append("Write in English only. No Korean characters at all. End with a short question like 'Did your eyes fool you? Tell me in the comments.'")
+    elif kind == "shopping":
+        lines.append("쇼핑 채널 — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.")
+    elif kind == "shop23":
+        lines.append("쇼핑 쇼츠(23:00 공개) — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스·알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.")
+    else:
+        lines.append("정보성 채널 — 공감·구독 유도 톤으로 써 주세요.")
+    lines.append("고정댓글 본문만 출력하세요.")
+    return "\n".join(lines)
+
+
+def generate_pinned_comment(data: dict, template: str) -> dict:
+    """홍보팀 카피라이터(무료: Groq → Gemini 폴백, _generate 재사용)가 고정댓글을 1건 작성.
+    부적합(영어 채널 한글·쇼핑 대가성 고지 누락·빈 응답)이거나 모델 실패 시 기본 템플릿(template) 폴백."""
+    data = data or {}
+    ch = str(data.get("channel") or "").strip()
+    kind = pinned_channel_kind(ch, bool(data.get("shop23")))
+    prompt = build_pinned_prompt(data)
+
+    def _fallback(reason: str) -> dict:
+        return {"ok": False, "text": template, "model": "template", "fallback": True, "reason": str(reason)[:160]}
+
+    try:
+        text, model = _generate(PINNED_PERSONA, prompt)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"고정댓글 카피 생성 실패({kind}): {str(error)[:120]}")
+        return _fallback(f"generate 실패: {error}")
+    text = (text or "").strip()
+    text = re.sub(r"^```[a-z]*\s*|\s*```$", "", text).strip().strip('"').strip("“”").strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)[:400].strip()
+    if len(text) < 10:
+        return _fallback("빈 응답")
+    if kind == "english" and PINNED_HANGUL_RE.search(text):
+        return _fallback("영어 채널에 한글 포함")
+    if kind in ("shopping", "shop23") and not any(w in text for w in ("쿠팡", "파트너스", "어필리에이트", "제휴", "수수료")):
+        return _fallback("쇼핑 대가성 문구 누락")
+    link = str(data.get("link") or "").strip()
+    if link and link not in text:
+        text = (text + "\n" + link)[:500]
+    return {"ok": True, "text": text, "model": str(model or "copy"), "fallback": False, "reason": ""}
+
 # ---------------------------------------------------------------- 공통
 def _rows(db, sql: str) -> list:
     data = db.q(sql)

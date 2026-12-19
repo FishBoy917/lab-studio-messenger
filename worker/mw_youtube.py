@@ -299,6 +299,21 @@ def channel_unanswered_counts(db, max_results: int = 100) -> dict:
         return {"ok": False, "reason": str(error)[:200], "channels": []}
 
 
+def draft_pinned_comment(channel: str, title: str, link: str = "", product: dict | None = None,
+                         facts: list[str] | None = None, question: str = "", platform: str = "coupang",
+                         summary: str = "") -> tuple[str, str]:
+    """고정댓글 초안 — 홍보팀 카피라이터(mw_sns)가 작성, 실패 시 build_pinned_comment 템플릿 폴백. (문구, 라벨)"""
+    template = build_pinned_comment(channel, title, link, product, facts, question, platform)
+    try:
+        from mw_sns import generate_pinned_comment
+        res = generate_pinned_comment({"channel": channel, "title": title, "link": link,
+                                       "summary": summary or ""}, template)
+        return str(res.get("text") or template), str(res.get("model") or "template")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"고정댓글 카피 생성 실패 — 템플릿 폴백: {str(error)[:140]}")
+        return template, "template"
+
+
 def post_comment(channel: str, video_id: str, text: str) -> dict:
     """YouTube 최상위 댓글 등록(OAuth 자격증명이 있을 때만). 자동 호출 없음 — 명시 호출 전용.
 

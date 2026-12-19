@@ -27,7 +27,7 @@ import json
 from mw_channel_config import CHANNEL_CONFIG
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from mw_core import KST, lit, log
 from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_extra_schedule, is_shop23, next_extra_publish_at,
@@ -170,6 +170,132 @@ def build_pinned_comment(row: dict) -> str:
     return f"📌 {title}\n{tail}" + (f"\n{link}" if link else "")
 
 
+def build_pinned_for_upload(row: dict) -> tuple[str, str]:
+    """고정댓글 문구 — 홍보팀 카피라이터(mw_sns: Groq→Gemini) 작성, 실패·부적합 시 기본 템플릿 폴백. (문구, 라벨)"""
+    template = build_pinned_comment(row)
+    meta = _meta(row.get("channel"))
+    meta_d = row.get("meta") or {}
+    data = {"channel": str(row.get("channel") or ""), "channel_name": meta.get("name") or "",
+            "title": str(row.get("title") or ""),
+            "summary": str(meta_d.get("memo") or meta_d.get("topic") or meta_d.get("summary") or ""),
+            "link": str(meta_d.get("link") or ""), "shop23": is_shop23(row)}
+    try:
+        from mw_sns import generate_pinned_comment
+        res = generate_pinned_comment(data, template)
+        return str(res.get("text") or template), str(res.get("model") or "template")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"고정댓글 카피 생성 실패 — 템플릿 폴백: {str(error)[:140]}")
+        return template, "template"
+
+
+def _task_rows(db, sql: str) -> list:
+    """db.q 결과(list[dict] 또는 json_agg 한 행)를 행 목록으로 꺼낸다."""
+    data = db.q(sql)
+    if isinstance(data, list) and data and isinstance(data[0], dict) and "rows" in data[0] and set(data[0].keys()) <= {"rows"}:
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        return value or []
+    return data if isinstance(data, list) else []
+
+
+def _utc_dt(text: str):
+    raw = str(text or "").strip().replace(" ", "T").replace("Z", "+00:00")
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def post_due_pinned_comments(db) -> int:
+    """고정댓글 게시 — 6채널 공통 publish_at +1분(즉시 공개면 업로드 완료 +1분)에 홍보팀 카피라이터가 작성·등록 (2026-12-19).
+
+    upload_review() 는 업로드 시점에 댓글을 달지 않고 meta.pinned_pending=true·pinned_due_at 을 남긴다.
+    mw_a1_followup.tick_followup 이 매 tick(≈20초) 이 함수를 불러 due 가 지난 것을 카피 작성 후 insert_comment 한다.
+    실패 시 meta.pinned_status='failed'·pinned_error·pinned_attempts+1 (3회까지 재시도, 그 뒤 중단).
+    """
+    try:
+        from mw_youtube_oauth import account_for_channel, get_access_token, insert_comment
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"고정댓글 예약 등록 — oauth 모듈 없음: {str(error)[:120]}")
+        return 0
+    rows = _task_rows(db, "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+                          " select id::text as id, channel, title, slot_key, upload_video_id, coalesce(upload_url,'') as upload_url,"
+                          "        coalesce(meta,'{}'::jsonb) as meta"
+                          " from public.mp4_reviews"
+                          " where upload_status = 'uploaded' and coalesce(meta->>'pinned_pending','') = 'true'"
+                          "   and coalesce(meta->>'comment_id','') = ''"
+                          " order by uploaded_at limit 5) x")
+    now = datetime.now(KST)
+    now_utc = now.astimezone(timezone.utc)
+    done = 0
+    for row in rows or []:
+        meta = row.get("meta") or {}
+        attempts = int(meta.get("pinned_attempts") or 0)
+        if attempts >= 3:
+            continue
+        due = _utc_dt(meta.get("pinned_due_at"))
+        if due is None and meta.get("publish_at_utc"):
+            due = _utc_dt(meta.get("publish_at_utc")) + timedelta(seconds=60)
+        if due is None:
+            continue
+        if now_utc < due:
+            continue        # 게시 시각 +1분 전에는 아직 달지 않는다
+        video_id = str(row.get("upload_video_id") or "")
+        ch = str(row.get("channel") or "")
+        if not video_id:
+            continue
+        # 이 시점에 홍보팀 카피라이터가 고정댓글 문구를 쓴다(실패 시 기본 템플릿 폴백)
+        pinned, pinned_model = build_pinned_for_upload(row)
+        if bool(_meta(ch).get("english")) and HANGUL_RE.search(pinned):
+            pinned, pinned_model = build_pinned_comment(row), "template"
+        account = account_for_channel(ch)
+        if not account:
+            continue
+        try:
+            access = get_access_token(account, channel=ch)
+            comment_id = insert_comment(access, video_id, pinned)
+        except Exception as error:  # noqa: BLE001 - 다음 tick 에 다시 시도(최대 3회)
+            n_att = attempts + 1
+            upd = {"pinned_status": "failed", "pinned_error": str(error)[:200], "pinned_attempts": n_att,
+                   "pinned_pending": n_att < 3}
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb(upd) + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+            log("WARN", f"고정댓글 등록 실패 {video_id} ({n_att}/3): {str(error)[:140]}")
+            continue
+        upd = {"comment_id": comment_id, "pinned": pinned, "pinned_model": pinned_model,
+               "pinned_pending": False, "pinned_status": "posted", "pinned_error": "",
+               "pinned_at": now.isoformat(timespec="seconds"),
+               "pinned_posted_at": now.isoformat(timespec="seconds")}
+        db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+             + _jsonb(upd) + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+        try:  # sns_logs 에 고정댓글 등록 결과를 함께 남긴다
+            db.q(
+                "insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, "
+                "link_url, status, posted_url, evidence) values ("
+                + ", ".join([
+                    lit("p2_upload"), lit(str(row.get("slot_key") or "")), lit(ch), lit("youtube"),
+                    lit("pinned_comment"), lit(f"{video_id} · {row.get('title') or ''}"[:300]), lit(pinned[:4000]),
+                    lit(str(meta.get("link") or "")[:500]), lit("posted"),
+                    lit(str(row.get("upload_url") or "")[:500]),
+                    _jsonb({"mp4_review_id": str(row.get("id") or ""), "video_id": video_id,
+                            "comment_id": comment_id, "model": pinned_model}),
+                ]) + ") returning id::text as id"
+            )
+        except Exception as error:  # noqa: BLE001 - 로그 기록 실패가 등록을 되돌리지 않는다
+            log("WARN", f"sns_logs 고정댓글 기록 실패 {video_id}: {str(error)[:120]}")
+        log("INFO", f"고정댓글 등록 완료 {video_id} · comment {comment_id} · 카피 {pinned_model} (게시 시각 +1분)")
+        done += 1
+    return done
+
 # ---------------------------------------------------------------- 업로드 (dry-run 기본)
 def upload_review(db, row: dict) -> dict:
     """승인된 mp4_reviews 행을 채널에 업로드한다. 기본은 dry-run(실제 API 호출 없음)."""
@@ -186,9 +312,7 @@ def upload_review(db, row: dict) -> dict:
 
     mode = (os.environ.get("LAB_UPLOAD_MODE") or "dry").strip().lower()
     if mode == "live":
-        pinned = build_pinned_comment(row)
-        if english and HANGUL_RE.search(pinned):
-            return {"ok": False, "reason": "고정댓글에 한글이 남아 있습니다"}
+        # 2026-12-19: 고정댓글은 6채널 공통 publish_at +1분(즉시 공개면 업로드 완료 +1분)에 홍보팀 카피라이터가 작성·등록
         # 2026-12-19: YouTube Data API v3 OAuth 실업로드 — 채널→계정 매핑·채널명 검증·videos.insert·썸네일·댓글
         from mw_youtube_oauth import (
             YouTubeOAuthError, account_for_channel, get_access_token, verify_channel,
@@ -222,6 +346,13 @@ def upload_review(db, row: dict) -> dict:
                 publish_at = to_publish_at_utc(nxt)
                 payload["status"]["publishAt"] = publish_at
                 scheduled_at = nxt.isoformat()
+        # 2026-12-19 대표님 지시: 고정댓글은 6채널 공통 publish_at +1분(즉시 공개면 업로드 완료 +1분)에
+        # 홍보팀 카피라이터가 작성해 등록한다 — 업로드 시점에는 달지 않는다.
+        comment_pending = True
+        pinned = ""
+        pinned_model = ""
+        _base_due = _utc_dt(publish_at) if publish_at else datetime.now(timezone.utc)
+        pinned_due_at = (_base_due + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
         mp4_path = str(row.get("file_path") or "")
         if not mp4_path or not os.path.exists(mp4_path):
             return {"ok": False, "reason": "업로드할 MP4 파일이 서버에 없음: " + mp4_path}
@@ -238,11 +369,8 @@ def upload_review(db, row: dict) -> dict:
                 note_parts.append("썸네일 실패: " + str(error)[:100])
                 log("WARN", f"YouTube 썸네일 등록 실패 {video_id}: {str(error)[:120]}")
         comment_id = ""
-        try:
-            comment_id = insert_comment(access, video_id, pinned)
-        except Exception as error:  # noqa: BLE001 - 댓글 실패도 업로드 결과는 유지
-            note_parts.append("댓글 실패: " + str(error)[:100])
-            log("WARN", f"YouTube 고정댓글 등록 실패 {video_id}: {str(error)[:120]}")
+        note_parts.append(f"고정댓글 예약: {pinned_due_at} 이후 홍보팀 카피 작성·등록")
+        log("INFO", f"고정댓글 보류 — {review_id[:8]} · {pinned_due_at} 에 홍보팀 카피 작성·등록 예정")
         url = f"https://www.youtube.com/shorts/{video_id}"
         log("INFO", f"업로드 live 완료 {review_id[:8]} · video={video_id} · privacy={privacy} · "
                     f"예약공개={scheduled_at or '-'} · 댓글={'등록' if comment_id else '실패'}")
@@ -267,7 +395,8 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     title = str(row.get("title") or "")
     video_id = str(upload.get("video_id") or "")
     link = str(((row.get("meta") or {}) or {}).get("link") or "")
-    pin = build_pinned_comment(row)
+    pin = build_pinned_comment(row)          # 참고용 기본 템플릿 (실제 게시 문구는 게시 시각 +1분에 카피라이터가 작성)
+    pinned_model = str(upload.get("pinned_model") or "template")
     if is_shop23(row):
         # 12-17 기획 — 등대·벡터 맞춤 쇼핑 쇼츠는 트래픽 탭·SNS 게재 제외(유튜브 쇼츠 단독)
         rules = (
@@ -297,13 +426,15 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
         f"- 업로드 링크: {upload.get('url') or '(dry-run — 실제 링크 없음)'}",
         f"- 공개 예약(publishAt): {upload.get('publish_at') or '(즉시 공개 또는 미정)'}",
         (f"- 고정댓글: 등록됨(comment id {upload.get('comment_id')}) — 유튜브 API는 '고정'이 안 돼 Studio에서 직접 상단 고정해 주세요"
-         if upload.get("comment_id") else ""),
+         if upload.get("comment_id") else
+         (f"- 고정댓글: {upload.get('pinned_due_at') or '게시 시각 +1분'} 이후 홍보팀 카피라이터가 작성·등록 대기(pinned_pending)"
+          if upload.get("pinned_pending") else "")),
         f"- mp4_review_id: {review_id}",
         f"- W1 슬롯: {row.get('slot_key') or '-'} · {row.get('run_date') or '-'}",
         "",
         rules.strip(),
         "",
-        "■ 고정댓글 초안",
+        "■ 고정댓글 초안 (참고 템플릿 — 게시 시각 +1분에 홍보팀 카피라이터가 작성·등록)",
         pin,
         ("\n■ 참고 링크: " + link) if link else "",
     ])[:4000]
