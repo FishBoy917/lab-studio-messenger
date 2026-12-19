@@ -269,25 +269,31 @@ async def _tts_one(text: str, voice: str, rate: str, volume: str, out: Path) -> 
 
 
 def synth(scenes: list[Scene], voice: str, rate: str, volume: str, work: Path) -> None:
-    async def _all() -> None:
-        for i, sc in enumerate(scenes):
-            if not sc.narration:
-                continue
-            dst = work / f"tts_{i:02d}.mp3"
-            last: Exception | None = None
-            for attempt in range(3):          # edge-tts 는 가끔 끊긴다 → 3회 재시도
-                try:
+    sem = asyncio.Semaphore(4)  # 동시 TTS 합성 제한
+    
+    async def _one(i: int, sc: Scene) -> None:
+        if not sc.narration:
+            return
+        dst = work / f"tts_{i:02d}.mp3"
+        last: Exception | None = None
+        for attempt in range(3):          # edge-tts 는 가끔 끊긴다 → 3회 재시도
+            try:
+                async with sem:
                     await _tts_one(sc.narration, voice, rate, volume, dst)
-                    if dst.exists() and dst.stat().st_size > 800:
-                        last = None
-                        break
-                    last = RuntimeError("빈 오디오")
-                except Exception as e:        # noqa: BLE001
-                    last = e
-                    await asyncio.sleep(1.5 * (attempt + 1))
-            if last is not None:
-                die(f"[{i}] 음성 합성 실패: {last}")
-            sc.audio = dst
+                if dst.exists() and dst.stat().st_size > 800:
+                    last = None
+                    break
+                last = RuntimeError("빈 오디오")
+            except Exception as e:        # noqa: BLE001
+                last = e
+                await asyncio.sleep(1.5 * (attempt + 1))
+        if last is not None:
+            die(f"[{i}] 음성 합성 실패: {last}")
+        sc.audio = dst
+    
+    async def _all() -> None:
+        await asyncio.gather(*[_one(i, sc) for i, sc in enumerate(scenes)])
+    
     asyncio.run(_all())
 
 
@@ -495,23 +501,17 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
 
     total = sum(sc.length for sc in scenes)
     tmp_v = work / "video_only.mp4"
-    run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
-         "-vf", f"scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p",
-         "-c:v", "libx264", "-preset", "medium", "-crf", "20", *VIDEO_PROFILE_ARGS,
-         "-t", f"{total:.3f}", str(tmp_v)],
-        "영상 프레임 합치기")
-
+    
+    # 1-pass 인코딩: motion(zoompan)을 첫 인코딩에 합침
+    vf = f"scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p"
     if motion:
-        # F6 구도·짜임새 게이트(정지 화면 금지): 전체 타임라인에 약한 줌인을 건다(장면 전환은 그대로).
-        w, h = _SIZE["w"], _SIZE["h"]
-        tmp_m = work / "video_motion.mp4"
-        run([ff, "-y", "-v", "error", "-i", str(tmp_v),
-             "-vf", (f"zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-                     f":d=1:s={w}x{h}:fps={fps},format=yuv420p"),
-             "-c:v", "libx264", "-preset", "medium", "-crf", "20", *VIDEO_PROFILE_ARGS,
-             "-t", f"{total:.3f}", str(tmp_m)],
-            "움직임(줌) 적용")
-        tmp_v = tmp_m
+        vf += (f",zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+               f":d=1:s={_SIZE['w']}x{_SIZE['h']}:fps={fps}")
+    
+    run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
+         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+         "-t", f"{total:.3f}", str(tmp_v)],
+        "영상 프레임 합치기(1-pass)")
 
     have_audio = any(sc.audio for sc in scenes)
     tmp_a = work / "audio_only.m4a"

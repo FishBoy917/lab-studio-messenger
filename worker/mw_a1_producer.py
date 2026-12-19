@@ -135,11 +135,61 @@ def _rate_pct(rate: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+TTS_CALIB_PATH = Path(__file__).resolve().parent / "state" / "tts_calib.json"
+
 def _char_rate(conf: dict) -> float:
-    """한국어 TTS 대략 초당 글자 수(공백 제외) — 기본 5.0자/초, rate(%) 반영."""
+    """한국어 TTS 대략 초당 글자 수(공백 제외) — 캘리브레이션 데이터 있으면 사용, 없으면 기본 5.0자/초 + rate(%) 반영."""
     m = re.search(r"([+-]?\d+)", str(conf.get("rate") or "0"))
     pct = int(m.group(1)) if m else 0
+    
+    # 캘리브레이션 데이터 확인
+    try:
+        if TTS_CALIB_PATH.exists():
+            data = json.loads(TTS_CALIB_PATH.read_text(encoding="utf-8"))
+            key = f"{conf.get('key')}|{pct:+d}"
+            if key in data:
+                return float(data[key]["chars_per_sec"])
+            if "default" in data:
+                return float(data["default"]["chars_per_sec"])
+    except Exception:
+        pass
+    
+    # 기본값
     return 5.0 * (1.0 + pct / 100.0)
+
+def record_tts_calib(conf: dict, tts_chars: int, seconds: float) -> None:
+    """렌더 실측(공백 제외 tts 글자수 ÷ 실제 길이)을 state/tts_calib.json 에 최근 10편 평균으로 누적."""
+    if seconds <= 0 or tts_chars <= 0:
+        return
+        
+    m = re.search(r"([+-]?\d+)", str(conf.get("rate") or "0"))
+    pct = int(m.group(1)) if m else 0
+    key = f"{conf.get('key')}|{pct:+d}"
+    cps = tts_chars / seconds
+    
+    try:
+        TTS_CALIB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        data = {}
+        if TTS_CALIB_PATH.exists():
+            data = json.loads(TTS_CALIB_PATH.read_text(encoding="utf-8"))
+        
+        # 채널별 기록
+        entry = data.setdefault(key, {"chars_per_sec": cps, "n": 1, "samples": [cps]})
+        entry["samples"] = (entry.get("samples") or [])[-9:] + [cps]
+        entry["chars_per_sec"] = sum(entry["samples"]) / len(entry["samples"])
+        entry["n"] = len(entry["samples"])
+        entry["updated"] = datetime.now(KST).isoformat()
+        
+        # 전체 기본값 기록
+        default_entry = data.setdefault("default", {"chars_per_sec": cps, "n": 1, "samples": [cps]})
+        default_entry["samples"] = (default_entry.get("samples") or [])[-9:] + [cps]
+        default_entry["chars_per_sec"] = sum(default_entry["samples"]) / len(default_entry["samples"])
+        default_entry["n"] = len(default_entry["samples"])
+        default_entry["updated"] = datetime.now(KST).isoformat()
+        
+        TTS_CALIB_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception as error:
+        log("WARN", f"TTS 캘리브레이션 기록 실패: {str(error)[:120]}")
 
 
 def _english_channel(conf: dict) -> bool:
@@ -963,6 +1013,15 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     job["images_meta"] = images
     duration = ffprobe_duration(mp4)
     log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes")
+    
+    # TTS 캘리브레이션 기록 (정상 길이 범위일 때만)
+    if conf["min_s"] <= duration <= conf["max_s"]:
+        tts_chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or ""))) 
+                        for s in (script.get("scenes") or []))
+        try:
+            record_tts_calib(conf, tts_chars, duration)
+        except Exception as error:
+            log("WARN", f"TTS 캘리브레이션 기록 오류 {video_id[:8]}: {str(error)[:120]}")
 
     # 길이 보정 1회: 범위를 벗어나면 대본 분량을 다시 조정해 한 번 더 렌더한다.
     retries = 0
@@ -1015,13 +1074,20 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     sha = _sha256(mp4)
     storage_key = f"{video_id[:8]}-{conf['key']}-{datetime.now(KST).strftime('%Y%m%d-%H%M%S')}.mp4"
-    video_url = upload_to_storage(mp4, storage_key)
-    thumb_url = ""
-    try:
-        thumb = make_thumbnail(mp4)
-        thumb_url = upload_to_storage(thumb, storage_key[:-4] + "-thumb.jpg", "image/jpeg")
-    except Exception as error:  # noqa: BLE001 - 썸네일 실패는 제작을 막지 않는다
-        log("WARN", f"A1 썸네일 업로드 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
+    from concurrent.futures import ThreadPoolExecutor
+    
+    def _do_thumb() -> str:
+        try:
+            thumb = make_thumbnail(mp4)
+            return upload_to_storage(thumb, storage_key[:-4] + "-thumb.jpg", "image/jpeg")
+        except Exception as error:  # noqa: BLE001 - 썸네일 실패는 제작을 막지 않는다
+            log("WARN", f"A1 썸네일 업로드 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
+            return ""
+    
+    with ThreadPoolExecutor(max_workers=2) as _pool:
+        _fut_thumb = _pool.submit(_do_thumb)
+        video_url = upload_to_storage(mp4, storage_key)
+        thumb_url = _fut_thumb.result()
 
     verdict = audit_video(mp4, job, conf, script, duration)
     log("INFO", f"마크 검수 {video_id[:8]} → {verdict.get('overall')} ({verdict.get('model')})")
