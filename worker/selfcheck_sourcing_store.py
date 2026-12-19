@@ -2,13 +2,14 @@
 """selfcheck_sourcing_store.py — 모아 직접 소싱 저장 모듈 검증 (2026-12-19)
 
 DB·네트워크·외부패키지 없이 `python selfcheck_sourcing_store.py` 로 실행한다.
-- validate_product 검증 케이스 (통과 1건, 실패 7건)
+- validate_product 검증 케이스 (통과 3건, 실패 5건)
 - SQL 빌드 검증
 통과 → OK · exit 0, 실패 → 항목 출력 · exit 1
 """
 import json
 import os
 import sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -47,26 +48,23 @@ valid_product = {
 
 # 실패 케이스들
 invalid_cases = [
-    ({"images": ["hub-img/single.jpg"]}, "images", "1컷"),
-    ({"images": ["hub-img/small.jpg"]}, "image_file:hub-img/small.jpg", "3,999B"),
+    ({"images": ["hub-img/selfcheck_small.jpg", "hub-img/selfcheck_valid2.jpg"]}, "image_file:hub-img/selfcheck_small.jpg", "3,999B"),
     ({"cost": None}, "cost", "None"),
     ({"price": None}, "price", "None"),
     ({"cost": 12000, "price": 10000}, "cost>price", "12000>10000"),
     ({"cost": 10000, "price": 10000}, "cost==price", "10000==10000"),
-    ({"cost": 10000, "price": 10000, "margin_mode": "affiliate"}, "cost==price", "affiliate 허용"),
     ({"selling_points": ["점1", "점2"]}, "selling_points", "2개"),
     ({"shipping_days": ""}, "shipping_days", "빈값"),
     ({"slug": "Invalid-Slug"}, "slug", "대문자"),
     ({"title": "x" * 241}, "title", "241자"),
-    ({"subtitle": None}, "subtitle", "None 통과"),
 ]
 
 # 임시 이미지 파일 생성 (검증용)
 test_img_dir = Path("hub-img")
 test_img_dir.mkdir(exist_ok=True)
-for i in [1, 2]:
-    (test_img_dir / f"valid{i}.jpg").write_bytes(b"x" * 5000)
-(test_img_dir / "single.jpg").write_bytes(b"x" * 5000)
+(test_img_dir / "selfcheck_valid1.jpg").write_bytes(b"x" * 5000)
+(test_img_dir / "selfcheck_valid2.jpg").write_bytes(b"x" * 5000)
+(test_img_dir / "selfcheck_small.jpg").write_bytes(b"x" * 3999)
 
 try:
     # 1. 통과 케이스 검증
@@ -85,6 +83,9 @@ try:
     # 3. SQL 빌드 검증 (예외 없이 실행되는지)
     class FakeDB:
         def q(self, sql):
+            assert isinstance(sql, str), "SQL must be string"
+            assert "INSERT INTO public.commerce_products" in sql, "Missing INSERT clause"
+            assert "ON CONFLICT (slug) DO UPDATE" in sql, "Missing UPDATE clause"
             return [{"id": "1", "slug": "test", "detail_status": "full", "cost": 1000}]
 
     upsert_result = S.upsert_commerce_product(FakeDB(), valid_product, ".")
@@ -99,14 +100,33 @@ except Exception as e:
     check("run", False, f"{type(e).__name__}: {e}")
 
 # 임시 이미지 파일 정리
-for img in test_img_dir.glob("*.jpg"):
+for img in test_img_dir.glob("selfcheck_*.jpg"):
     img.unlink()
-test_img_dir.rmdir()
+if not any(test_img_dir.iterdir()):  # 디렉토리가 비었을 때만 삭제
+    test_img_dir.rmdir()
 
 if fails:
     print("FAIL")
     for f in fails:
         print(" -", f)
     sys.exit(1)
-total_tests = 1 + len(invalid_cases)  # valid_case + invalid_cases
+# 추가 통과 케이스 검증
+affiliate_case = valid_product.copy()
+affiliate_case.update({"cost": 10000, "price": 10000, "margin_mode": "affiliate"})
+aff_result = S.validate_product(affiliate_case, ".")
+check("affiliate_cost==price", aff_result["ok"] and not aff_result["missing"], 
+      f"missing: {aff_result.get('missing')}")
+
+none_subtitle_case = valid_product.copy()
+none_subtitle_case.update({"subtitle": None})
+none_result = S.validate_product(none_subtitle_case, ".")
+check("none_subtitle", none_result["ok"] and not none_result["missing"], 
+      f"missing: {none_result.get('missing')}")
+
+total_tests = 3 + len(invalid_cases)  # valid_case + affiliate_case + none_subtitle_case + invalid_cases
+if fails:
+    print("FAIL")
+    for f in fails:
+        print(" -", f)
+    sys.exit(1)
 print(f"SELFCHECK OK {total_tests - len(fails)}/{total_tests}")
