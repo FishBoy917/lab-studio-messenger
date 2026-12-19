@@ -2,6 +2,7 @@
 """mw_upload.py — P2 승인본 채널별 업로드(dry-run 기본) + 홍보 후속 트리거 (2026-12-18)
 
 등대지기·벡터 '쇼핑 쇼츠'(meta.publish_track='shop23') 전용 — 2026-12-19 대표님 지시 #58085·#58097
+채널 설정은 mw_channel_config.py 를 참조한다.
   · 대표님 승인(mp4_reviews pending → approved) 게이트 그대로 → 승인 뒤 업로드 시
     publishAt = 매일 23:00 KST 의 가장 이른 빈 슬롯(하루 1편 · 이미 예약된 23:00 은 건너뜀, mw_publish.next_shop23_publish_at)
   · 대가성 고지: 설명란 첫 줄 문구 + 고정댓글(프로필 life.market ○○ 구역) — 12-17 3채널 맞춤 쇼핑 쇼츠 기획
@@ -23,6 +24,7 @@
 from __future__ import annotations
 
 import json
+from mw_channel_config import CHANNEL_CONFIG
 import os
 import re
 from datetime import datetime
@@ -31,25 +33,8 @@ from mw_core import KST, lit, log
 from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_shop23, next_publish_at,
                         next_shop23_publish_at, promo_slot_for_channel, to_publish_at_utc)
 
-# 채널별 업로드 메타 (채널 ID·해시태그 등은 6채널 기준 요약 — 정규 채널 설정 화면 값을 그대로 쓴다)
-CHANNEL_UPLOAD_META = {
-    "comma": {"name": "쉼표의자리", "shopping": True, "category_id": "26",
-              "hashtags": ["#쉼표의자리", "#생활꿀템", "#자취꿀템", "#원룸살림"]},
-    "commafinds": {"name": "쉼표 직구템", "shopping": True, "category_id": "26",
-                   "hashtags": ["#쉼표직구템", "#알리직구", "#직구꿀템", "#가성비템"]},
-    "vector": {"name": "벡터 라이더 랩", "shopping": False, "category_id": "27",
-               "hashtags": ["#배달라이더", "#라이더정보", "#배달수수료", "#벡터라이더랩"]},
-    "lighthouse": {"name": "등대지기", "shopping": False, "category_id": "27",
-                   "hashtags": ["#등대지기", "#시니어정보", "#복지혜택", "#2026년"]},
-    "gakkeum": {"name": "가끔,상추", "shopping": False, "category_id": "22",
-                "hashtags": ["#가끔상추", "#수경재배", "#상추키우기", "#집에서키우기"]},
-    "nyunkkambbak": {"name": "눈깜빡", "name_en": "Blink Lab", "language": "en", "english": True,
-                     "shopping": False, "category_id": "24",
-                     "hashtags": ["#opticalillusion", "#illusion", "#eyetest", "#visualtest", "#shorts"],
-                     "tags": ["optical illusion", "optical illusions", "eye test", "brain teaser",
-                              "visual test", "mind trick", "color illusion",
-                              "checker shadow illusion", "shorts"]},
-}
+# 채널별 업로드 메타 (하위 호환 이름 유지)
+CHANNEL_UPLOAD_META = CHANNEL_CONFIG
 
 
 def _meta(channel: str) -> dict:
@@ -96,17 +81,16 @@ def build_upload_payload(row: dict) -> dict:
     """mp4_reviews 행 → YouTube Data API videos.insert 요청 본문(snippet/status) 초안."""
     ch = row.get("channel") or "vector"
     meta = _meta(ch)
-    english = bool(meta.get("english"))
+    up = meta["upload"]
     shop23 = is_shop23(row)
     title = str(row.get("title") or "").strip()[:100]
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
     hashtags = " ".join(meta["hashtags"])
-    desc_lines = [title, "", ("A blink-and-miss optical illusion from Blink Lab." if english
-                              else f"{meta['name']} 쇼츠")]
+    desc_lines = [title, "", up["tagline"].format(name=meta["name"])]
     if link:
-        desc_lines.append((f"More: {link}" if english else f"참고: {link}"))
+        desc_lines.append(up["link_prefix"] + link)
     if meta["shopping"] or shop23:
-        desc_lines.append("상품 링크는 프로필(인포크 life.market)에 있어요.")
+        desc_lines.append(up["shopping_note"])
     if shop23:
         # 12-17 기획 — 대가성 고지 3중 중 '설명란 첫 줄'(공정위 지침: 제목/첫 부분 표시)
         desc_lines = [SHOP23_DISCLOSURE, ""] + desc_lines
@@ -117,9 +101,8 @@ def build_upload_payload(row: dict) -> dict:
         if credit and credit not in credits:
             credits.append(credit)
     if credits:
-        desc_lines.append(("Image credits: " if english else "이미지 출처: ") + " / ".join(credits)[:600])
-    desc_lines += ["", ("Narration and editing in this video were made with AI." if english
-                        else "이 영상은 AI 음성·편집이 사용되었습니다."), hashtags]
+        desc_lines.append(up["credits_prefix"] + " / ".join(credits)[:600])
+    desc_lines += ["", up["ai_notice"], hashtags]
     description = "\n".join(desc_lines)[:5000]
     lang = meta.get("language") or "ko"
     return {
@@ -171,18 +154,13 @@ def build_pinned_comment(row: dict) -> str:
     meta = _meta(row.get("channel"))
     title = str(row.get("title") or "").strip()
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
-    if meta.get("english"):
-        return (f"📌 {title}\nEvery illusion here can fool your eyes — did this one?\n"
-                "Subscribe for a new illusion." + (f"\n{link}" if link else ""))
     if is_shop23(row):
         # 12-17 기획 대가성 고지 3중 중 '고정댓글' — 프로필 link(life.market) ○○ 구역 안내
-        zone = SHOP23_ZONE.get(str(row.get("channel") or ""), meta["name"])
-        tail = (f"영상 속 제품은 프로필 링크(life.market) {zone} 구역에 있어요. "
-                "이 링크로 구매하시면 제가 수수료를 받습니다.")
+        tail = meta["pinned"]["shop23_tail"].format(zone=meta["name"])
     elif meta["shopping"]:
-        tail = "상품 링크는 프로필 인포크(life.market)에 있어요. 광고·제휴 링크가 포함되어 있습니다."
+        tail = meta["pinned"]["shopping_tail"]
     else:
-        tail = "출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요."
+        tail = meta["pinned"]["info_tail"]
     return f"📌 {title}\n{tail}" + (f"\n{link}" if link else "")
 
 

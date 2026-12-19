@@ -1,0 +1,236 @@
+# -*- coding: utf-8 -*-
+"""mw_channel_config.py — Lab Studio 6채널 설정 단일 기준(Single Source of Truth) (2026-12-19)
+
+대표님 지시("채널별로 세팅이 틀리면 모듈화 해야 되는 거 아닌가요?")로, 채널별로 흩어져 있던
+언어·화면 라벨·설명/해시태그·고정댓글 템플릿·제작 톤 기준·음성/길이·시각 자료 요건·이미지 테마·
+공개 시간표·YouTube 계정·SNS 계정을 이 파일 한곳에 모은다.
+다른 worker 모듈은 채널별 분기·문구를 직접 들고 있지 않고 여기서 조회만 한다.
+
+연결: mw_a1_producer · mw_upload · mw_youtube · mw_youtube_oauth · mw_sns · mw_publish ·
+      mw_a1_meeting · mw_a1_images · mw_routine_handlers
+"""
+from __future__ import annotations
+
+CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
+DEFAULT_CHANNEL = "vector"
+DEFAULT_IMAGE_CHANNEL = "gakkeum"
+
+# 한국어 채널 공통 문구 템플릿 (현행 코드 문구 그대로)
+KO_UPLOAD = {
+    "tagline": "{name} 쇼츠", "link_prefix": "참고: ", "credits_prefix": "이미지 출처: ",
+    "ai_notice": "이 영상은 AI 음성·편집이 사용되었습니다.",
+    "shopping_note": "상품 링크는 프로필(인포크 life.market)에 있어요.",
+}
+KO_PINNED = {
+    "info_tail": "출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요.",
+    "shopping_tail": "상품 링크는 프로필 인포크(life.market)에 있어요. 광고·제휴 링크가 포함되어 있습니다.",
+    "shop23_tail": "영상 속 제품은 프로필 링크(life.market) {zone} 구역에 있어요. 이 링크로 구매하시면 제가 수수료를 받습니다.",
+}
+KO_COMMENT = {
+    "title_prefix": "📌 ", "link_prefix": "👉 ", "link_label": "👉 자세한 내용·출처: ",
+    "default_question": "여러분은 어떻게 생각하시나요? 댓글로 남겨 주세요.",
+    "disclosure": "※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 제공받습니다.",
+    "disclosure_aliexpress": "※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.",
+}
+SHOP_COMMENT = {**KO_COMMENT, "title_prefix": "🛍️ "}
+SCENE_VISUAL = {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"}
+PRODUCT_VISUAL = {"kind": "product", "label": "실물 상품 사진/샘플",
+                  "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"}
+
+CHANNEL_CONFIG = {
+    "comma": {
+        "key": "comma", "name": "쉼표의자리", "name_en": "쉼표의자리", "label": "쉼표의자리",
+        "language": "ko", "english": False, "shopping": True, "category_id": "26",
+        "target": "원룸·살림·생활용품을 직접 사는 20~40대 여성",
+        "tone": "20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.",
+        "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
+        "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
+        "hashtags": ["#쉼표의자리", "#생활꿀템", "#자취꿀템", "#원룸살림"], "tags": [],
+        "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": SHOP_COMMENT, "visual": PRODUCT_VISUAL,
+        "image": {"theme": "small apartment living, household item in use, tidy bright interior, realistic photo",
+                  "queries": ["home organization", "small apartment interior", "kitchen shelf", "laundry room"]},
+        "account": "fishboy917", "shop23": False,
+        "publish": {"times": ("10:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1000",
+                    "slot_key": "publish-1000", "slot_title": "쉼표의자리 공개"},
+        "sns": {"handle": "@comma.seat", "label": "쉼표의자리", "audience": "20~40대 여성, 원룸·자취 살림"},
+        "fallback_titles": [], "followup_body": "", "followup_url": "",
+    },
+    "commafinds": {
+        "key": "commafinds", "name": "쉼표 직구템", "name_en": "쉼표 직구템", "label": "쉼표 직구템",
+        "language": "ko", "english": False, "shopping": True, "category_id": "26",
+        "target": "알리·1688 직구 생활꿈템을 찾는 20~40대 여성",
+        "tone": "20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.",
+        "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
+        "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
+        "hashtags": ["#쉼표직구템", "#알리직구", "#직구꿀템", "#가성비템"], "tags": [],
+        "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": SHOP_COMMENT, "visual": PRODUCT_VISUAL,
+        "image": {"theme": "useful household item on a clean desk, unboxing, bright home, realistic photo",
+                  "queries": ["household items", "storage basket", "kitchen gadget", "home products"]},
+        "account": "lighthouse", "shop23": False,
+        "publish": {"times": ("16:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1600",
+                    "slot_key": "publish-1600", "slot_title": "쉼표 직구템 공개"},
+        "sns": {"handle": "@alzzajikgu", "label": "쉼표 직구템", "audience": "가성비 직구 꿀템을 찾는 3050 직장인·자취"},
+        "fallback_titles": [], "followup_body": "", "followup_url": "",
+    },
+    "vector": {
+        "key": "vector", "name": "벡터 라이더 랩", "name_en": "벡터 라이더 랩", "label": "벡터 라이더 랩",
+        "language": "ko", "english": False, "shopping": False, "category_id": "27",
+        "target": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더",
+        "tone": ("뉴스 헤드라인 요약만 있으면 fail. 그 이슈가 배달 노동자의 생계·현장에 미치는 영향\n"
+                 "     (단가·수수료·배달료·사고·안전·세무·정산 등)을 여러 방면으로 확인·검증한 내용이어야 pass."),
+        "voice": "ko-KR-InJoonNeural", "rate": "+12%", "accent": "#FFCA2E",
+        "bgm": "vector", "min_s": 15, "max_s": 30, "lufs": -16,
+        "hashtags": ["#배달라이더", "#라이더정보", "#배달수수료", "#벡터라이더랩"], "tags": [],
+        "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": KO_COMMENT, "visual": SCENE_VISUAL,
+        "image": {"theme": "delivery rider with scooter and helmet on a Korean city street, real action photo, daylight",
+                  "queries": ["delivery scooter", "food delivery motorcycle", "motorcycle helmet", "Seoul street scooter"]},
+        "account": "fishboy917", "shop23": True,
+        "publish": {"times": ("10:00",), "weekdays": (1, 4), "promo_slot": "",
+                    "slot_key": "publish-1000-vector", "slot_title": "벡터 라이더 랩 공개"},
+        "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+    },
+    "lighthouse": {
+        "key": "lighthouse", "name": "등대지기", "name_en": "등대지기", "label": "등대지기",
+        "language": "ko", "english": False, "shopping": False, "category_id": "27",
+        "target": "복지·제도 정보가 필요한 40~70대 시니어",
+        "tone": "40~70대 시니어의 복지·경제에 직접 쓸모 있는 공식 근거 중심이어야 pass.",
+        "voice": "ko-KR-SunHiNeural", "rate": "-5%", "accent": "#964832",
+        "bgm": "beacon", "min_s": 50, "max_s": 58, "lufs": -16,
+        "hashtags": ["#등대지기", "#시니어정보", "#복지혜택", "#2026년"], "tags": [],
+        "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": KO_COMMENT,
+        "visual": {"kind": "official", "label": "정부·지자체 공식 포스터/공고문",
+                   "fail_reason": "정부·지자체 공식 포스터/공고문 이미지 미확보"},
+        "image": {"theme": "warm Korean home with official paper documents and a senior person's hands, realistic photo",
+                  "queries": ["senior citizen Korea", "home paperwork documents", "Korean village senior", "pension documents"]},
+        "account": "fishboy917", "shop23": True,
+        "publish": {"times": ("12:00",), "weekdays": (2, 5), "promo_slot": "",
+                    "slot_key": "publish-1200-lighthouse", "slot_title": "등대지기 공개"},
+        "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+    },
+    "gakkeum": {
+        "key": "gakkeum", "name": "가끔,상추", "name_en": "가끔,상추", "label": "가끔,상추",
+        "language": "ko", "english": False, "shopping": False, "category_id": "22",
+        "target": "수경재배·반려식물을 좋아하는 40~50대 여성",
+        "tone": "40~50대 여성의 수경재배·반려식물 취미에 맞아야 pass.",
+        "voice": "ko-KR-SunHiNeural", "rate": "-8%", "accent": "#96EC84",
+        "bgm": "sangchu", "min_s": 15, "max_s": 20, "lufs": -15,
+        "hashtags": ["#가끔상추", "#수경재배", "#상추키우기", "#집에서키우기"], "tags": [],
+        "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": KO_COMMENT, "visual": SCENE_VISUAL,
+        "image": {"theme": "fresh green lettuce growing in a hydroponic net cup, Korean apartment balcony, winter natural light, cozy healing mood",
+                  "queries": ["hydroponic lettuce", "hydroponic vegetables", "lettuce plants", "lettuce growing"]},
+        "account": "fishboy917", "shop23": False,
+        "publish": {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
+                    "slot_key": "", "slot_title": ""},
+        "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+    },
+    "nyunkkambbak": {
+        "key": "nyunkkambbak", "name": "눈깜빡", "name_en": "Blink Lab", "label": "BLINK LAB",
+        "language": "en", "english": True, "shopping": False, "category_id": "24",
+        "target": "심심한 사람 누구나(글로벌 착시·시각 실험)",
+        "tone": "착시·시각 실험 등 심심한 사람 누구나 볼 소재여야 pass.",
+        "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
+        "bgm": "blinking", "min_s": 8, "max_s": 10, "lufs": -16,
+        "hashtags": ["#opticalillusion", "#illusion", "#eyetest", "#visualtest", "#shorts"],
+        "tags": ["optical illusion", "optical illusions", "eye test", "brain teaser", "visual test",
+                 "mind trick", "color illusion", "checker shadow illusion", "shorts"],
+        "upload": {
+            "tagline": "A blink-and-miss optical illusion from Blink Lab.", "link_prefix": "More: ",
+            "credits_prefix": "Image credits: ", "shopping_note": "",
+            "ai_notice": "Narration and editing in this video were made with AI.",
+        },
+        "pinned": {"info_tail": "Every illusion here can fool your eyes — did this one?\nSubscribe for a new illusion.",
+                   "shopping_tail": "", "shop23_tail": ""},
+        "comment": {**KO_COMMENT, "link_label": "👉 Full source: ",
+                    "default_question": "Did your eyes fool you? Tell me in the comments."},
+        "visual": SCENE_VISUAL,
+        "image": {"theme": "minimal optical illusion shapes, clean bright background, geometric",
+                  "queries": ["optical illusion", "geometric pattern", "optical illusion circles"]},
+        "account": "lighthouse", "shop23": False,
+        "publish": {"times": ("12:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
+                    "slot_key": "publish-1200", "slot_title": "눈깜빡 공개"},
+        "sns": {},
+        "fallback_titles": ["Can Your Eyes Be Tricked? Look Twice",
+                            "Stare For 5 Seconds — Did It Move?",
+                            "This Picture Is Not What You Think"],
+        "followup_body": ("{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n"
+                          "👉 https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"),
+        "followup_url": "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ",
+    },
+}
+
+NAME_TO_KEY = {
+    "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
+    "등대지기": "lighthouse", "등대": "lighthouse", "쉼표의자리": "comma", "쉼표 직구템": "commafinds",
+    "쉼표직구템": "commafinds", "눈깜빡": "nyunkkambbak",
+}
+
+# ---------------------------------------------------------------- 파생 상수 (다른 모듈은 여기서 조회만 한다)
+CHANNEL_KEYS = CHANNEL_ORDER
+CHANNEL_NAMES = {k: c["name"] for k, c in CHANNEL_CONFIG.items()}
+SHOPPING_CHANNELS = tuple(k for k in CHANNEL_ORDER if CHANNEL_CONFIG[k].get("shopping"))
+PRODUCT_CHANNELS = SHOPPING_CHANNELS
+SHOP23_CHANNELS = ("lighthouse", "vector")       # 현행 순서 그대로
+ENGLISH_CHANNELS = tuple(k for k in CHANNEL_ORDER if CHANNEL_CONFIG[k].get("english"))
+
+PUBLISH_SCHEDULE = {
+    k: {f: CHANNEL_CONFIG[k]["publish"][f] for f in ("times", "weekdays", "promo_slot")
+        if CHANNEL_CONFIG[k]["publish"].get(f)}
+    for k in CHANNEL_ORDER
+}
+PUBLISH_SLOT_ORDER = ("comma", "vector", "nyunkkambbak", "lighthouse", "commafinds")
+PUBLISH_SLOTS = tuple(
+    {"slot_key": CHANNEL_CONFIG[k]["publish"]["slot_key"], "weekdays": CHANNEL_CONFIG[k]["publish"]["weekdays"],
+     "time": CHANNEL_CONFIG[k]["publish"]["times"][0], "channel": k,
+     "title": CHANNEL_CONFIG[k]["publish"]["slot_title"]}
+    for k in PUBLISH_SLOT_ORDER if CHANNEL_CONFIG[k]["publish"].get("slot_key")
+)
+PROMO_SLOT_CHANNEL = {CHANNEL_CONFIG[k]["publish"]["promo_slot"]: k
+                      for k in CHANNEL_ORDER if CHANNEL_CONFIG[k]["publish"].get("promo_slot")}
+
+CHANNEL_ACCOUNT = {k: CHANNEL_CONFIG[k]["account"] for k in CHANNEL_ORDER}
+EXPECTED_CHANNEL = {k: CHANNEL_CONFIG[k]["name"] for k in CHANNEL_ORDER}
+ACCOUNT_EMAIL = {"fishboy917": "fishboy917@gmail.com", "lighthouse": "lighthouse.brother@gmail.com"}
+
+VISUAL_POLICY = {k: dict(CHANNEL_CONFIG[k]["visual"]) for k in CHANNEL_ORDER}
+CHANNEL_THEME = {k: CHANNEL_CONFIG[k]["image"]["theme"] for k in CHANNEL_ORDER}
+CHANNEL_QUERIES = {k: list(CHANNEL_CONFIG[k]["image"]["queries"]) for k in CHANNEL_ORDER}
+CHANNEL_SNS = {k: dict(CHANNEL_CONFIG[k]["sns"]) for k in CHANNEL_ORDER if CHANNEL_CONFIG[k].get("sns")}
+CHANNEL_UPLOAD_META = CHANNEL_CONFIG     # 하위 호환: mw_upload 의 옛 이름 그대로
+
+# 제작회의 프롬프트(fit 기준) 줄 순서 — 현행 문구 순서 그대로
+MEETING_FIT_GROUPS = (("vector",), ("lighthouse",), ("comma", "commafinds"), ("gakkeum",), ("nyunkkambbak",))
+
+
+def channel_key(raw: str) -> str:
+    """채널 키 또는 한글 별칭 → 채널 키. 모르면 DEFAULT_CHANNEL."""
+    raw = str(raw or "").strip()
+    if raw in CHANNEL_CONFIG:
+        return raw
+    return NAME_TO_KEY.get(raw, DEFAULT_CHANNEL)
+
+
+def get_channel(key_or_name: str = "") -> dict:
+    """채널 설정 복사본(모르면 DEFAULT_CHANNEL)."""
+    cfg = CHANNEL_CONFIG[channel_key(key_or_name)]
+    return {**cfg, "key": cfg["key"]}
+
+
+def channel_name(key: str) -> str:
+    return CHANNEL_CONFIG[channel_key(key)]["name"]
+
+
+def is_english(key: str) -> bool:
+    return bool(CHANNEL_CONFIG[channel_key(key)].get("english"))
+
+
+def is_shopping(key: str) -> bool:
+    return bool(CHANNEL_CONFIG[channel_key(key)].get("shopping"))
+
+
+def fit_criteria_text() -> str:
+    """제작회의 프롬프트의 채널별 fit 기준 줄 — 현행 문구 그대로."""
+    lines = []
+    for group in MEETING_FIT_GROUPS:
+        names = "·".join(CHANNEL_CONFIG[k]["name"] for k in group)
+        lines.append(f"   · {names}: {CHANNEL_CONFIG[group[0]]['tone']}")
+    return "\n".join(lines)

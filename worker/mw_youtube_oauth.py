@@ -32,15 +32,7 @@ API = "https://www.googleapis.com/youtube/v3/"
 UPLOAD_API = "https://www.googleapis.com/upload/youtube/v3/"
 TIMEOUT = 60
 
-CHANNEL_ACCOUNT = {
-    "lighthouse": "fishboy917", "vector": "fishboy917", "comma": "fishboy917", "gakkeum": "fishboy917",
-    "nyunkkambbak": "lighthouse", "commafinds": "lighthouse",
-}
-ACCOUNT_EMAIL = {"fishboy917": "fishboy917@gmail.com", "lighthouse": "lighthouse.brother@gmail.com"}
-EXPECTED_CHANNEL = {
-    "lighthouse": "등대지기", "vector": "벡터 라이더 랩", "comma": "쉼표의자리",
-    "gakkeum": "가끔,상추", "nyunkkambbak": "눈깜빡", "commafinds": "쉼표 직구템",
-}
+from mw_channel_config import ACCOUNT_EMAIL, CHANNEL_ACCOUNT, EXPECTED_CHANNEL
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.force-ssl",

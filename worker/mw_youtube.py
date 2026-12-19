@@ -187,7 +187,7 @@ def append_moa_brief(video_urls: list[str] | None, message: dict, summary_reply:
 
 # ---------------------------------------------------------------- 홍보팀 댓글 자동화 (#057d42d9 · 2026-12-19)
 COMMENT_API = "https://www.googleapis.com/youtube/v3/commentThreads"
-ENGLISH_CHANNELS = ("nyunkkambbak",)
+from mw_channel_config import CHANNEL_CONFIG, ENGLISH_CHANNELS
 
 
 def _db_rows(db, sql: str) -> list:
@@ -215,12 +215,12 @@ def build_pinned_comment(channel: str, title: str, link: str = "", product: dict
     ch = str(channel or "").strip()
     title = re.sub(r"\s+", " ", str(title or "")).strip()
     lines: list[str] = []
-    if ch in ("comma", "commafinds"):
+    if conf.get("shopping"):
         product = product or {}
         name = str(product.get("name") or title).strip()
         price = product.get("price")
         original = product.get("original_price")
-        head = "🛍️ " + name
+        head = conf["comment"]["title_prefix"] + name
         if price:
             head += f" {price:,}원"
             if original and original > price:
@@ -229,7 +229,7 @@ def build_pinned_comment(channel: str, title: str, link: str = "", product: dict
         for p in (product.get("selling_points") or [])[:2]:
             lines.append("· " + str(p))
         if link:
-            lines.append("👉 " + link)
+            lines.append(conf["comment"]["link_prefix"] + link)
         caution = product.get("caution") or ((product.get("cautions") or [None])[0])
         if caution:
             lines.append("⚠️ " + str(caution))
@@ -240,23 +240,13 @@ def build_pinned_comment(channel: str, title: str, link: str = "", product: dict
         if question:
             lines.append(question)
         return "\n".join(lines).strip()
-    if ch in ENGLISH_CHANNELS:
-        if title:
-            lines.append("📌 " + title)
-        for f in (facts or [])[:4]:
-            lines.append("· " + str(f).strip())
-        if link:
-            lines.append("👉 Full source: " + link)
-        lines.append(question or "Did your eyes fool you? Tell me in the comments.")
-        return "\n".join(lines).strip()
-    # 정보성 채널
     if title:
-        lines.append("📌 " + title)
+        lines.append(conf["comment"]["title_prefix"] + title)
     for f in (facts or [])[:4]:
         lines.append("· " + str(f).strip())
     if link:
-        lines.append("👉 자세한 내용·출처: " + link)
-    lines.append(question or "여러분은 어떻게 생각하시나요? 댓글로 남겨 주세요.")
+        lines.append(conf["comment"]["link_label"] + link)
+    lines.append(question or conf["comment"]["default_question"])
     return "\n".join(lines).strip()
 
 

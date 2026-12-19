@@ -28,37 +28,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from mw_core import KST
-
-# 채널 → 공개 시각표 (KST · 요일 1=월 … 7=일)
-PUBLISH_SCHEDULE = {
-    "comma":        {"times": ("10:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1000"},
-    "commafinds":   {"times": ("16:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1600"},
-    "nyunkkambbak": {"times": ("12:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7)},
-    "lighthouse":   {"times": ("12:00",), "weekdays": (2, 5)},
-    "vector":       {"times": ("10:00",), "weekdays": (1, 4)},
-    # 가끔,상추 — 정규 편성 없음(수시/긴급 편성분만 다음 비쇼핑 공개 시각에 공개)
-    "gakkeum":      {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7)},
-}
+from mw_channel_config import PUBLISH_SCHEDULE, PUBLISH_SLOTS, PROMO_SLOT_CHANNEL, SHOP23_CHANNELS
 
 # 2026-12-19 확정 전 21·23시 포함 구 공개 슬롯 (schedule_plan 에서 삭제)
 OLD_PUBLISH_SLOTS = ("publish-0830", "publish-0930", "publish-1200", "publish-1500", "publish-2130", "publish-2330")
-
-# W1 시간표 schedule_plan(kind='publish' · 표시 전용, runner 없음) — SQL 마이그레이션과 같은 내용
-PUBLISH_SLOTS = (
-    {"slot_key": "publish-1000", "weekdays": (1, 2, 3, 4, 5, 6, 7), "time": "10:00", "channel": "comma",
-     "title": "쉼표의자리 공개"},
-    {"slot_key": "publish-1000-vector", "weekdays": (1, 4), "time": "10:00", "channel": "vector",
-     "title": "벡터 라이더 랩 공개"},
-    {"slot_key": "publish-1200", "weekdays": (1, 2, 3, 4, 5, 6, 7), "time": "12:00", "channel": "nyunkkambbak",
-     "title": "눈깜빡 공개"},
-    {"slot_key": "publish-1200-lighthouse", "weekdays": (2, 5), "time": "12:00", "channel": "lighthouse",
-     "title": "등대지기 공개"},
-    {"slot_key": "publish-1600", "weekdays": (1, 2, 3, 4, 5, 6, 7), "time": "16:00", "channel": "commafinds",
-     "title": "쉼표 직구템 공개"},
-)
-
-# 홍보팀 10:00 / 16:00 루틴 ↔ 공개 채널 짝
-PROMO_SLOT_CHANNEL = {"promo-1000": "comma", "promo-1600": "commafinds"}
 
 PUBLISH_LEAD_MIN = 10   # 예약 공개(publishAt)는 지금부터 최소 이만큼 뒤(YouTube 예약 최소 여유)
 
