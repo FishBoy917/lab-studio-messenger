@@ -224,6 +224,7 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
     needs_login = []
     notes = []
     candidates = []
+    saved = []
     
     # 1) 키워드 생성
     keywords = {}
@@ -273,6 +274,8 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
     # 3) 아이템스카우트 경쟁 강도 체크
     remaining_candidates = []
     for cand in candidates:
+        if len(saved) >= need:
+            break
         isc = _call("itemscout_keyword", {"keyword": cand["keyword"]}, counts)
         if isc.get("needs_login"):
             needs_login.append("itemscout.io")
@@ -368,7 +371,7 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
 {{
   "title": "제품명",
   "subtitle": "한 줄 설명",
-  "specs": {{"키1": "값1", "키2": "값2", ...}},  // 최소 3개
+  "specs": ["스펙1", "스펙2", "스펙3"],  // 최소 3개
   "selling_points": ["장점1", "장점2", ...],    // 최소 3개
   "cautions": ["주의1", "주의2", ...],          // 최소 2개
   "origin": "원산지",
@@ -393,7 +396,7 @@ URL: {detail_url}
             continue
             
         # 필수값 검사
-        if (len(draft.get("specs") or {}) < 3 or 
+        if (not isinstance(draft.get("specs"), list) or len(draft.get("specs") or []) < 3 or 
             len(draft.get("selling_points") or []) < 3 or 
             len(draft.get("cautions") or []) < 2 or 
             not draft.get("origin") or 
@@ -419,8 +422,8 @@ URL: {detail_url}
         
         for i, url in enumerate(img_urls[:5]):
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "lab-studio-sourcing/1.0"})
-                with urllib.request.urlopen(req, timeout=8) as res:
+                img_req = urllib.request.Request(url, headers={"User-Agent": "lab-studio-sourcing/1.0"})
+                with urllib.request.urlopen(img_req, timeout=8) as res:
                     img_data = res.read()
                     if not (4000 <= len(img_data) <= 1500000):
                         continue
@@ -457,7 +460,7 @@ URL: {detail_url}
             "shipping_fee": int(draft.get("shipping_fee") or 0),
             "shipping_days": str(draft.get("shipping_days") or ""),
             "origin": str(draft.get("origin") or ""),
-            "specs": draft.get("specs") or {},
+            "specs": draft.get("specs") if isinstance(draft.get("specs"), list) else [],
             "selling_points": draft.get("selling_points") or [],
             "cautions": draft.get("cautions") or [],
             "images": saved_images,
