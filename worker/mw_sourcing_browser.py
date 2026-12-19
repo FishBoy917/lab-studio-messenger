@@ -324,7 +324,7 @@ def wholesale_1688(ctx, params, deadline):
                 
                 // Extract price range
                 let price_cny_min = null, price_cny_max = null;
-                const priceMatch = text.match(/¥\s*([0-9.]+)(?:\s*-\s*([0-9.]+))?/);
+                const priceMatch = text.match(/¥\s*([0-9.]+)(?:\s*-\s*([0-9.]+))?/);  # noqa: W605
                 if (priceMatch) {
                     price_cny_min = parseFloat(priceMatch[1]);
                     price_cny_max = priceMatch[2] ? parseFloat(priceMatch[2]) : price_cny_min;
@@ -531,6 +531,16 @@ CHECK_PROFILE_SITES = (
 def check_profile():
     cookies_path = os.path.join(PROFILE_DIR, "Default", "Network", "Cookies")
     sites = {name: {"logged_in": False} for name, _ in CHECK_PROFILE_SITES}
+    
+    # 프로필 디렉토리가 없으면 무조건 로그인 안 된 상태
+    if not os.path.isdir(PROFILE_DIR):
+        return {
+            "profile_dir": PROFILE_DIR,
+            "exists": False,
+            "cookies_file": False,
+            "sites": sites,
+        }
+
     try:
         with sync_playwright() as p:
             ctx, browser, _profile = open_context(p)
@@ -543,6 +553,7 @@ def check_profile():
                         page.wait_for_timeout(1500)
                         final_url = (page.url or "").lower()
                         body = page.inner_text("body")
+                        body_lower = body.lower()
                         has_pw = False
                         try:
                             has_pw = bool(page.evaluate(
@@ -553,7 +564,19 @@ def check_profile():
                             ))
                         except Exception:
                             has_pw = False
-                        is_login = ("/login" in final_url or "/signin" in final_url or has_pw)
+                        
+                        # 사이트별 로그인 안내 문구 체크
+                        login_phrase = False
+                        if name == "itemscout.io":
+                            login_phrase = ("로그인" in body_lower and "로그아웃" not in body_lower)
+                        elif name == "1688.com":
+                            login_phrase = ("登录" in body_lower or "请登录" in body_lower)
+                        elif name == "domeggook.com":
+                            login_phrase = ("로그인" in body_lower)
+                        elif name == "aliexpress.com":
+                            login_phrase = ("sign in" in body_lower or "로그인" in body_lower)
+                        
+                        is_login = ("/login" in final_url or "/signin" in final_url or has_pw or login_phrase)
                         sites[name] = {"logged_in": not is_login}
                     except Exception:
                         sites[name] = {"logged_in": False}
