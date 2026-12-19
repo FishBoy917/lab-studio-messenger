@@ -1235,6 +1235,18 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
 def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     """mw_routine_handlers.handle_produce → W1 슬롯 1건을 영상 1편으로."""
     detail = slot.get("detail") or {}
+    if detail.get("emergency"):
+        try:  # 2026-12-19 대표님 지시: memo·link·pre_images 가 비면 제작회의 전에 모아가 자동 1차 소싱(캐비넷 먼저)
+            from mw_emergency_source import ensure_sourced, needs_source
+            if needs_source(detail):
+                _src = ensure_sourced(db, {**slot, "slot_key": slot_key, "detail": detail}, str(run_date or ""))
+                if _src.get("ok"):
+                    detail = dict(detail)
+                    detail["memo"] = _src.get("memo") or ""
+                    detail["link"] = _src.get("link") or ""
+                    slot = {**slot, "detail": detail}
+        except Exception as error:  # noqa: BLE001 - 소싱 실패해도 기존 흐름(제작회의)으로 간다
+            log("WARN", f"긴급 편성 자동 1차 소싱 건너뜀 {slot_key}: {str(error)[:160]}")
     if not detail.get("emergency"):
         # 2026-12-19: 계획 슬롯(01:00 night-shop-0100 · 03:00 night-nonshop-0300 및 공실 이관 슬롯)
         try:

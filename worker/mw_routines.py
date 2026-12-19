@@ -562,12 +562,29 @@ def _loop(db: DB) -> None:
         time.sleep(POLL_SECONDS)
 
 
+EMERGENCY_SOURCE_POLL_SECONDS = 30   # 긴급·추가 편성 슬롯 자동 1차 소싱 감지 주기(초)
+
+
+def _emergency_loop(db: DB) -> None:
+    """긴급·추가 편성(detail.emergency) 슬롯이 등록되면 start_min 을 기다리지 않고 즉시 1차 소싱한다."""
+    from mw_emergency_source import source_pending_emergency
+    while True:
+        try:
+            source_pending_emergency(db)
+        except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
+            log("WARN", f"긴급 편성 소싱 루프 오류: {str(error)[:160]}")
+        time.sleep(EMERGENCY_SOURCE_POLL_SECONDS)
+
+
 def start_loop(db: DB) -> None:
     if _loop_state.get("thread") is not None:
         return
     thread = threading.Thread(target=_loop, args=(db,), name="routine_runner", daemon=True)
     _loop_state["thread"] = thread
     thread.start()
+    e_thread = threading.Thread(target=_emergency_loop, args=(db,), name="emergency_source_runner", daemon=True)
+    _loop_state["emergency_thread"] = e_thread
+    e_thread.start()
 
 
 if __name__ == "__main__":  # 단독 점검: python mw_routines.py [--once] [--slot <slot_key>] [--dry]
