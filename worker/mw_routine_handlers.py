@@ -199,8 +199,32 @@ def _rss_items(url: str, timeout: int = 20) -> list[dict]:
 
 
 # ================================================================ ① 새벽 영상 정리
+def _yt_video_status(video_id: str, token: str) -> dict:
+    url = "https://www.googleapis.com/youtube/v3/videos?part=status,statistics,snippet&id=" + urllib.parse.quote(video_id)
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+def _yt_set_private(video_id: str, token: str, status: dict) -> dict:
+    """videos.update(part=status) — privacyStatus 만 private, 나머지 status 필드는 현재 값 보존."""
+    keep = {k: status.get(k) for k in ("embeddable", "license", "publicStatsViewable", "selfDeclaredMadeForKids", "publishAt")
+            if k in status}
+    keep["privacyStatus"] = "private"
+    body = {"id": video_id, "status": keep}
+    url = "https://www.googleapis.com/youtube/v3/videos?part=status"
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="PUT",
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                                          "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
 def handle_ledger(ctx: dict) -> dict:
-    """night-ledger-0400 — 6채널 2026년 공개 영상을 YouTube Data API 로 재고 D+3·300회 퇴출을 판정한다."""
+    """night-ledger-0400 — 6채널 2026년 공개 영상을 YouTube Data API 로 재고 D+3·300회 퇴출을 판정한다.
+    
+    - 퇴출 영상 비공개 전환
+    - video_ledger 테이블에 기록
+    - 퇴출 건수 1건 이상일 때만 회의·보고서 생성
+    """
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
     key = _yt_key(db)
     channels = _channels(db)
@@ -255,6 +279,55 @@ def handle_ledger(ctx: dict) -> dict:
     watch = [v for v in videos if v["verdict"] == "watch"]
     missing_pinned = [v for v in videos if v["comments"] == 0]
 
+    # 1. 퇴출 영상 비공개 전환
+    evicted: list[dict] = []
+    if evict:
+        try:
+            from mw_youtube_oauth import account_for_channel, get_access_token
+        except Exception:  # noqa: BLE001
+            get_access_token = None  # type: ignore
+            account_for_channel = None  # type: ignore
+        for v in evict[:5]:                      # ① 1회 최대 5편
+            rec = {"id": v["id"], "channel": v["channel_key"], "title": v["title"][:100],
+                   "views": int(v["views"]), "at": now.isoformat(timespec="seconds"), "ok": False, "error": ""}
+            try:
+                if get_access_token is None:
+                    raise RuntimeError("mw_youtube_oauth 없음")
+                token = get_access_token(account_for_channel(v["channel_key"]), v["channel_key"])
+                fresh = _yt_video_status(v["id"], token)   # ② 실행 직전 재확인
+                item = (fresh.get("items") or [{}])[0]
+                st = item.get("status") or {}
+                sn = item.get("snippet") or {}
+                stat = item.get("statistics") or {}
+                pub = _ts_kst(sn.get("publishedAt") or "")
+                fviews = int(stat.get("viewCount") or 0)
+                if st.get("privacyStatus") != "public":     # ③ 이미 private 면 skip(멱등)
+                    rec["error"] = "skip_not_public:" + str(st.get("privacyStatus") or "")
+                elif fviews >= 300:
+                    rec["error"] = "skip_views_" + str(fviews)
+                elif not pub or (now - pub).total_seconds() / 3600.0 < 72:
+                    rec["error"] = "skip_age"
+                else:
+                    _yt_set_private(v["id"], token, st)
+                    rec["ok"] = True
+                    rec["views"] = fviews
+            except Exception as error:  # noqa: BLE001
+                rec["error"] = str(error)[:200]
+            evicted.append(rec)
+            try:
+                reason = "d3_under300" if rec["ok"] else (rec["error"] or "failed")[:120]
+                db.q("insert into public.video_ledger (video_id, channel, title, views, published_at, evicted_at, reason) values ("
+                     + lit(v["id"]) + ", " + lit(v["channel_key"]) + ", " + lit(v["title"][:200]) + ", "
+                     + str(int(v["views"])) + ", " + lit(v["published_iso"]) + "::timestamptz, "
+                     + (lit(now.isoformat()) + "::timestamptz" if rec["ok"] else "null") + ", " + lit(reason) + ") "
+                     "on conflict (video_id) do update set views = excluded.views, "
+                     "evicted_at = coalesce(excluded.evicted_at, public.video_ledger.evicted_at), reason = excluded.reason")
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"video_ledger 기록 실패 {v['id']}: {str(error)[:120]}")
+
+    evicted_ok = [e for e in evicted if e.get("ok")]
+    evicted_fail = [e for e in evicted if not e.get("ok") and not str(e.get("error") or "").startswith("skip_")]
+
     out_path = ROUTINE_DIR / f"ledger-{run_date}.json"
     _save_json(out_path, {"at": now.isoformat(timespec="seconds"), "videos": videos,
                           "evict": [v["id"] for v in evict]})
@@ -264,16 +337,32 @@ def handle_ledger(ctx: dict) -> dict:
     if missing_pinned:
         parts.append(f"고정댓글 없음 {len(missing_pinned)}편")
     note = " · ".join(parts)
+    
+    # 2. 퇴출 회의·보고서 생성 (1건 이상일 때만)
+    evict_meeting = None
+    if evict:
+        note += f" · 비공개 전환 {len(evicted_ok)} · 실패 {len(evicted_fail)}"
+        try:
+            from mw_evict_meeting import run_evict_review
+            evict_meeting = run_evict_review(db, now, run_date, videos=videos, evict=evict, evicted=evicted,
+                                             total=len(videos), survive=len(survive), watch=len(watch))
+            if evict_meeting.get("ok"):
+                note += f" · 보고서 {evict_meeting.get('report_path', '')}"
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"퇴출 회의·보고서 실패: {str(error)[:160]}")
+            evict_meeting = {"ok": False, "error": str(error)[:200]}
+    
+    # 3. 메신저 알림 (퇴출 1건 이상일 때만)
     if evict:
         names = ", ".join(f"{v['channel']} '{v['title'][:20]}'({v['id']}, {v['views']}회)" for v in evict[:5])
-        note += f" — 퇴출 대상: {names} (비공개 전환·관리대장 갱신은 수동 확인)"
         try:
             insert_reply(db, "ruda",
-                         f"🧹 [새벽 영상 정리] D+3(72시간) 경과·300회 미만 퇴출 대상 {len(evict)}편 — {names}. "
-                         f"유튜브 스튜디오 비공개 전환과 노션 관리대장 갱신은 수동/피클 확인이 필요합니다.", None)
+                         f"🧹 [새벽 영상 정리] D+3(72시간) 경과·300회 미만 퇴출 후보 {len(evict)}편 → 비공개 전환 {len(evicted_ok)}·실패 {len(evicted_fail)} — {names}. "
+                         f"회의·리포트: worker/routines/ledger-report-{run_date}.md", None)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"새벽 정리 알림 저장 실패: {str(error)[:120]}")
-    note += " · 서버 자동 범위: 측정·판정·기록(비공개 전환·노션 대장은 수동)"
+    
+    note += " · 서버 자동 범위: 측정·판정·기록"
 
     return {
         "status": "done", "note": note, "link": "",
@@ -282,7 +371,9 @@ def handle_ledger(ctx: dict) -> dict:
             "missing_pinned": [{"id": v["id"], "channel": v["channel"], "title": v["title"]}
                                for v in missing_pinned[:20]],
             "settings_issues": settings_issues[:20], "path": str(out_path),
-            "manual": ["YouTube 스튜디오 비공개 전환", "노션 관리대장 조회수·상태 갱신"],
+            "evicted": evicted,
+            "evict_meeting": evict_meeting,
+            "manual": ["노션 관리대장 조회수·상태 갱신"],
         },
     }
 
