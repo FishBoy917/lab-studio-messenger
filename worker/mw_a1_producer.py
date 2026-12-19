@@ -461,6 +461,25 @@ def upload_to_storage(local_path: Path, key: str, content_type: str = "video/mp4
     return f"{SUPABASE_URL}/storage/v1/object/public/{STORAGE_BUCKET}/{key}"
 
 
+def delete_from_storage(key: str) -> bool:
+    """Storage REST API로 mp4-reviews 객체 삭제(직접 SQL delete는 Storage가 42501로 막는다)."""
+    if not key:
+        return False
+    url = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{key}"
+    req = urllib.request.Request(url, method="DELETE", headers={
+        "apikey": SUPABASE_PUBLISHABLE,
+        "Authorization": "Bearer " + SUPABASE_PUBLISHABLE,
+        "User-Agent": "lab-studio-a1/1.0",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            resp.read()
+        return True
+    except Exception as error:
+        log("WARN", f"Storage 삭제 실패 {key[:60]}: {str(error)[:160]}")
+        return False
+
+
 def make_thumbnail(mp4: Path) -> Path:
     """첫 프레임(1초 지점) JPEG 썸네일 → <mp4>.jpg (poster 용)."""
     thumb = mp4.with_suffix(".jpg")
@@ -699,7 +718,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
                                 parts = [p for p in rest.split("/") if p]
                                 key = "/".join(parts[2:]) if len(parts) >= 3 else "/".join(parts[1:])
                                 if key:
-                                    db.q(f"delete from storage.objects where bucket_id = 'mp4-reviews' and name = {lit(key)}")
+                                    delete_from_storage(key)
                         fp = str(parent.get("file_path") or "")
                         if fp:
                             base = Path(fp)
