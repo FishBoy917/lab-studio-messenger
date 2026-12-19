@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 
 from mw_core import KST, lit, log
@@ -42,8 +43,12 @@ CHANNEL_UPLOAD_META = {
                    "hashtags": ["#등대지기", "#시니어정보", "#복지혜택", "#2026년"]},
     "gakkeum": {"name": "가끔,상추", "shopping": False, "category_id": "22",
                 "hashtags": ["#가끔상추", "#수경재배", "#상추키우기", "#집에서키우기"]},
-    "nyunkkambbak": {"name": "눈깜빡", "shopping": False, "category_id": "24",
-                     "hashtags": ["#눈깜빡", "#착시", "#opticalillusion", "#shorts"]},
+    "nyunkkambbak": {"name": "눈깜빡", "name_en": "Blink Lab", "language": "en", "english": True,
+                     "shopping": False, "category_id": "24",
+                     "hashtags": ["#opticalillusion", "#illusion", "#eyetest", "#visualtest", "#shorts"],
+                     "tags": ["optical illusion", "optical illusions", "eye test", "brain teaser",
+                              "visual test", "mind trick", "color illusion",
+                              "checker shadow illusion", "shorts"]},
 }
 
 
@@ -91,13 +96,15 @@ def build_upload_payload(row: dict) -> dict:
     """mp4_reviews 행 → YouTube Data API videos.insert 요청 본문(snippet/status) 초안."""
     ch = row.get("channel") or "vector"
     meta = _meta(ch)
+    english = bool(meta.get("english"))
     shop23 = is_shop23(row)
     title = str(row.get("title") or "").strip()[:100]
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
     hashtags = " ".join(meta["hashtags"])
-    desc_lines = [title, "", f"{meta['name']} 쇼츠"]
+    desc_lines = [title, "", ("A blink-and-miss optical illusion from Blink Lab." if english
+                              else f"{meta['name']} 쇼츠")]
     if link:
-        desc_lines.append(f"참고: {link}")
+        desc_lines.append((f"More: {link}" if english else f"참고: {link}"))
     if meta["shopping"] or shop23:
         desc_lines.append("상품 링크는 프로필(인포크 life.market)에 있어요.")
     if shop23:
@@ -110,17 +117,19 @@ def build_upload_payload(row: dict) -> dict:
         if credit and credit not in credits:
             credits.append(credit)
     if credits:
-        desc_lines.append("이미지 출처: " + " / ".join(credits)[:600])
-    desc_lines += ["", "이 영상은 AI 음성·편집이 사용되었습니다.", hashtags]
+        desc_lines.append(("Image credits: " if english else "이미지 출처: ") + " / ".join(credits)[:600])
+    desc_lines += ["", ("Narration and editing in this video were made with AI." if english
+                        else "이 영상은 AI 음성·편집이 사용되었습니다."), hashtags]
     description = "\n".join(desc_lines)[:5000]
+    lang = meta.get("language") or "ko"
     return {
         "snippet": {
             "title": title or meta["name"],
             "description": description,
-            "tags": list(meta["hashtags"]),
+            "tags": list(meta.get("tags") or meta["hashtags"]),
             "categoryId": meta["category_id"],
-            "defaultLanguage": "ko",
-            "defaultAudioLanguage": "ko",
+            "defaultLanguage": lang,
+            "defaultAudioLanguage": lang,
         },
         "status": {
             "privacyStatus": "private",          # 2026-12-19 확정 시간표: private + publishAt 예약 공개(mw_publish)
@@ -131,7 +140,10 @@ def build_upload_payload(row: dict) -> dict:
     }
 
 
-def validate_payload(payload: dict) -> list[str]:
+HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
+
+
+def validate_payload(payload: dict, english: bool = False) -> list[str]:
     errors = []
     snippet = payload.get("snippet") or {}
     title = str(snippet.get("title") or "")
@@ -145,6 +157,12 @@ def validate_payload(payload: dict) -> list[str]:
         errors.append("태그 500자 초과")
     if not snippet.get("categoryId"):
         errors.append("categoryId 없음")
+    if english:
+        tags = snippet.get("tags") or []
+        texts = [title, str(snippet.get("description") or "")]
+        texts += [str(tag) for tag in tags] if isinstance(tags, (list, tuple)) else [str(tags)]
+        if any(HANGUL_RE.search(text) for text in texts):
+            errors.append("영어 전용 채널 메타데이터에 한글이 남아 있습니다")
     return errors
 
 
@@ -153,6 +171,9 @@ def build_pinned_comment(row: dict) -> str:
     meta = _meta(row.get("channel"))
     title = str(row.get("title") or "").strip()
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
+    if meta.get("english"):
+        return (f"📌 {title}\nEvery illusion here can fool your eyes — did this one?\n"
+                "Subscribe for a new illusion." + (f"\n{link}" if link else ""))
     if is_shop23(row):
         # 12-17 기획 대가성 고지 3중 중 '고정댓글' — 프로필 link(life.market) ○○ 구역 안내
         zone = SHOP23_ZONE.get(str(row.get("channel") or ""), meta["name"])
@@ -173,13 +194,17 @@ def upload_review(db, row: dict) -> dict:
     pre = mw_youtube.upload_precheck(db, review_id)
     if not pre.get("ok"):
         return {"ok": False, "reason": pre.get("reason") or "업로드 게이트 불통과"}
+    english = bool(_meta(row.get("channel")).get("english"))
     payload = build_upload_payload(row)
-    errors = validate_payload(payload)
+    errors = validate_payload(payload, english=english)
     if errors:
         return {"ok": False, "reason": "업로드 파라미터 오류: " + "; ".join(errors)}
 
     mode = (os.environ.get("LAB_UPLOAD_MODE") or "dry").strip().lower()
     if mode == "live":
+        pinned = build_pinned_comment(row)
+        if HANGUL_RE.search(pinned):
+            return {"ok": False, "reason": "고정댓글에 한글이 남아 있습니다"}
         # 2026-12-19: YouTube Data API v3 OAuth 실업로드 — 채널→계정 매핑·채널명 검증·videos.insert·썸네일·댓글
         from mw_youtube_oauth import (
             YouTubeOAuthError, account_for_channel, get_access_token, verify_channel,
@@ -230,7 +255,7 @@ def upload_review(db, row: dict) -> dict:
                 log("WARN", f"YouTube 썸네일 등록 실패 {video_id}: {str(error)[:120]}")
         comment_id = ""
         try:
-            comment_id = insert_comment(access, video_id, build_pinned_comment(row))
+            comment_id = insert_comment(access, video_id, pinned)
         except Exception as error:  # noqa: BLE001 - 댓글 실패도 업로드 결과는 유지
             note_parts.append("댓글 실패: " + str(error)[:100])
             log("WARN", f"YouTube 고정댓글 등록 실패 {video_id}: {str(error)[:120]}")

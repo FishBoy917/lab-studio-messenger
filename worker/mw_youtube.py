@@ -187,6 +187,7 @@ def append_moa_brief(video_urls: list[str] | None, message: dict, summary_reply:
 
 # ---------------------------------------------------------------- 홍보팀 댓글 자동화 (#057d42d9 · 2026-12-19)
 COMMENT_API = "https://www.googleapis.com/youtube/v3/commentThreads"
+ENGLISH_CHANNELS = ("nyunkkambbak",)
 
 
 def _db_rows(db, sql: str) -> list:
@@ -238,6 +239,15 @@ def build_pinned_comment(channel: str, title: str, link: str = "", product: dict
             lines.append("※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 제공받습니다.")
         if question:
             lines.append(question)
+        return "\n".join(lines).strip()
+    if ch in ENGLISH_CHANNELS:
+        if title:
+            lines.append("📌 " + title)
+        for f in (facts or [])[:4]:
+            lines.append("· " + str(f).strip())
+        if link:
+            lines.append("👉 Full source: " + link)
+        lines.append(question or "Did your eyes fool you? Tell me in the comments.")
         return "\n".join(lines).strip()
     # 정보성 채널
     if title:
