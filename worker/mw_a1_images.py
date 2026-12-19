@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
-from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME
+from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME, IMAGE_POLICY
 
 try:
     from PIL import Image, ImageOps, ImageStat
@@ -89,6 +89,52 @@ def _to_vertical(im: "Image.Image") -> "Image.Image":
     return ImageOps.fit(im, (W, H), method=Image.LANCZOS, centering=(0.5, 0.0))
 
 
+def _crop_variant(im: "Image.Image", mode: str = "") -> "Image.Image":
+    """세로 1080×1920 크롭. mode='center' 중앙 56% 확대, 'periphery' 주변 62% 비교 컷."""
+    base = _to_vertical(im)
+    if mode not in ("center", "periphery"):
+        return base
+    w, h = base.size
+    ratio = 0.56 if mode == "center" else 0.62
+    bw, bh = int(w * ratio), int(h * ratio)
+    cx, cy = (0.5, 0.5) if mode == "center" else (0.70, 0.42)
+    left = max(0, min(w - bw, int(w * cx - bw / 2)))
+    top = max(0, min(h - bh, int(h * cy - bh / 2)))
+    return base.crop((left, top, left + bw, top + bh)).resize((W, H), Image.LANCZOS)
+
+
+def _title_allowed(title: str, allow_svg: bool = False) -> bool:
+    """Wikimedia 후보 확장자 — jpg/jpeg/png 공통, .svg 는 allow_svg 채널만(.gif/.webp 는 열지 않음)."""
+    low = str(title or "").lower()
+    if low.endswith((".jpg", ".jpeg", ".png")):
+        return True
+    return bool(allow_svg) and low.endswith(".svg")
+
+
+def _size_ok(info: dict, title: str, allow_svg: bool = False) -> bool:
+    """최소 크기(800×600) — SVG 는 원본(예 155×225) 대신 thumbwidth/thumbheight 기준으로 판정."""
+    if str(title or "").lower().endswith(".svg"):
+        if not allow_svg:
+            return False
+        return int(info.get("thumbwidth") or 0) >= 800 and int(info.get("thumbheight") or 0) >= 600
+    return int(info.get("width") or 0) >= 800 and int(info.get("height") or 0) >= 600
+
+
+def _commons_iiurlwidth(allow_svg: bool = False) -> str:
+    """Wikimedia 썸네일 폭 — allow_svg 채널은 1080(SVG→PNG 래스터 변환), 나머지는 현행 1920 유지."""
+    return "1080" if allow_svg else "1920"
+
+
+def _skip_decision(title: str, used: set, mismatch: set, reuse_ok: bool = False) -> tuple[bool, bool]:
+    """(건너뛸지, 재사용인지) — 불일치 이력은 항상 차단, 사용한 제목은 reuse_ok 일 때만 재사용."""
+    if title in mismatch:
+        return True, False
+    reused = title in used
+    if reused and not reuse_ok:
+        return True, False
+    return False, reused
+
+
 SHOT_VARIANTS = (
     "wide shot, entire scene clearly visible",
     "medium close-up of the main subject",
@@ -115,7 +161,11 @@ def build_prompt(scene: dict, conf: dict, topic: str, index: int = 0) -> str:
                     hits.append(en)
         core = (", ".join(hits[:4]) + ", " + base) if hits else base
     tail = "Photorealistic vertical photo, bright natural lighting, subject clearly visible, no text, no letters, no logo, no watermark"
+    policy = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
     shot = SHOT_VARIANTS[index % len(SHOT_VARIANTS)]
+    if policy.get("reuse_zoom_ok") and index > 0:
+        shot = ("zoomed-in close-up of the center element" if index % 3 == 1
+                else "wide comparison view of the surrounding elements")
     return (f"{core}. {shot}. {tail}")[:900]
 
 
@@ -360,6 +410,9 @@ def build_queries(scene: dict, conf: dict, topic: str, index: int = 0) -> list[s
     iq = str(scene.get("image_query") or "").strip()
     if iq:
         out.append(iq)
+    policy = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
+    if policy.get("reuse_zoom_ok") and index > 0 and iq:
+        out.append(iq + (" close up detail" if index % 3 == 1 else " comparison view"))
     
     # Extract keywords from image_prompt (remove stopwords)
     stopwords = {"a","an","the","of","in","on","with","and","or","to","for","is","are","that","this","view","shot","photo","image","picture"}
