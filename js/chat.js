@@ -161,13 +161,10 @@ function setupSpeechRecognition() {
     let finalText = '';
     let interim = '';
 
-    for (let i = e.resultIndex; i < e.results.length; i++) {
+    for (let i = 0; i < e.results.length; i++) {
       const transcript = e.results[i][0].transcript;
-      if (e.results[i].isFinal) {
-        finalText += (finalText ? ' ' : '') + transcript;
-      } else {
-        interim = transcript;
-      }
+      if (e.results[i].isFinal) finalText += (finalText ? ' ' : '') + transcript;
+      else interim += transcript;
     }
     ta.value = (base + ' ' + finalText + ' ' + interim).trim();
   };
