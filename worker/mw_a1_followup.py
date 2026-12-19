@@ -181,7 +181,8 @@ def _run_discards(db) -> int:
     rows = _rows(db, """
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
       select id::text as id, coalesce(video_url,'') as video_url, coalesce(thumb_url,'') as thumb_url,
-             coalesce(file_path,'') as file_path
+             coalesce(file_path,'') as file_path, coalesce(slot_key,'') as slot_key,
+             coalesce(run_date::text,'') as run_date
       from public.mp4_reviews
       where status = 'discarded' and coalesce(followup_state,'') = ''
       order by updated_at limit 5) r
@@ -211,8 +212,17 @@ def _run_discards(db) -> int:
                 for local_file in (base, base.with_suffix(".srt"), base.with_suffix(".jpg")):
                     if local_file.is_file():
                         local_file.unlink()
+            # Clear associated W1 schedule slot if exists
+            slot_result = {}
+            try:
+                slot_result = _clear_schedule_slot(db, row)
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"폐기 슬롯 정리 실패 {rid[:8]}: {str(error)[:160]}")
+                slot_result = {"error": str(error)[:300]}
+
             db.q(
-                "update public.mp4_reviews set followup_state = 'discarded', updated_at = now() "
+                "update public.mp4_reviews set followup_state = 'discarded', updated_at = now(), "
+                f"meta = coalesce(meta, '{{}}'::jsonb) || {_jsonb({'schedule_cleared': slot_result})} "
                 f"where id = {lit(rid)}::uuid"
             )
             done += 1
@@ -225,6 +235,96 @@ def _run_discards(db) -> int:
     return done
 
 # ---------------------------------------------------------------- tick
+def _clear_schedule_slot(db, row: dict) -> dict:
+    """Clear W1 schedule slot associated with discarded MP4 review."""
+    rid = row["id"]
+    slot_key = row.get("slot_key") or ""
+    run_date = row.get("run_date") or ""
+    
+    if not slot_key:
+        return {"skipped": "no_slot"}
+
+    result = {"slot_key": slot_key, "run_date": run_date}
+    
+    # Filter out this review from evidence->reviews array
+    db.q(
+        f"update public.schedule_runs set evidence = jsonb_set(evidence, '{{reviews}}', "
+        f"(select jsonb_agg(e) from jsonb_array_elements(evidence->'reviews') e "
+        f"where coalesce(e->>'mp4_review_id','') <> {lit(rid)}), false) "
+        f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
+        f"and attempt = 1 and evidence ? 'reviews'"
+    )
+
+    # Remove top-level mp4_review_id if it matches
+    db.q(
+        f"update public.schedule_runs set evidence = evidence - 'mp4_review_id' - 'video_url' - 'thumb_url' "
+        f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
+        f"and evidence->>'mp4_review_id' = {lit(rid)}"
+    )
+
+    # Count remaining non-discarded reviews for this slot
+    remaining = db.q(
+        f"select count(*) as n from public.mp4_reviews "
+        f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
+        f"and id::text <> {lit(rid)} and coalesce(status,'') <> 'discarded'"
+    )
+    remaining = int(remaining[0].get("n") or 0) if isinstance(remaining, list) else 0
+    result["remaining"] = remaining
+
+    # Delete all runs if no remaining reviews
+    if remaining == 0:
+        deleted = db.q(
+            f"delete from public.schedule_runs "
+            f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
+            "returning count(*) as k"
+        )
+        result["runs_deleted"] = int(deleted[0].get("k") or 0) if isinstance(deleted, list) else 0
+
+    # Handle emergency slots
+    if slot_key.startswith("emg-"):
+        # Get task_id before deleting plan
+        task_id = db.q(
+            f"select detail->>'task_id' as task_id from public.schedule_plan "
+            f"where slot_key = {lit(slot_key)} "
+            f"and (once_date is null or once_date = {lit(run_date)}::date) limit 1"
+        )
+        task_id = task_id[0].get("task_id") if isinstance(task_id, list) else None
+
+        # Delete emergency plan
+        deleted = db.q(
+            f"delete from public.schedule_plan "
+            f"where slot_key = {lit(slot_key)} "
+            f"and (once_date is null or once_date = {lit(run_date)}::date) "
+            "returning count(*) as m"
+        )
+        result["plan_deleted"] = int(deleted[0].get("m") or 0) if isinstance(deleted, list) else 0
+
+        # Update associated task if exists and is pending/in_progress
+        if task_id:
+            updated = db.q(
+                f"update public.tasks set status='rejected', "
+                f"description = coalesce(description,'') || E'\n[폐기] MP4 폐기로 이 편성은 취소되었습니다 — {rid} (slot {slot_key})', "
+                f"updated_at=now() "
+                f"where id = {lit(task_id)}::uuid and status in ('pending','in_progress') "
+                "returning count(*) as t"
+            )
+            result["task_cancelled"] = int(updated[0].get("t") or 0) if isinstance(updated, list) else 0
+
+            if result["task_cancelled"] > 0:
+                db.q(
+                    f"insert into public.task_events (task_id, event_type, from_status, to_status, "
+                    f"actor_type, actor_id, details) values ("
+                    f"{lit(task_id)}::uuid, 'status_changed', 'pending', 'rejected', "
+                    f"'agent', '6cf13f38-ac1e-438e-a956-8eb318a26917'::uuid, "
+                    f"{_jsonb({'review':'루다','reviewer':'루다','note':f'MP4 폐기로 편성 취소 — {rid[:8]} · slot {slot_key}'})})"
+                )
+
+    log("INFO", f"폐기 → W1 슬롯 비움 {slot_key} {run_date} · 남은 편 {remaining} · "
+                f"runs 삭제 {result.get('runs_deleted',0)} · emg plan 삭제 {result.get('plan_deleted',0)} · "
+                f"task 취소 {result.get('task_cancelled',0)}")
+    return result
+
+
 def tick_followup(db) -> dict:
     """mw_routines.tick 끝에서 매 tick(≈20초) 호출."""
     rev = 0
