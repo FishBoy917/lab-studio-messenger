@@ -701,6 +701,7 @@ def handle_news(ctx: dict) -> dict:
     urgent_lines = []
     model = ""
     try:
+        from mw_a1_meeting import run_production_meeting
         text, model = _llm(persona, prompt)
         for line in text.splitlines():
             line = line.strip()
@@ -723,7 +724,9 @@ def handle_news(ctx: dict) -> dict:
                 ch = "lighthouse" if m.group(1) == "등대지기" else "vector"
                 parts = line.split("—", 1)
                 if len(parts) < 2:
-                    continue
+                    parts = re.split(r"\s+[-–]\s+", line, 1)
+                    if len(parts) < 2:
+                        continue
                 topic, reason = parts[0].replace(m.group(0), "").strip(), parts[1].strip()
                 
                 # Run production meeting
