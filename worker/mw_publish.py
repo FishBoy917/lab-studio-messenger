@@ -33,7 +33,9 @@ from mw_channel_config import PUBLISH_SCHEDULE, PUBLISH_SLOTS, PROMO_SLOT_CHANNE
 # 2026-12-19 확정 전 21·23시 포함 구 공개 슬롯 (schedule_plan 에서 삭제)
 OLD_PUBLISH_SLOTS = ("publish-0830", "publish-0930", "publish-1200", "publish-1500", "publish-2130", "publish-2330")
 
-PUBLISH_LEAD_MIN = 10   # 예약 공개(publishAt)는 지금부터 최소 이만큼 뒤(YouTube 예약 최소 여유)
+PUBLISH_LEAD_MIN = 30   # 예약 공개(publishAt)는 지금부터 최소 30분 뒤 — 안정화 여유 (2026-12-19 대표님 지시)
+EXTRA_LEAD_MIN = 30      # 추가·긴급 편성(emg-*)·수시 채널 안정화 여유 — 승인/업로드 시점 +30분 예약 공개
+NO_REGULAR_SCHEDULE = ("gakkeum",)   # 가끔,상추 — 정규 편성 없음(수시/긴급 편성분만)
 
 
 def _minutes(hhmm: str) -> int:
@@ -43,6 +45,8 @@ def _minutes(hhmm: str) -> int:
 
 def next_publish_at(channel: str, now: datetime | None = None, lead_min: int = PUBLISH_LEAD_MIN) -> datetime | None:
     """채널의 다음 공개 시각(KST tz-aware) — now+lead_min 이후 가장 빠른 시간표 시각. 모르는 채널은 None."""
+    if str(channel or "").strip() in NO_REGULAR_SCHEDULE:
+        return None
     spec = PUBLISH_SCHEDULE.get(str(channel or "").strip())
     if not spec:
         return None
@@ -64,6 +68,29 @@ def next_publish_at(channel: str, now: datetime | None = None, lead_min: int = P
             if cand >= earliest:
                 return cand
     return None
+
+
+def next_extra_publish_at(now: datetime | None = None, lead_min: int = EXTRA_LEAD_MIN) -> datetime:
+    """추가·긴급 편성(emg-*)·수시 채널 예약 공개 시각(KST) — 지금부터 lead_min(30)분 뒤."""
+    now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    return now.astimezone(KST) + timedelta(minutes=max(0, int(lead_min or 0)))
+
+
+def is_extra_schedule(value) -> bool:
+    """mp4_reviews 행(dict)이 추가·긴급 편성인가 — slot_key 가 emg- 로 시작하거나 meta.emergency 가 True."""
+    if not isinstance(value, dict):
+        return False
+    if str(value.get("slot_key") or "").strip().startswith("emg-"):
+        return True
+    meta = value.get("meta")
+    if isinstance(meta, dict):
+        if meta.get("emergency") is True or str(meta.get("emergency") or "").strip().lower() == "true":
+            return True
+        if str(meta.get("slot_key") or "").strip().startswith("emg-"):
+            return True
+    return False
 
 
 def to_publish_at_utc(dt: datetime) -> str:

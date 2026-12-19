@@ -30,8 +30,8 @@ import re
 from datetime import datetime
 
 from mw_core import KST, lit, log
-from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_shop23, next_publish_at,
-                        next_shop23_publish_at, promo_slot_for_channel, to_publish_at_utc)
+from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_extra_schedule, is_shop23, next_extra_publish_at,
+                        next_publish_at, next_shop23_publish_at, promo_slot_for_channel, to_publish_at_utc)
 
 # 채널별 업로드 메타 (하위 호환 이름 유지)
 CHANNEL_UPLOAD_META = CHANNEL_CONFIG
@@ -69,11 +69,17 @@ def _shop23_reserved_publish(db, exclude_id: str = "") -> list[str]:
     return out
 
 
-def publish_target_at(db, row: dict):
-    """업로드 시 예약 공개 시각(KST datetime) — shop23 은 매일 23:00 빈 슬롯 순차, 그 외는 채널 정규 시간표."""
+def publish_target_at(db, row: dict, now=None):
+    """업로드 시 예약 공개 시각(KST datetime) — shop23 은 매일 23:00 빈 슬롯 순차, 그 외는 채널 정규 시간표.
+    추가·긴급 편성(emg-*·meta.emergency)과 정규 시간표 없는 수시 채널(gakkeum·미지)은 지금부터 30분 뒤."""
     if is_shop23(row):
-        return next_shop23_publish_at(reserved=_shop23_reserved_publish(db, str(row.get("id") or "")))
-    return next_publish_at(str(row.get("channel") or ""))
+        return next_shop23_publish_at(now=now, reserved=_shop23_reserved_publish(db, str(row.get("id") or "")))
+    if is_extra_schedule(row):
+        return next_extra_publish_at(now=now)
+    nxt = next_publish_at(str(row.get("channel") or ""), now=now)
+    if nxt:
+        return nxt
+    return next_extra_publish_at(now=now)
 
 
 # ---------------------------------------------------------------- 채널별 업로드 파라미터
