@@ -60,17 +60,28 @@ def test_dhash():
         ])
         assert len(dups) == 0, f"Expected 0 duplicates, got {len(dups)}"
 
+        # Create distinct test images for zoom variants
+        im3 = Image.new("RGB", (300, 300), (255, 255, 255))
+        draw = ImageDraw.Draw(im3)
+        # Left top black rectangle
+        draw.rectangle((0, 0, 150, 150), fill=(0, 0, 0))
+        # Right bottom blue circle
+        draw.ellipse((180, 180, 280, 280), fill=(0, 0, 255))
+        img_base = tmpdir / "base.jpg"
+        im3.save(img_base, "JPEG")
+        
         # Test reuse_zoom_ok with different crops
-        center = I._crop_variant(im1, "center")
-        periphery = I._crop_variant(im1, "periphery")
+        center = I._crop_variant(im3, "center")
+        periphery = I._crop_variant(im3, "periphery")
         img_center = tmpdir / "center.jpg"
         img_periphery = tmpdir / "periphery.jpg"
         center.save(img_center, "JPEG")
         periphery.save(img_periphery, "JPEG")
         
-        h_center = I._dhash(center)
-        h_periphery = I._dhash(periphery)
-        assert I._hamming(h_center, h_periphery) >= 6, f"Expected crop hamming ≥6, got {I._hamming(h_center, h_periphery)}"
+        # Calculate hashes from saved files to match real usage
+        h_center = I._dhash(str(img_center))
+        h_periphery = I._dhash(str(img_periphery))
+        assert I._hamming(h_center, h_periphery) >= 8, f"Expected crop hamming ≥8, got {I._hamming(h_center, h_periphery)}"
         
         dups = I.check_scene_duplicates([
             {"path": str(img_center)},
@@ -80,8 +91,8 @@ def test_dhash():
         
         # Same file should still be caught even with reuse_zoom_ok
         dups = I.check_scene_duplicates([
-            {"path": str(img1)},
-            {"path": str(img1)},
+            {"path": str(img_base)},
+            {"path": str(img_base)},
         ], reuse_zoom_ok=True)
         assert len(dups) == 1, f"Expected 1 duplicate with reuse_zoom_ok, got {len(dups)}"
 
