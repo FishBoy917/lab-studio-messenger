@@ -398,10 +398,12 @@ async function renderMobile() {
   for (let h = 0; h < 24; h++) {
     const items = itemsForCell(date, h);
     const hourLabel = pad2(h) + ':00' + (h === nowHour && date === today ? ' · 지금' : '');
+    const past = isPastSlot(date, h);
     if (!items.length) {
-      html += '<div class="week-slot-card is-empty" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
+      html += '<div class="week-slot-card is-empty' + (past ? ' is-past' : '') + '" data-date="' + date + '" data-hour="' + h + '"'
+        + (past ? ' aria-disabled="true"' : ' role="button" tabindex="0"') + '>'
         + '<div class="week-slot-time">' + hourLabel + '</div>'
-        + '<button type="button" class="week-empty-slot" data-date="' + date + '" data-hour="' + h + '">➕ 빈 슬롯</button></div>';
+        + '<button type="button" class="week-empty-slot" data-date="' + date + '" data-hour="' + h + '"' + (past ? ' disabled title="이미 지난 시간입니다"' : '') + '>➕ 빈 슬롯</button></div>';
     } else {
       html += '<div class="week-slot-card" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
         + '<div class="week-slot-time">' + hourLabel + '</div>' + (await cellInner(items)) + '</div>';
