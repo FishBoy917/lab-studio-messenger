@@ -118,10 +118,13 @@ def fetch_page(ctx, params, deadline):
             text = page.inner_text("body")[:4000]
         except Exception:
             text = ""
+        # Get image URLs - filter HTTP/HTTPS only, remove duplicates, max 30
         images = page.eval_on_selector_all(
             "img",
-            "els => els.slice(0, 40).map(e => ({src: e.currentSrc || e.src || '', alt: e.alt || ''})).filter(x => x.src)",
+            "els => els.map(e => (e.currentSrc || e.src || '')).filter(s => s && (s.startsWith('http://') || s.startsWith('https://')))"
         )
+        # Remove duplicates while preserving order
+        images = list(dict.fromkeys(images))[:30]
         try:
             title = page.title()
         except Exception:
@@ -211,8 +214,42 @@ def main(argv=None):
     parser.add_argument("--tool", default="fetch_page", choices=sorted(TOOLS.keys()))
     parser.add_argument("--url", default=None)
     parser.add_argument("--params", default=None, help="JSON object string")
+    parser.add_argument("--job", default=None, help="Path to JSON job file")
+    parser.add_argument("--check-profile", action="store_true", help="Check profile directory status")
     args = parser.parse_args(argv)
 
+    # --check-profile mode
+    if args.check_profile:
+        cookies_path = os.path.join(PROFILE_DIR, "Default", "Network", "Cookies")
+        result = {
+            "profile_dir": PROFILE_DIR,
+            "exists": os.path.isdir(PROFILE_DIR),
+            "cookies_file": os.path.isfile(cookies_path),
+            "sites": {}
+        }
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+
+    # --job mode
+    if args.job:
+        try:
+            with open(args.job, "r", encoding="utf-8") as f:
+                job = json.load(f)
+            if not isinstance(job, dict):
+                raise ValueError("Job must be a JSON object")
+            tool = job.get("tool", "fetch_page")
+            params = job.get("params", {})
+            if not isinstance(params, dict):
+                raise ValueError("params must be a JSON object")
+        except Exception as e:
+            result = {"ok": False, "error": f"bad_job: {str(e)[:200]}"}
+            print(json.dumps(result, ensure_ascii=False))
+            return 2
+        result = run_tool(tool, params)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result.get("ok") else 1
+
+    # Legacy --tool/--url/--params mode
     params = {}
     if args.params:
         try:
