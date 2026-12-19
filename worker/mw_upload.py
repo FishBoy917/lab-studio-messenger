@@ -187,7 +187,7 @@ def upload_review(db, row: dict) -> dict:
     mode = (os.environ.get("LAB_UPLOAD_MODE") or "dry").strip().lower()
     if mode == "live":
         pinned = build_pinned_comment(row)
-        if HANGUL_RE.search(pinned):
+        if english and HANGUL_RE.search(pinned):
             return {"ok": False, "reason": "고정댓글에 한글이 남아 있습니다"}
         # 2026-12-19: YouTube Data API v3 OAuth 실업로드 — 채널→계정 매핑·채널명 검증·videos.insert·썸네일·댓글
         from mw_youtube_oauth import (
