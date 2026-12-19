@@ -18,7 +18,9 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from mw_core import KST, REPO_ROOT, ROUTINE_DIR, log
+from mw_core import KST, REPO_ROOT, WORKSPACE_DIR, log
+
+ROUTINE_DIR = WORKSPACE_DIR / "routines"
 from mw_gemini import call_gemini
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"  # 무료 모델
