@@ -25,7 +25,7 @@ NAVER_IMAGE_SELECTOR = "img"
 NAVER_PRICE_REGEX = r"[0-9,]+"
 
 # ItemScout keyword regex patterns
-ITEMSCOUT_PRODUCT_REGEX = r"상품\s*수[^0-9]{0,20}([0-9,]+)"
+ITEMSCOUT_PRODUCT_REGEX = r"상품\s*수[^0-9]{0,20}([0-9,]+)" 
 ITEMSCOUT_SEARCH_REGEX = r"검색\s*수[^0-9]{0,20}([0-9,]+)"
 ITEMSCOUT_LOGIN_PHRASES = ("로그인이 필요", "로그인 후")
 PAGE_TIMEOUT_MS = 20000
@@ -285,10 +285,147 @@ def itemscout_keyword(ctx, params, deadline):
         except Exception:
             pass
 
+def wholesale_1688(ctx, params, deadline):
+    """1688.com wholesale product search by image or keyword"""
+    image_url = (params or {}).get("image_url", "")
+    keyword = (params or {}).get("keyword", "")
+    
+    if not image_url and not keyword:
+        return {"ok": False, "data": None, "error": "missing_params", "needs_login": False, "_n": 0}
+    
+    if image_url:
+        url = "https://s.1688.com/youyuan/index.htm?tab=imageSearch&imageAddress=" + urllib.parse.quote(image_url, safe="")
+    else:
+        url = "https://s.1688.com/selloffer/offer_search.htm?keywords=" + urllib.parse.quote(keyword)
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+
+        final_url = page.url or url
+        body_text = page.inner_text("body")
+        
+        # Check for login/captcha wall
+        if "/login" in final_url or any(x in body_text for x in ["captcha", "滑块", "验证码", "请登录"]):
+            return {"ok": False, "data": None, "error": "blocked", "needs_login": True, "_n": 0}
+
+        # Extract product cards
+        cards = page.eval_on_selector_all(
+            'a[href*="detail.1688.com"]',
+            """els => els.slice(0, 10).map(el => {
+                const title = (el.getAttribute('title') || el.textContent || '').trim().slice(0, 100);
+                const text = (el.textContent || '').trim();
+                
+                // Extract price range
+                let price_cny_min = null, price_cny_max = null;
+                const priceMatch = text.match(/¥\s*([0-9.]+)(?:\s*-\s*([0-9.]+))?/);
+                if (priceMatch) {
+                    price_cny_min = parseFloat(priceMatch[1]);
+                    price_cny_max = priceMatch[2] ? parseFloat(priceMatch[2]) : price_cny_min;
+                }
+                
+                // Extract MOQ
+                let moq = null;
+                const moqMatch = text.match(/([0-9,]+)\s*起批/);
+                if (moqMatch) moq = parseInt(moqMatch[1].replace(',', ''));
+                
+                return {
+                    title: title,
+                    price_cny_min: price_cny_min,
+                    price_cny_max: price_cny_max,
+                    moq: moq,
+                    url: el.href,
+                    image_url: el.querySelector('img')?.src || null
+                };
+            })"""
+        )
+        
+        if not cards:
+            return {"ok": True, "data": {"parse": "text", "text": body_text[:1500]}, "error": None, "needs_login": False, "_n": 0}
+            
+        return {"ok": True, "data": cards, "error": None, "needs_login": False, "_n": len(cards)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+def domeggook_search(ctx, params, deadline):
+    """Domeggook.com Korean wholesale search"""
+    kw = params.get("keyword", "")
+    if not kw:
+        return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
+    
+    url = (os.environ.get("LAB_DOMEGGOOK_SEARCH_URL") or 
+           "https://domeggook.com/main/item/itemList.php?keyword={kw}").replace("{kw}", urllib.parse.quote(kw))
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+
+        final_url = page.url or url
+        body_text = page.inner_text("body")
+        
+        # Check for login wall
+        if "/login" in final_url or ("아이디" in body_text and "비밀번호" in body_text):
+            return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+
+        # Extract product cards
+        cards = page.eval_on_selector_all(
+            'a[href*="domeggook.com"]',
+            """els => els
+                .filter(el => {
+                    const t = (el.textContent || '').trim();
+                    return t.length >= 5 && t.length <= 150;
+                })
+                .slice(0, 10)
+                .map(el => {
+                    const text = (el.textContent || '').trim();
+                    const priceMatch = text.match(/[0-9,]+/);
+                    return {
+                        title: text,
+                        price_krw: priceMatch ? parseInt(priceMatch[0].replace(',', '')) : null,
+                        url: el.href
+                    };
+                })"""
+        )
+        
+        if not cards:
+            return {"ok": True, "data": {"parse": "text", "text": body_text[:1500]}, "error": None, "needs_login": False, "_n": 0}
+            
+        return {"ok": True, "data": cards, "error": None, "needs_login": False, "_n": len(cards)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
 TOOLS = {
     "fetch_page": fetch_page,
     "naver_trending": naver_trending,
-    "itemscout_keyword": itemscout_keyword
+    "itemscout_keyword": itemscout_keyword,
+    "wholesale_1688": wholesale_1688,
+    "domeggook_search": domeggook_search
 }
 
 
