@@ -249,15 +249,17 @@ def _clear_schedule_slot(db, row: dict) -> dict:
     # Filter out this review from evidence->reviews array
     db.q(
         f"update public.schedule_runs set evidence = jsonb_set(evidence, '{{reviews}}', "
-        f"(select jsonb_agg(e) from jsonb_array_elements(evidence->'reviews') e "
-        f"where coalesce(e->>'mp4_review_id','') <> {lit(rid)}), false) "
+        f"coalesce((select jsonb_agg(e) from jsonb_array_elements(evidence->'reviews') e "
+        f"where coalesce(e->>'mp4_review_id','') <> {lit(rid)}), '[]'::jsonb), false), "
+        f"updated_at = now() "
         f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
         f"and attempt = 1 and evidence ? 'reviews'"
     )
 
     # Remove top-level mp4_review_id if it matches
     db.q(
-        f"update public.schedule_runs set evidence = evidence - 'mp4_review_id' - 'video_url' - 'thumb_url' "
+        f"update public.schedule_runs set evidence = evidence - 'mp4_review_id' - 'video_url' - 'thumb_url', "
+        f"updated_at = now() "
         f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
         f"and evidence->>'mp4_review_id' = {lit(rid)}"
     )
@@ -268,7 +270,7 @@ def _clear_schedule_slot(db, row: dict) -> dict:
         f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
         f"and id::text <> {lit(rid)} and coalesce(status,'') <> 'discarded'"
     )
-    remaining = int(remaining[0].get("n") or 0) if isinstance(remaining, list) else 0
+    remaining = int(remaining[0].get("n") or 0) if isinstance(remaining, list) and remaining else 0
     result["remaining"] = remaining
 
     # Delete all runs if no remaining reviews
@@ -276,9 +278,9 @@ def _clear_schedule_slot(db, row: dict) -> dict:
         deleted = db.q(
             f"delete from public.schedule_runs "
             f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date "
-            "returning count(*) as k"
+            "returning 1"
         )
-        result["runs_deleted"] = int(deleted[0].get("k") or 0) if isinstance(deleted, list) else 0
+        result["runs_deleted"] = len(deleted) if isinstance(deleted, list) else 0
 
     # Handle emergency slots
     if slot_key.startswith("emg-"):
@@ -288,16 +290,16 @@ def _clear_schedule_slot(db, row: dict) -> dict:
             f"where slot_key = {lit(slot_key)} "
             f"and (once_date is null or once_date = {lit(run_date)}::date) limit 1"
         )
-        task_id = task_id[0].get("task_id") if isinstance(task_id, list) else None
+        task_id = task_id[0].get("task_id") if isinstance(task_id, list) and task_id else None
 
         # Delete emergency plan
         deleted = db.q(
             f"delete from public.schedule_plan "
             f"where slot_key = {lit(slot_key)} "
             f"and (once_date is null or once_date = {lit(run_date)}::date) "
-            "returning count(*) as m"
+            "returning 1"
         )
-        result["plan_deleted"] = int(deleted[0].get("m") or 0) if isinstance(deleted, list) else 0
+        result["plan_deleted"] = len(deleted) if isinstance(deleted, list) else 0
 
         # Update associated task if exists and is pending/in_progress
         if task_id:
@@ -306,9 +308,9 @@ def _clear_schedule_slot(db, row: dict) -> dict:
                 f"description = coalesce(description,'') || E'\n[폐기] MP4 폐기로 이 편성은 취소되었습니다 — {rid} (slot {slot_key})', "
                 f"updated_at=now() "
                 f"where id = {lit(task_id)}::uuid and status in ('pending','in_progress') "
-                "returning count(*) as t"
+                "returning 1"
             )
-            result["task_cancelled"] = int(updated[0].get("t") or 0) if isinstance(updated, list) else 0
+            result["task_cancelled"] = len(updated) if isinstance(updated, list) else 0
 
             if result["task_cancelled"] > 0:
                 db.q(

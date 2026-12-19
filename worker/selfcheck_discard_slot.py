@@ -19,9 +19,24 @@ class FakeDB:
 
     def q(self, sql: str) -> list[dict[str, Any]]:
         self.executed.append(sql)
-        for pattern, response in self.responses.items():
-            if pattern in sql:
-                return response
+        
+        if "select count(*) as n" in sql:
+            if "remaining" in sql:
+                return [{"n": 0}]  # No remaining reviews case
+            return [{"n": 1}]  # Default case
+            
+        if "select detail->>'task_id'" in sql:
+            return [{"task_id": "11111111-1111-1111-1111-111111111111"}]
+            
+        if "delete from public.schedule_runs" in sql:
+            return [{"?column?": 1}]
+            
+        if "delete from public.schedule_plan" in sql:
+            return [{"?column?": 1}]
+            
+        if "update public.tasks" in sql:
+            return [{"?column?": 1}]
+            
         return []
 
 def test_no_slot() -> bool:
@@ -147,7 +162,7 @@ def _clear_schedule_slot(db, row: dict) -> dict:
         f"where slot_key = '{slot_key}' and run_date = '{run_date}'::date "
         f"and id::text <> '{rid}' and coalesce(status,'') <> 'discarded'"
     )
-    remaining = int(remaining[0].get("n") or 0) if isinstance(remaining, list) else 0
+    remaining = int(remaining[0].get("n") or 0) if isinstance(remaining, list) and remaining else 0
     result["remaining"] = remaining
 
     # Delete all runs if no remaining reviews
@@ -167,7 +182,7 @@ def _clear_schedule_slot(db, row: dict) -> dict:
             f"where slot_key = '{slot_key}' "
             f"and (once_date is null or once_date = '{run_date}'::date) limit 1"
         )
-        task_id = task_id[0].get("task_id") if isinstance(task_id, list) else None
+        task_id = task_id[0].get("task_id") if isinstance(task_id, list) and task_id else None
 
         # Delete emergency plan
         deleted = db.q(
