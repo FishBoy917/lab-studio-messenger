@@ -54,6 +54,7 @@ CHANNEL_CONFIG = {
                     "slot_key": "publish-1000", "slot_title": "쉼표의자리 공개"},
         "sns": {"handle": "@comma.seat", "label": "쉼표의자리", "audience": "20~40대 여성, 원룸·자취 살림"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "qm_tone": "잔잔한 일상 살림 감성. 원룸·자취 생활에 바로 쓰는 생활용품을 담백하고 친근한 말투로 소개한다. BGM은 밝고 산뜻한 생활감. 상품 스펙·가격은 정확하게 안내하고 과장·최상급·허위 체험담·근거 없는 효능은 금지.",
     },
     "commafinds": {
         "key": "commafinds", "name": "쉼표 직구템", "name_en": "쉼표 직구템", "label": "쉼표 직구템",
@@ -71,6 +72,7 @@ CHANNEL_CONFIG = {
                     "slot_key": "publish-1600", "slot_title": "쉼표 직구템 공개"},
         "sns": {"handle": "@alzzajikgu", "label": "쉼표 직구템", "audience": "가성비 직구 꿀템을 찾는 3050 직장인·자취"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "qm_tone": "가성비 직구 아이템을 발견한 설렘을 실용적이고 간결한 말투로 전한다. BGM은 경쾌하고 리듬감 있는 직구 언박싱 분위기. 스펙·가격·배송 정보를 명확히 안내하고 과장·허위 후기·구매 강요는 금지.",
     },
     "vector": {
         "key": "vector", "name": "벡터 라이더 랩", "name_en": "벡터 라이더 랩", "label": "벡터 라이더 랩",
@@ -88,6 +90,7 @@ CHANNEL_CONFIG = {
         "publish": {"times": ("10:00",), "weekdays": (1, 4), "promo_slot": "",
                     "slot_key": "publish-1000-vector", "slot_title": "벡터 라이더 랩 공개"},
         "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "qm_tone": "배달 현장의 실제 목소리. 라이더가 오토바이 위·쉬는 시간에 듣는 현장감 있는 정보 어조로, 배달 노동자의 생계·현장에 미치는 영향을 사실 중심으로 짚는다. BGM은 힘 있고 리드미컬한 라이더 분위기. 뉴스 헤드라인 요약·선정적 자극·상품 광고 톤은 금지.",
     },
     "lighthouse": {
         "key": "lighthouse", "name": "등대지기", "name_en": "등대지기", "label": "등대지기",
@@ -106,6 +109,7 @@ CHANNEL_CONFIG = {
         "publish": {"times": ("12:00",), "weekdays": (2, 5), "promo_slot": "",
                     "slot_key": "publish-1200-lighthouse", "slot_title": "등대지기 공개"},
         "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "qm_tone": "따뜻하고 정중한 시니어 존댓말. 복지·제도 정보를 천천히, 공식 근거 중심으로 차분하게 안내한다. BGM은 잔잔하고 신뢰감 있는 따뜻한 분위기. 공포·과장·광고 톤·어려운 행정 용어 남발은 금지.",
     },
     "gakkeum": {
         "key": "gakkeum", "name": "가끔,상추", "name_en": "가끔,상추", "label": "가끔,상추",
@@ -122,6 +126,7 @@ CHANNEL_CONFIG = {
         "publish": {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "", "slot_title": ""},
         "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "qm_tone": "잔잔한 일상 감성과 겨울·식물 정서. 수경재배·상추 성장의 작은 변화를 다정하고 느긋한 말투로 기록한다. BGM은 포근하고 차분한 힐링 분위기. 자극적 판매 멘트·과장·급한 톤은 금지.",
     },
     "nyunkkambbak": {
         "key": "nyunkkambbak", "name": "눈깜빡", "name_en": "Blink Lab", "label": "BLINK LAB",
@@ -155,6 +160,7 @@ CHANNEL_CONFIG = {
         "followup_body": ("{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n"
                           "👉 https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"),
         "followup_url": "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ",
+        "qm_tone": "영어 8~10초 루프 착시 실험. 첫 2초에 강한 호기심 훅 → 직접 체험(시선 고정) → 정답 직전 컷(댓글 유도) 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
     },
 }
 

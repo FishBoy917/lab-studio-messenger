@@ -567,7 +567,7 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 
 [판정 규칙] ①~⑪ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨·⑨-b(배경만 있거나 내용 불일치)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
 출력은 반드시 아래 JSON 하나만:
-{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}},"item9b_scene_match":{{"pass":true,"evidence":"..","scenes":[{{"scene":1,"saw":"화면에 보인 것"}}]}}}},"fatal_defects":[]}}
+{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}},"item9b_scene_match":{{"pass":true,"evidence":"..","scenes":[{{"scene":1,"saw":"화면에 보인 것"}}]}},"item10_framing":{{"pass":true,"evidence":".."}},"item11_channel_tone":{{"pass":true,"evidence":".."}}}},"fatal_defects":[]}}
 """
 
 # ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
