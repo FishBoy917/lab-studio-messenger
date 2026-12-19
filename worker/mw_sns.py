@@ -119,7 +119,7 @@ PINNED_PERSONA = (
 def pinned_channel_kind(channel: str, shop23: bool = False) -> str:
     """고정댓글 유형 — english / shop23 / shopping / info."""
     conf = CHANNEL_CONFIG.get(str(channel or "").strip()) or {}
-    if conf.get("english") or str(conf.get("language") or "").lower().startswith("en"):
+    if conf.get("english"):
         return "english"
     if shop23:
         return "shop23"
@@ -142,8 +142,9 @@ def build_pinned_prompt(data: dict) -> str:
     link = str(data.get("link") or "").strip()
     if link:
         lines.append(f"참고 링크(본문에 쓰지 말고 시스템이 붙임): {link}")
+    hint = str((conf.get("pinned") or {}).get("comment_prompt") or "").strip()
     if kind == "english":
-        lines.append("Write in English only. No Korean characters at all. End with a short question like 'Did your eyes fool you? Tell me in the comments.'")
+        lines.append(hint or "Write in English only. No Korean characters at all.")
     elif kind == "shopping":
         lines.append("쇼핑 채널 — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.")
     elif kind == "shop23":

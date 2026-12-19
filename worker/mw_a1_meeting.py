@@ -163,13 +163,9 @@ def collect_images(job: dict, channel_key: str) -> list[dict]:
     return out
 
 
-def _auto_scene_available(channel_key: str) -> bool:
-    """A1 장면 이미지 자동 소싱(mw_a1_images.CHANNEL_QUERIES)이 이 채널에 준비돼 있는가."""
-    try:
-        from mw_a1_images import CHANNEL_QUERIES
-        return bool(CHANNEL_QUERIES.get(channel_key))
-    except Exception:  # noqa: BLE001
-        return False
+def _auto_scene_available(conf: dict) -> bool:
+    """A1 장면 이미지 자동 소싱이 이 채널에 준비돼 있는가 — 채널 설정(image.queries) 조회."""
+    return bool(((conf or {}).get("image") or {}).get("queries"))
 
 
 def check_visual_assets(job: dict, conf: dict) -> dict:
@@ -179,7 +175,7 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
     official(정부·공공 포스터) 대신 scene(확보 이미지 또는 A1 자동 실사 소싱) 요건으로 완화한다.
     """
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
-    policy = VISUAL_POLICY.get(channel_key) or VISUAL_POLICY["vector"]
+    policy = dict(conf.get("visual") or VISUAL_POLICY.get(channel_key) or VISUAL_POLICY["vector"])
     if str(job.get("publish_track") or "") == "shop23" and channel_key in SHOP23_CHANNELS:
         policy = VISUAL_POLICY["comma"]   # scene 자동 소싱 완화 제거 → 실물 상품(product) 요건
     required = policy["kind"]
@@ -191,7 +187,7 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
         hit = [img for img in valid if img["kind"] == "product"]
     else:
         hit = valid
-    auto_scene = required == "scene" and _auto_scene_available(channel_key)
+    auto_scene = required == "scene" and _auto_scene_available(conf)
     passed = bool(hit) or auto_scene
     if passed:
         reason = ("확보 이미지 " + str(len(hit)) + "장 — " + ", ".join(sorted({i["kind"] for i in hit}) or ["auto_scene"])

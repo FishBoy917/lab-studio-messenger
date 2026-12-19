@@ -149,6 +149,43 @@ else:
         I._from_commons, I._from_pollinations, I._from_pool = orig_commons, orig_poll, orig_pool
         shutil.rmtree(tmp_root, ignore_errors=True)
 
+# ⑤ 대본 검증·마크 검수 프롬프트·BGM·회의 시각자료 — ①-B (채널 config 조회 정리)
+import inspect  # noqa: E402
+import mw_a1_producer as P  # noqa: E402
+import mw_a1_meeting as M  # noqa: E402
+
+ko_script = {"title": "테스트", "scenes": [
+    {"text": "3,000원", "tts": "3,000원입니다.", "image_query": "home"},
+    {"text": "구독해 주세요", "tts": "어떠셨나요? 구독해 주세요.", "image_query": "home"}]}
+check("validate ko default", P._validate_script(ko_script) is True)
+check("validate ko conf", P._validate_script(ko_script, conf=C.get_channel("vector")) is True)
+en_script = {"title": "Checker Shadow Illusion", "scenes": [
+    {"text": "Look closely", "tts": "Look closely.", "image_query": "optical illusion"},
+    {"text": "Did you see it? Subscribe!", "tts": "Did you see it? Subscribe for more!", "image_query": "optical illusion"}]}
+check("validate en conf", P._validate_script(en_script, conf=C.get_channel(NY)) is True)
+check("validate en rejects hangul", P._validate_script({**en_script, "title": "체커 그림자 착시"}, conf=C.get_channel(NY)) is False)
+check("validate en legacy flag", P._validate_script(en_script, english=True) is True
+      and P._validate_script({**en_script, "title": "체커 그림자 착시"}, english=True) is False)
+check("validate ko rejects no subscribe", P._validate_script({**ko_script, "scenes": [
+    {"text": "3,000원", "tts": "3,000원입니다.", "image_query": "home"},
+    {"text": "다음에 봐요", "tts": "어떠셨나요?", "image_query": "home"}]}) is False)
+
+job = {"topic": "주제", "images_meta": [{"source": "wikimedia", "credit": "c", "prompt": "p", "desc": "d"}]}
+audit_script = {"title": "제목", "scenes": [
+    {"text": "t1", "tts": "tts1", "image_prompt": "ip1"},
+    {"text": "t2", "tts": "tts2", "image_prompt": "ip2"}]}
+p_en = P._audit_prompt(job, C.get_channel(NY), audit_script, job["images_meta"])
+p_ko = P._audit_prompt(job, C.get_channel("vector"), audit_script, job["images_meta"])
+check("audit subscribe label en", "⑥ 마지막 2초: 시청자 질문과 Subscribe 안내" in p_en, p_en[:400])
+check("audit subscribe label ko", "⑥ 마지막 2초: 시청자 질문과 구독 안내" in p_ko)
+check("audit zoom match note", "확대·비교 컷" in p_en and "확대·비교 컷" in p_ko)
+src_render = inspect.getsource(P.render_video)
+check("render bgm per-channel", 'conf.get("bgm_volume")' in src_render
+      and "BGM_VOLUME" not in src_render.replace("DEFAULT_BGM_VOLUME", ""))
+check("producer default bgm", abs(float(P.DEFAULT_BGM_VOLUME) - 0.10) < 1e-9)
+check("meeting visual nyun scene", M.check_visual_assets({"topic": "x"}, C.get_channel(NY)).get("pass") is True)
+check("meeting visual comma product", M.check_visual_assets({"topic": "x"}, C.get_channel("comma")).get("pass") is False)
+
 if fails:
     print("FAIL")
     for f in fails:
