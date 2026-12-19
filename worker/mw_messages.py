@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from mw_core import HISTORY_MESSAGES, DB, lit, log
 
+_TOUCH_LAST: dict = {}  # 상태·메모 중복 생략을 위한 마지막 값 캐시
+
 # ---------------------------------------------------------------- 메신저 읽기/쓰기
 def fetch_messages(db: DB, since: str, limit: int = 5) -> list[dict]:
     sql = f"""
@@ -93,6 +95,9 @@ def insert_reply(db: DB, agent_key: str, body: str, task_id, gem: str = "") -> s
 
 
 def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
+    sig = (str(status), str(note or "")[:200])
+    if _TOUCH_LAST.get(agent_key) == sig:   # 현재 상태·메모가 같으면 쓰기 생략
+        return
     sql = (
         "update public.agents set "
         f"status = {lit(status)}, status_note = {lit(note[:200])}, "
@@ -100,6 +105,7 @@ def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
     )
     try:
         db.q(sql)
+        _TOUCH_LAST[agent_key] = sig
     except Exception as error:
         log("WARN", f"직원 상태 갱신 실패 {agent_key}: {error}")
 

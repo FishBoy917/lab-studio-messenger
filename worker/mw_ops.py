@@ -109,7 +109,7 @@ def run_ops_queue(db: DB, state: dict) -> int:
 # 예전에는 메인 루프가 run_ops_queue 를 동기 호출해서, lab_ops 작업(배포·영상 생성 등 수백 초)이
 # 도는 동안 새 대표 글을 폴링하지 못했다(2026-12-19 02:57~03:14 로그: 260초·383초 지연).
 # 이제 전용 데몬 스레드가 새 명령을 하나씩 실행하고 메인 루프는 답장 폴링만 한다.
-OPS_LOOP_INTERVAL = 2.0
+OPS_LOOP_INTERVAL = 3.0
 _ops_thread: dict = {"thread": None}
 
 
@@ -139,7 +139,9 @@ def send_heartbeat(db: DB, state: dict, note: str = "") -> None:
     미니PC 화면을 열지 않아도 밖에서 워커가 살아 있는지·git 이 더러운지 볼 수 있게 한다.
     """
     now = time.time()
-    if now - float(state.get("heartbeat_at") or 0) < 30:
+    if now < float(state.get("heartbeat_backoff_until") or 0):
+        return
+    if now - float(state.get("heartbeat_at") or 0) < 60:
         return
     state["heartbeat_at"] = now
     host = os.environ.get("COMPUTERNAME") or (os.uname().nodename if hasattr(os, "uname") else "unknown")
@@ -173,6 +175,11 @@ def send_heartbeat(db: DB, state: dict, note: str = "") -> None:
     """
     try:
         db.q(sql)
+        state.pop("heartbeat_backoff_until", None)
     except Exception as error:  # 테이블이 없으면 조용히 넘어간다
-        if "worker_heartbeat" not in str(error):
-            log("WARN", f"하트비트 실패: {str(error)[:160]}")
+        msg = str(error)
+        if "worker_heartbeat" not in msg:
+            log("WARN", f"하트비트 실패: {msg[:160]}")
+        if any(k in msg for k in ("500", "502", "503", "504", "429", "Timeout", "timed out", "timeout", "timedout")):
+            state["heartbeat_backoff_until"] = time.time() + 300
+            log("WARN", "하트비트 실패 — 5분 백오프로 전환: " + msg[:120])

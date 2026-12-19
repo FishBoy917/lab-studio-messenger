@@ -24,7 +24,7 @@ from datetime import datetime
 from mw_core import DB, DEFAULT_REF, KST, load_env, lit, log
 
 KIND = "mini_speaker_volume"
-POLL_INTERVAL = float(os.environ.get("MINI_SPEAKER_POLL", "3") or 3)
+POLL_INTERVAL = float(os.environ.get("MINI_SPEAKER_POLL", "5") or 5)
 DISCOVER_TIMEOUT = float(os.environ.get("MINI_SPEAKER_DISCOVER_TIMEOUT", "10") or 10)
 DEVICE_NAME = os.environ.get("MINI_SPEAKER_NAME", "").strip()
 CLAIM_LIMIT = 3
