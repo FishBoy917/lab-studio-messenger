@@ -49,6 +49,7 @@ const state = {
   rpcByDate: new Map(),
   planMap: new Map(),
   runMap: new Map(),
+  mp4Map: new Map(),   // 2026-12-19: mp4_reviews 상태 일괄 조회(셀마다 개별 await → 표 지연 방지)
   selectedDay: 0,
   loadSeq: 0,
   emg: { date: '', hour: 0, saving: false },
@@ -188,6 +189,18 @@ async function loadWeek() {
       if (!prev || betterRun(r, prev)) rm.set(k, r);
     }
     state.runMap = rm;
+    // 2026-12-19: 슬롯별 mp4_reviews 상태를 한 번에 읽어 둔다(셀마다 await 조회 → 주간 표 1~2분 지연 방지)
+    const mp4Ids = [];
+    for (const r0 of rm.values()) {
+      const id0 = r0 && r0.evidence && r0.evidence.mp4_review_id ? String(r0.evidence.mp4_review_id) : '';
+      if (id0 && !mp4Ids.includes(id0)) mp4Ids.push(id0);
+    }
+    if (mp4Ids.length) {
+      const mp4Res = await supabase.from('mp4_reviews').select('id,status').in('id', mp4Ids.slice(0, 80));
+      state.mp4Map = new Map((mp4Res.data || []).map((m0) => [String(m0.id), m0.status]));
+    } else {
+      state.mp4Map = new Map();
+    }
     const byDate = new Map();
     for (const r of state.rpcRows) {
       const d = String(r.run_date).slice(0, 10);
@@ -235,18 +248,10 @@ async function slotVisual(it) {
   if (r.kind === 'rest') return { icon: '⚪', label: '여유', cls: 'rest' };
   if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
   
-  // Check MP4 review status if this is a done slot with mp4_review_id
-  let mp4Status = '';
-  if (r.state === 'done' && it.run?.evidence?.mp4_review_id) {
-    try {
-      const { data } = await supabase
-        .from('mp4_reviews')
-        .select('status')
-        .eq('id', it.run.evidence.mp4_review_id)
-        .single();
-      mp4Status = data?.status || '';
-    } catch (_) {}
-  }
+  // 2026-12-19: mp4_reviews 상태는 loadWeek 에서 한 번에 읽어 둔 map 에서 바로 꺼낸다(셀마다 await 조회 제거)
+  const mp4Status = (r.state === 'done' && it.run?.evidence?.mp4_review_id)
+    ? (state.mp4Map.get(String(it.run.evidence.mp4_review_id)) || '')
+    : '';
 
   const m = STATE_META[r.state] || { icon: '⚪', label: String(r.state || ''), cls: 'rest' };
   let label = m.label;
