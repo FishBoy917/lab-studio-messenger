@@ -689,13 +689,28 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
                  where evidence->>'mp4_review_id' = {lit(parent_id)}
                 """)
             
-                # 2. Delete parent's storage files
-                parent = _one(db, f"select video_url, thumb_url from public.mp4_reviews where id = {lit(parent_id)}::uuid")
+                # 2. Delete parent's storage files (mp4·썸네일)
+                parent = _one(db, f"select video_url, thumb_url, file_path from public.mp4_reviews where id = {lit(parent_id)}::uuid")
                 if parent:
-                    for url in [parent.get("video_url"), parent.get("thumb_url")]:
-                        if url and "storage/v1/object/" in url:
-                            key = url.split("storage/v1/object/")[1].split("/")[1]
-                            db.q(f"delete from storage.objects where bucket_id = 'mp4-reviews' and name = {lit(key)}")
+                    try:
+                        for url in [parent.get("video_url"), parent.get("thumb_url")]:
+                            if url and "storage/v1/object/" in url:
+                                rest = url.split("storage/v1/object/", 1)[1].split("?", 1)[0]
+                                parts = [p for p in rest.split("/") if p]
+                                key = "/".join(parts[2:]) if len(parts) >= 3 else "/".join(parts[1:])
+                                if key:
+                                    db.q(f"delete from storage.objects where bucket_id = 'mp4-reviews' and name = {lit(key)}")
+                        fp = str(parent.get("file_path") or "")
+                        if fp:
+                            base = Path(fp)
+                            for local_file in (base, base.with_suffix(".srt"), base.with_suffix(".jpg")):
+                                try:
+                                    if local_file.is_file():
+                                        local_file.unlink()
+                                except OSError as err:
+                                    log("WARN", f"로컬 원본 삭제 실패 {local_file.name}: {str(err)[:120]}")
+                    except Exception as clean_err:
+                        log("ERROR", f"원본 파일 정리 실패 {parent_id[:8]}: {str(clean_err)[:200]}")
             
                 # 3. Mark parent as discarded
                 db.q(f"update public.mp4_reviews set status = 'discarded' where id = {lit(parent_id)}::uuid")
