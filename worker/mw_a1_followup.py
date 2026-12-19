@@ -175,11 +175,61 @@ def _run_approved(db) -> int:
     return done
 
 
+# ---------------------------------------------------------------- ③ 폐기 → 파일 삭제
+def _run_discards(db) -> int:
+    """status='discarded'인 MP4의 저장소 파일과 로컬 파일을 삭제"""
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, coalesce(video_url,'') as video_url, coalesce(thumb_url,'') as thumb_url,
+             coalesce(file_path,'') as file_path
+      from public.mp4_reviews
+      where status = 'discarded' and coalesce(followup_state,'') = ''
+      order by updated_at limit 5) r
+    """)
+    done = 0
+    for row in rows:
+        rid = row["id"]
+        claimed = db.q(
+            "update public.mp4_reviews set followup_state = 'discarding', updated_at = now() "
+            f"where id = {lit(rid)}::uuid and followup_state = '' returning id::text as id"
+        )
+        if not isinstance(claimed, list) or not claimed:
+            continue
+        try:
+            from mw_a1_producer import delete_from_storage
+            for url in (row.get("video_url"), row.get("thumb_url")):
+                if url and "storage/v1/object/" in url:
+                    rest = url.split("storage/v1/object/", 1)[1].split("?", 1)[0]
+                    parts = [p for p in rest.split("/") if p]
+                    key = "/".join(parts[2:]) if len(parts) >= 3 else "/".join(parts[1:])
+                    if key:
+                        delete_from_storage(key)
+            fp = str(row.get("file_path") or "")
+            if fp:
+                from pathlib import Path
+                base = Path(fp)
+                for local_file in (base, base.with_suffix(".srt"), base.with_suffix(".jpg")):
+                    if local_file.is_file():
+                        local_file.unlink()
+            db.q(
+                "update public.mp4_reviews set followup_state = 'discarded', updated_at = now() "
+                f"where id = {lit(rid)}::uuid"
+            )
+            done += 1
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"폐기 정리 실패 {rid[:8]}: {str(error)[:160]}")
+            db.q(
+                "update public.mp4_reviews set followup_state = 'discard_failed', updated_at = now() "
+                f"where id = {lit(rid)}::uuid"
+            )
+    return done
+
 # ---------------------------------------------------------------- tick
 def tick_followup(db) -> dict:
     """mw_routines.tick 끝에서 매 tick(≈20초) 호출."""
     rev = 0
     app = 0
+    dis = 0
     try:
         rev = _run_revisions(db)
     except Exception as error:  # noqa: BLE001
@@ -188,4 +238,8 @@ def tick_followup(db) -> dict:
         app = _run_approved(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(approved) 오류: {str(error)[:160]}")
-    return {"revisions": rev, "approved": app}
+    try:
+        dis = _run_discards(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(discarded) 오류: {str(error)[:160]}")
+    return {"revisions": rev, "approved": app, "discarded": dis}

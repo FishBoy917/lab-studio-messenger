@@ -330,6 +330,7 @@ function cardHtml(r) {
     +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
     +     '<button type="button" class="btn small" data-mp4-act="hold"' + (r.status === 'hold' ? ' disabled' : '') + '>⏸ 보류</button>'
     +     '<button type="button" class="btn warn small" data-mp4-act="revision">✏️ 수정 요청</button>'
+    +     (r.status === 'pending' || r.status === 'hold' ? '<button type="button" class="btn small" data-mp4-act="discarded">🗑️ 폐기</button>' : '')
     +     '<span class="mp4-reviewed">' + (r.reviewed_at ? '결재 ' + esc(fmtTs(r.reviewed_at)) + (r.reviewed_by ? ' · ' + esc(r.reviewed_by) : '') : '아직 결재 전') + '</span>'
     +   '</div>'
     + '</div>'
@@ -339,6 +340,7 @@ function cardHtml(r) {
 /* ---------- 결재 ---------- */
 async function decide(id, status) {
   if (!id || !status || state.busy) return;
+  if (status === 'discarded' && !window.confirm('이 영상을 폐기할까요?\n서버 원본(mp4·srt·jpg)과 저장소 파일이 삭제되고 화면에서 사라집니다.')) return;
   const card = document.getElementById('mp4-card-' + id);
   const ta = card ? card.querySelector('.mp4-comment') : null;
   const comment = ta ? ta.value.trim() : '';
@@ -356,7 +358,9 @@ async function decide(id, status) {
     const label = (STATUS_META[status] || {}).label || status;
     toast(status === 'approved' ? '✅ 승인 — 업로드 게이트로 넘겼습니다'
         : status === 'revision' ? '✏️ 수정 요청 — 워커가 코멘트대로 재제작·재검수합니다'
-        : status === 'hold' ? '⏸ 보류로 두었습니다' : '⏳ ' + label);
+        : status === 'hold' ? '⏸ 보류로 두었습니다' 
+        : status === 'discarded' ? '🗑️ 폐기 — 원본과 저장소 파일을 정리합니다'
+        : '⏳ ' + label);
     await loadMp4();
   } catch (err) {
     toast('결재 저장 실패: ' + (err && err.message ? err.message : err), true);
