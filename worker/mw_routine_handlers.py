@@ -984,6 +984,7 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
             queued.append(row["id"])
     total = sum(len(v) for v in approved.values())
     parts = [CHANNELS[c]["name"] + " " + str(len(approved[c])) + "/" + str(targets[c]) for c in targets]
+    sourcing_task_id = None
     if total < 4:
         parts.append("미달 " + str(4 - total) + "건")
         try:
