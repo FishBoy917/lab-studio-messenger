@@ -997,6 +997,22 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
 
 
 # ================================================================ 등록표
+def handle_test(ctx: dict) -> dict:
+    """test — 테스트 핸들러
+    
+    Args:
+        ctx: 러너 컨텍스트 (db, slot_key, run_date 등 포함)
+        
+    Returns:
+        dict: 테스트 결과 (status, note, link, evidence)
+    """
+    return {
+        "status": "done", 
+        "note": "테스트 실행 완료",
+        "link": "",
+        "evidence": {"test": "success"}
+    }
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -1010,4 +1026,5 @@ HANDLERS = {
     "promo": handle_promo,
     "pre_source": handle_pre_source,
     "shop23": handle_shop23,
+    "test": handle_test,
 }
