@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -136,6 +137,7 @@ def _rate_pct(rate: str) -> int:
 
 
 TTS_CALIB_PATH = Path(__file__).resolve().parent / "state" / "tts_calib.json"
+_TTS_CALIB_LOCK = threading.Lock()
 
 def _char_rate(conf: dict) -> float:
     """한국어 TTS 대략 초당 글자 수(공백 제외) — 캘리브레이션 데이터 있으면 사용, 없으면 기본 5.0자/초 + rate(%) 반영."""
@@ -168,26 +170,27 @@ def record_tts_calib(conf: dict, tts_chars: int, seconds: float) -> None:
     cps = tts_chars / seconds
     
     try:
-        TTS_CALIB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        data = {}
-        if TTS_CALIB_PATH.exists():
-            data = json.loads(TTS_CALIB_PATH.read_text(encoding="utf-8"))
-        
-        # 채널별 기록
-        entry = data.setdefault(key, {"chars_per_sec": cps, "n": 1, "samples": [cps]})
-        entry["samples"] = (entry.get("samples") or [])[-9:] + [cps]
-        entry["chars_per_sec"] = sum(entry["samples"]) / len(entry["samples"])
-        entry["n"] = len(entry["samples"])
-        entry["updated"] = datetime.now(KST).isoformat()
-        
-        # 전체 기본값 기록
-        default_entry = data.setdefault("default", {"chars_per_sec": cps, "n": 1, "samples": [cps]})
-        default_entry["samples"] = (default_entry.get("samples") or [])[-9:] + [cps]
-        default_entry["chars_per_sec"] = sum(default_entry["samples"]) / len(default_entry["samples"])
-        default_entry["n"] = len(default_entry["samples"])
-        default_entry["updated"] = datetime.now(KST).isoformat()
-        
-        TTS_CALIB_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        with _TTS_CALIB_LOCK:
+            TTS_CALIB_PATH.parent.mkdir(parents=True, exist_ok=True)
+            data = {}
+            if TTS_CALIB_PATH.exists():
+                data = json.loads(TTS_CALIB_PATH.read_text(encoding="utf-8"))
+            
+            # 채널별 기록
+            entry = data.setdefault(key, {"chars_per_sec": cps, "n": 1, "samples": [cps]})
+            entry["samples"] = (entry.get("samples") or [])[-9:] + [cps]
+            entry["chars_per_sec"] = sum(entry["samples"]) / len(entry["samples"])
+            entry["n"] = len(entry["samples"])
+            entry["updated"] = datetime.now(KST).isoformat()
+            
+            # 전체 기본값 기록
+            default_entry = data.setdefault("default", {"chars_per_sec": cps, "n": 1, "samples": [cps]})
+            default_entry["samples"] = (default_entry.get("samples") or [])[-9:] + [cps]
+            default_entry["chars_per_sec"] = sum(default_entry["samples"]) / len(default_entry["samples"])
+            default_entry["n"] = len(default_entry["samples"])
+            default_entry["updated"] = datetime.now(KST).isoformat()
+            
+            TTS_CALIB_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception as error:
         log("WARN", f"TTS 캘리브레이션 기록 실패: {str(error)[:120]}")
 
