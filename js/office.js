@@ -162,8 +162,8 @@ export function renderOffice() {
     const bubble = document.createElement("div");
     bubble.className = "bubble";
     const speech = row.status_note || row.last_body || "";
-    bubble.textContent = summarize(speech) || "아직 남긴 말이 없습니다.";
-    if (speech) bubble.title = speech;
+    bubble.textContent = summarize(cleanBotText(speech)) || "아직 남긴 말이 없습니다.";
+    if (speech) bubble.title = cleanBotText(speech);
 
     card.append(who, bubble);
     root.append(card);

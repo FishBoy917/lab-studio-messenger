@@ -37,7 +37,7 @@ const TABS = ["office", "traffic", "iot", "week", "mp4", "dev", "gems"];const KP
     const b = document.createElement("button");
     b.type = "button";
     b.style.cssText = "display:block;width:100%;text-align:left;padding:9px 4px;border:0;border-top:1px solid #e5e7eb;background:none;color:#0f172a;font:inherit;font-size:14px;line-height:1.45;cursor:pointer";
-    b.textContent = t.title + " · " + (t.assignee || "-") + " · " + t.status;
+    b.textContent = easyTitle(t.title) + " · " + (t.assignee || "-") + " · " + (statusLabels[t.status] ?? t.status);
     b.addEventListener("click", () => { wrap.remove(); selectThread(t.id); });
     box.appendChild(b);
   }

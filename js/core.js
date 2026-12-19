@@ -14,6 +14,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
 });
 
+export { cleanBotText, easyTitle } from './text-utils.js';
 export const $ = (id) => document.getElementById(id);
 export const statusLabels = {
   pending: "대기", in_progress: "진행 중", completed: "완료",

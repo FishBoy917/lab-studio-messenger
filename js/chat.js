@@ -44,7 +44,8 @@ export function renderThreads() {
     const t = document.createElement("div");
     t.className = "t";
     const name = document.createElement("span");
-    name.textContent = task.title;
+    const easy = easyTitle(task.title);
+    name.textContent = easy;
     const pill = document.createElement("span");
     pill.className = `pill ${task.status}`;
     pill.textContent = statusLabels[task.status] ?? task.status;
@@ -54,7 +55,7 @@ export function renderThreads() {
     p.textContent = (task.assignee ? `담당 ${task.assignee} · ` : "") +
       new Date(task.updated_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     btn.append(t, p);
-    btn.title = `${task.title}
+    btn.title = `${easy}
 ${p.textContent}`;
     btn.addEventListener("click", () => selectThread(task.id));
     root.append(btn);
@@ -69,7 +70,7 @@ export function selectThread(id) {
 
 export function renderChat() {
   const task = state.tasks.find((t) => t.id === state.activeId) ?? null;
-  $("chat-title").textContent = task ? task.title : "전체 채널";
+  $("chat-title").textContent = task ? easyTitle(task.title) : "전체 채널";
   const pill = $("chat-pill");
   pill.className = task ? `pill ${task.status}` : "";
   pill.textContent = task ? (statusLabels[task.status] ?? task.status) : "";
@@ -77,7 +78,7 @@ export function renderChat() {
   const upd = new Date(task?.updated_at ?? Date.now()).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
   $("chat-meta").textContent = task ? `${task.assignee ? task.assignee + " · " : ""}${upd}` : "";
   $("chat-meta").title = task ? `담당 ${task.assignee || "-"} · 갱신 ${new Date(task.updated_at).toLocaleString("ko-KR")}` : "";
-  $("chat-title").title = task ? task.title : "전체 채널";
+  $("chat-title").title = task ? easyTitle(task.title) : "전체 채널";
 
   const root = $("msgs");
   const wasScrolledToBottom = root.scrollHeight - root.scrollTop - root.clientHeight < 50;
