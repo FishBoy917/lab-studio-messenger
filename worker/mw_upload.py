@@ -377,6 +377,8 @@ def upload_review(db, row: dict) -> dict:
         return {"ok": True, "mode": "uploaded", "video_id": video_id, "url": url, "payload": payload,
                 "comment_id": comment_id, "account": account, "privacy": privacy,
                 "publish_at": scheduled_at, "publish_at_utc": publish_at,
+                "pinned": pinned, "pinned_model": pinned_model, "pinned_pending": comment_pending,
+                "pinned_due_at": pinned_due_at,
                 "note": " | ".join(note_parts)[:300]}
     video_id = "dry-run-" + review_id[:8]
     nxt = publish_target_at(db, row)
