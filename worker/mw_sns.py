@@ -419,6 +419,8 @@ def _video_id_from_task(description: str) -> str:
     return m.group(1) if m else ""
 
 
+CHANNEL_URL = "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"
+
 def process_promo_followups(db, limit: int = 3) -> int:
     """[홍보 후속] pending task → SNS 초안 + 링크 점검 + sns_logs 저장 + task 설명에 [mw_sns] 블록 append."""
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
@@ -439,11 +441,15 @@ def process_promo_followups(db, limit: int = 3) -> int:
         m = re.search(r"■ 고정댓글 초안\s*\n(.+?)(?:\n\n|\Z)", desc, re.S)
         if m:
             pin = m.group(1).strip()[:800]
-        hub = link_for(db, ch)
-        check = check_links([hub])[0]
-        platform_note = " ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다." if ch in SHOPPING_CHANNELS else ""
-        body = (f"{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.\n"
-                f"👉 {hub}\n{platform_note}").strip()
+        if ch == "nyunkkambbak":
+            check = check_links([CHANNEL_URL])[0]
+            body = f"{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n👉 {CHANNEL_URL}"
+        else:
+            hub = link_for(db, ch)
+            check = check_links([hub])[0]
+            platform_note = " ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다." if ch in SHOPPING_CHANNELS else ""
+            body = (f"{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.\n"
+                    f"👉 {hub}\n{platform_note}").strip()
         try:
             draft = generate_ad_draft(db, {"title": title_core, "channel": ch, "price": None,
                                             "selling_points": [], "cautions": [],

@@ -232,6 +232,11 @@ def _validate_script(data: dict, english: bool = False) -> bool:
     title = str(data.get("title") or "")
     if re.search(r"EP[.\s]?\d+", title, re.I) or re.search(r"제\s?\d+\s?(화|편)", title):
         return False
+        
+    if english and (_has_hangul(title) or 
+                   any(_has_hangul(s.get("text")) or _has_hangul(s.get("tts")) 
+                       for s in scenes)):
+        return False
 
     clean = []
     for s in scenes[:8]:
@@ -288,8 +293,14 @@ def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
         {"text": "궁금하셨나요? 구독해 주세요", "tts": "여러분은 어떻게 생각하세요? 궁금하셨다면 구독하고 다음 편도 봐 주세요."},
     ]
     if _english_channel(conf):                       # 영어 채널 템플릿 폴백
-        return {"title": topic[:70], "scenes": [
-            {"text": f"{number} — look closely", "tts": f"{number}. {topic}. Look closely."},
+        TITLES = [
+            "Can Your Eyes Be Tricked? Look Twice", 
+            "Stare For 5 Seconds — Did It Move?",
+            "This Picture Is Not What You Think"
+        ]
+        title = TITLES[sum(ord(c) for c in (topic or "")) % len(TITLES)]
+        return {"title": title, "scenes": [
+            {"text": f"{number} — look closely", "tts": f"{number}. {title}. Look closely."},
             {"text": "Did you see it?", "tts": "Did you see it? Look again."},
             {"text": "Did you see it? Subscribe!", "tts": "Did you see it? Subscribe for more!"},
         ]}
@@ -332,6 +343,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         "- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, 세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
         "- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
         "- 제목에 EP·에피소드·회차 번호(예: EP.06, 6편, 제6화)를 넣지 마라. 채널 제목 형식(핵심 후크 한 문장 + 짧은 설명)으로 써라.\n"
+        "- 제목(\"title\")도 반드시 영어로 쓴다. 한글·한국어 단어를 절대 쓰지 마라.\n"
         "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_query\": \"...\", \"image_prompt\": \"...\"}]}"
     )
     if english:
@@ -844,7 +856,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
                 "title": (script.get("title") or topic)[:120], "script": script}
 
-    mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, channel_name)
+    mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name)
     job["bgm_used"] = bgm_used
     job["images_meta"] = images
     duration = ffprobe_duration(mp4)
@@ -878,7 +890,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 f"장면 수는 그대로 두고 문장만 조정하라.")
         script, script_src = compose_script(job, conf, extra_hint=hint)
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
-        mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, channel_name)
+        mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name)
         job["bgm_used"] = bgm_used
         job["images_meta"] = images
         duration = ffprobe_duration(mp4)

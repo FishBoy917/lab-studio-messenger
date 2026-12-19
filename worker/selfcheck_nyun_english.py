@@ -7,6 +7,11 @@ import os
 import re
 import sys
 
+HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
+
+def _has_hangul(text) -> bool:
+    return bool(HANGUL_RE.search(str(text or "")))
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mw_upload
@@ -16,6 +21,41 @@ HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 
 
 def main() -> int:
+    failed: list[str] = []
+    
+    # Test _validate_script with Korean title
+    ko_data = {
+        "title": "체커 그림자 착시",
+        "scenes": [
+            {"text": "Did you see it?", "tts": "Did you see it?", "image_query": "optical illusion"},
+            {"text": "Did you see it? Subscribe!", "tts": "Did you see it? Subscribe for more!", "image_query": "optical illusion"}
+        ]
+    }
+    if mw_a1_producer._validate_script(ko_data, english=True):
+        failed.append("_validate_script(english=True) should reject Korean title")
+    
+    # Test _validate_script with English title
+    en_data = {
+        "title": "Checker Shadow Illusion",
+        "scenes": ko_data["scenes"]
+    }
+    if not mw_a1_producer._validate_script(en_data, english=True):
+        failed.append("_validate_script(english=True) should accept English title")
+    
+    # Test channel label
+    if mw_a1_producer.CHANNELS["nyunkkambbak"].get("label") != "BLINK LAB":
+        failed.append("nyunkkambbak channel missing 'BLINK LAB' label")
+    if mw_a1_producer._has_hangul(mw_a1_producer.CHANNELS["nyunkkambbak"]["label"]):
+        failed.append("BLINK LAB label contains Hangul")
+    
+    # Test fallback script
+    fallback = mw_a1_producer._fallback_script(
+        {"topic": "체커 그림자 착시"},
+        mw_a1_producer._channel("nyunkkambbak"),
+        9
+    )
+    if mw_a1_producer._has_hangul(fallback["title"]):
+        failed.append("fallback script title contains Hangul")
     failed: list[str] = []
     row = {
         "channel": "nyunkkambbak",
