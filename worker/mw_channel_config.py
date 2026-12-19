@@ -89,7 +89,8 @@ CHANNEL_CONFIG = {
         "account": "fishboy917", "shop23": True,
         "publish": {"times": ("10:00",), "weekdays": (1, 4), "promo_slot": "",
                     "slot_key": "publish-1000-vector", "slot_title": "벡터 라이더 랩 공개"},
-        "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "sns": {"handle": "@VectorRider3", "label": "벡터 라이더 랩", "audience": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더"},
+        "fallback_titles": [], "followup_body": "", "followup_url": "",
         "qm_tone": "배달 현장의 실제 목소리. 라이더가 오토바이 위·쉬는 시간에 듣는 현장감 있는 정보 어조로, 배달 노동자의 생계·현장에 미치는 영향을 사실 중심으로 짚는다. BGM은 힘 있고 리드미컬한 라이더 분위기. 뉴스 헤드라인 요약·선정적 자극·상품 광고 톤은 금지.",
     },
     "lighthouse": {
@@ -108,7 +109,8 @@ CHANNEL_CONFIG = {
         "account": "fishboy917", "shop23": True,
         "publish": {"times": ("12:00",), "weekdays": (2, 5), "promo_slot": "",
                     "slot_key": "publish-1200-lighthouse", "slot_title": "등대지기 공개"},
-        "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "sns": {"handle": "@등대지기-c4m", "label": "등대지기", "audience": "복지·제도 정보가 필요한 40~70대 시니어"},
+        "fallback_titles": [], "followup_body": "", "followup_url": "",
         "qm_tone": "따뜻하고 정중한 시니어 존댓말. 복지·제도 정보를 천천히, 공식 근거 중심으로 차분하게 안내한다. BGM은 잔잔하고 신뢰감 있는 따뜻한 분위기. 공포·과장·광고 톤·어려운 행정 용어 남발은 금지.",
     },
     "gakkeum": {
@@ -125,7 +127,8 @@ CHANNEL_CONFIG = {
         "account": "fishboy917", "shop23": False,
         "publish": {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "", "slot_title": ""},
-        "sns": {}, "fallback_titles": [], "followup_body": "", "followup_url": "",
+        "sns": {"handle": "@가끔상추", "label": "가끔,상추", "audience": "수경재배·반려식물을 좋아하는 40~50대 여성"},
+        "fallback_titles": [], "followup_body": "", "followup_url": "",
         "qm_tone": "잔잔한 일상 감성과 겨울·식물 정서. 수경재배·상추 성장의 작은 변화를 다정하고 느긋한 말투로 기록한다. BGM은 포근하고 차분한 힐링 분위기. 자극적 판매 멘트·과장·급한 톤은 금지.",
     },
     "nyunkkambbak": {
@@ -144,7 +147,8 @@ CHANNEL_CONFIG = {
             "ai_notice": "Narration and editing in this video were made with AI.",
         },
         "pinned": {"info_tail": "Every illusion here can fool your eyes — did this one?\nSubscribe for a new illusion.",
-                   "shopping_tail": "", "shop23_tail": ""},
+                   "shopping_tail": "", "shop23_tail": "",
+                   "comment_prompt": "Write in English only. No Korean characters at all. End with a short question like 'Did your eyes fool you? Tell me in the comments.'"},
         "comment": {**KO_COMMENT, "link_label": "👉 Full source: ",
                     "default_question": "Did your eyes fool you? Tell me in the comments."},
         "visual": SCENE_VISUAL,
@@ -153,7 +157,7 @@ CHANNEL_CONFIG = {
         "account": "lighthouse", "shop23": False,
         "publish": {"times": ("12:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "publish-1200", "slot_title": "눈깜빡 공개"},
-        "sns": {},
+        "sns": {"handle": "@눈깜빡", "label": "눈깜빡", "audience": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
         "fallback_titles": ["Can Your Eyes Be Tricked? Look Twice",
                             "Stare For 5 Seconds — Did It Move?",
                             "This Picture Is Not What You Think"],
@@ -163,6 +167,29 @@ CHANNEL_CONFIG = {
         "qm_tone": "영어 8~10초 루프 착시 실험. 첫 2초에 강한 호기심 훅 → 직접 체험(시선 고정) → 정답 직전 컷(댓글 유도) 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
     },
 }
+
+# 2026-12-19 눈깜빡 이미지 정책 분리 — 채널별 이미지(SVG·AI·재사용)·BGM 볼륨·대본 검증 규칙
+_IMAGE_POLICY_BASE = {
+    "comma":        {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
+    "commafinds":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
+    "vector":       {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
+    "lighthouse":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
+    "gakkeum":      {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
+    "nyunkkambbak": {"allow_svg": True,  "allow_pollinations": False, "reuse_zoom_ok": True},
+}
+_BGM_VOLUME_BASE = {k: 0.10 for k in CHANNEL_ORDER}
+_SCRIPT_RULES_KO = {"forbid_hangul": False, "subscribe_keywords": ["구독"],
+                    "question_markers": ["?", "요?", "까?", "나요", "세요"]}
+_SCRIPT_RULES_EN = {"forbid_hangul": True, "subscribe_keywords": ["subscribe"], "question_markers": ["?"]}
+for _k in CHANNEL_ORDER:
+    CHANNEL_CONFIG[_k]["image_policy"] = dict(_IMAGE_POLICY_BASE[_k])
+    CHANNEL_CONFIG[_k]["bgm_volume"] = float(_BGM_VOLUME_BASE[_k])
+    CHANNEL_CONFIG[_k]["script_rules"] = dict(_SCRIPT_RULES_EN if CHANNEL_CONFIG[_k].get("english") else _SCRIPT_RULES_KO)
+
+IMAGE_POLICY = {k: dict(CHANNEL_CONFIG[k]["image_policy"]) for k in CHANNEL_ORDER}
+BGM_VOLUMES = {k: float(CHANNEL_CONFIG[k]["bgm_volume"]) for k in CHANNEL_ORDER}
+DEFAULT_BGM_VOLUME = 0.10
+SCRIPT_RULES = {k: dict(CHANNEL_CONFIG[k]["script_rules"]) for k in CHANNEL_ORDER}
 
 NAME_TO_KEY = {
     "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
@@ -223,6 +250,18 @@ def get_channel(key_or_name: str = "") -> dict:
 
 def channel_name(key: str) -> str:
     return CHANNEL_CONFIG[channel_key(key)]["name"]
+
+
+def image_policy(key_or_name: str = "") -> dict:
+    """채널 이미지 정책 복사본(모르면 DEFAULT_CHANNEL)."""
+    cfg = CHANNEL_CONFIG[channel_key(key_or_name)]
+    return dict(cfg.get("image_policy") or {})
+
+
+def script_rules(key_or_name: str = "") -> dict:
+    """채널 대본 검증 규칙 복사본(모르면 DEFAULT_CHANNEL)."""
+    cfg = CHANNEL_CONFIG[channel_key(key_or_name)]
+    return dict(cfg.get("script_rules") or {})
 
 
 def is_english(key: str) -> bool:

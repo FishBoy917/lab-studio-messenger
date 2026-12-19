@@ -67,6 +67,24 @@ for ch in CH:
     check(f"english {ch}", bool(conf.get("english")) == (ch == "nyunkkambbak"))
 check("label", C.CHANNEL_CONFIG["nyunkkambbak"]["label"] == "BLINK LAB")
 
+# ①-b 2026-12-19: 채널별 이미지 정책(SVG·AI·재사용)·BGM 볼륨·대본 규칙 — 눈깜빡만 다르고 나머지 5채널은 현행 그대로
+for ch in CH:
+    _c = C.CHANNEL_CONFIG.get(ch) or {}
+    _pol = _c.get("image_policy") or {}
+    _ny = (ch == "nyunkkambbak")
+    check(f"image_policy svg {ch}", bool(_pol.get("allow_svg")) == _ny)
+    check(f"image_policy pollinations {ch}", bool(_pol.get("allow_pollinations")) == (not _ny))
+    check(f"image_policy reuse {ch}", bool(_pol.get("reuse_zoom_ok")) == _ny)
+    check(f"bgm_volume {ch}", abs(float(_c.get("bgm_volume")) - 0.10) < 1e-9)
+    _sr = _c.get("script_rules") or {}
+    check(f"script_rules {ch}", bool(_sr.get("forbid_hangul")) == _ny and bool(_sr.get("subscribe_keywords")) and bool(_sr.get("question_markers")))
+check("image_policy_const", C.IMAGE_POLICY.get("nyunkkambbak") == {"allow_svg": True, "allow_pollinations": False, "reuse_zoom_ok": True})
+check("bgm_volumes", all(abs(v - 0.10) < 1e-9 for v in C.BGM_VOLUMES.values()) and len(C.BGM_VOLUMES) == 6)
+check("script_rules_helper", C.script_rules("눈깜빡").get("subscribe_keywords") == ["subscribe"]
+      and C.script_rules("벡터").get("subscribe_keywords") == ["구독"]
+      and C.image_policy("눈깜빡").get("allow_svg") is True
+      and C.image_policy("").get("allow_svg") is False)
+
 # ② 골든 비교 — 업로드 payload·고정댓글
 for ch in CH:
     try:
