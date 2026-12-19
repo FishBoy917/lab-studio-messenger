@@ -913,6 +913,44 @@ def _pre_source_meeting(db, now, ch: str, row: dict) -> dict:
         return {"result": "blocked", "reasons": ["제작회의 오류: " + str(error)[:160]]}
 
 
+def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_log: list, rounds: int) -> dict:
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ins = "insert into public.tasks (title, description, status, assignee, created_by) values ("
+    who = ", (select representative_user_id from app_private.settings where singleton)"
+    queued = []
+    for ch, items in approved.items():
+        for row in items:
+            imgs = [os.path.join(root, str(x).replace("/", os.sep)) for x in (row.get("images") or []) if str(x).strip()]
+            fee = row.get("shipping_fee")
+            j = lambda v: json.dumps(v, ensure_ascii=False)
+            meta = [("상품", str(row.get("title") or "") + " (자체 허브 slug: " + str(row.get("slug") or "") + ")"),
+                    ("제휴", str(row.get("affiliate_platform") or "") + " · " + str(row.get("affiliate_url") or "")),
+                    ("상품 이미지", ", ".join(imgs)), ("상세 스펙", j(row.get("specs"))),
+                    ("핵심 소구점", j(row.get("selling_points"))), ("주의사항·단점", j(row.get("cautions"))),
+                    ("배송비", ("무료" if fee in (None, 0, "", "0") else str(fee) + "원") + " · 배송 소요일: " + (str(row.get("shipping_days") or "") or "확인 필요")),
+                    ("원산지", (str(row.get("origin") or "") or "확인 필요") + " · 인증: 확인 필요"),
+                    ("가격", str(row.get("price")) + "원")]
+            desc = "[쇼핑 2채널 사전 소싱 합격 — " + CHANNELS[ch]["name"] + "]\n" + "\n".join(k + ": " + v for k, v in meta)
+            title = "[영상제작] " + CHANNELS[ch]["name"] + " — " + str(row.get("title") or "")[:80]
+            db.q(ins + lit(title) + ", " + lit(desc) + ", 'pending', '루다'" + who)
+            queued.append(row["id"])
+    total = sum(len(v) for v in approved.values())
+    parts = [CHANNELS[c]["name"] + " " + str(len(approved[c])) + "/" + str(targets[c]) for c in targets]
+    if total < 4:
+        parts.append("미달 " + str(4 - total) + "건")
+        try:
+            db.q(ins + lit("[소싱 보완] 쇼핑 2채널 사전 소싱 미달 " + str(4 - total) + "건") + ", " + lit("21:00 사전 소싱 합격 " + str(total) + "건: " + ", ".join(parts) + " · commerce_products full 상품의 실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지/인증을 보완해 주세요.") + ", 'pending', '모아'" + who)
+        except Exception as e:  # noqa: BLE001
+            log("WARN", "사전 소싱 보완 태스크 실패: " + str(e)[:120])
+        try:
+            insert_reply(db, "ruda", "⚠️ [사전 소싱] 내일 01:00 쇼핑 준비 미달 — " + ", ".join(parts) + ". 모아에게 [소싱 보완] 지시를 등록했습니다.", None)
+        except Exception as e:  # noqa: BLE001
+            log("WARN", "사전 소싱 알림 실패: " + str(e)[:120])
+    return {"status": "done", "note": "내일 01:00 쇼핑 준비: " + ", ".join(parts), "link": "",
+            "evidence": {"approved": {c: [r["id"] for r in v] for c, v in approved.items()}, "queued_tasks": queued,
+                         "rejected_today": sorted(rejected), "rounds": rounds, "log": round_log[-12:]}}
+
+
 # ================================================================ 등록표
 HANDLERS = {
     "ledger": handle_ledger,
