@@ -69,7 +69,7 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     if agent_key == "mark" and ("[드라이브 조사]" in body or "구글 드라이브" in body or "드라이브 조사" in body):
         try:
             drive_files = list_files(limit=30)
-        except DriveError as error:
+        except Exception as error:
             log("WARN", f"Drive 목록 조회 실패: {error}")
 
     def _load_history():

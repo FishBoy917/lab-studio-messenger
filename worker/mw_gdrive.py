@@ -83,7 +83,7 @@ def _get_access_token() -> str:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        raise DriveError(f"토큰 갱신 실패: HTTP {error.code} {_error_summary(error)}") from None
+        raise DriveError(f"토큰 갱신 실패(RefreshError): HTTP {error.code} {_error_summary(error)}") from None
     except Exception as error:
         raise DriveError(f"토큰 갱신 요청 실패: {type(error).__name__}") from None
     
@@ -136,8 +136,26 @@ def list_files(query: str | None = None, folder_id: str | None = None, limit: in
         params["q"] += f" and '{folder_id}' in parents"
     
     url = API + "files?" + urllib.parse.urlencode(params)
-    data = _get_json(url, token, "files.list")
+    try:
+        data = _get_json(url, token, "files.list")
+    except DriveError as error:
+        if "HTTP 401" not in str(error):
+            raise
+        data = _get_json(url, _refresh_token(), "files.list")
     return data.get("files", [])[:limit]
+
+def search_files(query: str, limit: int = 100) -> list[dict]:
+    """Drive 전체 검색 — fullText contains '검색어' (빈 검색어는 빈 목록)."""
+    text = str(query or "").strip()
+    if not text:
+        return []
+    escaped = text.replace("\\", "\\\\").replace("'", "\\'")
+    return list_files(query=f"fullText contains '{escaped}'", limit=limit)
+
+def _refresh_token() -> str:
+    """액세스 토큰 캐시를 비우고 새로 발급(HTTP 401 만료 시 1회 재시도용)."""
+    TOKEN_CACHE.pop("drive", None)
+    return _get_access_token()
 
 def read_text_or_export(file_id: str, mime_type: str | None = None, max_chars: int = 20000) -> str:
     """텍스트 파일 내용 또는 Google Docs/Sheets/Slides 내보내기."""
@@ -145,7 +163,13 @@ def read_text_or_export(file_id: str, mime_type: str | None = None, max_chars: i
     
     # 먼저 메타데이터로 mimeType 확인
     meta_url = API + f"files/{file_id}?fields=mimeType"
-    meta = _get_json(meta_url, token, "files.get")
+    try:
+        meta = _get_json(meta_url, token, "files.get")
+    except DriveError as error:
+        if "HTTP 401" not in str(error):
+            raise
+        token = _refresh_token()
+        meta = _get_json(meta_url, token, "files.get")
     mime_type = mime_type or meta.get("mimeType", "")
     
     # Google 문서 형식은 텍스트로 내보내기
@@ -179,7 +203,13 @@ def download_file(file_id: str, dest_name: str | None = None, max_mb: int = 500)
     
     # 먼저 크기 확인
     meta_url = API + f"files/{file_id}?fields=name,mimeType,size"
-    meta = _get_json(meta_url, token, "files.get")
+    try:
+        meta = _get_json(meta_url, token, "files.get")
+    except DriveError as error:
+        if "HTTP 401" not in str(error):
+            raise
+        token = _refresh_token()
+        meta = _get_json(meta_url, token, "files.get")
     size = int(meta.get("size", 0))
     if size > max_mb * 1024 * 1024:
         return {"ok": False, "reason": "too_large"}
@@ -190,6 +220,7 @@ def download_file(file_id: str, dest_name: str | None = None, max_mb: int = 500)
     
     # 다운로드 경로
     name = dest_name or meta.get("name", file_id)
+    name = Path(str(name)).name or file_id
     path = CACHE_DIR / name
     
     # 스트리밍 다운로드
