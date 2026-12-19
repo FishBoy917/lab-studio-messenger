@@ -42,6 +42,7 @@ MISSED_SCAN_MIN = 7 * 60 + 15   # 07:15 — 누락(missed) 제작 슬롯을 당�
 PLAN_SQL = """
 select coalesce(json_agg(row_to_json(p) order by p.sort_order), '[]'::json) as rows from (
   select slot_key, title, weekdays, start_min, end_min, grace_min, sort_order,
+         once_date::text as once_date,
          coalesce(detail->>'handler', '') as handler,
          coalesce(detail, '{}'::jsonb) as detail
   from public.schedule_plan
@@ -395,6 +396,11 @@ def _run_slot(db: DB, plan: dict, run_date: str, now: datetime, tries_so_far: in
         evidence["handler"] = handler_name
         _finish_run(db, slot_key, run_date, status, note, link, evidence)
         log("INFO", f"루틴 완료 {slot_key} — {status} · {note[:140]!r}")
+        if status == "done" and str(plan.get("once_date") or "").strip():
+            # 일회성(once_date) 슬롯은 완료 후 재실행을 막는다 — 다음 주 같은 요일 재실행 방지
+            db.q("update public.schedule_plan set enabled = false, updated_at = now() "
+                 "where slot_key = " + lit(slot_key) + " and once_date is not null")
+            log("INFO", f"일회성 슬롯 완료 → enabled=false {slot_key}")
         try:  # 2026-12-19: 소재 소진(no_material) → 알림+일시 중지
             _post_result_rules(db, plan, run_date, status, evidence)
         except Exception as rule_error:  # noqa: BLE001
@@ -428,6 +434,9 @@ def tick(db: DB, now: datetime | None = None) -> int:
         try:
             if weekday not in _weekdays(plan.get("weekdays")):
                 continue
+            once = str(plan.get("once_date") or "").strip()[:10]
+            if once and once != run_date:
+                continue          # 일회성(once_date) 슬롯 — 그 날에만 실행한다
             start = int(plan.get("start_min") or 0)
             end = int(plan.get("end_min") or start)
             grace = int(plan.get("grace_min") or 90)
