@@ -314,10 +314,15 @@ def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
     except Exception:
         return None
 
-def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene: dict | None = None, topic: str = "") -> dict | None:
-    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도(이미 쓴 사진은 건너뜀)."""
+def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene: dict | None = None, topic: str = "",
+                  allow_svg: bool = False, reuse_ok: bool = False, zoom_mode: str = "") -> dict | None:
+    """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도(이미 쓴 사진은 건너뜀).
+
+    allow_svg: .svg 후보 허용(iiurlwidth=1080 PNG 썸네일, 크기 판정은 thumbwidth/thumbheight).
+    reuse_ok: used_titles 재사용 허용(reuse_zoom_ok 채널) — zoom_mode 로 크롭 변형을 다르게 준다.
+    """
     skip = skip or set()
-    skip.update(_load_mismatch_skip())
+    mismatch_skip = _load_mismatch_skip()
     
     for query in queries:
         if not query.strip():
@@ -326,7 +331,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
         params = {
             "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
             "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
-            "iiurlwidth": "1920", "format": "json",
+            "iiurlwidth": _commons_iiurlwidth(allow_svg), "format": "json",
         }
         url = COMMONS_API + "?" + urllib.parse.urlencode(params)
         try:
@@ -339,9 +344,10 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
         pages = ((data.get("query") or {}).get("pages") or {}).values()
         for page in pages:
             title = str(page.get("title") or "")
-            if not title.lower().endswith((".jpg", ".jpeg", ".png")):
+            if not _title_allowed(title, allow_svg):
                 continue
-            if title in skip:
+            skip_it, reused = _skip_decision(title, skip, mismatch_skip, reuse_ok)
+            if skip_it:
                 continue
                 
             info = (page.get("imageinfo") or [{}])[0]
@@ -350,7 +356,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
             if not _license_ok(lic):
                 continue
                 
-            if int(info.get("width") or 0) < 800 or int(info.get("height") or 0) < 600:
+            if not _size_ok(info, title, allow_svg):
                 continue
                 
             thumb = str(info.get("thumburl") or "")
@@ -372,7 +378,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
                 with urllib.request.urlopen(req, timeout=45) as resp:
                     raw = resp.read()
                     
-                im = _to_vertical(Image.open(io.BytesIO(raw)))
+                im = _crop_variant(Image.open(io.BytesIO(raw)), zoom_mode if reused else "")
                 tmp = out.with_suffix(".tmp.jpg")
                 im.save(tmp, "JPEG", quality=88, optimize=True)
                 
@@ -384,7 +390,9 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
                             "source": "wikimedia",
                             "credit": _commons_credit(page, title, lic)[:200],
                             "desc": desc[:120],
-                            "match": "verified"
+                            "match": "verified",
+                            "reused": reused,
+                            "zoom": (zoom_mode if reused else "")
                         }
                     elif not scene:  # No scene = skip verification
                         os.replace(tmp, out)
@@ -392,7 +400,9 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
                             "source": "wikimedia", 
                             "credit": _commons_credit(page, title, lic)[:200],
                             "desc": desc[:120],
-                            "match": ""
+                            "match": "",
+                            "reused": reused,
+                            "zoom": (zoom_mode if reused else "")
                         }
                         
                 tmp.unlink(missing_ok=True)
@@ -561,6 +571,10 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
     topic = str(topic or "")
     results: list[dict] = []
     used_titles: set[str] = set()
+    policy = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
+    allow_svg = bool(policy.get("allow_svg"))
+    allow_pollinations = bool(policy.get("allow_pollinations", True))
+    reuse_zoom_ok = bool(policy.get("reuse_zoom_ok"))
     for i, sc in enumerate(scenes):
         out = outdir / f"scene_{i + 1:02d}.jpg"
         prompt = build_prompt(sc, conf, topic, i)
@@ -572,14 +586,16 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             continue
         seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
         # ① Wikimedia Commons 실사(빠름·무료) → ② Pollinations 무료 AI(45초 1장 한도라 느림) → ③ 로컬 실사 풀
-        got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles, scene=sc, topic=topic)
+        zoom_mode = ("", "center", "periphery")[i % 3] if reuse_zoom_ok else ""
+        got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles, scene=sc, topic=topic,
+                            allow_svg=allow_svg, reuse_ok=reuse_zoom_ok, zoom_mode=zoom_mode)
         if got:
             rec.update(path=str(out), **got)
             rec.setdefault("match", "")
             ct = str(got.get("credit") or "")
-            if " — " in ct:
+            if " — " in ct and not got.get("reused"):
                 used_titles.add(ct.split(" — ")[-1].rsplit(" (", 1)[0])
-        elif _from_pollinations(prompt, seed, out):
+        elif allow_pollinations and _from_pollinations(prompt, seed, out):
             rec.update(path=str(out), source="pollinations")
         else:
             got = _from_pool(conf.get("key") or "", i, out)
