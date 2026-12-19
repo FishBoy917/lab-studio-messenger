@@ -19,9 +19,11 @@ os.chdir(HERE)
 import mw_sourcing_store as S  # noqa: E402
 
 fails = []
+tc = []  # test case names
 
 
 def check(name, ok, detail=""):
+    tc.append(name)
     if not ok:
         fails.append(str(name) + (f" — {detail}" if detail else ""))
 
@@ -40,7 +42,7 @@ valid_product = {
     "specs": ["규격1", "규격2"],
     "selling_points": ["장점1", "장점2", "장점3"],
     "cautions": ["주의1"],
-    "images": ["hub-img/valid1.jpg", "hub-img/valid2.jpg"],
+    "images": ["hub-img/selfcheck_valid1.jpg", "hub-img/selfcheck_valid2.jpg"],
     "affiliate_url": "https://example.com/product",
     "affiliate_platform": "coupang",
     "sourcing_evidence": {"source": "네이버", "price": 8000}
@@ -80,21 +82,38 @@ try:
         check(f"invalid_{field}", not result["ok"] and field in result["missing"], 
               f"{reason} 통과됨: {result.get('missing')}")
 
-    # 3. SQL 빌드 검증 (예외 없이 실행되는지)
+    # 3. 추가 통과 케이스
+    affiliate_case = valid_product.copy()
+    affiliate_case.update({"cost": 10000, "price": 10000, "margin_mode": "affiliate"})
+    aff_result = S.validate_product(affiliate_case, ".")
+    check("affiliate_cost==price", aff_result["ok"] and not aff_result["missing"], 
+          f"missing: {aff_result.get('missing')}")
+
+    none_subtitle_case = valid_product.copy()
+    none_subtitle_case.update({"subtitle": None})
+    none_result = S.validate_product(none_subtitle_case, ".")
+    check("none_subtitle", none_result["ok"] and not none_result["missing"], 
+          f"missing: {none_result.get('missing')}")
+
+    # 4. SQL 빌드 검증
     class FakeDB:
+        def __init__(self):
+            self.sqls = []
+
         def q(self, sql):
-            assert isinstance(sql, str), "SQL must be string"
-            assert "INSERT INTO public.commerce_products" in sql, "Missing INSERT clause"
-            assert "ON CONFLICT (slug) DO UPDATE" in sql, "Missing UPDATE clause"
+            self.sqls.append(sql)
             return [{"id": "1", "slug": "test", "detail_status": "full", "cost": 1000}]
 
-    upsert_result = S.upsert_commerce_product(FakeDB(), valid_product, ".")
+    db = FakeDB()
+    upsert_result = S.upsert_commerce_product(db, valid_product, ".")
     check("upsert_sql", upsert_result["ok"] and upsert_result["saved"], 
           f"upsert 실패: {upsert_result.get('error')}")
+    check("upsert_sql_insert", any("INSERT INTO public.commerce_products" in s for s in db.sqls))
+    check("upsert_sql_update", any("ON CONFLICT (slug) DO UPDATE" in s for s in db.sqls))
 
-    # 4. get_product_by_slug 기본 동작
-    get_result = S.get_product_by_slug(FakeDB(), "test")
+    get_result = S.get_product_by_slug(db, "test")
     check("get_by_slug", get_result and get_result["slug"] == "test")
+    check("get_by_sql_where", any("WHERE slug =" in s for s in db.sqls))
 
 except Exception as e:
     check("run", False, f"{type(e).__name__}: {e}")
@@ -110,23 +129,4 @@ if fails:
     for f in fails:
         print(" -", f)
     sys.exit(1)
-# 추가 통과 케이스 검증
-affiliate_case = valid_product.copy()
-affiliate_case.update({"cost": 10000, "price": 10000, "margin_mode": "affiliate"})
-aff_result = S.validate_product(affiliate_case, ".")
-check("affiliate_cost==price", aff_result["ok"] and not aff_result["missing"], 
-      f"missing: {aff_result.get('missing')}")
-
-none_subtitle_case = valid_product.copy()
-none_subtitle_case.update({"subtitle": None})
-none_result = S.validate_product(none_subtitle_case, ".")
-check("none_subtitle", none_result["ok"] and not none_result["missing"], 
-      f"missing: {none_result.get('missing')}")
-
-total_tests = 3 + len(invalid_cases)  # valid_case + affiliate_case + none_subtitle_case + invalid_cases
-if fails:
-    print("FAIL")
-    for f in fails:
-        print(" -", f)
-    sys.exit(1)
-print(f"SELFCHECK OK {total_tests - len(fails)}/{total_tests}")
+print(f"SELFCHECK OK {len(tc) - len(fails)}/{len(tc)}")
