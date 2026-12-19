@@ -1,0 +1,236 @@
+# -*- coding: utf-8 -*-
+"""mw_sourcing_browser.py — 모아 직접 소싱 브라우저 골격·가드·fetch_page·CLI (2/3-A)."""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.parse
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from playwright.sync_api import sync_playwright
+import psutil
+
+PROFILE_DIR = os.environ.get("LAB_SOURCING_PROFILE_DIR") or r"D:\LabStudio\chrome-sourcing-profile"
+MIN_AVAIL_MB = int(os.environ.get("LAB_SOURCING_MIN_AVAIL_MB", "350"))
+LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sourcing_browser.log")
+FORBIDDEN_DOMAINS = ("coupang.com", "paypal.com")
+FORBIDDEN_PATH_PARTS = ("/login", "/signin", "/checkout", "/order", "/cart", "/payment", "/pay")
+PAGE_TIMEOUT_MS = 20000
+TOTAL_DEADLINE_S = 60
+LOGIN_PATH_PARTS = ("/login", "/signin")
+
+
+def check_url(url):
+    try:
+        parsed = urllib.parse.urlparse(url or "")
+    except Exception:
+        return "bad_url"
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return "bad_url"
+    host = parsed.hostname.lower()
+    for domain in FORBIDDEN_DOMAINS:
+        if host == domain or host.endswith("." + domain):
+            return "forbidden_domain"
+    path = (parsed.path or "").lower()
+    for part in FORBIDDEN_PATH_PARTS:
+        if part in path:
+            return "forbidden_url"
+    return None
+
+
+def append_log(tool, host, ok, n):
+    line = time.strftime("%Y-%m-%d %H:%M:%S") + f" {tool} {host} ok={ok} n={n}\n"
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+
+
+def available_mb():
+    try:
+        return psutil.virtual_memory().available / (1024 * 1024)
+    except Exception:
+        return None
+
+
+def _route_handler(route, request):
+    try:
+        if request.method != "GET":
+            route.abort()
+        else:
+            route.continue_()
+    except Exception:
+        try:
+            route.continue_()
+        except Exception:
+            pass
+
+
+def open_context(p):
+    if os.path.isdir(PROFILE_DIR):
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=PROFILE_DIR,
+            channel="chrome",
+            headless=True,
+            locale="ko-KR",
+            viewport={"width": 1280, "height": 900},
+        )
+        browser = None
+        profile = "persistent"
+    else:
+        browser = p.chromium.launch(headless=True)
+        ctx = browser.new_context(locale="ko-KR", viewport={"width": 1280, "height": 900})
+        profile = "none"
+    try:
+        ctx.route("**/*", _route_handler)
+    except Exception:
+        pass
+    return ctx, browser, profile
+
+
+def fetch_page(ctx, params, deadline):
+    url = (params or {}).get("url", "") or ""
+    bad = check_url(url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+
+        final_url = page.url or url
+        final_bad = check_url(final_url)
+        if final_bad:
+            final_path = (urllib.parse.urlparse(final_url).path or "").lower()
+            if any(part in final_path for part in LOGIN_PATH_PARTS):
+                return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+            return {"ok": False, "data": None, "error": final_bad, "needs_login": False, "_n": 0}
+
+        try:
+            text = page.inner_text("body")[:4000]
+        except Exception:
+            text = ""
+        images = page.eval_on_selector_all(
+            "img",
+            "els => els.slice(0, 40).map(e => ({src: e.currentSrc || e.src || '', alt: e.alt || ''})).filter(x => x.src)",
+        )
+        try:
+            title = page.title()
+        except Exception:
+            title = ""
+        data = {"url": final_url, "title": title, "text": text, "images": images or []}
+        return {"ok": True, "data": data, "error": None, "needs_login": False, "_n": len(data["images"])}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+
+TOOLS = {"fetch_page": fetch_page}
+
+
+def _make_result(ok, tool, data, error, needs_login, elapsed_s, profile):
+    result = {
+        "ok": bool(ok),
+        "tool": tool,
+        "data": data,
+        "error": error,
+        "needs_login": bool(needs_login),
+        "elapsed_s": round(float(elapsed_s), 3),
+    }
+    if profile == "none":
+        result["profile"] = "none"
+    return result
+
+
+def run_tool(tool, params):
+    start = time.monotonic()
+    deadline = start + TOTAL_DEADLINE_S
+    try:
+        host = urllib.parse.urlparse((params or {}).get("url", "") or "").hostname or ""
+    except Exception:
+        host = ""
+
+    avail = available_mb()
+    if avail is not None and avail < MIN_AVAIL_MB:
+        append_log(tool, host, False, 0)
+        return _make_result(False, tool, None, "low_memory", False, time.monotonic() - start, None)
+
+    ctx = None
+    browser = None
+    profile = None
+    out = {"ok": False, "data": None, "error": "not_started", "needs_login": False, "_n": 0}
+    try:
+        with sync_playwright() as p:
+            ctx, browser, profile = open_context(p)
+            try:
+                out = TOOLS[tool](ctx, params or {}, deadline) or out
+            finally:
+                try:
+                    if ctx is not None:
+                        ctx.close()
+                except Exception:
+                    pass
+                try:
+                    if browser is not None:
+                        browser.close()
+                except Exception:
+                    pass
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")[:300]
+        out = {"ok": False, "data": None, "error": "browser_error: " + msg, "needs_login": False, "_n": 0}
+
+    n = out.pop("_n", 0)
+    append_log(tool, host, bool(out.get("ok")), n)
+    return _make_result(
+        out.get("ok"),
+        tool,
+        out.get("data"),
+        out.get("error"),
+        out.get("needs_login"),
+        time.monotonic() - start,
+        profile,
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="모아 직접 소싱 브라우저 도구")
+    parser.add_argument("--tool", default="fetch_page", choices=sorted(TOOLS.keys()))
+    parser.add_argument("--url", default=None)
+    parser.add_argument("--params", default=None, help="JSON object string")
+    args = parser.parse_args(argv)
+
+    params = {}
+    if args.params:
+        try:
+            parsed = json.loads(args.params)
+            if not isinstance(parsed, dict):
+                raise ValueError("params must be a JSON object")
+            params = parsed
+        except Exception as e:
+            result = _make_result(False, args.tool, None, "bad_params: " + str(e)[:200], False, 0.0, None)
+            print(json.dumps(result, ensure_ascii=False))
+            return 2
+    if args.url:
+        params["url"] = args.url
+
+    result = run_tool(args.tool, params)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
