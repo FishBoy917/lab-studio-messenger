@@ -234,6 +234,10 @@ def itemscout_keyword(ctx, params, deadline):
         if any(phrase in body_text for phrase in ITEMSCOUT_LOGIN_PHRASES):
             return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
 
+        # Check for login required
+        if "/login" in page.url or "/signin" in page.url or "로그인" in body_text:
+            return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+
         # Extract product and search counts
         product_match = re.search(ITEMSCOUT_PRODUCT_REGEX, body_text)
         search_match = re.search(ITEMSCOUT_SEARCH_REGEX, body_text)
@@ -241,6 +245,11 @@ def itemscout_keyword(ctx, params, deadline):
         product_count = int(product_match.group(1).replace(",", "")) if product_match else None
         search_count = int(search_match.group(1).replace(",", "")) if search_match else None
         
+        # Skip if counts are too low (likely header mis-match)
+        if (product_count or 0) <= 1 and (search_count or 0) <= 1:
+            product_count = None
+            search_count = None
+            
         competition = None
         if product_count and search_count and search_count > 0:
             competition = round(product_count / search_count, 2)
