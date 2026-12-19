@@ -59,6 +59,8 @@ const $ = (id) => document.getElementById(id);
 
 /* ---------- KST 날짜 도우미 (UTC toISOString 금지) ---------- */
 function pad2(n) { return String(n).padStart(2, '0'); }
+function slotStartMs(dateStr, hour) { return new Date(dateStr + 'T' + pad2(hour) + ':00:00+09:00').getTime(); }
+function isPastSlot(dateStr, hour) { return slotStartMs(dateStr, hour) <= Date.now(); }
 export function kstDateStr(d = new Date()) {
   const k = new Date(d.getTime() + 9 * 3600 * 1000);
   return k.toISOString().slice(0, 10);
@@ -142,6 +144,7 @@ function onWeekClick(e) {
   const emptyBtn = e.target.closest('.week-empty-slot');
   if (emptyBtn) {
     e.stopPropagation();
+    if (emptyBtn.disabled || isPastSlot(emptyBtn.dataset.date, Number(emptyBtn.dataset.hour))) return;
     openEmergencyModal(emptyBtn.dataset.date, Number(emptyBtn.dataset.hour));
     return;
   }
@@ -150,7 +153,10 @@ function onWeekClick(e) {
   const date = cell.dataset.date;
   if (cell.dataset.always) { openCellDrawer(date, null); return; }
   const hour = Number(cell.dataset.hour);
-  if (cell.classList.contains('is-empty')) openEmergencyModal(date, hour);
+  if (cell.classList.contains('is-empty')) {
+    if (cell.classList.contains('is-past') || isPastSlot(date, hour)) return;
+    openEmergencyModal(date, hour);
+  }
   else openCellDrawer(date, hour);
 }
 
@@ -349,9 +355,12 @@ async function renderGrid() {
       const d = dates[i];
       const items = itemsForCell(d, h);
       const cls = 'week-cell' + (d === today ? ' today' : '') + (now ? ' now' : '');
+      const past = isPastSlot(d, h);
       if (!items.length) {
-        html += '<div class="' + cls + ' is-empty" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 빈 슬롯 — 긴급 편성">'
-          + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '">➕ 빈 슬롯</button></div>';
+        html += '<div class="' + cls + ' is-empty' + (past ? ' is-past' : '') + '" data-date="' + d + '" data-hour="' + h + '"' + 
+          (past ? ' aria-disabled="true" aria-label="지난 빈 슬롯"' : ' role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 빈 슬롯 — 긴급 편성"') + '>'
+          + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '"' + 
+          (past ? ' disabled title="이미 지난 시간입니다"' : '') + '>➕ 빈 슬롯</button></div>';
       } else {
         html += '<div class="' + cls + '" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 계획 상세">' + (await cellInner(items)) + '</div>';
       }
@@ -551,6 +560,7 @@ function ensureModal() {
 }
 
 function openEmergencyModal(dateStr, hour) {
+  if (isPastSlot(dateStr, hour)) { toast('이미 지난 시간은 긴급 편성할 수 없습니다', true); return; }
   ensureModal();
   state.emg.date = dateStr;
   state.emg.hour = hour;

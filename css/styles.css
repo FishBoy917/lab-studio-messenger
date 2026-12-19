@@ -368,6 +368,8 @@
   white-space: nowrap;
 }
 .week-empty-slot:hover { border-color: var(--brand); color: var(--brand-ink); background: var(--brand-soft); }
+.week-empty-slot:disabled { opacity: .35; cursor: not-allowed; }
+.week-cell.is-past, .week-slot-card.is-past { cursor: default; }
 
 /* 모바일 — 요일 탭 + 00~23시 카드 */
 .week-mobile-tabs {
