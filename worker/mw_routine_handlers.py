@@ -917,7 +917,7 @@ def _pre_source_meeting(db, now, ch: str, row: dict) -> dict:
 def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_log: list, rounds: int) -> dict:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ins = "insert into public.tasks (title, description, status, assignee, created_by) values ("
-    who = ", (select representative_user_id from app_private.settings where singleton)"
+    who = ", (select representative_user_id from app_private.settings where singleton))"
     queued = []
     for ch, items in approved.items():
         for row in items:
