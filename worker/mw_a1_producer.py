@@ -228,6 +228,11 @@ def _validate_script(data: dict, english: bool = False) -> bool:
     scenes = data.get("scenes")
     if not isinstance(scenes, list) or len(scenes) < 2:
         return False
+    
+    title = str(data.get("title") or "")
+    if re.search(r"EP[.\s]?\d+", title, re.I) or re.search(r"제\s?\d+\s?(화|편)", title):
+        return False
+
     clean = []
     for s in scenes[:8]:
         if not isinstance(s, dict):
@@ -236,28 +241,37 @@ def _validate_script(data: dict, english: bool = False) -> bool:
         tts = str(s.get("tts") or "").strip()
         if not text or not (tts or text):
             return False
+        
+        # Check for episode numbers in first scene
+        if len(clean) == 0 and (re.search(r"EP[.\s]?\d+", text + tts, re.I) or 
+                               re.search(r"제\s?\d+\s?(화|편)", text + tts)):
+            return False
+            
         item = {"text": text[:90], "tts": (tts or text)[:220]}
+        iq = str(s.get("image_query") or "").strip()
+        if not iq:
+            return False
+        item["image_query"] = iq[:80]
+        
         ip = str(s.get("image_prompt") or "").strip()
         if ip:
-            item["image_prompt"] = ip[:220]        # 2026-12-19: 장면별 실사 이미지 프롬프트(선택)
+            item["image_prompt"] = ip[:220]
         clean.append(item)
+    
     data["scenes"] = clean
-    first = data["scenes"][0]
     last = data["scenes"][-1]
-    if not re.search(r"\d", first.get("text", "") + first.get("tts", "")):
-        return False
-    first_tts = str(first.get("tts") or first.get("text") or "")
-    if not re.search(r"\d", first_tts[:12]):          # 마크 지적: 첫 2초 안에 숫자가 들려야 한다
-        return False
     tail_text = last.get("text", "") or ""
     tail = tail_text + " " + (last.get("tts", "") or "")
+    
     if english:                                       # 영어 채널(en-US): 'Subscribe' 안내 허용
         if "구독" not in tail_text and "subscribe" not in tail_text.lower():
             return False
     elif "구독" not in tail_text:                      # 마크 지적: 화면에도 구독 안내가 있어야 한다
         return False
+    
     if "?" not in tail and "요?" not in tail and "까?" not in tail and "나요" not in tail and "세요" not in tail:
         return False
+    
     return True
 
 
@@ -314,10 +328,11 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         + (f"추가 지시: {extra_hint}\n" if extra_hint else "")
     )
     image_rule = (
-        "- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, "
-        "세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
+        "- 각 장면에 \"image_query\"(영문 2~4단어 검색어, 예: \"checkershadow illusion\", \"checkerboard shadow squares\")를 반드시 넣어라 — Wikimedia 사진 검색에 쓴다.\n"
+        "- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, 세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
         "- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
-        "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_prompt\": \"...\"}]}"
+        "- 제목에 EP·에피소드·회차 번호(예: EP.06, 6편, 제6화)를 넣지 마라. 채널 제목 형식(핵심 후크 한 문장 + 짧은 설명)으로 써라.\n"
+        "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_query\": \"...\", \"image_prompt\": \"...\"}]}"
     )
     if english:
         prompt = (
@@ -326,7 +341,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             "- 장면 3~5개. 각 장면은 {\"text\": 화면 자막(영어, 24자 이내), \"tts\": 낭독 문장(영어, 40자 이내)}\n"
             f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. "
             f"영어 TTS 는 1초에 약 2.2단어 → 전체 tts 분량을 약 {int(round(target_sec * 2.2))}단어로 맞춰라.\n"
-            "- 첫 장면 text·tts에는 반드시 숫자를 넣어라.\n"
+            "- 첫 장면 text·tts 에는 내용상 실제 숫자(개수·금액·기간 등, 예: 2, 3,500원)만 쓴다. EP 번호 같은 회차 숫자는 쓰지 마라. 내용에 숫자가 없으면 억지로 지어내지 말고 숫자 없이 쓴다.\n"
             "- 마지막 장면에는 시청자 질문과 'Subscribe' 안내(영어)를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
             + image_rule
         )
@@ -336,7 +351,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             "- 장면 3~5개. 각 장면은 {\"text\": 화면 자막(짧게, 24자 이내), \"tts\": 낭독 문장(자연스러운 한국어, 40자 이내)}\n"
             f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. "
             f"한국어 TTS 는 1초에 약 {_char_rate(conf):.1f}글자 → 전체 tts 글자 수(공백 제외)를 약 {int(round(target_sec * _char_rate(conf)))}자로 맞춰라.\n"
-            "- 첫 장면 text·tts에는 반드시 숫자(금액·일수·개수 등)를 넣어라.\n"
+            "- 첫 장면 text·tts 에는 내용상 실제 숫자(개수·금액·기간 등, 예: 2, 3,500원)만 쓴다. EP 번호 같은 회차 숫자는 쓰지 마라. 내용에 숫자가 없으면 억지로 지어내지 말고 숫자 없이 쓴다.\n"
             "- 마지막 장면에는 시청자 질문과 '구독' 안내를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
             + image_rule
         )
