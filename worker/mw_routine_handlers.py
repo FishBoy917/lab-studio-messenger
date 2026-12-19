@@ -862,98 +862,28 @@ def handle_shop23(ctx: dict) -> dict:
 
 # ================================================================ ⑨ 사전 소싱 루프
 def handle_pre_source(ctx: dict) -> dict:
-    """pre-source-2100 — 내일 01:00 쇼핑 4편(comma 2 + commafinds 2)을 위해 소싱→제작회의 핑퐁 루프(최대 3R)를 실행한다."""
-    from mw_a1_meeting import run_production_meeting, meeting_summary
-    db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
-    
-    # 목표: comma 2 + commafinds 2 = 총 4건
-    target_counts = {"comma": 2, "commafinds": 2}
-    approved = {ch: [] for ch in target_counts}
-    rejected_today = set()  # 탈락한 product_id/source_url 기록
-    
-    # 최대 3라운드 핑퐁
-    for round_num in range(1, 4):
-        round_approved = 0
-        for channel in target_counts:
-            needed = target_counts[channel] - len(approved[channel])
-            if needed <= 0:
+    """pre-source-2100 — 내일 01:00 쇼핑 4편(comma 2 + commafinds 2) 사전 소싱↔제작회의 핑퐁(최대 3R)."""
+    db, now = ctx["db"], ctx["now"]
+    targets = {"comma": 2, "commafinds": 2}
+    approved = {ch: [] for ch in targets}
+    rejected, round_log = set(), []
+    rounds = 1
+    for rounds in range(1, 4):
+        for ch in targets:
+            need = targets[ch] - len(approved[ch])
+            if need <= 0:
                 continue
-                
-            # 소싱 후보 조회 (rejected_today 제외)
-            rows = db.q("""
-                select id::text as id, product_id::text as product_id, source_url, product_info::text as product_info,
-                    title, price, original_price, images::text as images, affiliate_url, affiliate_platform
-                from public.commerce_products
-                where channel = %s and status = 'sourced' and active = true
-                    and (product_id is null or product_id not in %s)
-                    and (source_url is null or source_url not in %s)
-                order by random()
-                limit %s
-            """, [channel, list(rejected_today), list(rejected_today), needed])
-            
-            if not rows:
-                continue
-                
-            for row in rows:
-                job = {
-                    "channel": channel,
-                    "product_id": row.get("product_id"),
-                    "source_url": row.get("source_url"),
-                    "title": row.get("title"),
-                    "price": row.get("price"),
-                    "original_price": row.get("original_price"),
-                    "affiliate_url": row.get("affiliate_url"),
-                    "affiliate_platform": row.get("affiliate_platform"),
-                    "images": json.loads(row.get("images") or "[]"),
-                    "product_info": json.loads(row.get("product_info") or "{}")
-                }
-                
-                # 제작회의 검수
-                conf = {"key": channel, "name": CHANNELS[channel]["name"]}
-                result = run_production_meeting(db, job, conf, now.date())
-                
-                if result["result"] == "pass":
-                    approved[channel].append(row["id"])
-                    # 내일 01:00 대기열로 잠금
-                    db.q("update public.commerce_products set status = 'locked' where id = %s::uuid", [row["id"]])
-                    round_approved += 1
+            for row in _pre_source_candidates(db, ch, rejected, need):
+                result = _pre_source_meeting(db, now, ch, row)
+                if result.get("result") == "pass":
+                    approved[ch].append(row)
                 else:
-                    if row.get("product_id"):
-                        rejected_today.add(row["product_id"])
-                    if row.get("source_url"):
-                        rejected_today.add(row["source_url"])
-        
-        if all(len(approved[ch]) >= target_counts[ch] for ch in target_counts):
-            break  # 목표 달성
-            
-        if round_num < 3 and round_approved < sum(target_counts.values()):
-            time.sleep(30)  # 다음 라운드 전 30초 쿨다운
-    
-    # 결과 정리
-    total_approved = sum(len(v) for v in approved.values())
-    note_parts = []
-    for ch in target_counts:
-        note_parts.append(f"{CHANNELS[ch]['name']} {len(approved[ch])}/{target_counts[ch]}")
-    
-    if total_approved < 4:
-        note_parts.append(f"미달 {4 - total_approved}건")
-        try:
-            insert_reply(db, "ruda",
-                f"⚠️ [사전 소싱] 내일 01:00 쇼핑 준비 미달 — {', '.join(note_parts)}. "
-                "수동 소싱이 필요할 수 있습니다.", None)
-        except Exception as e:
-            log("WARN", f"사전 소싱 알림 실패: {str(e)[:120]}")
-    
-    return {
-        "status": "done",
-        "note": "내일 01:00 쇼핑 준비: " + ", ".join(note_parts),
-        "link": "",
-        "evidence": {
-            "approved": approved,
-            "rejected_today": list(rejected_today),
-            "rounds": min(3, round_num)
-        }
-    }
+                    rejected.add(row["id"])
+                round_log.append({"round": rounds, "channel": ch, "id": row["id"],
+                                  "result": result.get("result"), "reasons": (result.get("reasons") or [])[:3]})
+        if all(len(approved[c]) >= targets[c] for c in targets):
+            break
+    return _pre_source_finish(db, targets, approved, rejected, round_log, rounds)
 
 # ================================================================ 등록표
 HANDLERS = {
