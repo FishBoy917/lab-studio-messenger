@@ -119,7 +119,7 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
 def generate_task_report(task: dict, agent_key: str) -> tuple[str, str, list[str]]:
     """(보고서 본문, 모델 라벨, 출처 URL 목록). 그라운딩 → Gemini 무료 모델 순차 → Groq 폴백."""
     persona, prompt = build_task_report_prompt(task, agent_key)
-    if agent_key == "moa" and "드라이브" in ((task.get("title") or "") + " " + (task.get("description") or "")):
+    if agent_key in ("moa", "mark") and "드라이브" in ((task.get("title") or "") + " " + (task.get("description") or "")):
         try:
             from mw_gdrive import list_files
             files = list_files(limit=30)
