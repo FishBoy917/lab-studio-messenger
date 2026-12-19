@@ -65,27 +65,48 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     norm["badge"] = payload.get("badge", "").strip()
 
     # 2. 가격 정보 검증
+    price = 0
+    cost = 0
+    
+    # bool 타입 거부
+    if isinstance(payload.get("price"), bool):
+        errors.append("price")
+    if isinstance(payload.get("cost"), bool):
+        errors.append("cost")
+
     try:
-        price = int(payload["price"])
-        if not isinstance(price, int) or not 1 <= price <= 9999999:
+        if payload.get("price") is None:
             errors.append("price")
-        norm["price"] = price
-    except (ValueError, TypeError, KeyError):
+        else:
+            price = int(payload["price"])
+            if not 1 <= price <= 9999999:
+                errors.append("price")
+            norm["price"] = price
+    except (ValueError, TypeError):
         errors.append("price")
         norm["price"] = 0  # 임시값
 
     try:
-        cost = int(payload["cost"])
-        if not isinstance(cost, int) or cost < 1:
+        if payload.get("cost") is None:
             errors.append("cost")
-        elif cost > price:
-            errors.append("cost>price")
-        elif cost == price and payload.get("margin_mode") != "affiliate":
-            errors.append("cost==price")
-        norm["cost"] = cost
-    except (ValueError, TypeError, KeyError):
+        else:
+            cost = int(payload["cost"])
+            if cost < 1:
+                errors.append("cost")
+            elif cost > price:
+                errors.append("cost>price")
+            elif cost == price and payload.get("margin_mode") != "affiliate":
+                errors.append("cost==price")
+            norm["cost"] = cost
+    except (ValueError, TypeError):
         errors.append("cost")
         norm["cost"] = 0  # 임시값
+
+    # original_price 설정
+    try:
+        norm["original_price"] = int(payload["original_price"]) if payload.get("original_price") is not None else price
+    except (ValueError, TypeError):
+        norm["original_price"] = price
 
     try:
         shipping_fee = int(payload.get("shipping_fee", 0))
@@ -127,10 +148,13 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("images")
     elif repo_root:
         for img in images:
+            if not img.startswith("hub-img/"):
+                errors.append(f"image_file:{img}")
+                continue
             img_path = Path(repo_root) / img
             if not img_path.is_file() or os.path.getsize(img_path) < 4000:
                 errors.append(f"image_file:{img}")
-                break
+                continue
     norm["images"] = images
 
     # 5. 어필리에이트 정보 검증
