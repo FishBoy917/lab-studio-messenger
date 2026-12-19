@@ -349,7 +349,6 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         "- 각 장면에 \"image_prompt\"(영문, 그 장면 내용·주제에 맞는 실제 사물/장면을 찍은 실사 사진 묘사, 세로 9:16 구도, 글자·로고·워터마크 없음, 160자 이내)도 넣어라.\n"
         "- 주제에 없는 사실을 지어내지 말고 과장하지 마라.\n"
         "- 제목에 EP·에피소드·회차 번호(예: EP.06, 6편, 제6화)를 넣지 마라. 채널 제목 형식(핵심 후크 한 문장 + 짧은 설명)으로 써라.\n"
-        "- 제목(\"title\")도 반드시 영어로 쓴다. 한글·한국어 단어를 절대 쓰지 마라.\n"
         "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_query\": \"...\", \"image_prompt\": \"...\"}]}"
     )
     if english:
@@ -361,6 +360,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             f"영어 TTS 는 1초에 약 2.2단어 → 전체 tts 분량을 약 {int(round(target_sec * 2.2))}단어로 맞춰라.\n"
             "- 첫 장면 text·tts 에는 내용상 실제 숫자(개수·금액·기간 등, 예: 2, 3,500원)만 쓴다. EP 번호 같은 회차 숫자는 쓰지 마라. 내용에 숫자가 없으면 억지로 지어내지 말고 숫자 없이 쓴다.\n"
             "- 마지막 장면에는 시청자 질문과 'Subscribe' 안내(영어)를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
+            "- 제목(\"title\")도 반드시 영어로 쓴다. 한글·한국어 단어를 절대 쓰지 마라.\n"
             + image_rule
         )
     else:
@@ -371,6 +371,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             f"한국어 TTS 는 1초에 약 {_char_rate(conf):.1f}글자 → 전체 tts 글자 수(공백 제외)를 약 {int(round(target_sec * _char_rate(conf)))}자로 맞춰라.\n"
             "- 첫 장면 text·tts 에는 내용상 실제 숫자(개수·금액·기간 등, 예: 2, 3,500원)만 쓴다. EP 번호 같은 회차 숫자는 쓰지 마라. 내용에 숫자가 없으면 억지로 지어내지 말고 숫자 없이 쓴다.\n"
             "- 마지막 장면에는 시청자 질문과 '구독' 안내를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
+            "- 제목(\"title\")은 자연스러운 한국어 한 문장으로 쓴다.\n"
             + image_rule
         )
     try:
@@ -382,6 +383,9 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                 data = json.loads(m.group(0)) if m else None
                 if _validate_script(data, english=english):
                     data = {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}
+                    if not english and not _has_hangul(data["title"]):
+                        log("WARN", f"A1 대본 제목이 한국어가 아님 → {model} 재시도: {data['title'][:40]!r}")
+                        continue
                     return data, f"gemini:{model}"
             except Exception as error:  # noqa: BLE001 - 다음 모델로
                 log("WARN", f"A1 대본 {model} 실패: {str(error)[:140]}")
@@ -390,7 +394,11 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             m = re.search(r"\{.*\}", raw, re.S)
             data = json.loads(m.group(0)) if m else None
             if _validate_script(data, english=english):
-                return {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}, "groq"
+                title_val = str(data.get("title") or topic)[:90]
+                if not english and not _has_hangul(title_val):
+                    log("WARN", f"A1 대본 제목이 한국어가 아님 → groq 반려: {title_val[:40]!r}")
+                else:
+                    return {"title": title_val, "scenes": data["scenes"]}, "groq"
     except Exception as error:  # noqa: BLE001
         log("WARN", f"A1 대본 LLM 실패 → 템플릿 폴백: {str(error)[:160]}")
     return _fallback_script(job, conf, target_sec), "template"
@@ -419,8 +427,20 @@ def _apply_mandatory_line(script: dict, line) -> dict:
             return script
     if not scenes:
         return script
-    if any(line in str(sc.get("tts") or "") or line in str(sc.get("text") or "") for sc in scenes):
-        return script
+    for sc in scenes:            # 한쪽(자막 또는 낭독)에만 있으면 반대쪽에도 넣는다
+        in_tts = line in str(sc.get("tts") or "")
+        in_text = line in str(sc.get("text") or "")
+        if in_tts and not in_text:
+            sc["text"] = line[:90]
+            log("INFO", "A1 필수 대사 자막 보강: " + line[:60])
+            return script
+        if in_text and not in_tts:
+            tts_i = str(sc.get("tts") or sc.get("text") or "").strip()
+            if tts_i and tts_i[-1] not in ".!?":
+                tts_i += "."
+            sc["tts"] = (tts_i + " " + line).strip()[:220]
+            log("INFO", "A1 필수 대사 낭독 보강: " + line[:60])
+            return script
     idx = len(scenes) - 2 if len(scenes) >= 2 else 0
     sc = scenes[idx]
     tts = str(sc.get("tts") or sc.get("text") or "").strip()
