@@ -304,6 +304,8 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
         pages = ((data.get("query") or {}).get("pages") or {}).values()
         for page in pages:
             title = str(page.get("title") or "")
+            if not title.lower().endswith((".jpg", ".jpeg", ".png")):
+                continue
             if title in skip:
                 continue
                 
