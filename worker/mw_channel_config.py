@@ -279,3 +279,58 @@ def fit_criteria_text() -> str:
         names = "·".join(CHANNEL_CONFIG[k]["name"] for k in group)
         lines.append(f"   · {names}: {CHANNEL_CONFIG[group[0]]['tone']}")
     return "\n".join(lines)
+
+# QM 프롬프트 템플릿 조각들
+QM_SKELETON = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '마크'입니다. 첨부한 영상을 처음부터 끝까지 직접 보고 들은 것만 판정하세요. 추측 금지. JSON 외 텍스트는 절대 쓰지 마세요.
+영상 정보: 채널 {channel_name} · 제목 "{title}" · 요구 길이 {min_s}~{max_s}초 · 타겟 {target}
+장면 이미지: {images_note}
+장면 표(번호|대본|기대 이미지|실제 이미지):
+{scene_table}
+대본(내레이션 순서): {script}
+
+① 재생·규격: 영상이 정상 재생되고 세로 9:16(1080×1920) 영상인가?
+② 길이: 실제 길이가 요구 범위 {min_s}~{max_s}초 안인가?
+③ 자막: 화면 자막이 잘리거나 겹치지 않고 읽히는가? 오탈자는 없는가?
+④ 음성: 음성이 들리고 발음이 명료한가? 무음·깨짐 구간이 있는가?
+⑤ 첫 2초 훅: 첫 2초 안에 숫자가 화면·음성에 나오는가?
+⑥ 마지막 2초: 시청자 질문과 {subscribe_label} 안내가 화면·음성에 있는가?
+⑦ 움직임: 영상이 완전히 멈춘 정지 화면으로만 이어지지 않고 장면 전환이나 움직임이 있는가?
+⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
+"""
+QM_ITEM9 = """⑨ 사물·실사 이미지: 장면마다 주제에 맞는 사물/실사 이미지(실사 사진·영상)가 실제로 보이는가? 배경 그라데이션·단색 바탕에 자막만 있고 주제에 맞는 사물/실사 이미지가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다."""
+QM_ITEM9B = """⑨-b 장면별 대본↔화면 내용 일치: 각 장면의 화면 그림이 그 장면의 대본·내레이션 내용을 실제로 설명하는가? 장면 표의 '기대 이미지'와 실제 화면이 하나라도 어긋나면 **무조건 fail**(예: 대본은 체커보드 두 칸인데 화면은 건물 사진). 같은 착시 도표를 확대·비교 컷에 재사용한 경우에도 각 컷 화면이 그 컷 대본(확대·비교)대로 보이는지 장면별로 판정한다."""
+QM_ITEM10 = """⑩ 화면 구도(공통): 9:16 세로 화면에서 주요 피사체가 한쪽으로 쏠리지 않고 중앙/구도가 안정적인가? 피사체가 프레임 밖으로 잘리거나 한쪽에 치우쳐 화면 절반 이상이 비어 있으면 fail."""
+QM_ITEM11 = """⑪ 채널별 QM 톤: 이 영상이 우리 채널의 감정선·어조·BGM 분위기·금기 기준에 맞는가? 금기사항을 어기면 fail."""
+QM_TAIL = """[채널 QM 톤 기준] {qm_tone}
+
+[판정 규칙] ①~⑪ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨·⑨-b(배경만 있거나 내용 불일치)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
+출력은 반드시 아래 JSON 하나만:
+{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}},"item9b_scene_match":{{"pass":true,"evidence":"..","scenes":[{{"scene":1,"saw":"화면에 보인 것"}}]}},"item10_framing":{{"pass":true,"evidence":".."}},"item11_channel_tone":{{"pass":true,"evidence":".."}}}},"fatal_defects":[]}}
+"""
+
+def channel_audit_template(key_or_name: str = "") -> str:
+    """채널별 마크 QM 프롬프트 템플릿 — 공통 뼈대(①~⑧) + 채널 qm 아이템(⑨·⑨-b·⑩·⑪) + 꼬리."""
+    cfg = CHANNEL_CONFIG.get(channel_key(key_or_name)) or {}
+    items = (cfg.get("qm") or {}).get("items") or {}
+    parts = [QM_SKELETON]
+    for name, default in (("item9", QM_ITEM9), ("item9b", QM_ITEM9B),
+                          ("item10", QM_ITEM10), ("item11", QM_ITEM11)):
+        parts.append(str(items.get(name) or default) + "\n")
+    parts.append(QM_TAIL)
+    return "".join(parts)
+
+MEETING_FIT_TEXT = fit_criteria_text()
+# Add meeting/qm blocks to each channel config
+for _k in CHANNEL_ORDER:
+    CHANNEL_CONFIG[_k]["meeting"] = {
+        "timeliness_required": True,
+        "fit_criteria": MEETING_FIT_TEXT,
+        "hard_rules": [
+            "유효기간·마감(신청 기간·행사일·계절·시즌·뉴스 시점)이 지났거나, 지나간 유행·철지난 소재·이미 끝난 이벤트면 fail.",
+            "시의성에 의문이 있으면 보수적으로 fail.",
+        ],
+    }
+    CHANNEL_CONFIG[_k]["qm"] = {
+        "items": {"item9": QM_ITEM9, "item9b": QM_ITEM9B, "item10": QM_ITEM10, "item11": QM_ITEM11},
+        "forbidden": [],
+    }

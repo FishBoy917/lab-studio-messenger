@@ -216,6 +216,27 @@ try:
 except Exception as e:  # noqa: BLE001
     check("english_checks", False, f"{type(e).__name__}: {e}")
 
+# ⑤ 채널별 QM·제작회의 규정 분리 1단계 — 6채널 산출 프롬프트가 골든(작업 전)과 100% 같은가
+_gold_path = HERE / "state" / "prompt_golden_20261220.json"
+if _gold_path.exists():
+    try:
+        _g = json.loads(_gold_path.read_text(encoding="utf-8"))
+        _job = {"topic": "주제", "images_meta": [{"source": "wikimedia", "credit": "c", "prompt": "p", "desc": "d"}]}
+        _script = {"title": "제목", "scenes": [{"text": "t1", "tts": "tts1", "image_prompt": "ip1"},
+                                               {"text": "t2", "tts": "tts2", "image_prompt": "ip2"}]}
+        for ch in CH:
+            conf = mw_a1_producer._channel(ch)
+            a = mw_a1_producer._audit_prompt(_job, conf, _script, _job["images_meta"])
+            check(f"golden audit {ch}", a == _g[ch]["audit"], f"{len(a)} vs {len(_g[ch]['audit'])}")
+            m = mw_a1_meeting.MEETING_PROMPT.format(
+                today="2026-12-20", channel_name=conf["name"], target=conf.get("target") or "",
+                topic="주제", memo="m", link="", images_desc="i", visual_label="v",
+                fit_criteria=(conf.get("meeting") or {}).get("fit_criteria") or C.fit_criteria_text())
+            check(f"golden meeting {ch}", m == _g[ch]["meeting"])
+            check(f"qm block {ch}", bool((conf.get("qm") or {}).get("items")) and (conf.get("meeting") or {}).get("fit_criteria"))
+    except Exception as e:  # noqa: BLE001
+        check("golden prompt compare", False, f"{type(e).__name__}: {e}")
+
 if fails:
     print("FAIL")
     for f in fails:

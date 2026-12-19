@@ -324,7 +324,7 @@ def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict |
         link=str(job.get("link") or "")[:300] or "(없음)",
         images_desc=images_desc or "(없음)",
         visual_label=visual.get("label") or "",
-        fit_criteria=fit_criteria_text(),
+        fit_criteria=((conf.get("meeting") or {}).get("fit_criteria") or fit_criteria_text()),
     )
     if str(job.get("publish_track") or "") == "shop23":
         # 12-17 3채널 맞춤 쇼핑 쇼츠 기획 — 광고가 아닌 상품 정보 안내 톤(정보 3 : 상품 1)
