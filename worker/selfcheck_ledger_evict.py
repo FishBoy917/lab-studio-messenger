@@ -49,8 +49,8 @@ def test_handle_ledger_source():
     """handle_ledger 소스 코드 검증"""
     source = inspect.getsource(H.handle_ledger)
     assert "evict[:5]" in source, "퇴출 영상 5편 제한 확인"
-    assert "skip_not_public" in source, "비공개 상태 스킵 확인" 
-    assert "videos?part=status" in source, "YouTube 상태 API 호출 확인"
+    assert "skip_not_public" in source, "비공개 상태 스킵 확인"
+    assert "videos?part=status" in inspect.getsource(H._yt_video_status), "YouTube 상태 API 호출 확인"
     print("PASS 2/4 - handle_ledger 소스 코드 검증")
 
 def test_run_evict_review():
