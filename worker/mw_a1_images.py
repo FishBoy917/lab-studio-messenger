@@ -315,7 +315,8 @@ def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
         return None
 
 def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene: dict | None = None, topic: str = "",
-                  allow_svg: bool = False, reuse_ok: bool = False, zoom_mode: str = "") -> dict | None:
+                  allow_svg: bool = False, reuse_ok: bool = False, zoom_mode: str = "",
+                  alt: bool = False) -> dict | None:
     """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도(이미 쓴 사진은 건너뜀).
 
     allow_svg: .svg 후보 허용(iiurlwidth=1080 PNG 썸네일, 크기 판정은 thumbwidth/thumbheight).
@@ -330,7 +331,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
         toks = [t for t in __import__("re").findall(r"[a-z]{3,}", query.lower())]
         params = {
             "action": "query", "generator": "search", "gsrsearch": query, "gsrnamespace": "6",
-            "gsrlimit": "12", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
+            "gsrlimit": ("24" if alt else "12"), "prop": "imageinfo", "iiprop": "url|size|extmetadata",
             "iiurlwidth": _commons_iiurlwidth(allow_svg), "format": "json",
         }
         url = COMMONS_API + "?" + urllib.parse.urlencode(params)
@@ -382,9 +383,11 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
                 tmp = out.with_suffix(".tmp.jpg")
                 im.save(tmp, "JPEG", quality=88, optimize=True)
                 
+                verdict = None
                 if _valid_image(tmp):
                     # 2nd stage: vision verification if scene provided
-                    if scene and _vision_verify(scene, tmp, topic):
+                    verdict = _vision_verify(scene, tmp, topic) if scene else None
+                    if scene and verdict is True:
                         os.replace(tmp, out)
                         return {
                             "source": "wikimedia",
@@ -406,7 +409,7 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
                         }
                         
                 tmp.unlink(missing_ok=True)
-                if scene:  # Only track mismatches when scene is provided
+                if scene and verdict is False:  # Only clear mismatches (None = API 오류는 mismatch 로 등록하지 않는다)
                     _add_mismatch_skip(title)
             except Exception:  # noqa: BLE001
                 continue
@@ -414,12 +417,18 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene:
     return None
 
 
-def build_queries(scene: dict, conf: dict, topic: str, index: int = 0) -> list[str]:
-    """Wikimedia 검색 쿼리 후보(앞이 장면 맞춤, 뒤가 채널 기본 — 장면마다 순서를 돌려 같은 사진이 반복되지 않게)."""
+def build_queries(scene: dict, conf: dict, topic: str, index: int = 0, alt: bool = False) -> list[str]:
+    """Wikimedia 검색 쿼리 후보(앞이 장면 맞춤, 뒤가 채널 기본 — 장면마다 순서를 돌려 같은 사진이 반복되지 않게).
+
+    alt=True(자동 재시도 '다른 방법' 강제)이면 검색어 변형을 추가하고 채널 기본 쿼리 회전을 한 칸 밀어 후보를 바꾼다.
+    """
     out: list[str] = []
     iq = str(scene.get("image_query") or "").strip()
     if iq:
         out.append(iq)
+    if alt and iq:
+        out.append(iq + " diagram")
+        out.append(iq + " explained")
     policy = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
     if policy.get("reuse_zoom_ok") and index > 0 and iq:
         out.append(iq + (" close up detail" if index % 3 == 1 else " comparison view"))
@@ -441,7 +450,7 @@ def build_queries(scene: dict, conf: dict, topic: str, index: int = 0) -> list[s
     
     base_q = CHANNEL_QUERIES.get(conf.get("key") or "", [])
     if base_q:
-        k = index % len(base_q)
+        k = (index + (1 if alt else 0)) % len(base_q)
         out.extend(base_q[k:] + base_q[:k])
     
     seen: set[str] = set()
@@ -496,11 +505,12 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
             
         scene = scenes[rec["scene"] - 1]
         verified = _vision_verify(scene, path, topic)
-        rec["match"] = "verified" if verified else "mismatch"
+        rec["match"] = "verified" if verified is True else ("mismatch" if verified is False else "error")
+        rec["vision_error"] = (verified is None)
         
         if log_fn:
-            _log(log_fn, "INFO" if verified else "WARN", 
-                f"Vision 검증 {video_id[:8]} #{rec['scene']} → {'일치' if verified else '불일치'}")
+            _log(log_fn, "INFO" if verified is True else "WARN", 
+                f"Vision 검증 {video_id[:8]} #{rec['scene']} → {'일치' if verified is True else ('불일치' if verified is False else '오류')}")
     
     # Update manifest if video_id provided
     if video_id:
@@ -517,7 +527,7 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
     return images
 
 def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
-                        force: bool = False, pre_images: list | None = None) -> list[dict]:
+                        force: bool = False, pre_images: list | None = None, alt: bool = False) -> list[dict]:
     """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도).
 
     pre_images: 대표님이 제공/편집한 실사 컷 경로 목록(custom_sources, 2026-12-19 가끔,상추 2탄) —
@@ -587,8 +597,8 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
         # ① Wikimedia Commons 실사(빠름·무료) → ② Pollinations 무료 AI(45초 1장 한도라 느림) → ③ 로컬 실사 풀
         zoom_mode = ("", "center", "periphery")[i % 3] if reuse_zoom_ok else ""
-        got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles, scene=sc, topic=topic,
-                            allow_svg=allow_svg, reuse_ok=reuse_zoom_ok, zoom_mode=zoom_mode)
+        got = _from_commons(build_queries(sc, conf, topic, i, alt=alt), out, skip=used_titles, scene=sc, topic=topic,
+                            allow_svg=allow_svg, reuse_ok=reuse_zoom_ok, zoom_mode=zoom_mode, alt=alt)
         if got:
             rec.update(path=str(out), **got)
             rec.setdefault("match", "")

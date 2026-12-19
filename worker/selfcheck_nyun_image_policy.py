@@ -98,7 +98,7 @@ else:
         I.ASSET_ROOT = tmp_root
         calls = []
 
-        def fake_commons(queries, out, skip=None, scene=None, topic="", allow_svg=False, reuse_ok=False, zoom_mode=""):
+        def fake_commons(queries, out, skip=None, scene=None, topic="", allow_svg=False, reuse_ok=False, zoom_mode="", alt=False):
             calls.append({"queries": list(queries), "allow_svg": allow_svg, "reuse_ok": reuse_ok, "zoom_mode": zoom_mode})
             Image.new("RGB", (108, 192), (200, 90, 20)).save(out, "JPEG")
             reused = len(calls) > 1
@@ -132,7 +132,7 @@ else:
         # 다른 채널(vector): allow_svg False · reuse False · zoom 없음 · Commons 실패 시 Pollinations 폴백 호출(현행 유지)
         calls.clear()
 
-        def fake_commons_none(queries, out, skip=None, scene=None, topic="", allow_svg=False, reuse_ok=False, zoom_mode=""):
+        def fake_commons_none(queries, out, skip=None, scene=None, topic="", allow_svg=False, reuse_ok=False, zoom_mode="", alt=False):
             calls.append({"queries": list(queries), "allow_svg": allow_svg, "reuse_ok": reuse_ok, "zoom_mode": zoom_mode})
             return None
 
