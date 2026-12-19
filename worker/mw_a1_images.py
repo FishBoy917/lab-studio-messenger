@@ -499,7 +499,8 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         # ① Wikimedia Commons 실사(빠름·무료) → ② Pollinations 무료 AI(45초 1장 한도라 느림) → ③ 로컬 실사 풀
         got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles, scene=sc, topic=topic)
         if got:
-            rec.update(path=str(out), match="", **got)
+            rec.update(path=str(out), **got)
+            rec.setdefault("match", "")
             ct = str(got.get("credit") or "")
             if " — " in ct:
                 used_titles.add(ct.split(" — ")[-1].rsplit(" (", 1)[0])
