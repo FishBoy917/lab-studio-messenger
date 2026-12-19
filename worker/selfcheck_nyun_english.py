@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import mw_a1_producer
 
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 
@@ -22,6 +23,21 @@ HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 
 def main() -> int:
     failed: list[str] = []
+    
+    # Test channel label
+    if mw_a1_producer.CHANNELS["nyunkkambbak"].get("label") != "BLINK LAB":
+        failed.append("nyunkkambbak channel missing 'BLINK LAB' label")
+    if mw_a1_producer._has_hangul(mw_a1_producer.CHANNELS["nyunkkambbak"]["label"]):
+        failed.append("BLINK LAB label contains Hangul")
+    
+    # Test fallback script
+    fallback = mw_a1_producer._fallback_script(
+        {"topic": "체커 그림자 착시"},
+        mw_a1_producer._channel("nyunkkambbak"),
+        9
+    )
+    if mw_a1_producer._has_hangul(fallback["title"]):
+        failed.append("fallback script title contains Hangul")
     
     # Test _validate_script with Korean title
     ko_data = {

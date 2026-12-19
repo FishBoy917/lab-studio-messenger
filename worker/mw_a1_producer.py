@@ -57,7 +57,7 @@ CHANNELS = {
               "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
               "target": "원룸·살림·생활용품을 직접 사는 20~40대 여성"},
     "nyunkkambbak": {"name": "눈깜빡", "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
-                     "bgm": "blinking", "min_s": 8, "max_s": 10, "lufs": -16,
+                     "bgm": "blinking", "min_s": 8, "max_s": 10, "lufs": -16, "label": "BLINK LAB",
                      "target": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
     "commafinds": {"name": "쉼표 직구템", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
                    "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
@@ -73,6 +73,11 @@ NAME_TO_KEY = {
 
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash")
+
+HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
+
+def _has_hangul(text) -> bool:
+    return bool(HANGUL_RE.search(str(text or "")))
 
 
 # ====================================================================== 공통 도우미
