@@ -2,7 +2,7 @@
    tabs.js — 탭 전환(setTab) · 오늘 현황 KPI 클릭 목록(openKpi)
    연결: auth.js(setSignedIn→setTab) · gems.js · index.html 탭 버튼
    ===================================================================== */
-import { $, state, kstDayStartIso } from './core.js';
+import { $, state, kstDayStartIso, statusLabels, easyTitle } from './core.js';
 import { selectThread } from './chat.js';
 import { renderIot } from './iot-board.js';
 import { loadIotCommands } from './iot-controls.js';

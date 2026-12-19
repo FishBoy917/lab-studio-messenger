@@ -24,7 +24,7 @@ export function cleanBotText(text) {
        .replace(/커밋\s*[0-9a-f]{6,10}\b/gi, ' ')
        .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,8}\b/gi, ' ');
   // 기호 정리
-  s = s.replace(/[—–·-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/\s+/g, ' ').replace(/^[\s—–·-]+|[\s—–·-]+$/g, '').replace(/\s*[—–]\s*(?=\(|$)/g, ' ').trim();
   return s || text; // 모두 지워졌으면 원본 반환
 }
 
@@ -54,6 +54,6 @@ export function easyTitle(title) {
      .replace(/\s*재작업\s*/g, ' ');
 
   // 기호 정리
-  s = s.replace(/[·—]+\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/[·—]+\s*/g, ' · ').replace(/\s+/g, ' ').replace(/(\s*·\s*)+/g, ' · ').trim();
   return s || title; // 모두 지워졌으면 원본 반환
 }

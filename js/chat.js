@@ -2,7 +2,7 @@
    chat.js — 메신저 스레드 · 채팅 · 전달 실패 목록 · 입력/상태 변경 동작
    연결: data.js(refreshAll→renderThreads/renderChat/renderDeliveries) · tabs.js(openKpi→selectThread)
    ===================================================================== */
-import { $, state, statusLabels, supabase } from './core.js';
+import { $, state, statusLabels, supabase, easyTitle } from './core.js';
 import { visibleTasks } from './office.js';
 import { refreshAll } from './data.js';
 

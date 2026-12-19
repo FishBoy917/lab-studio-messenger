@@ -2,7 +2,7 @@
    office.js — 🏢 사무실(직원 카드 · 오늘 현황 전광판 · 지시 스레드 필터)
    연결: data.js(refreshAll→renderOffice/renderStats) · tabs.js(KPI 클릭) · chat.js(visibleTasks)
    ===================================================================== */
-import { $, state, AGENT_META, kstDayStartIso, shortWhen, minutesSince, summarize, normName } from './core.js';
+import { $, state, AGENT_META, kstDayStartIso, shortWhen, minutesSince, summarize, normName, cleanBotText } from './core.js';
 import { renderThreads } from './chat.js';
 
 export function renderDayStats() {
