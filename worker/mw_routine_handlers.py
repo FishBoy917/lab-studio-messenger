@@ -638,11 +638,17 @@ NEWS_QUERIES = [
     ("벡터", "배달 라이더 when:2d"),
     ("벡터", "배달의민족 쿠팡이츠 when:2d"),
     ("벡터", "이륜차 안전 정책 when:2d"),
+    ("벡터", "천룡인 when:2d"),
+    ("벡터", "아파트 갑질 when:2d"),
+    ("벡터", "배달원 출입 when:2d"),
+    ("벡터", "화물엘리베이터 when:2d"),
+    ("벡터", "아파트 배달 제한 when:2d"),
 ]
 NEWS_KEYWORDS = (
     "기초연금", "국민연금", "기초생활", "수급", "지원금", "복지", "건강보험", "통신비", "감면",
     "에너지바우처", "난방비", "장기요양", "의료비", "긴급복지", "연말정산", "종합소득세", "전기요금", "가스요금",
     "배달", "배민", "쿠팡이츠", "라이더", "이륜차", "오토바이", "수수료", "배달료", "단가", "교통안전", "도로", "산재", "플랫폼",
+    "천룡인", "아파트 갑질", "배달원", "화물엘리베이터", "출입 제한", "출입제한", "갑질", "입주민", "관리사무소",
 )
 
 
@@ -687,9 +693,9 @@ def handle_news(ctx: dict) -> dict:
     persona = ("너는 Lab Studio 뉴스 데스크 판독가다. 두 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고른다. "
                "추측하지 않는다.")
     prompt = (
-        "채널: ① 등대지기(40~70대 복지·연금·지원금·경제) ② 벡터 라이더 랩(배달 플랫폼·수수료·단가·도로·안전 정책)\n"
+        "채널: ① 등대지기(40~70대 복지·연금·지원금·경제) ② 벡터 라이더 랩(배달 플랫폼·수수료·단가·도로·안전 정책·배달 현장 갑질·출입 제한 등 라이더 사회 이슈)\n"
         f"오늘 수집한 뉴스 제목:\n{listing}\n\n"
-        "이 중 당일 새로 뜬 파급력 큰 정책 변경·지원금 마감/신설·배달 플랫폼/단가/법규 이슈만 골라 "
+        "이 중 당일 새로 뜬 파급력 큰 정책 변경·지원금 마감/신설·배달 플랫폼/단가/법규 이슈·배달 현장 갑질·출입 제한 등 라이더 사회 이슈만 골라 "
         "'[그룹] 제목 — 한 줄 이유' 형식으로 최대 3건. 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
     )
     urgent_lines = []
@@ -704,11 +710,51 @@ def handle_news(ctx: dict) -> dict:
         log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
 
     urgent_lines = urgent_lines[:3]
+    meeting_results = []
     if urgent_lines:
+        passed = 0
+        blocked = 0
+        for line in urgent_lines:
+            try:
+                # Parse line format: "[벡터] 제목 — 이유"
+                m = re.search(r"\[(등대지기|벡터)\]", line)
+                if not m:
+                    continue
+                ch = "lighthouse" if m.group(1) == "등대지기" else "vector"
+                parts = line.split("—", 1)
+                if len(parts) < 2:
+                    continue
+                topic, reason = parts[0].replace(m.group(0), "").strip(), parts[1].strip()
+                
+                # Run production meeting
+                job = {"channel": ch, "channel_name": CHANNELS[ch]["name"], "topic": topic, "memo": reason}
+                res = run_production_meeting(db, job, {"key": ch, "name": CHANNELS[ch]["name"]}, now.date())
+                
+                if res.get("result") == "pass":
+                    title = f"[영상제작] {CHANNELS[ch]['name']} — {topic}"
+                    # Check for duplicate pending tasks
+                    exists = db.q(f"select 1 from public.tasks where status in ('pending','in_progress') and title = {lit(title)}")
+                    if not (isinstance(exists, list) and exists):
+                        db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                            f"{lit(title)}, {lit('[뉴스 이슈 → 제작회의 통과]\n사유: ' + reason)}, 'pending', '루다', "
+                            "(select representative_user_id from app_private.settings where singleton=true))")
+                        passed += 1
+                else:
+                    blocked += 1
+                
+                meeting_results.append({
+                    "channel": ch,
+                    "topic": topic,
+                    "result": res.get("result"),
+                    "reasons": (res.get("reasons") or [])[:3]
+                })
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"뉴스 제작회의 실패: {str(error)[:120]}")
+        
         try:
             insert_reply(db, "ruda",
-                         "📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines)
-                         + "  (제작·검수는 별도 확인 필요)", None)
+                         f"📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines) +
+                         f"  (제작회의 통과 {passed}건 → 제작 대기열 / 차단 {blocked}건)", None)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
         note = f"신규 후보 {len(items)}건 · 긴급/핵심 {len(urgent_lines)}건 — " + " / ".join(urgent_lines)[:300]
