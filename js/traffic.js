@@ -18,7 +18,8 @@ export function renderTraffic() {
   renderChannelCounts();
 
   if (!payload) {
-    $("tr-headmeta").textContent = "";
+    const headEl = $("tr-headmeta");
+    if (headEl) headEl.textContent = "";
     for (const [id, v] of [["tr-views", "-"], ["tr-inpock", "-"], ["tr-coupang", "-"], ["tr-ali", "-"]]) $(id).textContent = v;
     $("tr-views-sub").textContent = "-";
     $("tr-inpock-sub").textContent = "-";
@@ -124,7 +125,8 @@ export function renderTraffic() {
   ]);
 
   const captured = payload.captured_at || snap?.captured_at;
-  $("tr-headmeta").textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${String(payload.source || "").replace(/\s*·?\s*Supabase\s*스케줄\s*\(30분\)/g, "").trim()}` : ""}` : "";
+  const headEl = $("tr-headmeta");
+  if (headEl) headEl.textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${String(payload.source || "").replace(/\s*·?\s*Supabase\s*스케줄\s*\(30분\)/g, "").trim()}` : ""}` : "";
 
   // 상단 평가 박스 — 긴 note는 아래 '집계 기준·비고'로 접어 중복을 없앤다.
   renderTrafficEval(snap, payload, channels, base, baseViews);
