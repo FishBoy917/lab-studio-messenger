@@ -930,6 +930,7 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
                     ("핵심 소구점", j(row.get("selling_points"))), ("주의사항·단점", j(row.get("cautions"))),
                     ("배송비", ("무료" if fee in (None, 0, "", "0") else str(fee) + "원") + " · 배송 소요일: " + (str(row.get("shipping_days") or "") or "확인 필요")),
                     ("원산지", (str(row.get("origin") or "") or "확인 필요") + " · 인증: 확인 필요"),
+                    ("원가", (str(row.get("cost")) + "원") if row.get("cost") else "확인 필요"),
                     ("가격", str(row.get("price")) + "원")]
             desc = "[쇼핑 2채널 사전 소싱 합격 — " + CHANNELS[ch]["name"] + "]\n" + "\n".join(k + ": " + v for k, v in meta)
             title = "[영상제작] " + CHANNELS[ch]["name"] + " — " + str(row.get("title") or "")[:80]

@@ -249,7 +249,7 @@ _INFO_TEXT_RE = {
 
 def _info_value(info: dict, key: str):
     for name in _INFO_KEYS[key]:
-        if name in info and info[name] not in (None, "", [], {}):
+        if name in info and info[name] not in (None, "", [], {}, 0):
             return info[name]
     return None
 
@@ -412,7 +412,7 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
         prod = {}
         if slug:
             try:
-                rp = db.q("select detail_status, images, specs, selling_points from public.commerce_products where slug = '" + slug.replace("'", "''") + "' limit 1")
+                rp = db.q("select detail_status, images, specs, selling_points, cost from public.commerce_products where slug = '" + slug.replace("'", "''") + "' limit 1")
                 if isinstance(rp, list):
                     prod = rp[0] if rp else {}
             except Exception as error:  # noqa: BLE001
@@ -429,6 +429,8 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
             if not imgs: errs.append("실물 이미지 0장")
             if not prod.get("specs"): errs.append("specs 비어 있음")
             if not prod.get("selling_points"): errs.append("selling_points 비어 있음")
+            if prod.get("cost") in (None, "", 0): errs.append("원가(cost) 미입력")
+            job["cost"] = prod.get("cost")
         paths = []
         if not errs:
             root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
