@@ -102,6 +102,14 @@
 @media (max-width: 480px) {
   .spk-actions .spk-range { width: 100%; flex: 1 1 100%; order: 5; }
 }
+
+/* #mp4 결재 행 상태 체크 라인 (2026-12-19) */
+.mp4-checkline { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; font-size: 12px; }
+.mp4-chk { border-radius: 999px; padding: 2px 8px; background: var(--tint-2); color: var(--muted); white-space: nowrap; }
+.mp4-chk.ok { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.mp4-chk.wait { background: var(--tint-2); color: var(--text, inherit); font-weight: 600; }
+.mp4-chk.bad { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.mp4-chk.off { opacity: .55; }
 /* ⚡ 기기 원클릭 순차 제어 */
 .seq-card { display: grid; gap: 9px; }
 .seq-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr)); gap: 7px; }

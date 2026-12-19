@@ -51,6 +51,26 @@ function fmtTs(iso) {
     return d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
   } catch (_) { return d.toISOString().replace('T', ' ').slice(5, 16); }
 }
+function hm(iso) {          // ISO → 'HH:MM'(로컬) — 고정댓글 대기 예정 시각 표시용
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function pinState(r) {
+  const m = r.meta || {};
+  const s = m.pinned_status || '';
+  if (s === 'posted') return { cls: 'ok', text: '달림 ✓' + (m.pinned_at ? ' (' + hm(m.pinned_at) + ')' : '') };
+  if (s === 'failed') return { cls: 'bad', text: '실패 ✕' + (m.pinned_error ? ' · ' + String(m.pinned_error).slice(0, 40) : '') };
+  if (s === 'waiting' || m.pinned_pending) {
+    const hhmm = hm(m.pinned_due_at || m.publish_at_utc || '');
+    return { cls: 'wait', text: '대기' + (hhmm ? '(' + hhmm + ')' : '') };
+  }
+  return { cls: 'off', text: '—' };
+}
+
 function fmtDur(sec) {
   const n = Number(sec);
   if (!isFinite(n) || n <= 0) return '-';
@@ -254,6 +274,19 @@ function paint() {
   }
 }
 
+function checkLine(r) {
+  const upCls = (r.upload_status === 'uploaded' || r.upload_status === 'dry_run') ? 'ok' : (r.upload_status === 'failed' ? 'bad' : 'off');
+  const upTxt = r.upload_status === 'uploaded' ? '업로드 ✓' : (r.upload_status === 'dry_run' ? '업로드 ✓(검증)' : (r.upload_status === 'failed' ? '업로드 ✕' : '업로드 ·'));
+  const prCls = r.promo_task_id ? 'ok' : 'off';
+  const prTxt = '홍보전달 ' + (r.promo_task_id ? '✓' : '·');
+  const p = pinState(r);
+  return '<div class="mp4-checkline" role="status" aria-label="업로드·홍보전달·고정댓글 상태">'
+    + '<span class="mp4-chk ' + upCls + '">' + upTxt + '</span>'
+    + '<span class="mp4-chk ' + prCls + '">' + prTxt + '</span>'
+    + '<span class="mp4-chk ' + p.cls + '">고정댓글: ' + esc(p.text) + '</span>'
+    + '</div>';
+}
+
 function markBlock(r) {
   if (!r.mark_overall) return '';
   const ok = r.mark_overall === 'pass';
@@ -312,6 +345,7 @@ function cardHtml(r) {
     +     rev
     +   '</div>'
     +   '<h3 class="mp4-title">' + esc(r.title) + '</h3>'
+    +   checkLine(r)
     +   '<div class="mp4-info">'
     +     '<span>🕒 ' + esc(fmtTs(r.created_at)) + '</span>'
     +     '<span>⏱ ' + esc(fmtDur(r.duration_sec)) + '</span>'
