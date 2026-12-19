@@ -190,6 +190,34 @@ def _is_produce_plan(plan: dict) -> bool:
     return bool(d.get("reschedule")) or (plan.get("handler") or "") == "produce"
 
 
+PRODUCE_HANDLER_NAMES = ("produce", "shop23")   # 영상 제작(A1 렌더) 핸들러 — 한 번에 한 편씩만
+
+
+def _is_produce_slot(plan: dict) -> bool:
+    """제작(영상 렌더) 슬롯인가 — produce·shop23 핸들러 또는 reschedule 제작 슬롯."""
+    return (str(plan.get("handler") or "").strip() in PRODUCE_HANDLER_NAMES) or _is_produce_plan(plan)
+
+
+def _running_produce_slot(plans_by_key: dict, runs: dict, exclude_slot: str = "",
+                          now: datetime | None = None) -> str:
+    """지금 실행 중(running · STALE_RUNNING_MIN 이내)인 다른 제작 슬롯의 slot_key — 없으면 ''.
+    오래된 running 은 '중단'으로 보고 여기서는 세지 않는다(기존 stale 처리 몫)."""
+    now = now or datetime.now(KST)
+    for key, row in (runs or {}).items():
+        if not key or key == exclude_slot:
+            continue
+        plan = (plans_by_key or {}).get(key) or {}
+        if not _is_produce_slot(plan):
+            continue
+        if (row or {}).get("status") != "running":
+            continue
+        started = _parse_ts((row or {}).get("started_at"))
+        if started and (now - started) > timedelta(minutes=STALE_RUNNING_MIN):
+            continue
+        return key
+    return ""
+
+
 def _pause_plan(db: DB, slot_key: str, why: str) -> None:
     """슬롯 일시 중지 — schedule_plan.enabled=false (시간표·러너에서 내려감)."""
     if not slot_key:
@@ -392,6 +420,7 @@ def tick(db: DB, now: datetime | None = None) -> int:
     weekday = now.isoweekday()
     plans = _rows(db, PLAN_SQL)
     runs = {row["slot_key"]: row for row in _rows(db, RUNS_SQL.format(date=lit(run_date)))}
+    plans_by_key = {p.get("slot_key") or "": p for p in plans}
     ran = 0
 
     for plan in plans:
@@ -435,6 +464,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
                 log("WARN", f"루틴 누락 감지 {slot_key} — 예정 {_hhmm(start)} · 유예 종료 {_hhmm(window_end)} → 복구 실행")
                 _alert(db, f"⏰ [루틴 누락 복구] {plan.get('title')} ({slot_key}) — 예정 시각 {_hhmm(start)}이 "
                            f"지나도록 실행 기록이 없어 지금 자동 복구 실행을 시작합니다.")
+            if _is_produce_slot(plan):
+                running_key = _running_produce_slot(plans_by_key, runs, slot_key, now)
+                if running_key:
+                    # 다른 제작 슬롯이 실행 중이면 skipped 로 종결하지 않고 기록 없이 대기한다
+                    # → 다음 tick 에 다시 보고, end_min+grace_min(유예) 안이면 그대로 이어서 실행된다.
+                    log("INFO", f"루틴 대기 {slot_key} — 다른 제작 슬롯 {running_key} 실행 중 · 유예 {_hhmm(window_end)} 까지 대기")
+                    continue
             _run_slot(db, plan, run_date, now, (row or {}).get("tries") or 0)
             ran += 1
         except Exception as error:  # noqa: BLE001 - 슬롯 하나가 실패해도 나머지는 계속 본다
@@ -527,6 +563,7 @@ def start_loop(db: DB) -> None:
 
 if __name__ == "__main__":  # 단독 점검: python mw_routines.py [--once] [--slot <slot_key>] [--dry]
     import argparse
+    import sys
 
     try:  # Windows 콘솔(cp1252)에서도 한글 출력이 깨지지 않게
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
