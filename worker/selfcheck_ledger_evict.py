@@ -105,6 +105,11 @@ def test_run_evict_review():
                 assert "## ② 원인 — 퇴출 영상 원인 분석 및 내부 전략 회의" in content
                 assert "## ③ 다음 액션" in content
                 assert "| 채널 | 제목 | 영상ID | 게시일 | 조회수 | 비공개 처리 | 원인 분류 | 개선 방향 |" in content
+                assert " | | |" not in content, "빈칸 없어야 함"
+                # 테스트 데이터에서 예상되는 라벨 값
+                expected_main = "훅·대본 문제 (70%)"
+                expected_improve = "첫 3초 훅 강화"
+                assert expected_main in content and expected_improve in content, "원인 분류·개선 방향 채워져야 함"
                 
                 print("PASS 3/4 - run_evict_review 보고서 생성 확인")
 

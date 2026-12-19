@@ -121,7 +121,10 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
         for v in evict:
             e = next((x for x in evicted if x.get("id") == v["id"]), {})
             status = "✅ 비공개" if e.get("ok") else ("⚠ 실패(" + (e.get("error") or "?") + ")" if not str(e.get("error") or "").startswith("skip_") else "– 제외(" + (e.get("error") or "?") + ")")
-            f.write(f"| {v['channel']} | {v['title'][:40]} | {v['id']} | {v['published']} | {v['views']} | {status} | | |\n")
+            # 기본값 설정 (파이프 문자 이스케이프 처리)
+            main_label = str(moa.get("main_cause") or mark.get("main_cause") or "미상").replace("|", "/")[:60]
+            improve_label = str((merged[0] if merged else (moa.get("improvements") or mark.get("improvements") or ["미상"])[0])).replace("|", "/")[:80]
+            f.write(f"| {v['channel']} | {v['title'][:40].replace('|', '/')} | {v['id']} | {v['published']} | {v['views']} | {status} | {main_label} | {improve_label} |\n")
         
         f.write("\n## ② 원인 — 퇴출 영상 원인 분석 및 내부 전략 회의\n")
         if moa.get("main_cause"):
