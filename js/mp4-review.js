@@ -149,8 +149,9 @@ export async function loadMp4(silent = false) {
 
 /* ---------- 그리기 ---------- */
 function counts() {
-  const c = { all: state.rows.length, pending: 0, approved: 0, hold: 0, revision: 0 };
-  for (const r of state.rows) if (c[r.status] != null) c[r.status] += 1;
+  const visible = state.rows.filter((r) => r.status !== 'discarded');
+  const c = { all: visible.length, pending: 0, approved: 0, hold: 0, revision: 0 };
+  for (const r of visible) if (c[r.status] != null) c[r.status] += 1;
   return c;
 }
 
@@ -165,7 +166,8 @@ function paint() {
     )).join('');
   }
   const meta = $('mp4-meta');
-  if (meta) meta.textContent = state.rows.length ? ('최근 ' + state.rows.length + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '아직 검수 대기 MP4가 없습니다';
+  const visibleCount = state.rows.filter((r) => r.status !== 'discarded').length;
+  if (meta) meta.textContent = visibleCount ? ('최근 ' + visibleCount + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '아직 검수 대기 MP4가 없습니다';
 
   const box = $('mp4-list');
   if (!box) return;
@@ -175,7 +177,7 @@ function paint() {
   if (!rows.length) {
     const empty = state.filter === 'pending'
       ? '승인 대기 중인 영상이 없습니다 — 지금 확인하실 건이 없습니다.'
-      : (state.rows.length ? '이 상태의 MP4가 없습니다.' : '아직 등록된 MP4가 없습니다. W1 긴급 편성이나 사전제작 슬롯이 영상을 만들고 마크 1차 검수를 통과하면 여기에 승인 대기로 올라옵니다.');
+      : (visibleCount ? '이 상태의 MP4가 없습니다.' : '아직 등록된 MP4가 없습니다. W1 긴급 편성이나 사전제작 슬롯이 영상을 만들고 마크 1차 검수를 통과하면 여기에 승인 대기로 올라옵니다.');
     box.innerHTML = '<div class="mp4-empty">' + empty + '</div>';
     return;
   }
