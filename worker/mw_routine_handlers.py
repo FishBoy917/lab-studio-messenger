@@ -334,6 +334,10 @@ def handle_dashboard(ctx: dict) -> dict:
             log("WARN", f"트래픽 수집 요청 실패: {str(error)[:160]}")
         deadline = time.time() + 110
         while time.time() < deadline:
+            try:
+                db.q("select app_private.yt_collect() as step")
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"트래픽 수집 마무리 실패: {str(error)[:120]}")
             time.sleep(10)
             snaps = latest_snapshot()
             captured = _ts_kst(snaps[0].get("captured_at") or "") or now
@@ -362,10 +366,7 @@ def handle_dashboard(ctx: dict) -> dict:
     else:
         line_warn = "이전 스냅샷이 없어 증감 비교 없음"
 
-    next_min = 28 if now.minute < 28 else (58 if now.minute < 58 else 28)
-    next_hour = now.hour if now.minute < 58 else (now.hour + 1) % 24
-    line_next = (f"30분마다 Supabase 자동 수집 · 다음 회차 {next_hour:02d}:{next_min:02d} · "
-                 f"상품 수는 20:45 제휴 동기화 슬롯이 갱신")
+    line_next = "09·14·20시 대시보드와 트래픽 [새로고침] 때 갱신 · 상품 수는 20:45 제휴 동기화 슬롯이 갱신"
 
     eval_lines = [{"kind": "up", "text": line_up},
                   {"kind": "warn", "text": line_warn},

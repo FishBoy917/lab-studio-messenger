@@ -2,7 +2,8 @@
    traffic.js — 📊 채널 트래픽 탭 렌더링
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    ===================================================================== */
-import { $, state, shortWhen } from './core.js';
+import { $, state, shortWhen, supabase } from './core.js';
+import { refreshAll } from './data.js';
 import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js';
 
 
@@ -231,3 +232,26 @@ export function renderTraffic() {
     root.append(card);
   }
 }
+let trRefreshing = false;
+async function refreshTrafficLive() {
+  const btn = $("tr-refresh");
+  if (!btn || trRefreshing) return;
+  trRefreshing = true; btn.disabled = true; btn.textContent = "⏳ 갱신 중…";
+  let ok = false, errMsg = "";
+  try {
+    for (let i = 0; i < 20; i++) {
+      const { data, error } = await supabase.rpc("refresh_channel_traffic");
+      if (error) throw error;
+      if (data && data.done) { ok = true; break; }
+      if (data && data.failed) throw new Error(data.error || "YouTube 응답 실패");
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    if (!ok) throw new Error("시간 초과 — 잠시 뒤 다시 눌러 주세요");
+    await refreshAll();
+  } catch (err) { errMsg = err && err.message ? err.message : String(err); }
+  btn.disabled = false; btn.textContent = ok ? "✅ 갱신됨" : "⚠ 실패";
+  btn.title = ok ? "지금 유튜브에서 6채널 최신 수치를 다시 받아옵니다" : errMsg;
+  setTimeout(() => { btn.textContent = "🔄 새로고침"; }, 2000);
+  trRefreshing = false;
+}
+document.addEventListener("click", (e) => { if (e.target && e.target.id === "tr-refresh") refreshTrafficLive(); });
