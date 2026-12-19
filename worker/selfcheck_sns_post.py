@@ -52,7 +52,7 @@ try:
     check("validate_draft daily 1st person", 
           S.validate_draft(daily_row) == (False, "first_person"))
     
-    ad_row = {"kind": "ad", "body": "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.", "link_url": "https://example.com"}
+    ad_row = {"kind": "ad", "body": "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다. 링크: https://example.com", "link_url": "https://example.com"}
     check("validate_draft ad ok", S.validate_draft(ad_row) == (True, ""))
     
     ad_row["body"] = "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. 자세한 내용은 아래 링크에서 확인하세요."
