@@ -704,6 +704,126 @@ def touch_agent(db, status: str, note: str, agent_key: str = AGENT_KEY) -> None:
         pass
 
 
+# ---------------------------------------------------------------- 3단 동시 중단 (보류·취소·반려)
+STOP_STATUSES = ("on_hold", "cancelled", "canceled", "rejected")
+_ACTIVE = {"task_id": "", "pids": []}
+_STOP_RECORDED: set = set()
+
+
+def procs_path() -> Path:
+    base = BASE_DIR / "state"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return base / "rogi_procs.json"
+
+
+def write_procs() -> None:
+    """실행 중 지시 id 와 자식 PID 목록 — 워커 감시 스레드가 5초마다 읽는다."""
+    try:
+        if not _ACTIVE.get("task_id"):
+            return
+        procs_path().write_text(
+            json.dumps({"task_id": _ACTIVE["task_id"], "pids": list(_ACTIVE.get("pids") or []),
+                        "at": now_iso()}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_procs() -> None:
+    try:
+        procs_path().unlink()
+    except OSError:
+        pass
+
+
+def kill_pid_tree(pid: int) -> None:
+    if not pid:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=30)
+        else:
+            os.kill(int(pid), 9)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def task_status(db, task_id: str) -> str:
+    try:
+        rows = db.q(f"select status from public.tasks where id = {lit(task_id)}::uuid")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"지시 상태 재확인 실패 {task_id[:8]}: {str(error)[:120]}")
+        return ""
+    if isinstance(rows, list) and rows:
+        return str(rows[0].get("status") or "")
+    return ""
+
+
+def record_abort(db, task_id: str, status: str, source: str = "rogi_runner") -> None:
+    """보류·취소·반려 감지 — task_events('aborted') 1건 + agents idle (지시당 한 번만)."""
+    if task_id in _STOP_RECORDED:
+        return
+    _STOP_RECORDED.add(task_id)
+    details = {"reason": f"task_status_{status}", "source": source, "status": status}
+    sql = ("insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, actor_id, details) "
+           f"values ({lit(task_id)}::uuid, 'aborted', 'in_progress', {lit(status)}, 'agent', "
+           f"(select id from public.agents where agent_key = {lit(AGENT_KEY)}), "
+           f"{lit(json.dumps(details, ensure_ascii=False))}::jsonb)")
+    try:
+        db.q(sql)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"중단 기록 실패 {task_id[:8]}: {str(error)[:120]}")
+    note = f"지시 중단({status}) — {task_id[:8]} 실행 종료"
+    touch_agent(db, "idle", note, agent_key=AGENT_KEY)
+    try:
+        db.q("update public.agents set status = 'idle', status_note = " + lit(note[:200])
+             + ", status_at = now() where agent_key = 'cody' and status = 'working'")
+    except Exception:  # noqa: BLE001
+        pass
+    log("INFO", f"지시 중단 {task_id[:8]} — status={status} · 자식 프로세스 종료 · agents idle")
+
+
+def stopped_or_none(db, task_id: str, source: str = "rogi_runner") -> str | None:
+    """보류·취소·반려로 바뀌었으면 종료 조치 후 그 status 를 돌려준다(아니면 None)."""
+    status = task_status(db, task_id)
+    if status and status not in ("pending", "in_progress"):
+        for pid in list(_ACTIVE.get("pids") or []):
+            kill_pid_tree(int(pid))
+        _ACTIVE["pids"] = []
+        record_abort(db, task_id, status, source=source)
+        clear_procs()
+        return status
+    return None
+
+
+def watchdog_tick(db) -> None:
+    """메신저 워커 감시 스레드(5초)가 부른다 — 실행 중 지시가 보류·취소·반려됐으면 자식 종료."""
+    task_id = ""
+    pids: list = []
+    path = procs_path()
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            task_id = str(data.get("task_id") or "")
+            pids = [int(x) for x in (data.get("pids") or []) if str(x).isdigit()]
+        except (OSError, ValueError):
+            pass
+    if not task_id:
+        return
+    status = task_status(db, task_id)
+    if status not in STOP_STATUSES:
+        return
+    for pid in pids:
+        kill_pid_tree(pid)
+    if _ACTIVE.get("task_id") == task_id:
+        _ACTIVE["pids"] = []
+    record_abort(db, task_id, status, source="rogi_stop_watchdog")
+    clear_procs()
+    log("INFO", f"감시 종료 — 지시 {task_id[:8]} status={status}")
+
+
 def reassign_task(db, task_id: str, member: str) -> None:
     """전산팀 자동배분 결과를 tasks.assignee 에 남긴다(로기 ↔ 코디)."""
     member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
@@ -1513,6 +1633,9 @@ def _run_tree(argv: list[str], cwd: str, timeout: int, env: dict | None = None):
         proc = subprocess.Popen(argv, **kwargs)
     except OSError as error:
         return None, b"", b"", str(error)
+    if _ACTIVE.get("task_id"):
+        _ACTIVE.setdefault("pids", []).append(proc.pid)
+        write_procs()
     try:
         out, err = proc.communicate(timeout=timeout)
         return proc.returncode, out or b"", err or b"", ""
@@ -1532,6 +1655,11 @@ def _run_tree(argv: list[str], cwd: str, timeout: int, env: dict | None = None):
         except Exception:  # noqa: BLE001
             out, err = b"", b""
         return -9, out or b"", err or b"", "timeout"
+    finally:
+        pids = _ACTIVE.get("pids") or []
+        if proc.pid in pids:
+            pids.remove(proc.pid)
+            write_procs()
 
 
 def _run_cli_engine(kind: str, argv: list[str], repo: Path, repo_name: str, timeout: int,
@@ -1802,6 +1930,10 @@ def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: 
     task_id = task["id"]
     title = (task.get("title") or "").strip()[:120]
     member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    stopped = stopped_or_none(db, task_id)
+    if stopped:
+        revert_tree(repo, list(changed))
+        return "stopped"
     tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
     tmpdir.mkdir(parents=True, exist_ok=True)
     problems = []
@@ -1905,6 +2037,10 @@ def try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, st
             cli = run_agy_cli(repo, repo_name, instruction, title, member=member)
         else:
             cli = run_gemini_cli(repo, repo_name, instruction, title, member=member)
+        stopped = stopped_or_none(db, task["id"])
+        if stopped:
+            revert_tree(repo, list(cli.get("files") or []))
+            return "stopped"
         if not cli.get("ok"):
             log("INFO", f"{key} 경로 미사용 — {cli.get('note') or '사유 없음'} → 다음 엔진")
             note_engine_failure(state, key, (cli.get("output") or "") + " " + (cli.get("note") or ""), 1800)
@@ -1966,6 +2102,9 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
         return hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run, large_files or picked,
                                        "Gemini 무료 한도 휴식 중")
 
+    stopped = stopped_or_none(db, task_id)
+    if stopped:
+        return "stopped"
     try:
         data, model = make_patch(instruction, title, contents, repo, state, allow_groq=allow_groq)
     except AllEnginesBlocked as error:
@@ -1998,6 +2137,9 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
                     f"저장소를 더 좁혀 다시 지시해 주시면 바로 재시도하겠습니다.", task_id, agent_key=member)
         return "on_hold"
 
+    stopped = stopped_or_none(db, task_id)
+    if stopped:
+        return "stopped"
     summary = str(data.get("summary") or "").strip()[:300]
     try:
         updated, originals, notes = apply_patch(repo, data, set(contents))
@@ -2136,6 +2278,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
     kind_note = "UI·대형파일" if member == "cody" else "Python·SQL·작은 모듈"
     log("INFO", f"지시 시작 {task_id[:8]}: {title} [담당 {member_name} · {kind_note}]")
+    _ACTIVE["task_id"] = task_id
+    _ACTIVE["pids"] = []
+    write_procs()
 
     repo, repo_name = pick_repo(task)
     if not (repo / ".git").exists():
@@ -2179,7 +2324,14 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     #    (OPENROUTER_API_KEY 가 .env 에 있을 때만)
     if (freelance_ready() and engine_available(state, "freelance") and (big or had_failure)
             and not _recently_failed_freelance(state, task_id)):
+        stopped = stopped_or_none(db, task_id)
+        if stopped:
+            return "stopped"
         fr = run_aider_freelance(repo, repo_name, instruction, title, member, state)
+        stopped = stopped_or_none(db, task_id)
+        if stopped:
+            revert_tree(repo, list(fr.get("files") or []))
+            return "stopped"
         if fr.get("ok"):
             cost = fr.get("cost")
             note = f" · ${cost:.4f}" if cost is not None else ""
@@ -2196,6 +2348,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     # ② 무료 팀 엔진 — 한쪽이 한도(429)면 대기 없이 곧바로 다음 엔진으로 인계(폴백)
     #    코디(UI·대형파일): OpenCode 무료 CLI → agy → gemini-cli → (폴백) Gemini API → Groq API
     #    로기(Python·SQL): Gemini API → Groq API → (폴백) OpenCode 무료 CLI → agy → gemini-cli
+    stopped = stopped_or_none(db, task_id)
+    if stopped:
+        return "stopped"
     if member == "cody":
         res = try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, state, dry_run)
         if res:
@@ -2327,6 +2482,9 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         started = (started + [task["id"]])[-200:]
         state["started"] = started
     result = run_task(db, task, False, state)
+    _ACTIVE["task_id"] = ""
+    _ACTIVE["pids"] = []
+    clear_procs()
     task_fails = state.setdefault("task_fails", {})
     if result in ("completed", "review"):
         runs.append(now_iso())
