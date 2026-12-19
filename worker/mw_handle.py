@@ -64,9 +64,9 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     # 현황 블록은 현황 질문(진행·대기·지시·순위 등)일 때만 읽는다 — Gems 개인 대화에는 넣지 않는다.
     use_live = (not gem) and needs_live_context(body)
     
-    # 마크에게 드라이브 조사 요청이 있으면 파일 목록 조회
+    # 마크·모아에게 드라이브 조사 요청이 있으면 파일 목록 조회
     drive_files = []
-    if agent_key == "mark" and ("[드라이브 조사]" in body or "구글 드라이브" in body or "드라이브 조사" in body):
+    if agent_key in ("mark", "moa") and ("[드라이브 조사]" in body or "구글 드라이브" in body or "드라이브 조사" in body):
         try:
             drive_files = list_files(limit=30)
         except Exception as error:

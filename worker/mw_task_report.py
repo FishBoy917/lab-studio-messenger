@@ -119,6 +119,16 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
 def generate_task_report(task: dict, agent_key: str) -> tuple[str, str, list[str]]:
     """(보고서 본문, 모델 라벨, 출처 URL 목록). 그라운딩 → Gemini 무료 모델 순차 → Groq 폴백."""
     persona, prompt = build_task_report_prompt(task, agent_key)
+    if agent_key == "moa" and "드라이브" in ((task.get("title") or "") + " " + (task.get("description") or "")):
+        try:
+            from mw_gdrive import list_files
+            files = list_files(limit=30)
+            lines = ["", "[구글 드라이브 최근 파일 목록]"]
+            for item in files[:30]:
+                lines.append("- " + str(item.get("name") or "(이름 없음)") + " (수정 " + str(item.get("modifiedTime") or "")[:10] + ")")
+            prompt = prompt + "\n".join(lines)
+        except Exception as error:
+            log("WARN", f"모아 드라이브 목록 조회 실패: {error}")
     errors: list[str] = []
     # 1) Google Search 그라운딩 — 되면 실제 출처가 붙는다(무료 한도 소진 시 빠르게 건너뜀)
     try:
