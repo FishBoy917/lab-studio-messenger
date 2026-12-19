@@ -5,17 +5,10 @@
 import { $, state, shortWhen } from './core.js';
 import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js';
 
-// 트래픽 탭 기준 시간 선택 — 드롭다운을 바꾸면 그 스냅샷 기준으로 다시 그린다.
-document.addEventListener("change", (e) => {
-  if (e.target && e.target.id === "tr-snap") {
-    state.trafficSelected = e.target.value;
-    renderTraffic();
-  }
-});
 
 export function renderTraffic() {
   const rows = state.trafficList.length ? state.trafficList : (state.traffic ? [state.traffic] : []);
-  const snap = rows.find((r) => r.id === state.trafficSelected) || rows[0] || state.traffic;
+  const snap = rows[0] || state.traffic;
   const payload = snap?.payload ?? null;
   const root = $("tr-channels");
   const num = (v) => Number(v || 0);
@@ -36,7 +29,6 @@ export function renderTraffic() {
     $("tr-ali-delta")?.replaceChildren();
     const noBase = $("tr-baseline");
     if (noBase) { noBase.textContent = ""; noBase.classList.add("hidden"); }
-    $("tr-snap")?.classList.add("hidden");
     $("tr-eval")?.classList.add("hidden");
     $("tr-note")?.classList.add("hidden");
     root.replaceChildren();
@@ -62,18 +54,6 @@ export function renderTraffic() {
   $("tr-views").textContent = totalViews.toLocaleString("ko-KR");
   $("tr-views-sub").textContent = `${channels.length}채널 조회 · 구독자 합계 ${subsTotal}명`;
 
-  // 기준 시간 선택 칸 (스냅샷이 2건 이상일 때만 보인다)
-  const sel = $("tr-snap");
-  if (sel) {
-    sel.replaceChildren(...rows.map((r) => {
-      const o = document.createElement("option");
-      o.value = r.id;
-      o.textContent = kstLabel(r.captured_at);
-      return o;
-    }));
-    sel.value = snap.id;
-    sel.classList.toggle("hidden", rows.length < 2);
-  }
 
   // 전일 같은 시간대(없으면 같은 날 직전) 대비 증감
   const base = pickBaseRow(rows, snap);
@@ -143,11 +123,11 @@ export function renderTraffic() {
   ]);
 
   const captured = payload.captured_at || snap?.captured_at;
-  $("tr-headmeta").textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${payload.source}` : ""}` : "";
+  $("tr-headmeta").textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${String(payload.source || "").replace(/\s*·?\s*Supabase\s*스케줄\s*\(30분\)/g, "").trim()}` : ""}` : "";
 
   // 상단 평가 박스 — 긴 note는 아래 '집계 기준·비고'로 접어 중복을 없앤다.
   renderTrafficEval(snap, payload, channels, base, baseViews);
-  const noteText = String(payload.note || "").trim();
+  const noteText = String(payload.note || "").replace(/[^.]*30분[^.]*\.?/g, " ").replace(/\s+/g, " ").trim();
   const noteEl = $("tr-note");
   const noteBody = $("tr-note-body");
   if (noteEl && noteBody) {

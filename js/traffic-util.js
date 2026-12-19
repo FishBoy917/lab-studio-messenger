@@ -230,7 +230,7 @@ export function renderTrafficEval(snap, payload, channels, base, baseViews) {
   const lines = manual.lines.length ? manual.lines : autoEvalLines(channels, base, baseViews, payload);
   list.replaceChildren();
   if (!lines.length) { box.classList.add("hidden"); if (whenEl) whenEl.textContent = "-"; return; }
-  for (const line of lines) {
+  for (const line of lines.filter(l => !l.text.includes("30분"))) {
     const row = document.createElement("div");
     row.className = "eval-line";
     const k = document.createElement("span");
