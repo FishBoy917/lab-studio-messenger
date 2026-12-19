@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -24,6 +25,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 try:
@@ -68,6 +70,9 @@ KO_EN = [
     ("오토바이", "scooter"), ("헬멧", "helmet"), ("정산", "earnings"), ("세금", "tax"), ("보험", "insurance"),
     ("복지", "welfare"), ("연금", "pension"), ("지원금", "support grant"), ("쇼핑", "shopping"),
     ("가격", "price tag"), ("할인", "discount"), ("정리", "organizing"), ("수납", "storage box"),
+    ("착시", "optical illusion"), ("그림자", "shadow"), ("체커", "checkerboard"), ("체커보드", "checkerboard"),
+    ("회색", "gray squares"), ("바둑판", "checkerboard"), ("나선", "spiral illusion"), ("평행", "parallel lines illusion"),
+    ("동심원", "concentric circles"),
 ]
 
 
@@ -180,9 +185,105 @@ def _commons_credit(page: dict, title: str, lic: str) -> str:
     return f"Wikimedia Commons — {title} ({lic})"
 
 
-def _from_commons(queries: list[str], out: Path, skip: set | None = None) -> dict | None:
+def _load_mismatch_skip() -> set[str]:
+    """Load titles of previously mismatched images (expired entries removed)."""
+    skip_file = ASSET_ROOT.parent / "a1_mismatch_skip.json"
+    if not skip_file.exists():
+        return set()
+    
+    try:
+        with open(skip_file, encoding="utf-8") as f:
+            data = json.load(f)
+        today = datetime.now().date().isoformat()
+        expired = [k for k, v in data.items() if v < today]
+        if expired:
+            data = {k: v for k, v in data.items() if k not in expired}
+            with open(skip_file, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+        return set(data.keys())
+    except Exception:
+        return set()
+
+def _add_mismatch_skip(title: str) -> None:
+    """Add a title to mismatch skip list (expires in 7 days)."""
+    skip_file = ASSET_ROOT.parent / "a1_mismatch_skip.json"
+    data = {}
+    if skip_file.exists():
+        try:
+            with open(skip_file, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            pass
+    
+    expire_date = (datetime.now() + timedelta(days=7)).date().isoformat()
+    data[title] = expire_date
+    
+    try:
+        with open(skip_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
+    """Verify image matches scene using Gemini vision API."""
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key or not path.exists():
+        return None
+    
+    try:
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        
+        prompt = ("You check whether a stock photo fits one YouTube Shorts scene.\n"
+                 f"Scene script: {scene.get('text', '')} {scene.get('tts', '')}\n"
+                 f"Expected image: {scene.get('image_prompt', '') or topic}\n"
+                 "Does this image actually show the scene? Reply only YES or NO.")
+        
+        models = ["gemini-2.5-flash", "gemini-flash-latest"]
+        for model in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+                        {"text": prompt}
+                    ]
+                }],
+                "temperature": 0
+            }
+            
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    result = json.loads(resp.read().decode("utf-8"))
+                    text = result.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip().upper()
+                    if "YES" in text:
+                        return True
+                    if "NO" in text:
+                        return False
+            except urllib.error.HTTPError as e:
+                if e.code == 429:  # Rate limited
+                    time.sleep(1)
+                    continue
+                return None
+            except Exception:
+                return None
+        
+        return None
+    except Exception:
+        return None
+
+def _from_commons(queries: list[str], out: Path, skip: set | None = None, scene: dict | None = None, topic: str = "") -> dict | None:
     """Wikimedia Commons 실사 — 사진(jpg/png) + CC0/PD/CC BY/BY-SA. 쿼리 후보를 차례로 시도(이미 쓴 사진은 건너뜀)."""
     skip = skip or set()
+    skip.update(_load_mismatch_skip())
+    
     for query in queries:
         if not query.strip():
             continue
@@ -199,40 +300,70 @@ def _from_commons(queries: list[str], out: Path, skip: set | None = None) -> dic
                 data = json.loads(resp.read().decode("utf-8"))
         except Exception:  # noqa: BLE001
             continue
+        
         pages = ((data.get("query") or {}).get("pages") or {}).values()
         for page in pages:
             title = str(page.get("title") or "")
-            low = title.lower()
-            if not low.endswith((".jpg", ".jpeg", ".png")):
+            if title in skip:
                 continue
-            # 검색어 토큰이 파일 제목에 하나도 없으면 무관 사진(예: winter growing → Big Mac)으로 보고 거른다
-            if toks and not any(t in low for t in toks):
-                continue
+                
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata") or {}
             lic = str((meta.get("LicenseShortName") or {}).get("value") or "").strip()
             if not _license_ok(lic):
                 continue
-            if title in skip:
-                continue
+                
             if int(info.get("width") or 0) < 800 or int(info.get("height") or 0) < 600:
                 continue
+                
             thumb = str(info.get("thumburl") or "")
             if not thumb:
                 continue
+                
+            # Get description from metadata
+            desc = str((meta.get("ImageDescription") or {}).get("value") or "")
+            desc = __import__("re").sub(r"<[^>]+>", "", desc)  # Remove HTML tags
+            
+            # 1st stage filter: description contains query tokens or is empty
+            if toks and desc:
+                desc_toks = set(__import__("re").findall(r"[a-z]{3,}", desc.lower()))
+                if not any(t in desc_toks for t in toks):
+                    continue
+                    
             try:
                 req = urllib.request.Request(thumb, headers={**UA, "User-Agent": "lab-studio/1.0 (contact: fishboy917@gmail.com)"})
                 with urllib.request.urlopen(req, timeout=45) as resp:
                     raw = resp.read()
+                    
                 im = _to_vertical(Image.open(io.BytesIO(raw)))
                 tmp = out.with_suffix(".tmp.jpg")
                 im.save(tmp, "JPEG", quality=88, optimize=True)
+                
                 if _valid_image(tmp):
-                    os.replace(tmp, out)
-                    return {"source": "wikimedia", "credit": _commons_credit(page, title, lic)[:200]}
+                    # 2nd stage: vision verification if scene provided
+                    if scene and _vision_verify(scene, tmp, topic):
+                        os.replace(tmp, out)
+                        return {
+                            "source": "wikimedia",
+                            "credit": _commons_credit(page, title, lic)[:200],
+                            "desc": desc[:120],
+                            "match": "verified"
+                        }
+                    elif not scene:  # No scene = skip verification
+                        os.replace(tmp, out)
+                        return {
+                            "source": "wikimedia", 
+                            "credit": _commons_credit(page, title, lic)[:200],
+                            "desc": desc[:120],
+                            "match": ""
+                        }
+                        
                 tmp.unlink(missing_ok=True)
+                if scene:  # Only track mismatches when scene is provided
+                    _add_mismatch_skip(title)
             except Exception:  # noqa: BLE001
                 continue
+                
     return None
 
 
@@ -242,6 +373,14 @@ def build_queries(scene: dict, conf: dict, topic: str, index: int = 0) -> list[s
     iq = str(scene.get("image_query") or "").strip()
     if iq:
         out.append(iq)
+    
+    # Extract keywords from image_prompt (remove stopwords)
+    stopwords = {"a","an","the","of","in","on","with","and","or","to","for","is","are","that","this","view","shot","photo","image","picture"}
+    prompt = str(scene.get("image_prompt") or "")
+    prompt_keywords = [w for w in prompt.split() if len(w) >= 3 and w.lower() not in stopwords]
+    if prompt_keywords:
+        out.append(" ".join(prompt_keywords[:4]))
+    
     text = " ".join(str(x or "") for x in (topic, scene.get("text"), scene.get("tts")))
     hits: list[str] = []
     for ko, en in KO_EN:
@@ -249,10 +388,12 @@ def build_queries(scene: dict, conf: dict, topic: str, index: int = 0) -> list[s
             hits.append(en)
     if hits:
         out.append(" ".join(hits[:3]))
+    
     base_q = CHANNEL_QUERIES.get(conf.get("key") or "", [])
     if base_q:
         k = index % len(base_q)
         out.extend(base_q[k:] + base_q[:k])
+    
     seen: set[str] = set()
     uniq = []
     for q in out:
@@ -280,6 +421,47 @@ def _from_pool(channel_key: str, index: int, out: Path) -> dict | None:
         pass
     return None
 
+
+def verify_scene_images(script: dict, images: list[dict], conf: dict | None = None, 
+                       video_id: str = "", log_fn=None) -> list[dict]:
+    """Verify existing scene images match their scenes using vision API."""
+    if not images or not script.get("scenes"):
+        return images
+        
+    scenes = script["scenes"]
+    topic = str(script.get("title") or "")
+    
+    for rec in images:
+        if not rec.get("path"):
+            rec["match"] = "none"
+            continue
+            
+        path = Path(rec["path"])
+        if not path.exists():
+            rec["match"] = "none"
+            continue
+            
+        scene = scenes[rec["scene"] - 1]
+        verified = _vision_verify(scene, path, topic)
+        rec["match"] = "verified" if verified else "mismatch"
+        
+        if log_fn:
+            _log(log_fn, "INFO" if verified else "WARN", 
+                f"Vision 검증 {video_id[:8]} #{rec['scene']} → {'일치' if verified else '불일치'}")
+    
+    # Update manifest if video_id provided
+    if video_id:
+        outdir = ASSET_ROOT / str(video_id)
+        manifest_path = outdir / "images.json"
+        try:
+            manifest_path.write_text(
+                json.dumps(images, ensure_ascii=False, indent=1), 
+                encoding="utf-8"
+            )
+        except Exception:
+            pass
+            
+    return images
 
 def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
                         force: bool = False) -> list[dict]:
@@ -315,9 +497,9 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             continue
         seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
         # ① Wikimedia Commons 실사(빠름·무료) → ② Pollinations 무료 AI(45초 1장 한도라 느림) → ③ 로컬 실사 풀
-        got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles)
+        got = _from_commons(build_queries(sc, conf, topic, i), out, skip=used_titles, scene=sc, topic=topic)
         if got:
-            rec.update(path=str(out), **got)
+            rec.update(path=str(out), match="", **got)
             ct = str(got.get("credit") or "")
             if " — " in ct:
                 used_titles.add(ct.split(" — ")[-1].rsplit(" (", 1)[0])
