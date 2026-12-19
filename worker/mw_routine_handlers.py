@@ -885,6 +885,34 @@ def handle_pre_source(ctx: dict) -> dict:
             break
     return _pre_source_finish(db, targets, approved, rejected, round_log, rounds)
 
+
+def _pre_source_candidates(db, ch: str, rejected: set, need: int) -> list:
+    """commerce_products full·active 후보 — 당일 탈락(rejected) id 제외, 무작위 need건."""
+    excl = ", ".join(lit(x) for x in sorted(rejected)) or "''"
+    rows = db.q("select * from public.commerce_products where channel = " + lit(ch) +
+                " and active = true and detail_status = 'full' and id::text not in (" + excl + ")"
+                " order by random() limit " + str(int(need)))
+    return rows if isinstance(rows, list) else []
+
+
+def _pre_source_meeting(db, now, ch: str, row: dict) -> dict:
+    """후보 1건 → run_production_meeting. 이미지 절대경로·product_info 구성."""
+    from mw_a1_meeting import run_production_meeting
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    imgs = [os.path.join(root, str(x).replace("/", os.sep)) for x in (row.get("images") or []) if str(x).strip()]
+    job = {"channel": ch, "channel_name": CHANNELS[ch]["name"], "topic": row.get("title") or "",
+           "title": row.get("title") or "", "memo": str(row.get("subtitle") or ""),
+           "link": str(row.get("affiliate_url") or ""),
+           "images": [{"src": p, "kind": "product"} for p in imgs],
+           "product_info": {"specs": row.get("specs"), "selling_points": row.get("selling_points"),
+                            "cautions": row.get("cautions"), "shipping_fee": row.get("shipping_fee"),
+                            "delivery_days": row.get("shipping_days"), "origin": row.get("origin")}}
+    try:
+        return run_production_meeting(db, job, {"key": ch, "name": CHANNELS[ch]["name"]}, now.date())
+    except Exception as error:  # noqa: BLE001
+        return {"result": "blocked", "reasons": ["제작회의 오류: " + str(error)[:160]]}
+
+
 # ================================================================ 등록표
 HANDLERS = {
     "ledger": handle_ledger,
