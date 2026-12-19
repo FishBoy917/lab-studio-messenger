@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 
 # ---------------------------------------------------------------- 직원 정의
@@ -125,6 +126,9 @@ SHARED_FOLDERS = (
 )
 
 SYSTEM_RULES = FACT_LINES + "\n\n" + SHARED_FOLDERS + "\n\n" + LAB_CHARTER + "\n\n" + WORK_TIMETABLE + "\n\n" + SOURCING_RULES
+
+SOURCING_MIN_AVAIL_MB = int(os.environ.get("LAB_SOURCING_MIN_AVAIL_MB", "350"))
+SOURCING_PLAN_B = os.environ.get("LAB_SOURCING_PLAN_B", "1") == "1"
 
 AGENTS = {
     "moa": {

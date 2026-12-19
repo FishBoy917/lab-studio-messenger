@@ -933,7 +933,10 @@ def _pre_source_candidates(db, ch: str, rejected: set, need: int) -> list:
     """commerce_products full·active 후보 — 당일 탈락(rejected) id 제외, 무작위 need건."""
     excl = ", ".join(lit(x) for x in sorted(rejected)) or "''"
     rows = db.q("select * from public.commerce_products where channel = " + lit(ch) +
-                " and active = true and detail_status = 'full' and id::text not in (" + excl + ")"
+                " and active = true and detail_status = 'full' and id::text not in (" + excl + ")" +
+                " and cost is not null and cost > 0 and jsonb_array_length(coalesce(images,'[]'::jsonb)) >= 2" +
+                " and coalesce(shipping_fee, -1) >= 0 and coalesce(shipping_days,'') <> ''" +
+                " and coalesce(origin,'') <> ''" +
                 " order by random() limit " + str(int(need)))
     return rows if isinstance(rows, list) else []
 
@@ -984,7 +987,19 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
     if total < 4:
         parts.append("미달 " + str(4 - total) + "건")
         try:
-            db.q(ins + lit("[소싱 보완] 쇼핑 2채널 사전 소싱 미달 " + str(4 - total) + "건") + ", " + lit("21:00 사전 소싱 합격 " + str(total) + "건: " + ", ".join(parts) + " · commerce_products full 상품의 실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지/인증을 보완해 주세요.") + ", 'pending', '모아'" + who)
+            short_channels = [c for c in targets if len(approved[c]) < targets[c]]
+            slugs = [r.get("slug") for c in targets for r in approved[c] if r.get("slug")]
+            sourcing_task = db.q(ins + lit("[소싱 보완] 쇼핑 2채널 사전 소싱 미달 " + str(4 - total) + "건") + ", " + 
+                lit("21:00 사전 소싱 합격 " + str(total) + "건: " + ", ".join(parts) + 
+                " · commerce_products full 상품의 실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지/인증을 보완해 주세요." + 
+                "\n[SOURCING_TASK] " + json.dumps({
+                    "channel": short_channels,
+                    "need": 4 - total,
+                    "slugs": slugs,
+                    "plan_b_allowed": True,
+                    "source": "pre-source-2100"
+                }, ensure_ascii=False)) + ", 'pending', '모아'" + who + " returning id")
+            sourcing_task_id = sourcing_task[0]["id"] if isinstance(sourcing_task, list) and sourcing_task else None
         except Exception as e:  # noqa: BLE001
             log("WARN", "사전 소싱 보완 태스크 실패: " + str(e)[:120])
         try:
