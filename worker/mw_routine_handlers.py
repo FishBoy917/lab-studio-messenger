@@ -873,7 +873,8 @@ def handle_pre_source(ctx: dict) -> dict:
             need = targets[ch] - len(approved[ch])
             if need <= 0:
                 continue
-            for row in _pre_source_candidates(db, ch, rejected, need):
+            seen = rejected | {r["id"] for items in approved.values() for r in items}
+            for row in _pre_source_candidates(db, ch, seen, need):
                 result = _pre_source_meeting(db, now, ch, row)
                 if result.get("result") == "pass":
                     approved[ch].append(row)
