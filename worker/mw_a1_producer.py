@@ -415,7 +415,7 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             idx_last = len(scenes_out) - n_last + k
             scenes_out[idx_last]["image"] = product_imgs[k % len(product_imgs)]
             if idx_last < len(images):
-                images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products"}
+                images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products", "match": "verified"}
     script_json = {
         "title": script.get("title") or video_id,
         "voice": conf["voice"], "rate": rate_override or conf["rate"], "volume": "+0%",
@@ -499,6 +499,8 @@ def make_thumbnail(mp4: Path) -> Path:
 AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '마크'입니다. 첨부한 영상을 처음부터 끝까지 직접 보고 들은 것만 판정하세요. 추측 금지. JSON 외 텍스트는 절대 쓰지 마세요.
 영상 정보: 채널 {channel_name} · 제목 "{title}" · 요구 길이 {min_s}~{max_s}초 · 타겟 {target}
 장면 이미지: {images_note}
+장면 표(번호|대본|기대 이미지|실제 이미지):
+{scene_table}
 대본(내레이션 순서): {script}
 
 ① 재생·규격: 영상이 정상 재생되고 세로 9:16(1080×1920) 영상인가?
@@ -510,10 +512,11 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 ⑦ 움직임: 영상이 완전히 멈춘 정지 화면으로만 이어지지 않고 장면 전환이나 움직임이 있는가?
 ⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
 ⑨ 사물·실사 이미지: 장면마다 주제에 맞는 사물/실사 이미지(실사 사진·영상)가 실제로 보이는가? 배경 그라데이션·단색 바탕에 자막만 있고 주제에 맞는 사물/실사 이미지가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다.
+⑨-b 장면별 대본↔화면 내용 일치: 각 장면의 화면 그림이 그 장면의 대본·내레이션 내용을 실제로 설명하는가? 장면 표의 '기대 이미지'와 실제 화면이 하나라도 어긋나면 **무조건 fail**(예: 대본은 체커보드 두 칸인데 화면은 건물 사진).
 
-[판정 규칙] ①~⑨ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨(배경만 있고 사물이 없는 영상)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
+[판정 규칙] ①~⑨-b 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨·⑨-b(배경만 있거나 내용 불일치)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
 출력은 반드시 아래 JSON 하나만:
-{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}}}},"fatal_defects":[]}}
+{{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}},"item9b_scene_match":{{"pass":true,"evidence":"..","scenes":[{{"scene":1,"saw":"화면에 보인 것"}}]}}}},"fatal_defects":[]}}
 """
 
 # ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
@@ -567,9 +570,11 @@ def _gemini_upload_video(path: Path, key: str) -> str:
 
 
 def _valid_images(images_meta) -> list:
-    """meta.images 에서 실제 실사 사물 이미지(REAL_IMAGE_SOURCES)만 센다 — 2026-12-19 제작회의·마크 사전 차단 기준."""
+    """meta.images 에서 실제 실사 사물 이미지(REAL_IMAGE_SOURCES)이고 검증된(match=verified) 것만 센다."""
     return [row for row in (images_meta or [])
-            if isinstance(row, dict) and str(row.get("source") or "").strip().lower() in REAL_IMAGE_SOURCES]
+            if isinstance(row, dict) 
+            and str(row.get("source") or "").strip().lower() in REAL_IMAGE_SOURCES
+            and str(row.get("match") or "") == "verified"]
 
 
 def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float | None = None) -> dict:
@@ -594,11 +599,17 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
         }
     key = _gemini_key()
     narr = " ".join(f"({'%d' % i}) {s.get('tts') or s.get('text')}" for i, s in enumerate(script.get("scenes") or [], 1))
-    images_note = f"{len(valid_images)}장 / {len(images_meta)}장 (장면별 실사·시각 이미지)"
+    valid_images = _valid_images(images_meta)
+    scene_table = []
+    for i, scene in enumerate(script.get("scenes") or []):
+        img = (images_meta or [])[i] if i < len(images_meta or []) else {}
+        scene_table.append(f"{i+1}| 대본: {(scene.get('text') or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}")
+
     prompt = AUDIT_PROMPT.format(
         channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
         min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
-        images_note=images_note,
+        images_note=f"{len(valid_images)}장 / {len(images_meta)}장 (검증 통과 {len(valid_images)}장)",
+        scene_table="\n".join(scene_table[:8]),
     )
     uri = _gemini_upload_video(path, key)
     last_err = ""
@@ -796,6 +807,27 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             root_dir = Path(__file__).resolve().parent.parent
             script["product_images"] = [str(root_dir / str(r).lstrip("/")) for r in rel_imgs if str(r).strip()]
     job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
+
+    # 장면 정합성 사전 검증
+    try:
+        from mw_a1_images import ensure_scene_images, verify_scene_images
+        pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log)
+        pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
+        bad = [r for r in (pre_images or []) if str(r.get("match") or "") != "verified"]
+        if bad or not pre_images:
+            verdict = {"overall": "fail", "summary": "장면 이미지가 대본과 맞지 않아 렌더하지 않습니다(mismatch_images)",
+                      "items": {}, "fatal_defects": ["mismatch_images"], "model": "precheck:mismatch_images", "duration_probe": 0}
+            log("WARN", f"A1 장면 정합성 차단 {video_id[:8]} · {conf['name']} · {topic[:40]} — " + ", ".join(f"#{r.get('scene')} {r.get('match')}" for r in bad)[:160])
+            return {"ok": False, "video_id": video_id, "reason": "mismatch_images", "verdict": verdict,
+                    "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+                    "title": (script.get("title") or topic)[:120], "script": script}
+    except Exception as error:
+        verdict = {"overall": "fail", "summary": "장면 이미지 검증 중 오류가 발생했습니다",
+                  "items": {}, "fatal_defects": ["image_verify_error"], "model": "precheck:error", "duration_probe": 0}
+        log("WARN", f"A1 장면 검증 오류 {video_id[:8]}: {type(error).__name__}: {str(error)[:120]}")
+        return {"ok": False, "video_id": video_id, "reason": "image_verify_error", "verdict": verdict,
+                "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+                "title": (script.get("title") or topic)[:120], "script": script}
 
     mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, channel_name)
     job["bgm_used"] = bgm_used
