@@ -709,7 +709,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
                 """)
             
                 # 2. Delete parent's storage files (mp4·썸네일)
-                parent = _one(db, f"select video_url, thumb_url, file_path from public.mp4_reviews where id = {lit(parent_id)}::uuid")
+                parent = _one(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (select video_url, thumb_url, file_path from public.mp4_reviews where id = " + lit(parent_id) + "::uuid limit 1) t")
                 if parent:
                     try:
                         for url in [parent.get("video_url"), parent.get("thumb_url")]:
