@@ -17,7 +17,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 from mw_core import log, lit, KST
 from mw_gemini import call_gemini
 
@@ -38,7 +38,7 @@ DEFAULT_KEYWORDS = {
 
 def category_ok(channel: str, text: str) -> bool:
     """채널별 카테고리 필터링."""
-    text = text.lower()
+    text = (text or "").lower()
     if channel == "commafinds":
         if any(b in text for b in COMMAFINDS_BLOCK):
             return False
@@ -149,7 +149,7 @@ def fx_rate(currency: str) -> dict | None:
         try:
             with open(FX_CACHE, encoding="utf-8") as f:
                 cache = json.load(f)
-            if datetime.fromisoformat(cache["fetched_at"]) > datetime.now(KST) - datetime.timedelta(hours=24):
+            if datetime.fromisoformat(cache["fetched_at"]) > datetime.now(KST) - timedelta(hours=24):
                 return cache
         except:
             pass
@@ -194,13 +194,17 @@ def fx_rate(currency: str) -> dict | None:
 def generate_keywords(channel: str) -> list[str]:
     """채널별 키워드 생성."""
     system = "너는 Lab Studio 쇼핑 소싱 담당 모아다."
-    prompt = (
-        "채널 고정 카테고리 안에서만 한국어 키워드 5~8개를 JSON 배열로만 답하라. "
-        "commafinds → '직구(쉼표 직구템) 고정 카테고리: 캠핑/아웃도어, 차량/바이크 만"
-        "(비전자·KC 비대상, 충전·LED·무선·배터리 단어 제외)'. "
-        "comma → '국내(쉼표의자리) 고정 카테고리: 뷰티/화장품(올리브영 기준), "
-        "반려견/반려동물 만'."
-    )
+    if channel == "commafinds":
+        prompt = (
+            "채널 고정 카테고리: 직구(쉼표 직구템) — 캠핑/아웃도어, 차량/바이크 만"
+            "(비전자·KC 비대상, 충전·LED·무선·배터리 단어 제외). "
+            "한국어 키워드 5~8개를 JSON 배열로만 답하라."
+        )
+    elif channel == "comma":
+        prompt = (
+            "채널 고정 카테고리: 국내(쉼표의자리) — 뷰티/화장품(올리브영 기준), "
+            "반려견/반려동물 만. 한국어 키워드 5~8개를 JSON 배열로만 답하라."
+        )
     
     try:
         response = call_gemini(SOURCING_MODEL, system, prompt)
