@@ -919,14 +919,19 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     try:
         from mw_a1_images import ensure_scene_images, verify_scene_images
         pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log,
-                                         pre_images=custom_pre or None)
+                                         pre_images=custom_pre or None, alt=force_alt)
         pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
         bad = [r for r in (pre_images or []) if str(r.get("match") or "") != "verified"]
         if bad or not pre_images:
-            verdict = {"overall": "fail", "summary": "장면 이미지가 대본과 맞지 않아 렌더하지 않습니다(mismatch_images)",
-                      "items": {}, "fatal_defects": ["mismatch_images"], "model": "precheck:mismatch_images", "duration_probe": 0}
+            err_bad = [r for r in (pre_images or []) if str(r.get("match") or "") == "error"]
+            cause = "image_verify_error" if err_bad else "mismatch_images"
+            verdict = {"overall": "fail",
+                       "summary": ("장면 이미지 Vision 검증 중 오류가 발생했습니다(image_verify_error)" if err_bad
+                                   else "장면 이미지가 대본과 맞지 않아 렌더하지 않습니다(mismatch_images)"),
+                       "items": {}, "fatal_defects": [cause], "model": "precheck:" + cause, "duration_probe": 0}
             log("WARN", f"A1 장면 정합성 차단 {video_id[:8]} · {conf['name']} · {topic[:40]} — " + ", ".join(f"#{r.get('scene')} {r.get('match')}" for r in bad)[:160])
-            return {"ok": False, "video_id": video_id, "reason": "mismatch_images", "verdict": verdict,
+            return {"ok": False, "video_id": video_id, "reason": cause, "verdict": verdict,
+                    "failure_class": "transient", "fail_cause": cause,
                     "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
                     "title": (script.get("title") or topic)[:120], "script": script}
     except Exception as error:
@@ -934,6 +939,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                   "items": {}, "fatal_defects": ["image_verify_error"], "model": "precheck:error", "duration_probe": 0}
         log("WARN", f"A1 장면 검증 오류 {video_id[:8]}: {type(error).__name__}: {str(error)[:120]}")
         return {"ok": False, "video_id": video_id, "reason": "image_verify_error", "verdict": verdict,
+                "failure_class": "transient", "fail_cause": "image_verify_error",
                 "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
                 "title": (script.get("title") or topic)[:120], "script": script}
 
@@ -989,6 +995,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                    "duration_probe": round(duration or 0, 2)}
         log("WARN", f"A1 이미지 0장 사전 차단 {video_id[:8]} · {conf['name']} · {topic[:40]}")
         return {"ok": False, "video_id": video_id, "reason": "no_images", "verdict": verdict,
+                "failure_class": "transient", "fail_cause": "no_images",
                 "mp4": str(mp4), "video_url": "", "thumb_url": "", "duration": duration,
                 "job": job, "title": (script.get("title") or topic)[:120], "script": script}
 
@@ -1008,6 +1015,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     title = (script.get("title") or topic)[:120]
     if verdict.get("overall") != "pass":
         return {"ok": False, "video_id": video_id, "reason": "mark_fail", "verdict": verdict,
+                "failure_class": "deterministic", "fail_cause": "mark_fail",
                 "mp4": str(mp4), "video_url": video_url, "thumb_url": thumb_url, "duration": duration,
                 "job": job, "title": title, "script": script}
 
