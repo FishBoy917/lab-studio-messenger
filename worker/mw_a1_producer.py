@@ -48,7 +48,7 @@ CHANNELS = CHANNEL_CONFIG      # 6채널 설정 단일 기준(worker/mw_channel_
 FORMAT_VERSION = "v4 (구도F6+레고훅+BGM)"   # 대표님 지시 #56345 — BGM 적용 A1 파이프라인 생성 영상부터 v4 표기
 
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
-GEMINI_VIDEO_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash")
+GEMINI_VIDEO_MODELS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash", "gemini-flash-latest")
 
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 

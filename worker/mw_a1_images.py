@@ -274,7 +274,7 @@ def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
                  f"Expected image: {scene.get('image_prompt', '') or topic}\n"
                  "Does this image actually show the scene? Reply only YES or NO.")
         
-        models = ["gemini-2.5-flash", "gemini-flash-latest"]
+        models = ["gemini-3.5-flash-lite", "gemini-3-flash-preview"]
         for model in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             payload = {
@@ -284,7 +284,7 @@ def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
                         {"text": prompt}
                     ]
                 }],
-                "temperature": 0
+                "generationConfig": {"temperature": 0}
             }
             
             req = urllib.request.Request(
@@ -303,7 +303,7 @@ def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
                     if "NO" in text:
                         return False
             except urllib.error.HTTPError as e:
-                if e.code == 429:  # Rate limited
+                if e.code in (429, 404, 400):  # 한도·모델 없음·잘못된 요청 → 다음 모델로
                     time.sleep(1)
                     continue
                 return None
