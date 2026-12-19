@@ -561,8 +561,11 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 ⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
 ⑨ 사물·실사 이미지: 장면마다 주제에 맞는 사물/실사 이미지(실사 사진·영상)가 실제로 보이는가? 배경 그라데이션·단색 바탕에 자막만 있고 주제에 맞는 사물/실사 이미지가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다.
 ⑨-b 장면별 대본↔화면 내용 일치: 각 장면의 화면 그림이 그 장면의 대본·내레이션 내용을 실제로 설명하는가? 장면 표의 '기대 이미지'와 실제 화면이 하나라도 어긋나면 **무조건 fail**(예: 대본은 체커보드 두 칸인데 화면은 건물 사진).
+⑩ 화면 구도(공통): 9:16 세로 화면에서 주요 피사체가 한쪽으로 쏠리지 않고 중앙/구도가 안정적인가? 피사체가 프레임 밖으로 잘리거나 한쪽에 치우쳐 화면 절반 이상이 비어 있으면 fail.
+⑪ 채널별 QM 톤: 이 영상이 우리 채널의 감정선·어조·BGM 분위기·금기 기준에 맞는가? 금기사항을 어기면 fail.
+[채널 QM 톤 기준] {qm_tone}
 
-[판정 규칙] ①~⑨-b 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨·⑨-b(배경만 있거나 내용 불일치)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
+[판정 규칙] ①~⑪ 모두 pass 일 때만 overall 은 "pass" 입니다. 하나라도 fail 이면 overall 은 "fail" 이고 fatal_defects 에 이유를 적으세요. 특히 ⑨·⑨-b(배경만 있거나 내용 불일치)는 다른 항목이 모두 pass 여도 overall "fail"(무조건 반려)입니다.
 출력은 반드시 아래 JSON 하나만:
 {{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}},"item9b_scene_match":{{"pass":true,"evidence":"..","scenes":[{{"scene":1,"saw":"화면에 보인 것"}}]}}}},"fatal_defects":[]}}
 """
@@ -625,6 +628,24 @@ def _valid_images(images_meta) -> list:
             and str(row.get("match") or "") == "verified"]
 
 
+def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str:
+    """마크 검수 프롬프트 조립(LLM 호출 없음) — audit_video·selfcheck_qm_tone 공용."""
+    images_meta = [im for im in (images_meta or []) if isinstance(im, dict)]
+    valid_images = _valid_images(images_meta)
+    narr = " ".join(f"({'%d' % i}) {s.get('tts') or s.get('text')}" for i, s in enumerate(script.get("scenes") or [], 1))
+    scene_table = []
+    for i, scene in enumerate(script.get("scenes") or []):
+        img = images_meta[i] if i < len(images_meta) else {}
+        scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}")
+    return AUDIT_PROMPT.format(
+        channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
+        min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
+        images_note=f"{len(valid_images)}장 / {len(images_meta)}장 (검증 통과 {len(valid_images)}장)",
+        scene_table="\n".join(scene_table[:8]),
+        qm_tone=conf.get("qm_tone") or "",
+    )
+
+
 def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float | None = None) -> dict:
     """마크(Gemini) 1차 시청각 검수 → {overall, summary, items, model, fatal_defects, raw}.
 
@@ -646,19 +667,7 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
             "raw": "",
         }
     key = _gemini_key()
-    narr = " ".join(f"({'%d' % i}) {s.get('tts') or s.get('text')}" for i, s in enumerate(script.get("scenes") or [], 1))
-    valid_images = _valid_images(images_meta)
-    scene_table = []
-    for i, scene in enumerate(script.get("scenes") or []):
-        img = (images_meta or [])[i] if i < len(images_meta or []) else {}
-        scene_table.append(f"{i+1}| 대본: {(scene.get('text') or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}")
-
-    prompt = AUDIT_PROMPT.format(
-        channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
-        min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
-        images_note=f"{len(valid_images)}장 / {len(images_meta)}장 (검증 통과 {len(valid_images)}장)",
-        scene_table="\n".join(scene_table[:8]),
-    )
+    prompt = _audit_prompt(job, conf, script, images_meta)
     uri = _gemini_upload_video(path, key)
     last_err = ""
     for model in GEMINI_VIDEO_MODELS:
