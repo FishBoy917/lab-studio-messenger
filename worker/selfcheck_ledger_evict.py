@@ -34,7 +34,8 @@ def test_yt_set_private():
     }
     
     with patch('urllib.request.urlopen') as mock_urlopen:
-        mock_urlopen.return_value.read.return_value = json.dumps(test_data).encode()
+        mock_resp = mock_urlopen.return_value.__enter__.return_value
+        mock_resp.read.return_value = json.dumps(test_data).encode()
         result = H._yt_set_private("test123", "fake_token", test_data)
         
         # 요청 데이터 검증
