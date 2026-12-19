@@ -303,6 +303,8 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     link = job.get("link") or ""
     persona = ("당신은 유튜브 쇼츠 대본 작가입니다. 반드시 JSON 하나만 출력하세요.")
     english = _english_channel(conf)      # 2026-12-19: en-US 음성 채널(눈깜빡)은 영어 대본으로
+    if str(job.get("publish_track") or "") == "shop23":
+        extra_hint = (extra_hint + " / " if extra_hint else "") + "쇼핑 쇼츠다. 마지막 1~2장면은 상품 정보 안내 컷이다 — 메모의 상품 효과·스펙을 사실만 골라 쓰고 가격·할인·구매 유도 문구는 넣지 마라."
     common = (
         f"채널: {conf['name']} — 타겟: {conf['target']}\n"
         f"주제: {topic}\n"
@@ -406,6 +408,14 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         if idx < len(images) and images[idx].get("path"):
             item["image"] = images[idx]["path"]
         scenes_out.append(item)
+    product_imgs = [str(p) for p in (script.get("product_images") or []) if str(p) and Path(str(p)).exists()]
+    if product_imgs and scenes_out:
+        n_last = min(2, len(scenes_out))
+        for k in range(n_last):
+            idx_last = len(scenes_out) - n_last + k
+            scenes_out[idx_last]["image"] = product_imgs[k % len(product_imgs)]
+            if idx_last < len(images):
+                images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products"}
     script_json = {
         "title": script.get("title") or video_id,
         "voice": conf["voice"], "rate": rate_override or conf["rate"], "volume": "+0%",
@@ -488,7 +498,7 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 """
 
 # ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
-REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused")
+REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused", "product")
 
 
 def _gemini_key() -> str:
@@ -744,6 +754,13 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     log("INFO", f"A1 제작 시작 {video_id[:8]} · {conf['name']} · {topic[:50]} (수정 {revision_round}차)")
 
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
+    if str(job.get("publish_track") or "") == "shop23":
+        slug_m = re.search(r"slug:\s*([A-Za-z0-9_\-]+)", str(job.get("memo") or ""))
+        if slug_m:
+            prow = _one(db, "select json_agg(x) as rows from (select images from public.commerce_products where slug = " + lit(slug_m.group(1)) + " limit 1) x")
+            rel_imgs = prow.get("images") if isinstance(prow.get("images"), list) else []
+            root_dir = Path(__file__).resolve().parent.parent
+            script["product_images"] = [str(root_dir / str(r).lstrip("/")) for r in rel_imgs if str(r).strip()]
     job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
 
     mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, channel_name)
@@ -943,6 +960,16 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 if task_id:   # 반려된 소재는 다시 집히지 않게 rejected 로 남긴다
                     db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
                          f"where id = {lit(task_id)}::uuid and status = 'pending'")
+                    detail_check = (meeting.get("checks") or {}).get("product_detail") or {}
+                    if detail_check and not detail_check.get("pass"):
+                        try:
+                            db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                                 + lit("[소싱 보완] " + topic[:60] + " — 상품 상세 full 보완") + ", "
+                                 + lit("shop23 제작회의 반려: " + str(detail_check.get("reason") or "")[:300]
+                                       + " · 제작 대기열 task #" + task_id[:8] + " 반려 · commerce_products 의 detail_status 를 full(실물 이미지 · specs · selling_points)로 보완해 주세요.") + ", "
+                                 + "'pending', '모아', (select representative_user_id from app_private.settings where singleton))")
+                        except Exception as error:  # noqa: BLE001
+                            log("WARN", f"소싱 보완 태스크 회송 실패: {str(error)[:120]}")
                 continue
             verdict = result.get("verdict") or {}
             skipped.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
