@@ -9,6 +9,7 @@
 - generate_keywords: 채널별 키워드 생성
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -190,6 +191,174 @@ def fx_rate(currency: str) -> dict | None:
             except:
                 pass
         return None
+
+def _call(tool: str, params: dict, counts: dict) -> dict:
+    """도구 호출 상한 헬퍼 - counts["total"] >= 30 이거나 사이트별 카운트 >= 6 이면 차단."""
+    site_map = {
+        "naver_trending": "naver",
+        "itemscout_keyword": "itemscout", 
+        "wholesale_1688": "1688",
+        "domeggook_search": "domeggook",
+        "aliexpress_product": "aliexpress"
+    }
+    site = site_map.get(tool, "total")
+    
+    if counts["total"] >= 30 or counts.get(site, 0) >= 6:
+        return {"ok": False, "error": "tool_cap"}
+    
+    counts["total"] += 1
+    counts[site] = counts.get(site, 0) + 1
+    return browser_tool(tool, params)
+
+def run_sourcing_task(db, task, agent_key="moa") -> dict:
+    """소싱 태스크 실행 파이프라인 (1~3단계) - 키워드·네이버·아이템스카우트·원가."""
+    task_id = str(task.get("id") or "")
+    title = (task.get("title") or "").strip()
+    req = parse_request(task)
+    channels = [c for c in (req.get("channel") or []) if c in ("comma","commafinds")] or ["comma"]
+    need = max(1, int(req.get("need") or 2))
+    
+    counts = {"total": 0, "naver": 0, "itemscout": 0, "1688": 0, "domeggook": 0, "aliexpress": 0}
+    blocked = []
+    needs_login = []
+    notes = []
+    candidates = []
+    
+    # 1) 키워드 생성
+    keywords = {}
+    for ch in channels:
+        ch_keywords = [kw for kw in generate_keywords(ch) if category_ok(ch, kw)]
+        keywords[ch] = ch_keywords[:8] or DEFAULT_KEYWORDS.get(ch, [])
+    
+    # 2) 네이버 트렌딩
+    for ch in channels:
+        for kw in keywords[ch]:
+            nav = _call("naver_trending", {"limit": 30}, counts)
+            if isinstance(nav.get("data"), list):
+                # 카드 필터링 - 제목에 키워드 포함(2자 이상)
+                matched_cards = [
+                    card for card in nav["data"]
+                    if len(kw) >= 2 and kw in card.get("title", "")
+                ][:8]
+                
+                if matched_cards:
+                    candidates.extend({
+                        "channel": ch,
+                        "keyword": kw,
+                        "title": card.get("title"),
+                        "url": card.get("url"),
+                        "image_url": card.get("image_url"),
+                        "price": card.get("price"),
+                        "naver": {
+                            "rank": card.get("rank"),
+                            "url": card.get("url"),
+                            "title": card.get("title"),
+                            "price": card.get("price")
+                        }
+                    } for card in matched_cards)
+                    continue
+            
+            # 네이버 데이터 없거나 매칭 카드 0건
+            notes.append("naver_text")
+            candidates.append({
+                "channel": ch,
+                "keyword": kw,
+                "title": kw,
+                "url": "",
+                "image_url": None
+            })
+    
+    # 3) 아이템스카우트 경쟁 강도 체크
+    remaining_candidates = []
+    for cand in candidates:
+        isc = _call("itemscout_keyword", {"keyword": cand["keyword"]}, counts)
+        if isc.get("needs_login"):
+            needs_login.append("itemscout.io")
+            remaining_candidates.append(cand)
+            continue
+            
+        comp = isc.get("data", {}).get("competition")
+        if comp is not None and comp >= 1.0:
+            blocked.append({
+                "title": cand["title"],
+                "reason": "competition_high"
+            })
+            continue
+            
+        cand["itemscout"] = {
+            "keyword": cand["keyword"],
+            "product_count": isc.get("data", {}).get("product_count"),
+            "search_count": isc.get("data", {}).get("search_count"),
+            "competition": comp
+        }
+        remaining_candidates.append(cand)
+    
+    candidates = remaining_candidates
+    
+    # 4) 원가 조사
+    remaining_candidates = []
+    for cand in candidates:
+        cost = None
+        wholesale = None
+        
+        # 1688 이미지 검색 시도
+        if cand.get("image_url"):
+            w = _call("wholesale_1688", {"image_url": cand["image_url"]}, counts)
+            if isinstance(w.get("data"), list) and w["data"]:
+                price_cny = w["data"][0].get("price_cny_min")
+                if isinstance(price_cny, (int, float)):
+                    cost = math.ceil(price_cny * 300)  # 1위안=300원 고정
+                    wholesale = {
+                        "source": "1688",
+                        "price_cny": price_cny,
+                        "price_krw": cost,
+                        "rate": 300,
+                        "url": w["data"][0].get("url", "")
+                    }
+        
+        # 도매꾹 검색 시도
+        if not cost and cand["title"]:
+            d = _call("domeggook_search", {"keyword": cand["title"]}, counts)
+            if isinstance(d.get("data"), list) and d["data"]:
+                # 제목 토큰 겹치는 첫 항목
+                title_tokens = set(cand["title"].lower().split())
+                for item in d["data"]:
+                    item_title = item.get("title", "").lower()
+                    item_tokens = set(item_title.split())
+                    if title_tokens & item_tokens and isinstance(item.get("price_krw"), (int, float)):
+                        cost = item["price_krw"]
+                        wholesale = {
+                            "source": "domeggook",
+                            "price_krw": cost,
+                            "url": item.get("url", "")
+                        }
+                        break
+        
+        if not cost:
+            blocked.append({
+                "title": cand["title"],
+                "reason": "no_cost"
+            })
+            continue
+            
+        cand["cost"] = cost
+        cand["wholesale"] = wholesale
+        remaining_candidates.append(cand)
+    
+    candidates = remaining_candidates
+    
+    return {
+        "candidates": candidates,
+        "blocked": blocked,
+        "needs_login": needs_login,
+        "counts": counts,
+        "notes": notes,
+        "channels": channels,
+        "need": need,
+        "task_id": task_id,
+        "req": req,
+        "title": title
+    }
 
 def generate_keywords(channel: str) -> list[str]:
     """채널별 키워드 생성."""
