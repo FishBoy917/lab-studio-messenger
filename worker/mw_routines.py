@@ -613,6 +613,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[홍보 후속] mw_sns 처리 오류: {str(error)[:200]}")
 
+    # 2026-12-20: SNS 자동 게시 서버 이관 (#9db7cc80)
+    try:
+        from mw_sns_post import post_pending_sns
+        post_pending_sns(db, run_date, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"SNS 자동 게시 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
 
     # 2026-12-19: 매일 07:15 일일 스캔 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관(멱등·알림 없음)
