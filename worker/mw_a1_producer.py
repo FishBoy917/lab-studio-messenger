@@ -83,6 +83,24 @@ def _jsonb(value) -> str:
     return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
 
 
+def _job_retry_context(db, job: dict) -> dict:
+    """schedule_runs.evidence.fail — 이 슬롯의 자동 재시도 이력(force_alt·attempts). DB 오류는 조용히 {}."""
+    slot_key = str(job.get("slot_key") or "").strip()
+    run_date = str(job.get("run_date") or "").strip()[:10]
+    if not slot_key or not run_date:
+        return {}
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+                         "select coalesce(evidence, '{}'::jsonb) as evidence from public.schedule_runs "
+                         f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1 limit 1) x")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"재시도 이력 조회 실패 {slot_key}: {str(error)[:120]}")
+        return {}
+    ev = (rows[0].get("evidence") or {}) if rows else {}
+    fail = ev.get("fail") if isinstance(ev, dict) else {}
+    return fail if isinstance(fail, dict) else {}
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as handle:
@@ -854,8 +872,11 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         if meeting.get("result") != "pass":
             log("INFO", f"A1 제작 차단(제작회의) · {conf['name']} · {topic[:50]} — "
                         f"{'; '.join(str(r) for r in (meeting.get('reasons') or []))[:160]}")
+            _unavail = (str(meeting.get("model") or "") == "unavailable" or str(meeting.get("stage") or "") == "error")
             return {"ok": False, "reason": "meeting_blocked", "meeting": meeting, "job": job,
-                    "channel": conf["key"], "topic": topic}
+                    "channel": conf["key"], "topic": topic,
+                    "failure_class": "transient" if _unavail else "deterministic",
+                    "fail_cause": "meeting_unavailable" if _unavail else "meeting_blocked"}
         job["meeting"] = meeting
         log("INFO", f"제작회의 통과 · {conf['name']} · {topic[:50]} ({meeting.get('model')})")
 
@@ -871,6 +892,11 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     if mandatory_line:
         extra_hint = ((extra_hint + " / ") if extra_hint else "") + \
             f'화면 자막과 낭독에 다음 문장을 글자 그대로 반드시 포함: "{mandatory_line}"'
+    retry_ctx = _job_retry_context(db, job)
+    force_alt = bool(retry_ctx.get("force_alt"))
+    if force_alt:
+        extra_hint = ((extra_hint + " / ") if extra_hint else "") + \
+            "이전 시도 실패 — 같은 주제·대본은 유지하고 장면 image_query 는 다른 검색어로 보강하라(주제·소재 교체 금지)"
 
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     script = _apply_mandatory_line(script, mandatory_line)
