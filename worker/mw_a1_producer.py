@@ -1285,7 +1285,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                 except Exception as error:  # noqa: BLE001
                     log("WARN", f"소싱 보완 태스크 회송 실패: {str(error)[:120]}")
         return {"status": "skipped", "note": f"🚫 제작회의 차단 — {'; '.join(reasons)[:400]}", "link": "",
-                "evidence": {"blocked": True,
+                "evidence": {"blocked": True, "failure_class": "deterministic", "fail_cause": "meeting_blocked",
                              "gate": {"result": meeting.get("result") or "blocked", "model": meeting.get("model") or ""},
                              "channel": conf["key"], "channel_name": conf["name"], "topic": topic[:150],
                              "slot_key": slot_key, "rendered": False, "task_id": task_id, "publish_track": "shop23"}}
@@ -1299,6 +1299,8 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                          "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
                          "duration_sec": round(result.get("duration") or 0, 2), "channel": conf["key"],
                          "slot_key": slot_key, "mark_failed": True, "publish_track": "shop23",
+                         "failure_class": result.get("failure_class") or "deterministic",
+                         "fail_cause": result.get("fail_cause") or result.get("reason") or "unknown",
                          "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
 
 
@@ -1366,6 +1368,8 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         return {"status": "skipped", "note": f"🚫 제작회의 차단 — {reason_text[:400]}", "link": "",
                 "evidence": {"blocked": True, "gate": meeting, "channel": job.get("channel") or "",
                              "channel_name": ch_name, "slot_key": slot_key, "topic": topic[:150],
+                             "failure_class": result.get("failure_class") or "deterministic",
+                             "fail_cause": result.get("fail_cause") or "meeting_blocked",
                              "reason": reason_text, "rendered": False}}
 
     if not result.get("ok"):
@@ -1378,6 +1382,8 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                              "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
                              "duration_sec": round(result.get("duration") or 0, 2), "channel": job.get("channel") or "",
                              "slot_key": slot_key, "mark_failed": True,
+                             "failure_class": result.get("failure_class") or "deterministic",
+                             "fail_cause": result.get("fail_cause") or result.get("reason") or "unknown",
                              "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
 
     verdict = result["verdict"]
