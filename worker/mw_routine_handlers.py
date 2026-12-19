@@ -38,6 +38,7 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, UA, lit, log, proc_flags
 from mw_gemini import call_gemini, call_groq
 from mw_messages import insert_reply
+from mw_channel_config import CHANNEL_NAMES, CHANNEL_ORDER
 
 WORKSPACE = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace")
 ROUTINE_DIR = WORKSPACE / "routines"
@@ -46,16 +47,7 @@ SCOUT_DIR = WORKSPACE / "mark-scout"
 YT = "https://www.googleapis.com/youtube/v3/"
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 
-CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
-
-CHANNELS = {
-    "comma": {"name": "쉼표의자리"},
-    "commafinds": {"name": "쉼표 직구템"}, 
-    "vector": {"name": "벡터 라이더 랩"},
-    "lighthouse": {"name": "등대지기"},
-    "gakkeum": {"name": "가끔,상추"},
-    "nyunkkambbak": {"name": "눈깜빡"}
-}
+CHANNELS = {k: {"name": v} for k, v in CHANNEL_NAMES.items()}
 
 
 # ================================================================ 공통 도우미

@@ -37,6 +37,7 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, lit, log
 from mw_gemini import call_gemini, call_groq
 from mw_publish import promo_channel_for_slot
+from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPING_CHANNELS
 
 # ---------------------------------------------------------------- 상수
 HUB_BASE = (os.environ.get("LAB_HUB_BASE") or
@@ -47,17 +48,6 @@ GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.
 AD_RATIO_WINDOW = 10          # 최근 10건 기준
 AD_RATIO_MAX = 3              # 광고 최대 3건
 MIN_GAP_HOURS = 2             # 게시 최소 간격 안내 기준
-
-CHANNEL_NAMES = {
-    "comma": "쉼표의자리", "commafinds": "쉼표 직구템", "vector": "벡터 라이더 랩",
-    "lighthouse": "등대지기", "gakkeum": "가끔,상추", "nyunkkambbak": "눈깜빡",
-}
-SHOPPING_CHANNELS = ("comma", "commafinds")
-# 홍보 루틴 슬롯이 담당하는 SNS 계정·독자 (2026-12-19 확정 시간표 연동)
-CHANNEL_SNS = {
-    "comma": {"handle": "@comma.seat", "label": "쉼표의자리", "audience": "20~40대 여성, 원룸·자취 살림"},
-    "commafinds": {"handle": "@alzzajikgu", "label": "쉼표 직구템", "audience": "가성비 직구 꿀템을 찾는 3050 직장인·자취"},
-}
 
 # 일상 스레드 주제 풀 (원룸·자취 살림 — 특정 상품명·가격 없이 공감·팁)
 TOPIC_POOL = [
@@ -419,8 +409,6 @@ def _video_id_from_task(description: str) -> str:
     return m.group(1) if m else ""
 
 
-CHANNEL_URL = "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"
-
 def process_promo_followups(db, limit: int = 3) -> int:
     """[홍보 후속] pending task → SNS 초안 + 링크 점검 + sns_logs 저장 + task 설명에 [mw_sns] 블록 append."""
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
@@ -441,9 +429,12 @@ def process_promo_followups(db, limit: int = 3) -> int:
         m = re.search(r"■ 고정댓글 초안\s*\n(.+?)(?:\n\n|\Z)", desc, re.S)
         if m:
             pin = m.group(1).strip()[:800]
-        if ch == "nyunkkambbak":
-            check = check_links([CHANNEL_URL])[0]
-            body = f"{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n👉 {CHANNEL_URL}"
+        conf = CHANNEL_CONFIG.get(ch) or {}
+        followup_body = str(conf.get("followup_body") or "")
+        followup_url = str(conf.get("followup_url") or "")
+        if followup_body and followup_url:
+            check = check_links([followup_url])[0]
+            body = followup_body.format(title_core=title_core)
         else:
             hub = link_for(db, ch)
             check = check_links([hub])[0]

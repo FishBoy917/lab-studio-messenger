@@ -23,6 +23,7 @@ import re
 from datetime import date, datetime
 
 from mw_core import KST, log
+from mw_channel_config import PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping
 
 MEETING_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
@@ -33,19 +34,6 @@ URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.I)
 OFFICIAL_HOST_RE = re.compile(r"https?://(?:[a-z0-9-]+\.)+(?:go\.kr|or\.kr|gov|gokr|gov\.kr)(?::\d+)?(?:[/?#]|$)", re.I)
 OFFICIAL_WORD_RE = re.compile(r"공고문?|포스터|공식|official|poster|보도자료|공문|안내문|notice|announcement|leaflet", re.I)
 WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\"'<>|\r\n]+\.(?:jpe?g|png|webp)", re.I)
-
-# 채널별 시각 자료 요건 (하드 규칙 — LLM 이 뒤집을 수 없다)
-VISUAL_POLICY = {
-    "comma": {"kind": "product", "label": "실물 상품 사진/샘플",
-              "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"},
-    "commafinds": {"kind": "product", "label": "실물 상품 사진/샘플",
-                   "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"},
-    "lighthouse": {"kind": "official", "label": "정부·지자체 공식 포스터/공고문",
-                   "fail_reason": "정부·지자체 공식 포스터/공고문 이미지 미확보"},
-    "vector": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
-    "gakkeum": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
-    "nyunkkambbak": {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"},
-}
 
 MEETING_PERSONA = ("당신은 Lab Studio의 '제작회의' 심의자입니다. 모아(소싱 담당)가 가져온 소싱 결과가 소싱 규칙을 "
                    "충족하는지와 현재 시의성·유행에 맞는지를 영상제작 직전에 사전 체크해 통과(pass) 또는 "
@@ -66,12 +54,7 @@ MEETING_PROMPT = """당신은 Lab Studio의 '제작회의' 심의자입니다. �
    유효기간·마감(신청 기간·행사일·계절·시즌·뉴스 시점)이 지났거나, 지나간 유행·철지난 소재·이미 끝난 이벤트면 fail.
    시의성에 의문이 있으면 보수적으로 fail.
 ② fit 채널 타겟·수익/조회 적합성 — 채널 고정 타겟과 수익/조회 관점에 맞는가?
-   · 벡터 라이더 랩: 뉴스 헤드라인 요약만 있으면 fail. 그 이슈가 배달 노동자의 생계·현장에 미치는 영향
-     (단가·수수료·배달료·사고·안전·세무·정산 등)을 여러 방면으로 확인·검증한 내용이어야 pass.
-   · 등대지기: 40~70대 시니어의 복지·경제에 직접 쓸모 있는 공식 근거 중심이어야 pass.
-   · 쉼표의자리·쉼표 직구템: 20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.
-   · 가끔,상추: 40~50대 여성의 수경재배·반려식물 취미에 맞아야 pass.
-   · 눈깜빡: 착시·시각 실험 등 심심한 사람 누구나 볼 소재여야 pass.
+{fit_criteria}
    타겟을 벗어나거나 주제와 무관한 내용이면 fail.
 
 [판정 규칙] ①·② 모두 통과일 때만 result="pass" 입니다. 하나라도 미달이면 result="blocked" 이고 reasons 에 사유를 적으세요.
@@ -140,10 +123,8 @@ def _kind_of(src: str, explicit: str, context: str, channel_key: str) -> str:
         return kind
     if OFFICIAL_HOST_RE.search(src) or OFFICIAL_WORD_RE.search(src):
         return "official"
-    if channel_key in ("comma", "commafinds"):
+    if is_shopping(channel_key):
         return "product"
-    if channel_key == "lighthouse":
-        return "scene"          # 등대지기는 공식(official) 이미지만 요건 충족
     return "scene"
 
 
@@ -199,7 +180,7 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
     """
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
     policy = VISUAL_POLICY.get(channel_key) or VISUAL_POLICY["vector"]
-    if str(job.get("publish_track") or "") == "shop23" and channel_key in ("lighthouse", "vector"):
+    if str(job.get("publish_track") or "") == "shop23" and channel_key in SHOP23_CHANNELS:
         policy = VISUAL_POLICY["comma"]   # scene 자동 소싱 완화 제거 → 실물 상품(product) 요건
     required = policy["kind"]
     images = collect_images(job, channel_key)
@@ -224,7 +205,6 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 소싱 결과 규칙 충족 체크 (쇼핑 2채널 상세페이지 풀 정보)
-PRODUCT_CHANNELS = ("comma", "commafinds")
 _INFO_KEYS = {
     "specs": ("specs", "spec", "specification", "스펙", "상세스펙"),
     "selling_points": ("selling_points", "sellingPoints", "points", "소구점"),
@@ -348,6 +328,7 @@ def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict |
         link=str(job.get("link") or "")[:300] or "(없음)",
         images_desc=images_desc or "(없음)",
         visual_label=visual.get("label") or "",
+        fit_criteria=fit_criteria_text(),
     )
     if str(job.get("publish_track") or "") == "shop23":
         # 12-17 3채널 맞춤 쇼핑 쇼츠 기획 — 광고가 아닌 상품 정보 안내 톤(정보 3 : 상품 1)

@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
+from mw_channel_config import CHANNEL_CONFIG, NAME_TO_KEY, SHOP23_CHANNELS, get_channel
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
 DRAFT_DIR = VIDEO_ROOT / "01_draft"
@@ -41,35 +42,9 @@ SUPABASE_PUBLISHABLE = os.environ.get("LAB_SUPABASE_PUBLISHABLE") or "sb_publish
 STORAGE_BUCKET = "mp4-reviews"
 
 # W1 채널 키 → 제작 설정 (notes/channel-formats-spec.json · 6채널 기준 요약)
-# BGM: notes/rogi-automation-transfer-spec-2026-12-17.md 317행 — 채널별 BGM 풀(bgm/{channel}/)을
-#      보이스 아래 -18~-22dB 로 자동 믹싱. 서버 보관은 D:\LabStudio\audio\<ch>\<ch>-01/02.mp3 (12곡).
-CHANNELS = {
-    "gakkeum": {"name": "가끔,상추", "voice": "ko-KR-SunHiNeural", "rate": "-8%", "accent": "#96EC84",
-                "bgm": "sangchu", "min_s": 15, "max_s": 20, "lufs": -15,
-                "target": "수경재배·반려식물을 좋아하는 40~50대 여성"},
-    "vector": {"name": "벡터 라이더 랩", "voice": "ko-KR-InJoonNeural", "rate": "+12%", "accent": "#FFCA2E",
-               "bgm": "vector", "min_s": 15, "max_s": 30, "lufs": -16,
-               "target": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더"},
-    "lighthouse": {"name": "등대지기", "voice": "ko-KR-SunHiNeural", "rate": "-5%", "accent": "#964832",
-                   "bgm": "beacon", "min_s": 50, "max_s": 58, "lufs": -16,
-                   "target": "복지·제도 정보가 필요한 40~70대 시니어"},
-    "comma": {"name": "쉼표의자리", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
-              "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
-              "target": "원룸·살림·생활용품을 직접 사는 20~40대 여성"},
-    "nyunkkambbak": {"name": "눈깜빡", "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
-                     "bgm": "blinking", "min_s": 8, "max_s": 10, "lufs": -16, "label": "BLINK LAB",
-                     "target": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
-    "commafinds": {"name": "쉼표 직구템", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
-                   "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
-                   "target": "알리·1688 직구 생활꿈템을 찾는 20~40대 여성"},
-}
+CHANNELS = CHANNEL_CONFIG      # 6채널 설정 단일 기준(worker/mw_channel_config.py)
 BGM_VOLUME = 0.10   # 나레이션 대비 약 -20 dB (정의: 보이스 아래 -18~-22dB)
 FORMAT_VERSION = "v4 (구도F6+레고훅+BGM)"   # 대표님 지시 #56345 — BGM 적용 A1 파이프라인 생성 영상부터 v4 표기
-NAME_TO_KEY = {
-    "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
-    "등대지기": "lighthouse", "등대": "lighthouse", "쉼표의자리": "comma", "쉼표 직구템": "commafinds",
-    "쉼표직구템": "commafinds", "눈깜빡": "nyunkkambbak",
-}
 
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-3.5-flash")
@@ -147,18 +122,13 @@ def _char_rate(conf: dict) -> float:
 
 
 def _english_channel(conf: dict) -> bool:
-    """영어(en-US) 음성 채널인가 — 눈깜빡(nyunkkambbak) 은 en-US-AriaNeural 이라 대본(tts)도 영어여야
-    edge-tts 가 합성한다(한국어 문장 → NoAudioReceived 실패, 2026-12-19 실측)."""
-    return str((conf or {}).get("voice") or "").strip().lower().startswith("en-us")
+    """영어 전용 채널인가 — worker/mw_channel_config.py 의 english/language 로 판단한다."""
+    conf = conf or {}
+    return bool(conf.get("english")) or str(conf.get("language") or "ko").strip().lower().startswith("en")
 
 
 def _channel(channel_key: str) -> dict:
-    key = channel_key if channel_key in CHANNELS else NAME_TO_KEY.get(channel_key or "", "")
-    if not key:
-        key = "vector"
-    conf = dict(CHANNELS[key])
-    conf["key"] = key
-    return conf
+    return get_channel(channel_key or "")
 
 
 # ====================================================================== job (W1 슬롯 → 제작 단위)
@@ -299,12 +269,8 @@ def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
         {"text": "궁금하셨나요? 구독해 주세요", "tts": "여러분은 어떻게 생각하세요? 궁금하셨다면 구독하고 다음 편도 봐 주세요."},
     ]
     if _english_channel(conf):                       # 영어 채널 템플릿 폴백
-        TITLES = [
-            "Can Your Eyes Be Tricked? Look Twice", 
-            "Stare For 5 Seconds — Did It Move?",
-            "This Picture Is Not What You Think"
-        ]
-        title = TITLES[sum(ord(c) for c in (topic or "")) % len(TITLES)]
+        titles = conf.get("fallback_titles") or []
+        title = (titles[sum(ord(c) for c in (topic or "")) % len(titles)] if titles else topic[:70])
         return {"title": title, "scenes": [
             {"text": f"{number} — look closely", "tts": f"{number}. {title}. Look closely."},
             {"text": "Did you see it?", "tts": "Did you see it? Look again."},
@@ -1160,7 +1126,6 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
 
 # ====================================================================== 등대·벡터 쇼핑 쇼츠 23:00 트랙 (2026-12-19 #58085·#58097)
 SHOP23_PREFIX = "[쇼핑쇼츠]"
-SHOP23_CHANNELS = ("lighthouse", "vector")
 
 
 def _shop23_queue_task(db) -> dict:

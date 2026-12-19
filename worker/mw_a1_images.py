@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
+from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME
 
 try:
     from PIL import Image, ImageOps, ImageStat
@@ -42,22 +43,6 @@ W, H = 1080, 1920
 POLLINATIONS = "https://image.pollinations.ai/prompt/"
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 
-CHANNEL_THEME = {
-    "gakkeum": "fresh green lettuce growing in a hydroponic net cup, Korean apartment balcony, winter natural light, cozy healing mood",
-    "vector": "delivery rider with scooter and helmet on a Korean city street, real action photo, daylight",
-    "lighthouse": "warm Korean home with official paper documents and a senior person's hands, realistic photo",
-    "comma": "small apartment living, household item in use, tidy bright interior, realistic photo",
-    "commafinds": "useful household item on a clean desk, unboxing, bright home, realistic photo",
-    "nyunkkambbak": "minimal optical illusion shapes, clean bright background, geometric",
-}
-CHANNEL_QUERIES = {
-    "gakkeum": ["hydroponic lettuce", "hydroponic vegetables", "lettuce plants", "lettuce growing"],
-    "vector": ["delivery scooter", "food delivery motorcycle", "motorcycle helmet", "Seoul street scooter"],
-    "lighthouse": ["senior citizen Korea", "home paperwork documents", "Korean village senior", "pension documents"],
-    "comma": ["home organization", "small apartment interior", "kitchen shelf", "laundry room"],
-    "commafinds": ["household items", "storage basket", "kitchen gadget", "home products"],
-    "nyunkkambbak": ["optical illusion", "geometric pattern", "optical illusion circles"],
-}
 # 한국어 주제·자막 → 영문 프롬프트 키워드 (한영 사전)
 KO_EN = [
     ("수경재배", "hydroponics"), ("양액", "nutrient solution"), ("상추", "lettuce"), ("잎", "lettuce leaf"),
