@@ -3,6 +3,7 @@
 
 연결: mw_routine_handlers.handle_promo(10:00·16:00 promo 루틴) · mw_routines.tick(process_promo_followups)
      · mw_youtube.build_pinned_comment(고정댓글 초안) · scripts/link_check.check_one(링크 점검)
+     · mw_sns_post.post_pending_sns(Threads 자동 게시)
 
 하는 일
   1) 채널별 자체 허브 링크 우선 연결 — link_for(db, channel):

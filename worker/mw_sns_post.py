@@ -59,11 +59,11 @@ def validate_draft(row: dict) -> tuple[bool, str]:
     # 공통 검사
     if len(body) < 30 or len(body) > 700:
         return False, "length"
-    if "http://" in body or "https://" in body:
-        return False, "url"
     
     # 일상(daily) 추가 검사
     if kind == "daily":
+        if "http://" in body or "https://" in body:
+            return False, "url"
         if re.search(r"(제가|저는|저도)[^.]{0,25}(해봤|써봤|먹어봤|사봤|좋았|만족)", body) or "덕분에" in body:
             return False, "first_person"
         if re.search(r"[0-9]{1,3}(,[0-9]{3})*\s*원", body):
@@ -236,7 +236,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
             ev["alerted_at"] = now.isoformat()
             insert_reply(db, "ruda", 
                 f"[홍보] Threads 자동 게시 막힘 — {result['blocked']}. "
-                f"서버 크롬 프로필({PROFILE_DIR}) threads.com 로그인이 필요합니다.")
+                f"서버 크롬 프로필({PROFILE_DIR}) threads.com 로그인이 필요합니다.", None)
         db.q(f"update public.sns_logs set status='blocked', evidence=coalesce(evidence,'{{}}'::jsonb) || "
              f"{_jsonb(ev)} where id={lit(row['id'])}")
     else:
@@ -264,7 +264,12 @@ def main(argv=None):
     
     if args.dry:
         row = db.q(candidate_sql(now.date().isoformat()))
-        print(json.dumps({"ok": True, "now": now.isoformat(), "candidate": row[0] if row else None}, 
+        candidate = row[0] if row else None
+        if candidate:
+            valid, reason = validate_draft(candidate)
+            candidate["valid"] = valid
+            candidate["valid_reason"] = reason
+        print(json.dumps({"ok": True, "now": now.isoformat(), "candidate": candidate}, 
                          ensure_ascii=False, indent=2))
         return 0
     

@@ -45,17 +45,17 @@ try:
           S.classify_page("https://threads.com/post", "게시할 내용") == "ok")
 
     # validate_draft 테스트
-    daily_row = {"kind": "daily", "body": "좋은 내용입니다. 질문 있나요?", "link_url": ""}
+    daily_row = {"kind": "daily", "body": "좋은 내용입니다. 오늘은 원룸 창문 결로에 대해 이야기해볼까요? 겨울철 창문 관리는 어떻게 하시나요?", "link_url": ""}
     check("validate_draft daily ok", S.validate_draft(daily_row) == (True, ""))
     
-    daily_row["body"] = "제가 써봤는데 좋았어요"
+    daily_row["body"] = "오늘은 창문 결로에 대해 이야기해볼게요. 제가 이 제품 써봤는데 정말 좋았어요. 여러분도 한번 써보시겠어요?"
     check("validate_draft daily 1st person", 
           S.validate_draft(daily_row) == (False, "first_person"))
     
-    ad_row = {"kind": "ad", "body": "상품 소개 ※ 쿠팡 파트너스", "link_url": "https://example.com"}
+    ad_row = {"kind": "ad", "body": "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.", "link_url": "https://example.com"}
     check("validate_draft ad ok", S.validate_draft(ad_row) == (True, ""))
     
-    ad_row["body"] = "상품 소개"
+    ad_row["body"] = "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. 자세한 내용은 아래 링크에서 확인하세요."
     check("validate_draft ad no disclosure", 
           S.validate_draft(ad_row) == (False, "no_disclosure"))
 
