@@ -274,8 +274,6 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
     # 3) 아이템스카우트 경쟁 강도 체크
     remaining_candidates = []
     for cand in candidates:
-        if len(saved) >= need:
-            break
         isc = _call("itemscout_keyword", {"keyword": cand["keyword"]}, counts)
         if isc.get("needs_login"):
             needs_login.append("itemscout.io")
@@ -357,6 +355,8 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
     pre_source_rerun = None
     
     for cand in candidates:
+        if len(saved) >= need:
+            break
         # ④ 상세 초안
         detail_url = cand.get("url") or ""
         text = ""
