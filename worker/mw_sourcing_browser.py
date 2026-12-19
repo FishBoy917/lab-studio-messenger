@@ -420,13 +420,167 @@ def domeggook_search(ctx, params, deadline):
         except Exception:
             pass
 
+def aliexpress_product(ctx, params, deadline):
+    """AliExpress 상품 상세 페이지 파싱"""
+    url = (params or {}).get("url", "") or ""
+    bad = check_url(url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+
+        body_text = page.inner_text("body")
+        body_lower = body_text.lower()
+        final_url = page.url or url
+
+        if "/login" in final_url or ("sign in" in body_lower and "password" in body_lower):
+            return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+
+        if "₩" in body_text or "원" in body_text:
+            currency = "KRW"
+        elif "US $" in body_text or "$" in body_text or "USD" in body_text:
+            currency = "USD"
+        elif "¥" in body_text or "￥" in body_text or "CNY" in body_text:
+            currency = "CNY"
+        else:
+            currency = "USD"
+
+        price = None
+        m_price = re.search(r"[₩$¥￥]\s*([0-9][0-9.,]*)", body_text)
+        if m_price:
+            raw = m_price.group(1).replace(",", "").strip(".,")
+            try:
+                price = float(raw)
+            except ValueError:
+                price = None
+
+        shipping = None
+        m_ship = re.search(r"(?:배송|Shipping)[^0-9]{0,40}([0-9][0-9.,]*)", body_text, re.IGNORECASE)
+        if m_ship:
+            try:
+                shipping = float(m_ship.group(1).replace(",", "").strip(".,"))
+            except ValueError:
+                shipping = None
+
+        price_krw = price if currency == "KRW" else None
+
+        try:
+            title = (page.title() or "")[:200]
+        except Exception:
+            title = ""
+        if not title:
+            try:
+                title = (page.inner_text("h1") or "")[:200]
+            except Exception:
+                title = ""
+
+        images = page.eval_on_selector_all(
+            "img",
+            "els => els.map(e => (e.currentSrc || e.src || '')).filter(s => s && (s.startsWith('http://') || s.startsWith('https://')))"
+        )
+        images = list(dict.fromkeys(images or []))[:10]
+
+        specs_text = body_text[:2000]
+        data = {
+            "title": title,
+            "price": price,
+            "currency": currency,
+            "shipping": shipping,
+            "price_krw": price_krw,
+            "images": images,
+            "specs_text": specs_text,
+            "url": final_url,
+        }
+        return {"ok": True, "data": data, "error": None, "needs_login": False, "_n": len(images)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
 TOOLS = {
     "fetch_page": fetch_page,
     "naver_trending": naver_trending,
     "itemscout_keyword": itemscout_keyword,
     "wholesale_1688": wholesale_1688,
-    "domeggook_search": domeggook_search
+    "domeggook_search": domeggook_search,
+    "aliexpress_product": aliexpress_product
 }
+
+
+CHECK_PROFILE_SITES = (
+    ("itemscout.io", "https://itemscout.io/"),
+    ("1688.com", "https://www.1688.com/"),
+    ("domeggook.com", "https://domeggook.com/"),
+    ("aliexpress.com", "https://www.aliexpress.com/"),
+)
+
+
+def check_profile():
+    cookies_path = os.path.join(PROFILE_DIR, "Default", "Network", "Cookies")
+    sites = {name: {"logged_in": False} for name, _ in CHECK_PROFILE_SITES}
+    try:
+        with sync_playwright() as p:
+            ctx, browser, _profile = open_context(p)
+            try:
+                for name, url in CHECK_PROFILE_SITES:
+                    page = None
+                    try:
+                        page = ctx.new_page()
+                        page.goto(url, timeout=20000, wait_until="domcontentloaded")
+                        page.wait_for_timeout(1500)
+                        final_url = (page.url or "").lower()
+                        body = page.inner_text("body")
+                        has_pw = False
+                        try:
+                            has_pw = bool(page.evaluate(
+                                "() => Array.from(document.querySelectorAll('input[type=password]')).some(e => {"
+                                " const r = e.getBoundingClientRect();"
+                                " const s = window.getComputedStyle(e);"
+                                " return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; })"
+                            ))
+                        except Exception:
+                            has_pw = False
+                        is_login = ("/login" in final_url or "/signin" in final_url or has_pw)
+                        sites[name] = {"logged_in": not is_login}
+                    except Exception:
+                        sites[name] = {"logged_in": False}
+                    finally:
+                        if page is not None:
+                            try:
+                                page.close()
+                            except Exception:
+                                pass
+            finally:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+                try:
+                    if browser is not None:
+                        browser.close()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return {
+        "profile_dir": PROFILE_DIR,
+        "exists": os.path.isdir(PROFILE_DIR),
+        "cookies_file": os.path.isfile(cookies_path),
+        "sites": sites,
+    }
 
 
 def _make_result(ok, tool, data, error, needs_login, elapsed_s, profile):
@@ -504,13 +658,7 @@ def main(argv=None):
 
     # --check-profile mode
     if args.check_profile:
-        cookies_path = os.path.join(PROFILE_DIR, "Default", "Network", "Cookies")
-        result = {
-            "profile_dir": PROFILE_DIR,
-            "exists": os.path.isdir(PROFILE_DIR),
-            "cookies_file": os.path.isfile(cookies_path),
-            "sites": {}
-        }
+        result = check_profile()
         print(json.dumps(result, ensure_ascii=False))
         return 0
 
