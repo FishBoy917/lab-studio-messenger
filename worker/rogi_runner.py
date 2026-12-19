@@ -1730,8 +1730,10 @@ def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
     files = list_repo_files(repo)
     picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
     # 워커 본체(약 70k 토큰)는 지시가 워커를 언급할 때만 후보로 — 프리랜서 프롬프트 토큰 절약
-    if not re.search(r"워커|rogi_runner|messenger_worker|자동개발|러너", instruction + " " + title, re.I):
-        picked = [rel for rel in picked if rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")
+    text_it = (instruction or "") + " " + (title or "")
+    mentioned = {r for r in files if r in text_it}
+    if not re.search(r"워커|rogi_runner|messenger_worker|자동개발|러너", text_it, re.I):
+        picked = [rel for rel in picked if rel in mentioned or rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")
                   and not rel.startswith("worker/mw_")]
     if member == "cody":  # 관제실 UI 작업 — 화면 입구(index.html·js/main.js·js/core.js)는 반드시 후보에 넣는다
         for rel in ("index.html", "js/main.js", "js/core.js"):
