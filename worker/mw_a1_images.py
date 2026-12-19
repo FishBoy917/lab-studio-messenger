@@ -30,7 +30,7 @@ from pathlib import Path
 from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME, IMAGE_POLICY
 
 try:
-    from PIL import Image, ImageOps, ImageStat
+    from PIL import Image, ImageFilter, ImageOps, ImageStat
 except Exception:  # pragma: no cover
     Image = None  # type: ignore
 
@@ -40,6 +40,7 @@ POOL_DIR = VIDEO_ROOT / "assets" / "pool"
 UA = {"User-Agent": "lab-studio-a1/1.0 (fishboy917@gmail.com)"}
 
 W, H = 1080, 1920
+_CROP_MODE = "pad"
 POLLINATIONS = "https://image.pollinations.ai/prompt/"
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 
@@ -83,9 +84,22 @@ def _valid_image(path: Path) -> bool:
         return False
 
 
-def _to_vertical(im: "Image.Image") -> "Image.Image":
-    """1080×1920 세로 크롭 — 상단 정렬(하단 128px 크롭으로 pollinations.ai 워터마크 제거)."""
+def _to_vertical(im: "Image.Image", crop_mode: str = "") -> "Image.Image":
+    """1080×1920 세로 변환.
+    crop_mode='pad'(기본) → 가로 원본(w/h>1.2)은 자르지 않고 전체를 넣고 빈 곳은 흐린 배경
+    crop_mode='center' → 기존 상단 정렬 크롭(ImageOps.fit)"""
     im = im.convert("RGB")
+    mode = str(crop_mode or _CROP_MODE or "pad")
+    if mode != "center" and im.width / max(1, im.height) > 1.2:
+        bg = ImageOps.fit(im, (W, H), method=Image.LANCZOS, centering=(0.5, 0.5))
+        try:
+            bg = bg.filter(ImageFilter.GaussianBlur(36))
+        except Exception:  # noqa: BLE001
+            pass
+        fg = im.copy()
+        fg.thumbnail((W, H), Image.LANCZOS)
+        bg.paste(fg, ((W - fg.width) // 2, (H - fg.height) // 2))
+        return bg
     return ImageOps.fit(im, (W, H), method=Image.LANCZOS, centering=(0.5, 0.0))
 
 
@@ -481,6 +495,46 @@ def _from_pool(channel_key: str, index: int, out: Path) -> dict | None:
     return None
 
 
+def _dhash(path_or_img, size: int = 8) -> str:
+    """8×8 지각 해시(차분 해시) — 같은/비슷한 그림 판별."""
+    try:
+        im = path_or_img if hasattr(path_or_img, "convert") else Image.open(path_or_img)
+        g = im.convert("L").resize((size + 1, size), Image.LANCZOS)
+        px = list(g.getdata())
+        bits = []
+        for r in range(size):
+            row = px[r * (size + 1):(r + 1) * (size + 1)]
+            for c in range(size):
+                bits.append("1" if row[c] > row[c + 1] else "0")
+        return hex(int("".join(bits), 2))[2:].zfill(16)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _hamming(a: str, b: str) -> int:
+    if not a or not b:
+        return 99
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
+def check_scene_duplicates(images: list[dict], reuse_zoom_ok: bool = False, threshold: int = 6) -> list[dict]:
+    """장면 이미지 중복 목록 — 해시 거리 < threshold 면 중복(1개라도 있으면 렌더 차단).
+    reuse_zoom_ok=True 채널은 실제 크롭 결과 해시가 다르면(거리 ≥ threshold) 통과."""
+    dups: list[dict] = []
+    seen: list[tuple[int, str]] = []
+    for i, rec in enumerate(images or []):
+        path = str((rec or {}).get("path") or "")
+        if not path or not Path(path).exists():
+            continue
+        h = _dhash(path)
+        for prev_i, prev_h in seen:
+            if h and prev_h and _hamming(h, prev_h) < threshold:
+                dups.append({"scene": i + 1, "same_as": prev_i + 1, "reason": "near_duplicate"})
+                break
+        seen.append((i, h))
+    return dups
+
+
 def verify_scene_images(script: dict, images: list[dict], conf: dict | None = None, 
                        video_id: str = "", log_fn=None) -> list[dict]:
     """Verify existing scene images match their scenes using vision API."""
@@ -491,8 +545,11 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
     topic = str(script.get("title") or "")
     
     for rec in images:
-        if rec.get("custom"):          # 대표님 제공/편집 실사 컷(custom_sources) — 내용 확인은 마크 검수가 한다
-            rec["match"] = "verified"
+        if rec.get("custom"):          # 대표님 제공/편집 실사 컷(custom_sources) — 자동 verified 부여 제거
+            if not rec.get("path") or not Path(str(rec.get("path"))).exists():
+                rec["match"] = "none"
+            elif str(rec.get("match") or "") not in ("verified", "custom_ok"):
+                rec["match"] = "custom_ok"
             continue
         if not rec.get("path"):
             rec["match"] = "none"
@@ -552,11 +609,23 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         outdir.mkdir(parents=True, exist_ok=True)
         results: list[dict] = []
         for i, sc in enumerate(scenes):
-            src_path = Path(custom[i % len(custom)])
-            out = outdir / f"scene_{i + 1:02d}.jpg"
             prompt = build_prompt(sc, conf, str(topic or ""), i)
+            if i >= len(custom):
+                # 사진 수 < 장면 수 — 반복 배치하지 않고 빈 장면으로 둔다(match='none' → 렌더 전 차단)
+                results.append({"scene": i + 1, "path": "", "source": "none", "prompt": prompt[:240],
+                                "credit": "", "match": "none", "custom": True})
+                continue
+            src_path = Path(custom[i])
+            out = outdir / f"scene_{i + 1:02d}.jpg"
             rec = {"scene": i + 1, "path": "", "source": "pool", "prompt": prompt[:240],
-                   "credit": f"custom_source ({src_path.name})", "match": "verified", "custom": True}
+                   "credit": f"custom_source ({src_path.name})", "match": "custom_ok", "custom": True}
+            try:
+                with Image.open(src_path) as _src_im:
+                    _w, _h = _src_im.size
+                rec["aspect"] = round(_w / max(1, _h), 3)
+                rec["wide"] = bool((_w / max(1, _h)) > 1.2)
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 im = _to_vertical(Image.open(src_path))
                 im.save(out, "JPEG", quality=92, optimize=True)
@@ -573,6 +642,10 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         except OSError:
             pass
         return results
+    global _CROP_MODE
+    _policy0 = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
+    _CROP_MODE = str(_policy0.get("crop_mode") or "pad")
+
     if Image is None:
         _log(log_fn, "WARN", "PIL 없음 — 장면 이미지를 만들 수 없습니다")
         return [{"scene": i + 1, "path": "", "source": "none", "prompt": "", "credit": ""} for i in range(len(scenes))]

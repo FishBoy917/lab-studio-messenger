@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 import hashlib
+import base64
+import io
 import json
 import os
 import re
@@ -582,8 +584,8 @@ AUDIT_PROMPT = """당신은 유튜브 쇼츠(세로 영상) 품질 검수자 '�
 ⑦ 움직임: 영상이 완전히 멈춘 정지 화면으로만 이어지지 않고 장면 전환이나 움직임이 있는가?
 ⑧ 적합성: 채널 타겟과 톤에 맞고, 과장·허위·주제와 무관한 내용이 없는가?
 ⑨ 사물·실사 이미지: 장면마다 주제에 맞는 사물/실사 이미지(실사 사진·영상)가 실제로 보이는가? 배경 그라데이션·단색 바탕에 자막만 있고 주제에 맞는 사물/실사 이미지가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다.
-⑨-b 장면별 대본↔화면 내용 일치: 각 장면의 화면 그림이 그 장면의 대본·내레이션 내용을 실제로 설명하는가? 장면 표의 '기대 이미지'와 실제 화면이 하나라도 어긋나면 **무조건 fail**(예: 대본은 체커보드 두 칸인데 화면은 건물 사진). 같은 착시 도표를 확대·비교 컷에 재사용한 경우에도 각 컷 화면이 그 컷 대본(확대·비교)대로 보이는지 장면별로 판정한다.
-⑩ 화면 구도(공통): 9:16 세로 화면에서 주요 피사체가 한쪽으로 쏠리지 않고 중앙/구도가 안정적인가? 피사체가 프레임 밖으로 잘리거나 한쪽에 치우쳐 화면 절반 이상이 비어 있으면 fail.
+⑨-b 장면별 대본↔화면 내용 일치: 각 장면의 화면 그림이 그 장면의 대본·내레이션 내용을 실제로 설명하는가? 장면 표의 '기대 이미지'와 실제 화면이 하나라도 어긋나면 **무조건 fail**(예: 대본은 체커보드 두 칸인데 화면은 건물 사진). 같은 착시 도표를 확대·비교 컷에 재사용한 경우에도 각 컷 화면이 그 컷 대본(확대·비교)대로 보이는지 장면별로 판정한다. 장면 간 같은 화면이 반복되면 fail.
+⑩ 화면 구도(공통): 9:16 세로 화면에서 주요 피사체가 한쪽으로 쏠리지 않고 중앙/구도가 안정적인가? 피사체가 프레임 밖으로 잘리거나 한쪽에 치우쳐 화면 절반 이상이 비어 있으면 fail. 주요 피사체·도표·글자가 화면 가장자리에서 잘렸거나, 기울어짐·기기 테두리 때문에 어색하거나, 피사체가 중앙에서 크게 벗어나면 fail.
 ⑪ 채널별 QM 톤: 이 영상이 우리 채널의 감정선·어조·BGM 분위기·금기 기준에 맞는가? 금기사항을 어기면 fail.
 [채널 QM 톤 기준] {qm_tone}
 
@@ -671,6 +673,20 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
     )
 
 
+def _scene_still_b64(path: Path, max_side: int = 480) -> str:
+    """장면 스틸 리사이즈 JPEG base64 — QM 에 실제 장면 이미지를 함께 보여 준다."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((max_side, max_side), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=70)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float | None = None) -> dict:
     """마크(Gemini) 1차 시청각 검수 → {overall, summary, items, model, fatal_defects, raw}.
 
@@ -695,12 +711,17 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
     prompt = _audit_prompt(job, conf, script, images_meta)
     uri = _gemini_upload_video(path, key)
     last_err = ""
+    parts: list = [{"file_data": {"mime_type": "video/mp4", "file_uri": uri}}]
+    for i, im in enumerate(images_meta):
+        still = _scene_still_b64(Path(str(im.get("path") or "")))
+        if still:
+            parts.append({"text": f"실제 장면 이미지(scene_{i + 1:02d}):"})
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": still}})
+    parts.append({"text": prompt})
+
     for model in GEMINI_VIDEO_MODELS:
         body = json.dumps({
-            "contents": [{"role": "user", "parts": [
-                {"file_data": {"mime_type": "video/mp4", "file_uri": uri}},
-                {"text": prompt},
-            ]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096},
         }).encode()
         req = urllib.request.Request(
@@ -921,7 +942,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log,
                                          pre_images=custom_pre or None, alt=force_alt)
         pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
-        bad = [r for r in (pre_images or []) if str(r.get("match") or "") != "verified"]
+        bad = [r for r in (pre_images or []) if str(r.get("match") or "") not in ("verified", "custom_ok")]
         if bad or not pre_images:
             err_bad = [r for r in (pre_images or []) if str(r.get("match") or "") == "error"]
             cause = "image_verify_error" if err_bad else "mismatch_images"
@@ -942,6 +963,23 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 "failure_class": "transient", "fail_cause": "image_verify_error",
                 "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
                 "title": (script.get("title") or topic)[:120], "script": script}
+
+    try:
+        from mw_a1_images import check_scene_duplicates
+        dups = check_scene_duplicates(pre_images, reuse_zoom_ok=bool((conf.get("image_policy") or {}).get("reuse_zoom_ok")))
+        if dups:
+            cause = "duplicate_scene_images"
+            verdict = {"overall": "fail",
+                       "summary": "장면 이미지가 서로 같거나 거의 같아 렌더하지 않습니다(duplicate_scene_images)",
+                       "items": {}, "fatal_defects": [cause], "model": "precheck:" + cause, "duration_probe": 0}
+            log("WARN", f"A1 장면 중복 차단 {video_id[:8]} · {conf['name']} — "
+                        + ", ".join(f"#{d['scene']}≈#{d['same_as']}" for d in dups)[:160])
+            return {"ok": False, "video_id": video_id, "reason": cause, "verdict": verdict,
+                    "failure_class": "transient", "fail_cause": cause,
+                    "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+                    "title": (script.get("title") or topic)[:120], "script": script}
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"A1 장면 중복 검사 오류 {video_id[:8]}: {str(error)[:120]}")
 
     mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
                                                                   pre_images=custom_pre or None)

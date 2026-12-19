@@ -170,12 +170,12 @@ CHANNEL_CONFIG = {
 
 # 2026-12-19 눈깜빡 이미지 정책 분리 — 채널별 이미지(SVG·AI·재사용)·BGM 볼륨·대본 검증 규칙
 _IMAGE_POLICY_BASE = {
-    "comma":        {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
-    "commafinds":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
-    "vector":       {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
-    "lighthouse":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
-    "gakkeum":      {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False},
-    "nyunkkambbak": {"allow_svg": True,  "allow_pollinations": False, "reuse_zoom_ok": True},
+    "comma":        {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "commafinds":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "vector":       {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "lighthouse":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "gakkeum":      {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "nyunkkambbak": {"allow_svg": True,  "allow_pollinations": False, "reuse_zoom_ok": True, "crop_mode": "pad"},
 }
 _BGM_VOLUME_BASE = {k: 0.10 for k in CHANNEL_ORDER}
 _SCRIPT_RULES_KO = {"forbid_hangul": False, "subscribe_keywords": ["구독"],

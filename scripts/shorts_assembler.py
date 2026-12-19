@@ -35,6 +35,7 @@
 출력 요약은 마지막 줄에 JSON 한 줄로 찍는다(기계가 읽기 좋게).
 """
 from __future__ import annotations
+from typing import NoReturn
 
 import argparse
 import asyncio
@@ -329,8 +330,15 @@ def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float) -> 
 
 
 # ---------------------------------------------------------------- frames
-def cover(img: Image.Image, w: int, h: int) -> Image.Image:
+def cover(img: Image.Image, w: int, h: int, crop_mode: str = "pad") -> Image.Image:
     sw, sh = img.size
+    if str(crop_mode or "pad") != "center" and sw / max(1, sh) > 1.2:
+        # 가로 원본 — 자르지 않고 전체를 넣고 빈 곳은 흐린 배경
+        bg = img.resize((w, h), Image.LANCZOS).filter(ImageFilter.GaussianBlur(36))
+        fg = img.copy()
+        fg.thumbnail((w, h), Image.LANCZOS)
+        bg.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
+        return bg
     scale = max(w / sw, h / sh)
     nw, nh = int(sw * scale + 0.5), int(sh * scale + 0.5)
     img = img.resize((nw, nh), Image.LANCZOS)
