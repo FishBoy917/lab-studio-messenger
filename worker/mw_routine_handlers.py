@@ -764,7 +764,7 @@ def handle_news(ctx: dict) -> dict:
     else:
         note = f"신규 후보 {len(items)}건 · 긴급/핵심 없음 — " + ", ".join(it["title"][:40] for it in items[:3])
     return {"status": "done", "note": note, "link": "",
-            "evidence": {"new": len(items), "urgent": urgent_lines, "model": model, "items": items}}
+            "evidence": {"new": len(items), "urgent": urgent_lines, "meeting": meeting_results, "model": model, "items": items}}
 
 
 # ================================================================ ⑦ 유튜브 노하우 탐사
