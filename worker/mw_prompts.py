@@ -57,6 +57,13 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
     if live:
         lines.append("")
         lines.append(live)
+    
+    drive_files = (extra or {}).get("drive_files") or []
+    if drive_files:
+        lines.append("")
+        lines.append("[구글 드라이브 최근 파일 목록]")
+        for item in drive_files[:30]:
+            lines.append("- " + str(item.get("name") or "(이름 없음)") + " (수정 " + str(item.get("modifiedTime") or "")[:10] + ")")
     if video_urls:
         lines.append("")
         lines.append("[영상 분석 지시 — 마크]")

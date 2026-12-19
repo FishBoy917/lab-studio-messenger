@@ -102,8 +102,8 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     prev_analysis = find_previous_analysis(db, video_urls) if video_urls else None
     # 드라이브 파일 목록이 있으면 프롬프트에 추가
     extra = {"drive_files": drive_files} if drive_files else None
-    prompt = build_prompt(agent_key, message, history, live, video_urls or None, extra)
     try:
+        prompt = build_prompt(agent_key, message, history, live, video_urls or None, extra)
         if prev_analysis:
             reply, model = format_prev_reply(prev_analysis), "cache:이전 분석(영상 ID 중복)"
             log("INFO", f"이미 분석한 영상 — Gemini 호출 건너뜀 "
