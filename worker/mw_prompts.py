@@ -14,7 +14,8 @@ from mw_youtube import youtube_meta
 
 # ---------------------------------------------------------------- 프롬프트
 def build_prompt(agent_key: str, message: dict, history: list[dict],
-                 live: str = "", video_urls: list[str] | None = None) -> str:
+                 live: str = "", video_urls: list[str] | None = None,
+                 extra: dict | None = None) -> str:
     agent = AGENTS[agent_key]
     lines = [f"너의 이름: {agent['name']} / 담당: {agent['role']}"]
     now = datetime.now(KST)
