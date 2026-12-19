@@ -82,6 +82,61 @@ export function initMp4Review() {
       if (!btn) return;
       const card = btn.closest('[data-mp4-id]');
       if (!card) return;
+    
+      if (btn.dataset.mp4Act === 'mic') {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          toast('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome에서 사용해 주세요.', true);
+          return;
+        }
+
+        const ta = card.querySelector('.mp4-comment');
+        if (!ta) return;
+
+        const recog = new SR();
+        recog.lang = 'ko-KR';
+        recog.interimResults = true;
+        recog.continuous = true;
+
+        recog.onresult = (e) => {
+          let interim = '';
+          let final = ta.value;
+        
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            const transcript = e.results[i][0].transcript;
+            if (e.results[i].isFinal) {
+              final += (final ? ' ' : '') + transcript;
+            } else {
+              interim = transcript;
+            }
+          }
+          ta.value = final + (interim ? ' ' + interim : '');
+          state.drafts[card.dataset.mp4Id] = ta.value;
+        };
+
+        recog.onstart = () => {
+          btn.textContent = "⏹ 정지";
+        };
+
+        recog.onend = () => {
+          btn.textContent = "🎤 말로 입력";
+        };
+
+        recog.onerror = (e) => {
+          if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+            toast('마이크 권한이 없습니다. 주소창 왼쪽 마이크 아이콘에서 허용해 주세요.', true);
+          }
+          recog.onend();
+        };
+
+        if (recog.recording) {
+          recog.stop();
+        } else {
+          recog.start();
+        }
+        return;
+      }
+    
       decide(card.dataset.mp4Id, btn.dataset.mp4Act);
     });
     // 모바일 재생 실패 안내(2026-12-19): video 의 error 는 버블링하지 않아 capture 로 받는다
@@ -266,6 +321,7 @@ function cardHtml(r) {
     +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '">대표 코멘트 <em>(수정 요청 시 필수)</em></label>'
     +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="예: 첫 컷 숫자를 더 크게, 마지막 구독 문구 빼고…">' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : (r.comment || '')) + '</textarea>'
     +   '<div class="mp4-actions">'
+    +     '<button type="button" class="btn ghost small" data-mp4-act="mic">🎤 말로 입력</button>'
     +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
     +     '<button type="button" class="btn small" data-mp4-act="hold"' + (r.status === 'hold' ? ' disabled' : '') + '>⏸ 보류</button>'
     +     '<button type="button" class="btn warn small" data-mp4-act="revision">✏️ 수정 요청</button>'

@@ -140,6 +140,76 @@ export function renderDeliveries() {
 }
 
 /* ---------- 동작 ---------- */
+// Speech recognition instance (singleton)
+let recognition = null;
+
+function setupSpeechRecognition() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    alert("이 브라우저는 음성 인식을 지원하지 않습니다. Chrome에서 사용해 주세요.");
+    return null;
+  }
+
+  const recog = new SR();
+  recog.lang = 'ko-KR';
+  recog.interimResults = true;
+  recog.continuous = true;
+
+  recog.onresult = (e) => {
+    const ta = $("msg-input");
+    let interim = '';
+    let final = ta.value;
+    
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const transcript = e.results[i][0].transcript;
+      if (e.results[i].isFinal) {
+        final += (final ? ' ' : '') + transcript;
+      } else {
+        interim = transcript;
+      }
+    }
+    ta.value = final + (interim ? ' ' + interim : '');
+  };
+
+  recog.onstart = () => {
+    const btn = $("mic-btn");
+    btn.textContent = "⏹";
+    btn.title = "녹음 중지";
+    btn.classList.add("on");
+  };
+
+  recog.onend = () => {
+    const btn = $("mic-btn");
+    btn.textContent = "🎤";
+    btn.title = "말로 입력";
+    btn.classList.remove("on");
+  };
+
+  recog.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      alert("마이크 권한이 없습니다. 주소창 왼쪽 마이크 아이콘에서 허용해 주세요.");
+    } else {
+      console.warn("음성 인식 오류:", e.error);
+    }
+    recog.onend();
+  };
+
+  return recog;
+}
+
+$("mic-btn").addEventListener("click", () => {
+  if (!recognition) {
+    recognition = setupSpeechRecognition();
+    if (!recognition) return;
+  }
+
+  if (recognition && recognition.recording) {
+    recognition.stop();
+  } else {
+    recognition.start();
+  }
+});
+
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("msg-input");
