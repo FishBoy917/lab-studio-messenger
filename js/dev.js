@@ -61,10 +61,7 @@ function devRows() {
     });
   }
   for (const r of rows) {
-    const db = r.dbStatus || r.status || "pending";
-    // Supabase 값이 실제와 어긋나 대장이 정정한 건(예: 이미 배포된 12-14 건)
-    r.stale = Boolean(r.statusOverride && db !== r.statusOverride);
-    r.status = r.stale ? r.statusOverride : db;
+    r.status = r.dbStatus || r.status || "pending";
     r.progress = r.status === "completed" ? 100 : (Number(r.progress) || 0);
     if (!r.scope) r.scope = "부서";
     if (!r.name) r.name = r.title || "";

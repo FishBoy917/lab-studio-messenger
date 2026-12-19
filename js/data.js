@@ -50,7 +50,7 @@ export async function refreshAll() {
   const seq = ++state.seq;
   const [tasks, feed, failed, office, day, iot, traffic, carry, counts, seasonRows] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
-      .order("updated_at", { ascending: false }).limit(100),
+      .order("updated_at", { ascending: false }).limit(300),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
     supabase.from("deliveries").select("id,task_id,status,attempt_count,last_http_status,last_error,updated_at")
       .in("status", ["failed", "retrying"]).order("updated_at", { ascending: false }).limit(20),

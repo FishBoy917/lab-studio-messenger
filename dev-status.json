@@ -1,6 +1,6 @@
 {
-  "updated": "2026-12-18T21:30:00+09:00",
-  "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태·제목은 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
+  "updated": "2026-12-19T16:20:00+09:00",
+  "note": "통합 관제실 '개발현황' 탭 보완 대장. 상태는 Supabase public.tasks(담당 로기) 실시간 값을 우선 쓰고, 여기서는 구분·개발 목적·검수담당·진행률·기간과 tasks에 없는 과거 완료 이력을 채운다. 'task' 값은 public.tasks.id 앞 8자리.",
   "items": [
     {
       "code": "R-01",
@@ -45,8 +45,7 @@
       "period": "2026-12-13",
       "task": "fc6e4359",
       "status": "completed",
-      "statusOverride": "completed",
-      "note": "12-14 배포 완료 · Supabase 상태값만 '대기'로 남아 있음"
+      "note": "12-14 배포 완료"
     },
     {
       "code": "R-05",
@@ -91,8 +90,7 @@
       "period": "2026-12-14",
       "task": "eccadab8",
       "status": "completed",
-      "statusOverride": "completed",
-      "note": "12-14 구축·배포 완료(자동 OFF 타이머 연동) · Supabase 상태값만 '대기'로 남아 있음"
+      "note": "12-14 구축·배포 완료(자동 OFF 타이머 연동)"
     },
     {
       "code": "R-18",
@@ -104,8 +102,7 @@
       "period": "2026-12-14",
       "task": "885cce05",
       "status": "completed",
-      "statusOverride": "completed",
-      "note": "12-14 배포 완료(색상 토큰 방식) · Supabase 상태값만 '대기'로 남아 있음"
+      "note": "12-14 배포 완료(색상 토큰 방식)"
     },
     {
       "code": "P1",
@@ -128,7 +125,7 @@
       "progress": 70,
       "period": "2026-12-17 ~",
       "task": "8e8f84c2",
-      "status": "pending"
+      "status": "rejected"
     },
     {
       "code": "P2",
@@ -139,8 +136,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "e1b77909",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed", 
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "A1",
@@ -151,8 +148,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "057d42d9",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "A2",
@@ -163,8 +160,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "1944e95a",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "on_hold",
+      "note": "개발완료 · 루다 검수대기 (보류)"
     },
     {
       "code": "P6",
@@ -175,8 +172,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "c380dccd",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "on_hold",
+      "note": "개발완료 · 루다 검수대기 (보류)"
     },
     {
       "code": "R-10",
@@ -187,8 +184,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "088d3723",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "R-12",
@@ -199,8 +196,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "91841a47",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "rejected",
+      "note": "개발완료 · 루다 검수대기 (반려)"
     },
     {
       "code": "P3",
@@ -211,8 +208,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "507ea1be",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "W1",
@@ -235,8 +232,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "5d2741e1",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "A3",
@@ -247,8 +244,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "b3040f42",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "P4",
@@ -259,7 +256,7 @@
       "progress": 0,
       "period": "2026-12-18 ~",
       "task": "846953ca",
-      "status": "pending"
+      "status": "completed"
     },
     {
       "code": "R-16",
@@ -270,7 +267,7 @@
       "progress": 0,
       "period": "2026-12-18 ~",
       "task": "574de3d3",
-      "status": "pending"
+      "status": "on_hold"
     },
     {
       "code": "R-09",
@@ -281,8 +278,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "6531bd78",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "R-11",
@@ -305,8 +302,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "b762926f",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "completed",
+      "note": "개발완료 · 루다 검수 완료"
     },
     {
       "code": "R-14",
@@ -317,8 +314,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "4f3dadfa",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "on_hold",
+      "note": "개발완료 · 루다 검수대기 (보류)"
     },
     {
       "code": "P5",
@@ -329,8 +326,8 @@
       "progress": 90,
       "period": "2026-12-18",
       "task": "37182279",
-      "status": "in_progress",
-      "note": "개발완료 · 루다 검수대기"
+      "status": "on_hold",
+      "note": "개발완료 · 루다 검수대기 (보류)"
     }
   ]
 }
