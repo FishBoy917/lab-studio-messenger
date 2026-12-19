@@ -157,25 +157,29 @@ function setupSpeechRecognition() {
 
   recog.onresult = (e) => {
     const ta = $("msg-input");
+    const base = ta.dataset.recogBase || ''; // Get initial text when recording started
+    let finalText = '';
     let interim = '';
-    let final = ta.value;
-    
+
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const transcript = e.results[i][0].transcript;
       if (e.results[i].isFinal) {
-        final += (final ? ' ' : '') + transcript;
+        finalText += (finalText ? ' ' : '') + transcript;
       } else {
         interim = transcript;
       }
     }
-    ta.value = final + (interim ? ' ' + interim : '');
+    ta.value = (base + ' ' + finalText + ' ' + interim).trim();
   };
 
   recog.onstart = () => {
     const btn = $("mic-btn");
+    const ta = $("msg-input");
+    ta.dataset.recogBase = ta.value; // Store initial text as base
     btn.textContent = "⏹";
     btn.title = "녹음 중지";
     btn.classList.add("on");
+    recog.recording = true;
   };
 
   recog.onend = () => {
@@ -183,6 +187,7 @@ function setupSpeechRecognition() {
     btn.textContent = "🎤";
     btn.title = "말로 입력";
     btn.classList.remove("on");
+    recog.recording = false;
   };
 
   recog.onerror = (e) => {
@@ -191,6 +196,7 @@ function setupSpeechRecognition() {
     } else {
       console.warn("음성 인식 오류:", e.error);
     }
+    recog.recording = false;
     recog.onend();
   };
 
