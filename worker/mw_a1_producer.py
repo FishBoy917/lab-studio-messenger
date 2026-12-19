@@ -1103,6 +1103,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
     produced: list = []
     skipped: list = []
     blocked: list = []
+    transient: list = []      # ② 자동복구: 일시(transient) 실패 — task pending 유지, 러너가 재시도 예약
     tried: dict = {}          # channel_key → 이번 실행에서 이미 시도한 task id
     for channel_key, count in targets:
         conf = _channel(channel_key)
@@ -1137,9 +1138,17 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 continue
             if result.get("reason") == "meeting_blocked":
                 meeting = result.get("meeting") or {}
+                fclass = result.get("failure_class") or "deterministic"
+                if fclass == "transient":     # 판정 불가(unavailable) — 반려 금지, 재시도 대상으로
+                    transient.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
+                                      "cause": result.get("fail_cause") or "meeting_unavailable",
+                                      "failure_class": "transient", "task_id": task_id,
+                                      "reasons": [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]})
+                    continue
                 reasons = [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]
                 blocked.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
                                 "reasons": reasons, "task_id": task_id,
+                                "cause": "meeting_blocked", "failure_class": "deterministic",
                                 "gate": {"result": meeting.get("result") or "blocked",
                                          "model": meeting.get("model") or ""}})
                 _meeting_alert(db, f"🚫 [제작회의 차단] {conf['name']} · {topic[:60]} — {'; '.join(reasons)[:200]}")
@@ -1148,9 +1157,13 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                          f"where id = {lit(task_id)}::uuid and status = 'pending'")
                 continue
             verdict = result.get("verdict") or {}
-            skipped.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
-                            "reason": f"마크 1차 검수 불합격({verdict.get('overall') or 'fail'})",
-                            "summary": str(verdict.get("summary") or "")[:200]})
+            fclass = result.get("failure_class") or "deterministic"
+            cause = result.get("fail_cause") or result.get("reason") or "unknown"
+            item = {"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
+                    "reason": f"마크 1차 검수 불합격({verdict.get('overall') or 'fail'})",
+                    "cause": cause, "failure_class": fclass,
+                    "summary": str(verdict.get("summary") or "")[:200]}
+            (transient if fclass == "transient" else skipped).append(item)
 
     if produced:
         first = produced[0]
@@ -1162,6 +1175,13 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 "link": first.get("video_url") or "",
                 "evidence": {"produced": len(produced), "reviews": produced, "slot_key": slot_key,
                              "gate": {"result": "pass", "model": ""}, "skipped": skipped + blocked}}
+    if transient:
+        t = transient[0]
+        return {"status": "partial", "link": "",
+                "note": f"제작 실패(자동 재시도 대상) — {t.get('cause') or 'transient'} · {str(t.get('topic') or '')[:60]}",
+                "evidence": {"produced": 0, "slot_key": slot_key, "failure_class": "transient",
+                             "fail_cause": t.get("cause") or "transient",
+                             "skipped": transient + blocked + skipped}}
     if blocked:
         b = blocked[0]
         reason_text = "; ".join(b.get("reasons") or [])[:300] or "제작회의 기준 미달"
@@ -1169,6 +1189,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 "evidence": {"blocked": True, "gate": b.get("gate") or {}, "rendered": False,
                              "channel": b["channel"], "channel_name": b["channel_name"],
                              "topic": b.get("topic") or "", "slot_key": slot_key,
+                             "failure_class": "deterministic", "fail_cause": "meeting_blocked",
                              "skipped": blocked + skipped}}
     return {"status": "skipped", "note": "소재 없음 — [영상제작] 대기 소재가 없습니다", "link": "",
             "evidence": {"no_material": True, "pause_slot": True, "slot_key": slot_key, "skipped": skipped}}
@@ -1240,6 +1261,15 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     if result.get("reason") == "meeting_blocked":
         meeting = result.get("meeting") or {}
         reasons = [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]
+        fclass = result.get("failure_class") or "deterministic"
+        if fclass == "transient":          # 판정 불가(unavailable) — task pending 유지, 재시도 대상
+            return {"status": "partial", "link": "",
+                    "note": f"제작회의 판정 불가(자동 재시도 대상) — {'; '.join(reasons)[:200]}",
+                    "evidence": {"blocked": True, "failure_class": "transient",
+                                 "fail_cause": result.get("fail_cause") or "meeting_unavailable",
+                                 "gate": {"result": meeting.get("result") or "blocked", "model": meeting.get("model") or ""},
+                                 "channel": conf["key"], "channel_name": conf["name"], "topic": topic[:150],
+                                 "slot_key": slot_key, "rendered": False, "task_id": task_id, "publish_track": "shop23"}}
         _meeting_alert(db, f"🚫 [제작회의 차단] {conf['name']} · {topic[:60]} — {'; '.join(reasons)[:200]}")
         if task_id:
             db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
