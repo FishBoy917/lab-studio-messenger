@@ -174,7 +174,14 @@ def naver_trending(ctx, params, deadline):
         cards = page.eval_on_selector_all(
             NAVER_CARD_SELECTOR,
             """els => els
-                .filter(el => el.textContent && el.textContent.trim().length >= 5 && el.textContent.trim().length <= 150)
+                .filter(el => {
+                    const t = (el.textContent || '').trim();
+                    if (t.length < 8 || t.length > 150) return false;
+                    if (el.href === 'https://shopping.naver.com/' || el.href === 'https://shopping.naver.com') return false;
+                    const hasImg = el.querySelector('img');
+                    const hasNumber = /[0-9]{3,}/.test(t);
+                    return hasImg || hasNumber;
+                })
                 .slice(0, %d)
                 .map((el, i) => {
                     const img = el.querySelector('img');
