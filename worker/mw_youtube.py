@@ -213,6 +213,7 @@ def build_pinned_comment(channel: str, title: str, link: str = "", product: dict
     반환값은 초안 문자열이며, 실제 게시는 post_comment(OAuth 필요)를 명시 호출할 때만 한다.
     """
     ch = str(channel or "").strip()
+    conf = CHANNEL_CONFIG.get(ch) or CHANNEL_CONFIG["vector"]
     title = re.sub(r"\s+", " ", str(title or "")).strip()
     lines: list[str] = []
     if conf.get("shopping"):
