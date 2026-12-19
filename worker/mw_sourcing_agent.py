@@ -201,13 +201,14 @@ def _call(tool: str, params: dict, counts: dict) -> dict:
         "domeggook_search": "domeggook",
         "aliexpress_product": "aliexpress"
     }
-    site = site_map.get(tool, "total")
+    site = site_map.get(tool)  # None for tools not in site_map
     
-    if counts["total"] >= 30 or counts.get(site, 0) >= 6:
+    if counts["total"] >= 30 or (site and counts.get(site, 0) >= 6):
         return {"ok": False, "error": "tool_cap"}
     
     counts["total"] += 1
-    counts[site] = counts.get(site, 0) + 1
+    if site:
+        counts[site] = counts.get(site, 0) + 1
     return browser_tool(tool, params)
 
 def run_sourcing_task(db, task, agent_key="moa") -> dict:
@@ -230,34 +231,35 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
         ch_keywords = [kw for kw in generate_keywords(ch) if category_ok(ch, kw)]
         keywords[ch] = ch_keywords[:8] or DEFAULT_KEYWORDS.get(ch, [])
     
-    # 2) 네이버 트렌딩
+    # 2) 네이버 트렌딩 (채널당 1회 호출)
     for ch in channels:
+        nav = _call("naver_trending", {"limit": 30}, counts)
+        nav_data = nav.get("data") if isinstance(nav.get("data"), list) else []
+        
         for kw in keywords[ch]:
-            nav = _call("naver_trending", {"limit": 30}, counts)
-            if isinstance(nav.get("data"), list):
-                # 카드 필터링 - 제목에 키워드 포함(2자 이상)
-                matched_cards = [
-                    card for card in nav["data"]
-                    if len(kw) >= 2 and kw in card.get("title", "")
-                ][:8]
-                
-                if matched_cards:
-                    candidates.extend({
-                        "channel": ch,
-                        "keyword": kw,
-                        "title": card.get("title"),
-                        "url": card.get("url"),
-                        "image_url": card.get("image_url"),
-                        "price": card.get("price"),
-                        "naver": {
-                            "rank": card.get("rank"),
-                            "url": card.get("url"),
-                            "title": card.get("title"),
-                            "price": card.get("price")
-                        }
-                    } for card in matched_cards)
-                    continue
+            # 카드 필터링 - 제목에 키워드 포함(2자 이상)
+            matched_cards = [
+                card for card in nav_data
+                if len(kw) >= 2 and kw in card.get("title", "")
+            ][:8]
             
+            if matched_cards:
+                candidates.extend({
+                    "channel": ch,
+                    "keyword": kw,
+                    "title": card.get("title"),
+                    "url": card.get("url"),
+                    "image_url": card.get("image_url"),
+                    "price": card.get("price"),
+                    "naver": {
+                        "rank": card.get("rank"),
+                        "url": card.get("url"),
+                        "title": card.get("title"),
+                        "price": card.get("price")
+                    }
+                } for card in matched_cards)
+                continue
+        
             # 네이버 데이터 없거나 매칭 카드 0건
             notes.append("naver_text")
             candidates.append({
@@ -277,7 +279,7 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
             remaining_candidates.append(cand)
             continue
             
-        comp = isc.get("data", {}).get("competition")
+        comp = (isc.get("data") or {}).get("competition")
         if comp is not None and comp >= 1.0:
             blocked.append({
                 "title": cand["title"],
