@@ -48,12 +48,17 @@ valid_product = {
 # 실패 케이스들
 invalid_cases = [
     ({"images": ["hub-img/single.jpg"]}, "images", "1컷"),
+    ({"images": ["hub-img/small.jpg"]}, "image_file:hub-img/small.jpg", "3,999B"),
     ({"cost": None}, "cost", "None"),
+    ({"price": None}, "price", "None"),
     ({"cost": 12000, "price": 10000}, "cost>price", "12000>10000"),
+    ({"cost": 10000, "price": 10000}, "cost==price", "10000==10000"),
+    ({"cost": 10000, "price": 10000, "margin_mode": "affiliate"}, "cost==price", "affiliate 허용"),
     ({"selling_points": ["점1", "점2"]}, "selling_points", "2개"),
     ({"shipping_days": ""}, "shipping_days", "빈값"),
     ({"slug": "Invalid-Slug"}, "slug", "대문자"),
     ({"title": "x" * 241}, "title", "241자"),
+    ({"subtitle": None}, "subtitle", "None 통과"),
 ]
 
 # 임시 이미지 파일 생성 (검증용)
@@ -79,7 +84,7 @@ try:
 
     # 3. SQL 빌드 검증 (예외 없이 실행되는지)
     class FakeDB:
-        def q(self, sql, params):
+        def q(self, sql):
             return [{"id": "1", "slug": "test", "detail_status": "full", "cost": 1000}]
 
     upsert_result = S.upsert_commerce_product(FakeDB(), valid_product, ".")
@@ -103,4 +108,5 @@ if fails:
     for f in fails:
         print(" -", f)
     sys.exit(1)
-print(f"SELFCHECK OK {8 - len(fails)}/8")  # 총 8개 테스트 (통과1 + 실패7)
+total_tests = 1 + len(invalid_cases)  # valid_case + invalid_cases
+print(f"SELFCHECK OK {total_tests - len(fails)}/{total_tests}")

@@ -55,33 +55,37 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("slug")
     norm["slug"] = slug
 
-    title = payload.get("title", "").strip()
+    title = (payload.get("title") or "").strip()
     if not 1 <= len(title) <= 240:
         errors.append("title")
     norm["title"] = title
 
-    norm["subtitle"] = payload.get("subtitle", "").strip()
+    norm["subtitle"] = (payload.get("subtitle") or "").strip()
     norm["emoji"] = payload.get("emoji", "").strip()
     norm["badge"] = payload.get("badge", "").strip()
 
     # 2. 가격 정보 검증
     try:
         price = int(payload["price"])
-        if not 1 <= price <= 9999999:
+        if not isinstance(price, int) or not 1 <= price <= 9999999:
             errors.append("price")
+        norm["price"] = price
     except (ValueError, TypeError, KeyError):
         errors.append("price")
-    norm["price"] = price
+        norm["price"] = 0  # 임시값
 
     try:
         cost = int(payload["cost"])
-        if cost < 1:
+        if not isinstance(cost, int) or cost < 1:
             errors.append("cost")
-        elif cost > price and payload.get("margin_mode") != "affiliate":
+        elif cost > price:
             errors.append("cost>price")
+        elif cost == price and payload.get("margin_mode") != "affiliate":
+            errors.append("cost==price")
+        norm["cost"] = cost
     except (ValueError, TypeError, KeyError):
         errors.append("cost")
-    norm["cost"] = cost
+        norm["cost"] = 0  # 임시값
 
     try:
         shipping_fee = int(payload.get("shipping_fee", 0))
@@ -91,12 +95,12 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("shipping_fee")
     norm["shipping_fee"] = shipping_fee
 
-    shipping_days = payload.get("shipping_days", "").strip()
+    shipping_days = (payload.get("shipping_days") or "").strip()
     if not shipping_days:
         errors.append("shipping_days")
     norm["shipping_days"] = shipping_days
 
-    origin = payload.get("origin", "").strip()
+    origin = (payload.get("origin") or "").strip()
     if not origin:
         errors.append("origin")
     norm["origin"] = origin
@@ -130,7 +134,7 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     norm["images"] = images
 
     # 5. 어필리에이트 정보 검증
-    affiliate_url = payload.get("affiliate_url", "").strip()
+    affiliate_url = (payload.get("affiliate_url") or "").strip()
     if not (affiliate_url.startswith("http://") or affiliate_url.startswith("https://")):
         errors.append("affiliate_url")
     norm["affiliate_url"] = affiliate_url
@@ -176,62 +180,49 @@ def upsert_commerce_product(db: DB, payload: dict, repo_root: Optional[str] = No
 
     norm = validated["normalized"]
     try:
-        sql = """
-            INSERT INTO public.commerce_products
-                (slug, channel, emoji, title, subtitle, price, original_price, shipping_fee, shipping_days,
-                 images, specs, selling_points, cautions, origin, affiliate_url, affiliate_platform,
-                 detail_status, active, sort_order, source, badge, cost, sourcing_evidence)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s,
-                   %s, true, %s, %s, %s, %s, %s::jsonb)
-            ON CONFLICT (slug) DO UPDATE SET
-                channel = EXCLUDED.channel,
-                emoji = EXCLUDED.emoji,
-                title = EXCLUDED.title,
-                subtitle = EXCLUDED.subtitle,
-                price = EXCLUDED.price,
-                original_price = EXCLUDED.original_price,
-                shipping_fee = EXCLUDED.shipping_fee,
-                shipping_days = EXCLUDED.shipping_days,
-                images = EXCLUDED.images,
-                specs = EXCLUDED.specs,
-                selling_points = EXCLUDED.selling_points,
-                cautions = EXCLUDED.cautions,
-                origin = EXCLUDED.origin,
-                affiliate_url = EXCLUDED.affiliate_url,
-                affiliate_platform = EXCLUDED.affiliate_platform,
-                detail_status = EXCLUDED.detail_status,
-                sort_order = EXCLUDED.sort_order,
-                source = EXCLUDED.source,
-                badge = EXCLUDED.badge,
-                cost = EXCLUDED.cost,
-                sourcing_evidence = coalesce(public.commerce_products.sourcing_evidence, '{}'::jsonb) || EXCLUDED.sourcing_evidence,
-                updated_at = now()
-            RETURNING id::text AS id, slug, detail_status, cost
-        """
-        result = db.q(sql, [
-            norm["slug"],
-            norm["channel"],
-            norm["emoji"],
-            norm["title"],
-            norm["subtitle"],
-            norm["price"],
-            norm["price"],  # original_price = price
-            norm["shipping_fee"],
-            norm["shipping_days"],
-            lit(json.dumps(norm["images"], ensure_ascii=False)),
-            lit(json.dumps(norm["specs"], ensure_ascii=False)),
-            lit(json.dumps(norm["selling_points"], ensure_ascii=False)),
-            lit(json.dumps(norm["cautions"], ensure_ascii=False)),
-            norm["origin"],
-            norm["affiliate_url"],
-            norm["affiliate_platform"],
-            norm["detail_status"],
-            norm["sort_order"],
-            norm["source"],
-            norm["badge"],
-            norm["cost"],
-            lit(json.dumps(norm["sourcing_evidence"], ensure_ascii=False))
-        ])
+        original_price = norm.get("original_price", norm["price"])
+        sql = (
+            "INSERT INTO public.commerce_products "
+            "(slug, channel, emoji, title, subtitle, price, original_price, shipping_fee, shipping_days, "
+            "images, specs, selling_points, cautions, origin, affiliate_url, affiliate_platform, "
+            "detail_status, active, sort_order, source, badge, cost, sourcing_evidence) "
+            "VALUES (" + lit(norm["slug"]) + ", " + lit(norm["channel"]) + ", " + lit(norm["emoji"]) + ", " + 
+            lit(norm["title"]) + ", " + lit(norm["subtitle"]) + ", " + str(norm["price"]) + ", " + 
+            str(original_price) + ", " + str(norm["shipping_fee"]) + ", " + lit(norm["shipping_days"]) + ", " + 
+            lit(json.dumps(norm["images"], ensure_ascii=False)) + "::jsonb, " + 
+            lit(json.dumps(norm["specs"], ensure_ascii=False)) + "::jsonb, " + 
+            lit(json.dumps(norm["selling_points"], ensure_ascii=False)) + "::jsonb, " + 
+            lit(json.dumps(norm["cautions"], ensure_ascii=False)) + "::jsonb, " + 
+            lit(norm["origin"]) + ", " + lit(norm["affiliate_url"]) + ", " + lit(norm["affiliate_platform"]) + ", " + 
+            lit(norm["detail_status"]) + ", true, " + str(norm["sort_order"]) + ", " + 
+            lit(norm["source"]) + ", " + lit(norm["badge"]) + ", " + str(norm["cost"]) + ", " + 
+            lit(json.dumps(norm["sourcing_evidence"], ensure_ascii=False)) + "::jsonb) "
+            "ON CONFLICT (slug) DO UPDATE SET "
+            "channel = EXCLUDED.channel, "
+            "emoji = EXCLUDED.emoji, "
+            "title = EXCLUDED.title, "
+            "subtitle = EXCLUDED.subtitle, "
+            "price = EXCLUDED.price, "
+            "original_price = EXCLUDED.original_price, "
+            "shipping_fee = EXCLUDED.shipping_fee, "
+            "shipping_days = EXCLUDED.shipping_days, "
+            "images = EXCLUDED.images, "
+            "specs = EXCLUDED.specs, "
+            "selling_points = EXCLUDED.selling_points, "
+            "cautions = EXCLUDED.cautions, "
+            "origin = EXCLUDED.origin, "
+            "affiliate_url = EXCLUDED.affiliate_url, "
+            "affiliate_platform = EXCLUDED.affiliate_platform, "
+            "detail_status = EXCLUDED.detail_status, "
+            "sort_order = EXCLUDED.sort_order, "
+            "source = EXCLUDED.source, "
+            "badge = EXCLUDED.badge, "
+            "cost = EXCLUDED.cost, "
+            "sourcing_evidence = coalesce(public.commerce_products.sourcing_evidence, '{}'::jsonb) || EXCLUDED.sourcing_evidence, "
+            "updated_at = now() "
+            "RETURNING id::text AS id, slug, detail_status, cost"
+        )
+        result = db.q(sql)
         if result and len(result) == 1:
             return {"ok": True, "missing": [], "saved": result[0]}
         return {"ok": False, "missing": [], "error": "DB returned no rows"}
@@ -251,12 +242,13 @@ def get_product_by_slug(db: DB, slug: str) -> Optional[dict]:
         상품 정보 딕셔너리 또는 None (없을 경우)
     """
     try:
-        result = db.q("""
-            SELECT id::text, slug, channel, title, detail_status, cost
-            FROM public.commerce_products
-            WHERE slug = %s
-            LIMIT 1
-        """, [slug])
+        sql = (
+            "SELECT id::text, slug, channel, title, detail_status, cost "
+            "FROM public.commerce_products "
+            "WHERE slug = " + lit(slug) + " "
+            "LIMIT 1"
+        )
+        result = db.q(sql)
         return result[0] if result else None
     except Exception:
         return None
