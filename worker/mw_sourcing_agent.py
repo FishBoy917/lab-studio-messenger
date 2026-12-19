@@ -349,18 +349,192 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
     
     candidates = remaining_candidates
     
-    return {
-        "candidates": candidates,
+    # ④~⑧ 단계 실행
+    saved = []
+    pre_source_rerun = None
+    
+    for cand in candidates:
+        # ④ 상세 초안
+        detail_url = cand.get("url") or ""
+        text = ""
+        page_images = []
+        if detail_url:
+            pg = _call("fetch_page", {"url": detail_url}, counts)
+            if pg.get("ok") and pg.get("data"):
+                text = (pg["data"].get("text") or "")[:3000]
+                page_images = pg["data"].get("images") or []
+        
+        prompt = f"""상품 페이지에서 다음 형식으로 JSON 객체 하나를 작성하라. 페이지에 없는 값은 빈 문자열, 지어내지 말 것.
+{{
+  "title": "제품명",
+  "subtitle": "한 줄 설명",
+  "specs": {{"키1": "값1", "키2": "값2", ...}},  // 최소 3개
+  "selling_points": ["장점1", "장점2", ...],    // 최소 3개
+  "cautions": ["주의1", "주의2", ...],          // 최소 2개
+  "origin": "원산지",
+  "shipping_days": "배송기간",
+  "shipping_fee": 0,                           // 숫자
+  "affiliate_url": "제휴URL",                  // 쿠팡 URL 금지
+  "affiliate_platform": "coupang|aliexpress|other"
+}}
+
+상품: {cand["title"]}
+키워드: {cand["keyword"]}
+URL: {detail_url}
+페이지 내용: {text}"""
+        
+        try:
+            draft_text = call_gemini(SOURCING_MODEL, 
+                "너는 Lab Studio 쇼핑 소싱 담당 모아다. 페이지에 적힌 사실만 쓴다. 추정·지어내기 금지.", 
+                prompt)
+            draft = json.loads(draft_text[draft_text.find("{"):draft_text.rfind("}")+1])
+        except Exception:
+            blocked.append({"title": cand["title"], "reason": "draft_failed"})
+            continue
+            
+        # 필수값 검사
+        if (len(draft.get("specs") or {}) < 3 or 
+            len(draft.get("selling_points") or []) < 3 or 
+            len(draft.get("cautions") or []) < 2 or 
+            not draft.get("origin") or 
+            not draft.get("shipping_days")):
+            blocked.append({"title": cand["title"], "reason": "incomplete_draft"})
+            continue
+            
+        # ⑤ 이미지 다운로드
+        img_urls = list({u for u in page_images + ([cand["image_url"]] if cand.get("image_url") else []) if u})
+        saved_images = []
+        ch = cand["channel"]
+        
+        # 슬러그 생성
+        title_slug = re.sub(r"[^a-z0-9]+", "-", cand["title"].lower()).strip("-")
+        if len(title_slug) >= 3:
+            slug = ("comma-" if ch == "comma" else "commafinds-") + title_slug[:40]
+        else:
+            slug = "item-" + time.strftime("%H%M%S") + "-" + str(len(saved))
+            
+        # 이미지 다운로드
+        img_dir = os.path.join(ROOT, "hub-img")
+        os.makedirs(img_dir, exist_ok=True)
+        
+        for i, url in enumerate(img_urls[:5]):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "lab-studio-sourcing/1.0"})
+                with urllib.request.urlopen(req, timeout=8) as res:
+                    img_data = res.read()
+                    if not (4000 <= len(img_data) <= 1500000):
+                        continue
+                        
+                    # 매직 바이트 확인
+                    magic = img_data[:4]
+                    if (magic.startswith(b"\xff\xd8") or  # jpg
+                        magic.startswith(b"\x89PNG") or   # png
+                        magic.startswith(b"RIFF")):       # webp
+                        img_path = os.path.join(img_dir, f"{slug}-{i+1}.jpg")
+                        with open(img_path, "wb") as f:
+                            f.write(img_data)
+                        saved_images.append(f"hub-img/{slug}-{i+1}.jpg")
+            except Exception:
+                continue
+                
+        if len(saved_images) < 2:
+            blocked.append({"title": cand["title"], "reason": "images_insufficient"})
+            continue
+            
+        # ⑥ upsert
+        cost = cand["cost"]
+        price = max(cost + 100, int(math.ceil(cost * 1.5 / 100.0)) * 100)
+        payload = {
+            "channel": ch,
+            "slug": slug,
+            "emoji": "",
+            "badge": "",
+            "title": str(draft.get("title") or cand["title"])[:240],
+            "subtitle": str(draft.get("subtitle") or ""),
+            "price": price,
+            "original_price": price,
+            "cost": cost,
+            "shipping_fee": int(draft.get("shipping_fee") or 0),
+            "shipping_days": str(draft.get("shipping_days") or ""),
+            "origin": str(draft.get("origin") or ""),
+            "specs": draft.get("specs") or {},
+            "selling_points": draft.get("selling_points") or [],
+            "cautions": draft.get("cautions") or [],
+            "images": saved_images,
+            "affiliate_url": str(draft.get("affiliate_url") or detail_url),
+            "affiliate_platform": draft.get("affiliate_platform") 
+                if draft.get("affiliate_platform") in ("coupang","aliexpress","other") 
+                else "other",
+            "sort_order": 0,
+            "source": "moa",
+            "sourcing_evidence": {
+                "steps": {
+                    "naver": cand.get("naver"),
+                    "itemscout": cand.get("itemscout"),
+                    "wholesale": cand.get("wholesale")
+                },
+                "checked_at": datetime.now(KST).isoformat(),
+                "task_id": task_id,
+                "model": SOURCING_MODEL,
+                "fx": None
+            }
+        }
+        
+        from mw_sourcing_store import upsert_commerce_product
+        r = upsert_commerce_product(db, payload, repo_root=ROOT)
+        if r.get("ok"):
+            saved.append({
+                "slug": slug,
+                "title": payload["title"],
+                "cost": cost,
+                "price": price,
+                "images": len(saved_images)
+            })
+        else:
+            blocked.append({
+                "title": cand["title"], 
+                "reason": "upsert_failed: " + ",".join(r.get("missing") or [])
+            })
+    
+    # ⑦ 후속 처리
+    if (saved and 
+        (req.get("source") == "pre-source-2100" or "[소싱 보완]" in title)):
+        try:
+            from mw_routine_handlers import handle_pre_source
+            now = datetime.now(KST)
+            rr = handle_pre_source({"db": db, "now": now, "run_date": now.date()})
+            pre_source_rerun = {"status": rr.get("status"), "note": rr.get("note")}
+        except Exception as e:
+            pre_source_rerun = {"error": str(e)[:200]}
+    
+    # ⑧ 보고·상태
+    from mw_messages import insert_reply, touch_agent
+    from mw_task_report import set_task_status_event
+    
+    body = (
+        f"[모아 소싱 보고] #{task_id[:8]} {title}\n\n"
+        f"■ 저장 {len(saved)}건 — " + 
+        (" / ".join(
+            f"{s['slug']} · {s['title'][:40]} · {s['cost']}/{s['price']} · {s['images']}컷" 
+            for s in saved) or "없음") + 
+        "\n■ 기각/막힘: " + json.dumps(blocked[:6], ensure_ascii=False) + 
+        ("\n■ 로그인 필요: " + ", ".join(sorted(set(needs_login))) if needs_login else "") + 
+        "\n```json\n" + json.dumps(saved, ensure_ascii=False) + "\n```"
+    )
+    insert_reply(db, "moa", body, task_id)
+    
+    details = {
+        "mode": "sourcing_agent",
+        "saved": saved,
         "blocked": blocked,
-        "needs_login": needs_login,
-        "counts": counts,
-        "notes": notes,
-        "channels": channels,
-        "need": need,
-        "task_id": task_id,
-        "req": req,
-        "title": title
+        "needs_login": sorted(set(needs_login)),
+        "pre_source_rerun": pre_source_rerun
     }
+    status = "completed" if saved else "on_hold"
+    set_task_status_event(db, task_id, status, details, "moa")
+    touch_agent(db, "moa", "idle", f"소싱 완료 — 저장 {len(saved)}건")
+    
+    return None
 
 def generate_keywords(channel: str) -> list[str]:
     """채널별 키워드 생성."""
