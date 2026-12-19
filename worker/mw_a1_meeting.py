@@ -200,7 +200,7 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
     policy = VISUAL_POLICY.get(channel_key) or VISUAL_POLICY["vector"]
     if str(job.get("publish_track") or "") == "shop23" and channel_key in ("lighthouse", "vector"):
-        policy = VISUAL_POLICY["vector"]
+        policy = VISUAL_POLICY["comma"]   # scene 자동 소싱 완화 제거 → 실물 상품(product) 요건
     required = policy["kind"]
     images = collect_images(job, channel_key)
     valid = [img for img in images if img.get("valid")]
@@ -403,6 +403,43 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
     today = today or datetime.now(KST).date()
     checks: dict = {}
     reasons: list[str] = []
+
+    # ①-가 shop23 상품 상세 하드 게이트 — detail_status == 'full' 만 통과
+    if str(job.get("publish_track") or "") == "shop23":
+        text_prod = str(job.get("memo") or "") + " " + str(job.get("description") or "")
+        m_slug = re.search(r"slug:\s*([A-Za-z0-9_\-]+)", text_prod)
+        slug = m_slug.group(1) if m_slug else ""
+        prod = {}
+        if slug:
+            try:
+                rp = db.q("select detail_status, images, specs, selling_points from public.commerce_products where slug = '" + slug.replace("'", "''") + "' limit 1")
+                if isinstance(rp, list):
+                    prod = rp[0] if rp else {}
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"shop23 상품 조회 실패 {slug}: {str(error)[:120]}")
+        errs = []
+        imgs = [str(x).strip() for x in (prod.get("images") or []) if str(x).strip()] if isinstance(prod.get("images"), (list, tuple)) else []
+        if not slug:
+            errs.append("상품 slug 없음(메모에 '(자체 허브 slug: ...)' 없음)")
+        elif not prod:
+            errs.append("commerce_products 에 slug 없음: " + slug)
+        else:
+            if str(prod.get("detail_status") or "") != "full":
+                errs.append("상품 상세 미완비(detail_status=" + str(prod.get("detail_status") or "없음") + ") — 'full' 이어야 함")
+            if not imgs: errs.append("실물 이미지 0장")
+            if not prod.get("specs"): errs.append("specs 비어 있음")
+            if not prod.get("selling_points"): errs.append("selling_points 비어 있음")
+        paths = []
+        if not errs:
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            paths = [os.path.join(root, p.replace("/", os.sep)) for p in imgs]
+            paths = [p for p in paths if os.path.isfile(p)]
+            if not paths: errs.append("상품 이미지 파일이 hub-img 에서 확인되지 않음")
+        checks["product_detail"] = {"pass": not errs, "slug": slug, "detail_status": str(prod.get("detail_status") or ""), "images": imgs, "reason": "; ".join(errs) or "detail_status=full 확인"}
+        if errs:
+            reasons.append("shop23 상품 상세 미달 — " + "; ".join(errs))
+        else:
+            job["images"] = [{"src": p, "kind": "product"} for p in paths]
 
     # ① 유효기간 (하드 규칙) — valid_until·expires_at·deadline 이 오늘보다 이전이면 차단
     raw_valid = str(job.get("valid_until") or job.get("expires_at") or job.get("deadline") or "").strip()
