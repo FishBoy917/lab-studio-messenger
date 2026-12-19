@@ -35,6 +35,9 @@ POLL_SECONDS = max(5, int(os.environ.get("ROUTINE_POLL", "20") or 20))
 RETRY_MINUTES = max(1, int(os.environ.get("ROUTINE_RETRY_MIN", "5") or 5))
 MAX_TRIES = max(1, int(os.environ.get("ROUTINE_MAX_TRIES", "3") or 3))
 DEADLINE_MIN = int(os.environ.get("ROUTINE_DEADLINE_MIN", str(22 * 60 + 30)) or (22 * 60 + 30))
+FAIL_MAX_RETRIES = 3  # 최대 재시도 횟수
+DAILY_RETRY_CAP = 50  # 일일 자동 재시도 상한
+RETRY_DELAYS_MIN = [0, 5, 15]  # 재시도 지연 시간(분) - 즉시, 5분, 15분
 STALE_RUNNING_MIN = 20          # running 인 채 이만큼 지나면 '중단'으로 보고 복구한다
 CATCHUP_CUTOFF_MIN = 23 * 60 + 30   # 23:30 이후엔 새 복구 실행을 시작하지 않는다(자정 넘김 방지)
 MISSED_SCAN_MIN = 7 * 60 + 15   # 07:15 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관하는 일일 스캔 (2026-12-19)
@@ -178,6 +181,110 @@ def _alert(db: DB, text: str) -> None:
         insert_reply(db, "ruda", text[:3500], None)
     except Exception as error:  # noqa: BLE001 - 경고 저장 실패가 루틴을 막지 않는다
         log("WARN", f"루틴 경고 메시지 저장 실패: {str(error)[:160]}")
+
+
+# ---------------------------------------------------------------- ② 일시 실패 자동 재시도 (2026-12-19)
+def _read_run_evidence(db: DB, slot_key: str, run_date: str) -> dict:
+    """schedule_runs.evidence 재조회 — DB 오류(HTTP 544 등) 대비 최대 3회 재시도(가드)."""
+    sql = ("select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+           "select coalesce(evidence, '{}'::jsonb) as evidence from public.schedule_runs "
+           f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1 limit 1) x")
+    for i in range(3):
+        try:
+            rows = _rows(db, sql)
+            return (rows[0].get("evidence") or {}) if rows else {}
+        except Exception as error:  # noqa: BLE001
+            if i < 2:
+                time.sleep(1.5)
+                continue
+            log("WARN", f"재시도 evidence 재조회 실패 {slot_key}: {str(error)[:120]}")
+    return {}
+
+
+def _daily_retry_count(db: DB, run_date: str) -> int:
+    """오늘 자동 재시도 예약 누계(evidence.fail.attempts 합) — 일일 상한 50회."""
+    sql = ("select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+           "select coalesce(sum(coalesce((evidence->'fail'->>'attempts')::int, 0)), 0)::int as n "
+           f"from public.schedule_runs where run_date = {lit(run_date)}::date and attempt = 1 "
+           "and evidence ? 'fail') x")
+    try:
+        rows = _rows(db, sql)
+        return int((rows[0] if rows else {}).get("n") or 0)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"일일 재시도 누계 조회 실패: {str(error)[:120]}")
+        return 0
+
+
+def _is_topic_locked(plan: dict) -> bool:
+    """긴급 편성(emg-*)·뉴스 이슈 편성 — 주제/소재 교체 금지(검색어·컷·후보 재선별만)."""
+    key = str(plan.get("slot_key") or "")
+    detail = plan.get("detail") or {}
+    return (key.startswith("emg-") or bool(detail.get("emergency"))
+            or "news" in key or bool(detail.get("topic_locked")) or bool(detail.get("news_issue")))
+
+
+def _handle_transient_failure(db: DB, plan: dict, run_date: str, now: datetime, tries: int,
+                              note: str, evidence: dict, status: str = "partial") -> None:
+    """일시(transient) 반환 실패 → 즉시 → 5분 → 15분 자동 재시도(최대 3회). 소진 시 failed + 알림.
+
+    · 카운터는 schedule_runs.evidence.fail JSONB 에 누적(스키마 변경 없음)
+    · 긴급(emg-*)·뉴스 편성은 주제/소재를 바꾸지 않는다 — 같은 슬롯·같은 주제로만 재시도하고 task 는 pending 유지
+    · 22:30(DEADLINE_MIN) 이후·일일 50회 초과 시 새 재시도 없이 최종 실패로 정리한다
+    """
+    slot_key = plan.get("slot_key") or ""
+    title = plan.get("title") or slot_key
+    cause = str(evidence.get("fail_cause") or "transient")
+    current = _read_run_evidence(db, slot_key, run_date)          # DB 544 가드: 최신 evidence 재조회
+    prev = current.get("fail") if isinstance(current.get("fail"), dict) else {}
+    history = list(prev.get("history") or [])
+    retries = int(prev.get("attempts") or 0) + 1                  # 예약할 재시도 번호(1..3)
+    history.append({"at": now.isoformat(timespec="seconds"), "cause": cause, "note": (note or "")[:200]})
+    same_twice = len(history) >= 2 and history[-1].get("cause") == history[-2].get("cause")
+    minute = int(now.hour * 60 + now.minute)
+    base_ev = {k: v for k, v in (evidence or {}).items() if k not in ("failure_class", "fail_cause")}
+    base_ev.update({"failure_class": "transient", "fail_cause": cause})
+
+    def _finish_failed(why: str, fail_ev: dict) -> None:
+        ev = {**base_ev, "fail": fail_ev, "alerted": True}
+        db.q(f"update public.schedule_runs set status = 'failed', finished_at = now(), "
+             f"note = {lit(((note or '') + ' · ' + why)[:2000])}, next_retry_at = null, updated_at = now(), "
+             f"evidence = coalesce(evidence, '{{}}'::jsonb) || {_jsonb(ev)} "
+             f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+        log("WARN", f"자동 재시도 최종 실패 {slot_key} — {why} · cause={cause}")
+        _alert(db, f"⛔ [자동복구 실패] {title} ({slot_key}) — {why} · 사유 {cause} · "
+                   f"재시도 {FAIL_MAX_RETRIES}회 소진"
+                   + (" · 긴급 편성이라 소재는 pending 유지" if _is_topic_locked(plan) else ""))
+        try:
+            _consecutive_check(db, plan, run_date)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"연속 장애 체크 오류 {slot_key}: {str(error)[:160]}")
+
+    if retries > FAIL_MAX_RETRIES:
+        _finish_failed("재시도 3회 소진", {"cause": cause, "attempts": FAIL_MAX_RETRIES, "history": history,
+                                           "force_alt": same_twice, "exhausted": True})
+        return
+    if minute >= DEADLINE_MIN:
+        _finish_failed("22:30 마감 이후 신규 재시도 없음", {"cause": cause, "attempts": retries - 1, "history": history,
+                                                       "force_alt": same_twice, "deadline": True})
+        return
+    if _daily_retry_count(db, run_date) >= DAILY_RETRY_CAP:
+        _finish_failed("일일 자동 재시도 상한 50회 도달", {"cause": cause, "attempts": retries - 1, "history": history,
+                                                      "force_alt": same_twice, "daily_cap": True})
+        return
+
+    delay = RETRY_DELAYS_MIN[min(retries - 1, len(RETRY_DELAYS_MIN) - 1)]
+    next_at = now + timedelta(minutes=delay)
+    fail_ev = {"cause": cause, "failure_class": "transient", "attempts": retries, "history": history,
+               "next_retry_at": next_at.isoformat(timespec="seconds"), "force_alt": same_twice,
+               "topic_locked": _is_topic_locked(plan)}
+    ev = {**base_ev, "fail": fail_ev}
+    delay_txt = "즉시" if delay == 0 else f"{delay}분 뒤"
+    db.q(f"update public.schedule_runs set status = 'retry', finished_at = now(), "
+         f"note = {lit(((note or '') + f' · 자동 재시도 {retries}/{FAIL_MAX_RETRIES} 예약({delay_txt})')[:2000])}, "
+         f"next_retry_at = now() + interval '{int(delay)} minutes', updated_at = now(), "
+         f"evidence = coalesce(evidence, '{{}}'::jsonb) || {_jsonb(ev)} "
+         f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+    log("WARN", f"자동 재시도 예약 {slot_key} — {delay_txt} ({retries}/{FAIL_MAX_RETRIES}) cause={cause} force_alt={same_twice}")
 
 
 # ---------------------------------------------------------------- 미완료 슬롯 자동 처리 (2026-12-19)
