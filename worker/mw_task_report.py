@@ -174,6 +174,10 @@ def format_task_report_message(task: dict, agent_name: str, text: str, model: st
 
 def process_claimed_task(db: DB, task: dict, agent_key: str) -> None:
     """이미 in_progress 로 잡은 지시 1건 — 조사 보고서 생성 → 메신저 보고 → completed."""
+    if agent_key == "moa":
+        from mw_sourcing_agent import is_sourcing_task, run_sourcing_task
+        if is_sourcing_task(task):
+            return run_sourcing_task(db, task, agent_key)
     task_id = str(task.get("id") or "")
     agent_name = AGENTS[agent_key]["name"]
     title = (task.get("title") or "").strip()
