@@ -907,7 +907,8 @@ def _pre_source_meeting(db, now, ch: str, row: dict) -> dict:
            "images": [{"src": p, "kind": "product"} for p in imgs],
            "product_info": {"specs": row.get("specs"), "selling_points": row.get("selling_points"),
                             "cautions": row.get("cautions"), "shipping_fee": row.get("shipping_fee"),
-                            "delivery_days": row.get("shipping_days"), "origin": row.get("origin")}}
+                            "delivery_days": row.get("shipping_days"), "origin": row.get("origin"),
+                            "cost": row.get("cost")}}
     try:
         return run_production_meeting(db, job, {"key": ch, "name": CHANNELS[ch]["name"]}, now.date())
     except Exception as error:  # noqa: BLE001
