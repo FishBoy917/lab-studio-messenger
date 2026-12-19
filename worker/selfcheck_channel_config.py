@@ -78,7 +78,8 @@ for ch in CH:
     check(f"bgm_volume {ch}", abs(float(_c.get("bgm_volume")) - 0.10) < 1e-9)
     _sr = _c.get("script_rules") or {}
     check(f"script_rules {ch}", bool(_sr.get("forbid_hangul")) == _ny and bool(_sr.get("subscribe_keywords")) and bool(_sr.get("question_markers")))
-check("image_policy_const", C.IMAGE_POLICY.get("nyunkkambbak") == {"allow_svg": True, "allow_pollinations": False, "reuse_zoom_ok": True})
+check("image_policy_const", C.IMAGE_POLICY.get("nyunkkambbak") == {"allow_svg": True, "allow_pollinations": False, "reuse_zoom_ok": True, "crop_mode": "pad"})
+check("crop_mode pad all", all((C.IMAGE_POLICY.get(ch) or {}).get("crop_mode") == "pad" for ch in CH))
 check("bgm_volumes", all(abs(v - 0.10) < 1e-9 for v in C.BGM_VOLUMES.values()) and len(C.BGM_VOLUMES) == 6)
 check("script_rules_helper", C.script_rules("눈깜빡").get("subscribe_keywords") == ["subscribe"]
       and C.script_rules("벡터").get("subscribe_keywords") == ["구독"]

@@ -20,41 +20,70 @@ import mw_a1_producer as P
 
 def test_dhash():
     with tempfile.TemporaryDirectory() as tmpdir:
-        # Create 3 identical images
-        img1 = Path(tmpdir) / "img1.jpg"
-        img2 = Path(tmpdir) / "img2.jpg" 
-        img3 = Path(tmpdir) / "img3.jpg"
+        tmpdir = Path(tmpdir)
         
-        im = Image.new("RGB", (100, 100), (255, 0, 0))
-        im.save(img1, "JPEG")
-        im.save(img2, "JPEG") 
-        im.save(img3, "JPEG")
+        # Create distinct test images
+        img1 = tmpdir / "diagonal.jpg"
+        img2 = tmpdir / "circle.jpg"
+        
+        # Image 1: Diagonal stripes
+        im1 = Image.new("RGB", (200, 200), (255, 255, 255))
+        draw = ImageDraw.Draw(im1)
+        for i in range(0, 200, 10):
+            draw.line((i, 0, 0, i), fill=(255, 0, 0), width=5)
+        im1.save(img1, "JPEG")
+        
+        # Image 2: Circle with opposite stripes
+        im2 = Image.new("RGB", (200, 200), (255, 255, 255)) 
+        draw = ImageDraw.Draw(im2)
+        draw.ellipse((50, 50, 150, 150), fill=(0, 255, 0))
+        for i in range(0, 200, 10):
+            draw.line((0, i, i, 0), fill=(0, 0, 255), width=5)
+        im2.save(img2, "JPEG")
+        
+        # Verify hashes are different
+        h1 = I._dhash(im1)
+        h2 = I._dhash(im2)
+        assert I._hamming(h1, h2) >= 6, f"Expected hamming ≥6, got {I._hamming(h1, h2)}"
         
         # Test identical images
         dups = I.check_scene_duplicates([
             {"path": str(img1)},
-            {"path": str(img2)},
-            {"path": str(img3)}
+            {"path": str(img1)},
         ])
-        assert len(dups) >= 2, f"Expected ≥2 duplicates, got {len(dups)}"
-
-        # Test different images
-        im2 = Image.new("RGB", (100, 100), (0, 255, 0))
-        img4 = Path(tmpdir) / "img4.jpg"
-        im2.save(img4, "JPEG")
+        assert len(dups) == 1, f"Expected 1 duplicate, got {len(dups)}"
         
+        # Test different images
         dups = I.check_scene_duplicates([
             {"path": str(img1)},
-            {"path": str(img4)}
+            {"path": str(img2)},
         ])
         assert len(dups) == 0, f"Expected 0 duplicates, got {len(dups)}"
 
-        # Test reuse_zoom_ok
+        # Test reuse_zoom_ok with different crops
+        center = I._crop_variant(im1, "center")
+        periphery = I._crop_variant(im1, "periphery")
+        img_center = tmpdir / "center.jpg"
+        img_periphery = tmpdir / "periphery.jpg"
+        center.save(img_center, "JPEG")
+        periphery.save(img_periphery, "JPEG")
+        
+        h_center = I._dhash(center)
+        h_periphery = I._dhash(periphery)
+        assert I._hamming(h_center, h_periphery) >= 6, f"Expected crop hamming ≥6, got {I._hamming(h_center, h_periphery)}"
+        
+        dups = I.check_scene_duplicates([
+            {"path": str(img_center)},
+            {"path": str(img_periphery)},
+        ], reuse_zoom_ok=True)
+        assert len(dups) == 0, f"Expected 0 duplicates with reuse_zoom_ok, got {len(dups)}"
+        
+        # Same file should still be caught even with reuse_zoom_ok
         dups = I.check_scene_duplicates([
             {"path": str(img1)},
             {"path": str(img1)},
         ], reuse_zoom_ok=True)
-        assert len(dups) == 0, f"Expected 0 duplicates with reuse_zoom_ok, got {len(dups)}"
+        assert len(dups) == 1, f"Expected 1 duplicate with reuse_zoom_ok, got {len(dups)}"
 
 def test_to_vertical():
     im = Image.new("RGB", (1600, 900), (255, 0, 0))
