@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -17,6 +18,16 @@ MIN_AVAIL_MB = int(os.environ.get("LAB_SOURCING_MIN_AVAIL_MB", "350"))
 LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sourcing_browser.log")
 FORBIDDEN_DOMAINS = ("coupang.com", "paypal.com")
 FORBIDDEN_PATH_PARTS = ("/login", "/signin", "/checkout", "/order", "/cart", "/payment", "/pay")
+
+# Naver Shopping trending selectors
+NAVER_CARD_SELECTOR = "a[href*='shopping.naver.com'], a[href*='search.shopping.naver.com']"
+NAVER_IMAGE_SELECTOR = "img"
+NAVER_PRICE_REGEX = r"[0-9,]+"
+
+# ItemScout keyword regex patterns
+ITEMSCOUT_PRODUCT_REGEX = r"상품\s*수[^0-9]{0,20}([0-9,]+)"
+ITEMSCOUT_SEARCH_REGEX = r"검색\s*수[^0-9]{0,20}([0-9,]+)"
+ITEMSCOUT_LOGIN_PHRASES = ("로그인이 필요", "로그인 후")
 PAGE_TIMEOUT_MS = 20000
 TOTAL_DEADLINE_S = 60
 LOGIN_PATH_PARTS = ("/login", "/signin")
@@ -142,7 +153,127 @@ def fetch_page(ctx, params, deadline):
             pass
 
 
-TOOLS = {"fetch_page": fetch_page}
+def naver_trending(ctx, params, deadline):
+    """네이버 쇼핑 트렌딩 상품 추출"""
+    url = os.environ.get("LAB_NAVER_TREND_URL") or "https://shopping.naver.com/"
+    bad = check_url(url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+
+        limit = int(params.get("limit", 30))
+        cards = page.eval_on_selector_all(
+            NAVER_CARD_SELECTOR,
+            """els => els
+                .filter(el => el.textContent && el.textContent.trim().length >= 5 && el.textContent.trim().length <= 150)
+                .slice(0, %d)
+                .map((el, i) => {
+                    const img = el.querySelector('img');
+                    const priceText = el.textContent.match(/%s/)?.[0];
+                    return {
+                        rank: i + 1,
+                        title: el.textContent.trim(),
+                        price: priceText ? parseInt(priceText.replace(/,/g, '')) : null,
+                        url: el.href,
+                        image_url: img?.src || null
+                    };
+                })""" % (limit, NAVER_PRICE_REGEX)
+        )
+
+        if not cards:
+            text = page.inner_text("body")[:1500]
+            return {"ok": True, "data": {"parse": "text", "text": text}, "error": None, "needs_login": False, "_n": 0}
+
+        return {"ok": True, "data": cards, "error": None, "needs_login": False, "_n": len(cards)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+def itemscout_keyword(ctx, params, deadline):
+    """ItemScout 키워드 분석 데이터 추출"""
+    kw = params.get("keyword", "")
+    if not kw:
+        return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
+
+    url_tmpl = os.environ.get("LAB_ITEMSCOUT_URL_TMPL") or "https://itemscout.io/keyword?keyword={kw}"
+    url = url_tmpl.replace("{kw}", urllib.parse.quote(kw))
+    bad = check_url(url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+
+        # Check if login required
+        if "/login" in page.url or "/signin" in page.url:
+            return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+
+        body_text = page.inner_text("body")
+        if any(phrase in body_text for phrase in ITEMSCOUT_LOGIN_PHRASES):
+            return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+
+        # Extract product and search counts
+        product_match = re.search(ITEMSCOUT_PRODUCT_REGEX, body_text)
+        search_match = re.search(ITEMSCOUT_SEARCH_REGEX, body_text)
+        
+        product_count = int(product_match.group(1).replace(",", "")) if product_match else None
+        search_count = int(search_match.group(1).replace(",", "")) if search_match else None
+        
+        competition = None
+        if product_count and search_count and search_count > 0:
+            competition = round(product_count / search_count, 2)
+
+        return {
+            "ok": True,
+            "data": {
+                "keyword": kw,
+                "product_count": product_count,
+                "search_count": search_count,
+                "competition": competition,
+                "url": page.url,
+                "excerpt": body_text[:500]
+            },
+            "error": None,
+            "needs_login": False,
+            "_n": 1
+        }
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+TOOLS = {
+    "fetch_page": fetch_page,
+    "naver_trending": naver_trending,
+    "itemscout_keyword": itemscout_keyword
+}
 
 
 def _make_result(ok, tool, data, error, needs_login, elapsed_s, profile):
