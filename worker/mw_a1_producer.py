@@ -703,7 +703,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
                    set evidence = jsonb_set(
                      coalesce(evidence, '{{}}'::jsonb),
                      '{{mp4_review_id}}',
-                     {lit(video_id)}::jsonb
+                     to_jsonb({lit(video_id)}::text)
                    )
                  where evidence->>'mp4_review_id' = {lit(parent_id)}
                 """)
