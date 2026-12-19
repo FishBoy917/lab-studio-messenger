@@ -1009,7 +1009,8 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
             log("WARN", "사전 소싱 알림 실패: " + str(e)[:120])
     return {"status": "done", "note": "내일 01:00 쇼핑 준비: " + ", ".join(parts), "link": "",
             "evidence": {"approved": {c: [r["id"] for r in v] for c, v in approved.items()}, "queued_tasks": queued,
-                         "rejected_today": sorted(rejected), "rounds": rounds, "log": round_log[-12:]}}
+                         "rejected_today": sorted(rejected), "rounds": rounds, "log": round_log[-12:],
+                         "sourcing_task_id": sourcing_task_id}}
 
 
 # ================================================================ 등록표
