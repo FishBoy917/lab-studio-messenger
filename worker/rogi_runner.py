@@ -971,8 +971,10 @@ def score_files(files: list[str], instruction: str, title: str) -> list[str]:
     for rel in files:
         rel_low = rel.lower()
         hits = sum(1 for word in words if word in rel_low)
-        if rel.endswith(("worker/messenger_worker.py", "worker/rogi_runner.py")):
-            hits += 1  # 화면·워커 관련 지시가 가장 잦다
+        # Only add hits for messenger_worker/rogi_runner if explicitly mentioned in instruction
+        if "messenger_worker.py" in instruction or "rogi_runner.py" in instruction:
+            if rel.endswith(("worker/messenger_worker.py", "worker/rogi_runner.py")):
+                hits += 1
         if hits:
             scored.append((hits, rel))
     scored.sort(key=lambda item: (-item[0], len(item[1])))
@@ -981,7 +983,9 @@ def score_files(files: list[str], instruction: str, title: str) -> list[str]:
         for rel in ("worker/README.md", "README.md"):
             if rel in files:
                 picked.append(rel)
-        picked += [rel for rel in files if rel.endswith((".md",))][:4]
+        # Exclude rogi_runner.py and messenger_worker.py unless explicitly mentioned
+        picked += [rel for rel in files if rel.endswith((".md",)) and 
+                  "rogi_runner.py" not in rel and "messenger_worker.py" not in rel][:4]
     return picked[:12]
 
 
@@ -1726,7 +1730,7 @@ def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
     files = list_repo_files(repo)
     picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
     # 워커 본체(약 70k 토큰)는 지시가 워커를 언급할 때만 후보로 — 프리랜서 프롬프트 토큰 절약
-    if not re.search(r"워커|worker|rogi_runner|messenger_worker|자동개발|러너", instruction + " " + title, re.I):
+    if not re.search(r"워커|rogi_runner|messenger_worker|자동개발|러너", instruction + " " + title, re.I):
         picked = [rel for rel in picked if rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")
                   and not rel.startswith("worker/mw_")]
     if member == "cody":  # 관제실 UI 작업 — 화면 입구(index.html·js/main.js·js/core.js)는 반드시 후보에 넣는다
