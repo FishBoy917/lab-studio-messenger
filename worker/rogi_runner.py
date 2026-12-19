@@ -115,7 +115,7 @@ def proc_flags() -> dict:
     """Windows 에서 subprocess 가 콘솔 창을 띄우지 않게 한다(서버 화면 깜빡임 방지)."""
     return {"creationflags": CREATE_NO_WINDOW} if CREATE_NO_WINDOW else {}
 
-ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".css", ".html", ".json", ".md", ".txt",
+ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".json", ".md", ".txt",
              ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv"}
 DEV_STATUS_NAME = "dev-status.json"
 BOOKKEEPING_FILES = {DEV_STATUS_NAME}   # 대장 파일만 바뀐 커밋은 '실제 변경 0줄'로 본다
