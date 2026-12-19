@@ -275,23 +275,27 @@ stable
 security invoker
 set search_path = ''
 as $$
-  select
-    m.id,
-    m.task_id,
-    m.sender_type,
-    case
-      when m.sender_type = 'representative' then '대표님'
-      when m.sender_type = 'system' then '시스템'
-      else coalesce(a.display_name, '에이전트')
-    end as sender_name,
-    m.body,
-    m.created_at
-  from public.messages as m
-  left join public.agents as a
-    on m.sender_type = 'agent' and a.id = m.sender_id
-  where (p_task_id is null and m.task_id is null) or m.task_id = p_task_id
-  order by m.created_at asc
-  limit least(coalesce(p_limit, 200), 500);
+  select sub.id, sub.task_id, sub.sender_type, sub.sender_name, sub.body, sub.created_at
+  from (
+    select
+      m.id,
+      m.task_id,
+      m.sender_type,
+      case
+        when m.sender_type = 'representative' then '대표님'
+        when m.sender_type = 'system' then '시스템'
+        else coalesce(a.display_name, '에이전트')
+      end as sender_name,
+      m.body,
+      m.created_at
+    from public.messages as m
+    left join public.agents as a
+      on m.sender_type = 'agent' and a.id = m.sender_id
+    where (p_task_id is null and m.task_id is null) or m.task_id = p_task_id
+    order by m.created_at desc, m.id desc
+    limit least(coalesce(p_limit, 200), 500)
+  ) as sub
+  order by sub.created_at asc, sub.id asc;
 $$;
 
 revoke all on function public.create_task(text, text, text) from public, anon;
