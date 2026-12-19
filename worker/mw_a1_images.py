@@ -434,6 +434,9 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
     topic = str(script.get("title") or "")
     
     for rec in images:
+        if rec.get("custom"):          # 대표님 제공/편집 실사 컷(custom_sources) — 내용 확인은 마크 검수가 한다
+            rec["match"] = "verified"
+            continue
         if not rec.get("path"):
             rec["match"] = "none"
             continue
@@ -466,8 +469,13 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
     return images
 
 def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
-                        force: bool = False) -> list[dict]:
-    """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도)."""
+                        force: bool = False, pre_images: list | None = None) -> list[dict]:
+    """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도).
+
+    pre_images: 대표님이 제공/편집한 실사 컷 경로 목록(custom_sources, 2026-12-19 가끔,상추 2탄) —
+    있으면 자동 소싱(Wikimedia·Pollinations·pool) 대신 이 파일들을 장면 순서대로 그대로 쓴다
+    (1080×1920 세로 크롭 → scene_0N.jpg, source='pool', match='verified', custom=True).
+    """
     scenes = script.get("scenes") or []
     outdir = ASSET_ROOT / str(video_id)
     manifest_path = outdir / "images.json"
@@ -480,6 +488,33 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
                 return saved
         except Exception:  # noqa: BLE001
             pass
+    custom = [str(p).strip() for p in (pre_images or []) if str(p or "").strip()]
+    custom = [p for p in custom if Path(p).is_file()]
+    if custom and scenes:
+        outdir.mkdir(parents=True, exist_ok=True)
+        results: list[dict] = []
+        for i, sc in enumerate(scenes):
+            src_path = Path(custom[i % len(custom)])
+            out = outdir / f"scene_{i + 1:02d}.jpg"
+            prompt = build_prompt(sc, conf, str(topic or ""), i)
+            rec = {"scene": i + 1, "path": "", "source": "pool", "prompt": prompt[:240],
+                   "credit": f"custom_source ({src_path.name})", "match": "verified", "custom": True}
+            try:
+                im = _to_vertical(Image.open(src_path))
+                im.save(out, "JPEG", quality=92, optimize=True)
+                if _valid_image(out):
+                    rec["path"] = str(out)
+            except Exception:  # noqa: BLE001 - 변환 실패 시 원본 경로 그대로 쓴다
+                pass
+            if not rec["path"]:
+                rec["path"] = str(src_path)
+            _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i + 1} ← custom_source {src_path.name}")
+            results.append(rec)
+        try:
+            manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+        return results
     if Image is None:
         _log(log_fn, "WARN", "PIL 없음 — 장면 이미지를 만들 수 없습니다")
         return [{"scene": i + 1, "path": "", "source": "none", "prompt": "", "credit": ""} for i in range(len(scenes))]

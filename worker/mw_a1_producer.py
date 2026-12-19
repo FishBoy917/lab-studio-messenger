@@ -175,7 +175,8 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
         for key in ("images", "image", "source_images", "photos", "poster", "poster_url",
                     "official_image", "official_image_url", "image_kind", "valid_until",
                     "product_info", "specs", "spec", "selling_points", "cautions", "cost",
-                    "shipping_fee", "delivery_days", "certification", "origin"):
+                    "shipping_fee", "delivery_days", "certification", "origin",
+                    "pre_images", "mandatory_line", "extra_hint"):
             if d.get(key) not in (None, "", []):
                 extra[key] = d.get(key)
         if not extra.get("valid_until"):
@@ -403,6 +404,34 @@ def call_groq_safe(persona: str, prompt: str) -> str:
         return ""
 
 
+def _apply_mandatory_line(script: dict, line) -> dict:
+    """필수 대사(job['mandatory_line'])를 대본에 글자 그대로 보장한다(2026-12-19 가끔,상추 2탄).
+
+    LLM 대본에 이미 있으면 그대로 두고, 없으면 마지막 '구독' 장면을 제외한 뒤쪽 장면의
+    낭독(tts) 끝에 붙이고 화면 자막(text)을 그 문장으로 바꿔 넣는다(구독 장면은 건드리지 않는다).
+    """
+    line = str(line or "").strip()
+    if not line or not isinstance(script, dict):
+        return script
+    scenes = script.get("scenes") or []
+    for sc in scenes:
+        if line in str(sc.get("tts") or "") and line in str(sc.get("text") or ""):
+            return script
+    if not scenes:
+        return script
+    if any(line in str(sc.get("tts") or "") or line in str(sc.get("text") or "") for sc in scenes):
+        return script
+    idx = len(scenes) - 2 if len(scenes) >= 2 else 0
+    sc = scenes[idx]
+    tts = str(sc.get("tts") or sc.get("text") or "").strip()
+    if tts and tts[-1] not in ".!?":
+        tts += "."
+    sc["tts"] = (tts + " " + line).strip()[:220]
+    sc["text"] = line[:90]
+    log("INFO", "A1 필수 대사 자동 반영: " + line[:60])
+    return script
+
+
 # ====================================================================== 렌더 (shorts_assembler)
 def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
     """채널 BGM 풀(bgm/{channel}/)에서 01·02 를 번갈아 고른다. 전역 OFF(LAB_A1_BGM=0)면 None."""
@@ -420,17 +449,18 @@ def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
 
 
 def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
-                 rate_override: str | None = None) -> tuple[Path, Path, str, str, list]:
+                 rate_override: str | None = None, pre_images: list | None = None) -> tuple[Path, Path, str, str, list]:
     """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt).
 
     2026-12-19: 장면마다 실사/시각 이미지 1장 확보(mw_a1_images) → script_json.scenes[].image 로 전달.
+    2026-12-19: pre_images(대표님 제공/편집 실사 컷)가 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.
     """
     DRAFT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
     bgm = _pick_bgm(conf.get("bgm", ""), video_id) if script.get("bgm") is not False else None
     try:
         from mw_a1_images import ensure_scene_images
-        images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log)
+        images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log, pre_images=pre_images)
     except Exception as error:  # noqa: BLE001 - 이미지 실패는 렌더를 막지 않는다(그라데이션 폴백)
         log("WARN", f"A1 장면 이미지 준비 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
         images = []
@@ -830,7 +860,24 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     video_id = str(uuid.uuid4())
     log("INFO", f"A1 제작 시작 {video_id[:8]} · {conf['name']} · {topic[:50]} (수정 {revision_round}차)")
 
+    # 2026-12-19: 대표님 제공/편집 실사 컷(custom_sources)이 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.
+    custom_pre = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
+    custom_pre = [p for p in custom_pre if Path(p).is_file()]
+    mandatory_line = str(job.get("mandatory_line") or "").strip()
+    if str(job.get("extra_hint") or "").strip():
+        extra_hint = (extra_hint + " / " if extra_hint else "") + str(job.get("extra_hint")).strip()
+    if mandatory_line:
+        extra_hint = ((extra_hint + " / ") if extra_hint else "") + \
+            f'화면 자막과 낭독에 다음 문장을 글자 그대로 반드시 포함: "{mandatory_line}"'
+
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
+    script = _apply_mandatory_line(script, mandatory_line)
+    if custom_pre and len(script.get("scenes") or []) != len(custom_pre):
+        # 사진 4장 ↔ 장면 수를 맞춘다(가이드로도 4장면을 요청하지만 어긋나면 한 번 더).
+        h = (f"장면을 정확히 {len(custom_pre)}개로 구성하라. 사진 순서: "
+             + ", ".join(Path(p).stem for p in custom_pre))
+        script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") + h)
+        script = _apply_mandatory_line(script, mandatory_line)
     if str(job.get("publish_track") or "") == "shop23":
         slug_m = re.search(r"slug:\s*([A-Za-z0-9_\-]+)", str(job.get("memo") or ""))
         if slug_m:
@@ -840,10 +887,11 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             script["product_images"] = [str(root_dir / str(r).lstrip("/")) for r in rel_imgs if str(r).strip()]
     job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
 
-    # 장면 정합성 사전 검증
+    # 장면 정합성 사전 검증 (custom_pre 가 있으면 자동 소싱 대신 그 사진을 그대로 쓰고, 비전 검증은 건너뛴다)
     try:
         from mw_a1_images import ensure_scene_images, verify_scene_images
-        pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log)
+        pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log,
+                                         pre_images=custom_pre or None)
         pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
         bad = [r for r in (pre_images or []) if str(r.get("match") or "") != "verified"]
         if bad or not pre_images:
@@ -861,7 +909,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
                 "title": (script.get("title") or topic)[:120], "script": script}
 
-    mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name)
+    mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
+                                                                  pre_images=custom_pre or None)
     job["bgm_used"] = bgm_used
     job["images_meta"] = images
     duration = ffprobe_duration(mp4)
@@ -881,7 +930,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             if new_pct > rate_pct:
                 rate_pct = new_pct
                 mp4, draft_json, render_out, bgm_used, images = render_video(
-                    script, conf, video_id, channel_name, rate_override=f"{rate_pct:+d}%")
+                    script, conf, video_id, channel_name, rate_override=f"{rate_pct:+d}%",
+                    pre_images=custom_pre or None)
                 job["bgm_used"] = bgm_used
                 job["images_meta"] = images
                 duration = ffprobe_duration(mp4)
@@ -894,8 +944,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 f"전체 낭독 시간이 정확히 {target:.1f}초가 되도록 tts 글자 수(공백 제외)를 약 {chars}자로 {verb}. "
                 f"장면 수는 그대로 두고 문장만 조정하라.")
         script, script_src = compose_script(job, conf, extra_hint=hint)
+        script = _apply_mandatory_line(script, mandatory_line)
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
-        mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name)
+        mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
+                                                                      pre_images=custom_pre or None)
         job["bgm_used"] = bgm_used
         job["images_meta"] = images
         duration = ffprobe_duration(mp4)
