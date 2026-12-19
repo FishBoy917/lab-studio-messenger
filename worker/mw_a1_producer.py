@@ -1069,6 +1069,16 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         if task_id:
             db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
                  f"where id = {lit(task_id)}::uuid and status = 'pending'")
+            detail_check = (meeting.get("checks") or {}).get("product_detail") or {}
+            if detail_check and not detail_check.get("pass"):
+                try:
+                    db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                         + lit("[소싱 보완] " + topic[:60] + " — 상품 상세 full 보완") + ", "
+                         + lit("shop23 제작회의 반려: " + str(detail_check.get("reason") or "")[:300]
+                               + " · 제작 대기열 task #" + task_id[:8] + " 반려 · commerce_products 의 detail_status 를 full(실물 이미지 · specs · selling_points)로 보완해 주세요.") + ", "
+                         + "'pending', '모아', (select representative_user_id from app_private.settings where singleton))")
+                except Exception as error:  # noqa: BLE001
+                    log("WARN", f"소싱 보완 태스크 회송 실패: {str(error)[:120]}")
         return {"status": "skipped", "note": f"🚫 제작회의 차단 — {'; '.join(reasons)[:400]}", "link": "",
                 "evidence": {"blocked": True,
                              "gate": {"result": meeting.get("result") or "blocked", "model": meeting.get("model") or ""},
