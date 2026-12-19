@@ -6,6 +6,7 @@ import { $, state, supabase, initialHash } from './core.js';
 import { setLive, subscribe, refreshAll } from './data.js';
 import { setTab } from './tabs.js?v=3';
 import { loadIotCommands } from './iot-controls.js';
+import { startNotify, stopNotify } from './notify.js';
 
 /* ---------- 로그인 ---------- */
 const EMAIL_COOLDOWN_SEC = 60;
@@ -77,6 +78,7 @@ function setSignedIn(session) {
   $("app").classList.toggle("hidden", !on);
   if (!on) {
     if (state.channel) { supabase.removeChannel(state.channel); state.channel = null; }
+    stopNotify();
     setLive("off", "로그아웃");
     return;
   }
@@ -87,6 +89,7 @@ function setSignedIn(session) {
   setTab(initialHash.replace(/^#/, "") || "office");
   refreshAll();
   loadIotCommands();
+  startNotify();
 }
 
 $("login-form").addEventListener("submit", async (e) => {

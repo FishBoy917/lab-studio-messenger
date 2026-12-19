@@ -17,6 +17,7 @@ import './schedule-bridge.js?v=3';
 import { renderOffice } from './office.js';
 import { $, state, minutesSince, shortWhen } from './core.js';
 import './auth.js';
+import './notify.js';
 
 // 1분마다 '몇 분 전' 표시만 갱신한다(데이터 요청 없음).
 setInterval(() => {
