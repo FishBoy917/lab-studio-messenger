@@ -57,8 +57,8 @@ week_content = read_file(week_path)
 checks = [
     ("schedule_move_once 호출", "supabase.rpc('schedule_move_once'" in week_content),
     ("schedule_delete_once 호출", "supabase.rpc('schedule_delete_once'" in week_content),
-    ("시간 변경 버튼", "'🕒 시간 변경'" in week_content),
-    ("삭제 버튼", "'🗑 삭제'" in week_content),
+    ("시간 변경 버튼", "🕒 시간 변경" in week_content),
+    ("삭제 버튼", "🗑 삭제" in week_content),
 ]
 
 for name, ok in checks:

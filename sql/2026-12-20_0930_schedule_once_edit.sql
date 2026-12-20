@@ -10,21 +10,51 @@ alter table public.schedule_plan add column if not exists skip_dates date[] not 
 comment on column public.schedule_plan.skip_dates is
   '이 날짜들에는 정규 반복 슬롯을 노출·실행하지 않는다(그 날짜 한정 삭제·이동용).';
 
--- 2) get_schedule_week 수정 — skip_dates 조건 추가
+-- 2) get_schedule_week 수정 — skip_dates 조건 추가 (기존 20컬럼 반환 유지)
 create or replace function public.get_schedule_week(p_week_start date)
 returns table (
-  slot_key text, kind text, layer text, category text, title text, assignee text,
-  start_min smallint, end_min smallint, run_date date, state text, weekdays smallint[],
-  judged boolean, grace_min smallint, note text, link_url text, evidence jsonb
+  slot_key text, kind text, layer text, weekday smallint, run_date date, 
+  start_min smallint, end_min smallint, title text, category text, assignee text,
+  judged boolean, state text, run_started_at timestamptz, run_finished_at timestamptz,
+  run_note text, run_link text, run_source text, run_status text, 
+  run_tries smallint, run_retry_at timestamptz
 )
-language sql
-stable
+language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_now timestamptz := now();
+  v_today date := (now() at time zone 'Asia/Seoul')::date;
+  v_week_start date := p_week_start - ((extract(isodow from p_week_start)::int) - 1);
+begin
+  if not public.is_representative() then
+    raise exception '대표 계정만 사용할 수 있습니다' using errcode = '42501';
+  end if;
+
+  return query
+  with days as (
+    select 
+      extract(isodow from d.run_date)::smallint as weekday,
+      d.run_date
+    from generate_series(
+      v_week_start::timestamp,
+      (v_week_start + 6)::timestamp,
+      interval '1 day'
+    ) as d(run_date)
+  ),
+  last_run as (
+    select 
+      r.slot_key,
+      max(r.run_date) as last_date
+    from public.schedule_runs as r
+    where r.run_date < v_today
+    group by r.slot_key
+  )
   select
-    p.slot_key, p.kind, p.layer, p.category, p.title, p.assignee,
-    p.start_min, p.end_min, d.run_date,
+    p.slot_key, p.kind, p.layer, d.weekday, d.run_date,
+    p.start_min, p.end_min, p.title, p.category, p.assignee,
+    p.judged,
     case
       when r.status = 'done' then 'done'
       when r.status = 'partial' then 'partial'
@@ -32,30 +62,24 @@ as $$
       when r.status = 'failed' then 'failed'
       when r.status = 'missed' then 'missed'
       when p.start_min is null then 'always'
-      when p.judged and (d.run_date + (p.end_min + p.grace_min) * interval '1 minute') < now() at time zone 'Asia/Seoul'
+      when p.judged and (d.run_date + (p.end_min + p.grace_min) * interval '1 minute') < v_now
         then 'missed'
-      when p.start_min is not null and (d.run_date + p.start_min * interval '1 minute') <= now() at time zone 'Asia/Seoul'
+      when p.start_min is not null and (d.run_date + p.start_min * interval '1 minute') <= v_now
         then 'pending'
       else 'planned'
     end as state,
-    p.weekdays, p.judged, p.grace_min, r.note, r.link_url, r.evidence
-  from (
-    select generate_series(
-      p_week_start::timestamp,
-      (p_week_start + 6)::timestamp,
-      interval '1 day'
-    )::date as run_date
-  ) d
-  cross join lateral (
-    select p.*
-    from public.schedule_plan p
-    where p.enabled
-      and extract(isodow from d.run_date)::smallint = any(p.weekdays)
-      and (p.once_date is null or p.once_date = d.run_date)
-      and not (d.run_date = any(coalesce(p.skip_dates,'{}'::date[])))
-  ) p
-  left join public.schedule_runs r on
+    r.started_at, r.finished_at, r.note, r.link_url, r.source,
+    r.status, r.tries, r.next_retry_at
+  from public.schedule_plan as p
+  join days as d on d.weekday = any(p.weekdays)
+    and (p.once_date is null or p.once_date = d.run_date)
+    and not (d.run_date = any(coalesce(p.skip_dates,'{}'::date[])))
+  left join public.schedule_runs as r on
     r.slot_key = p.slot_key and r.run_date = d.run_date and r.attempt = 1
+  left join last_run as lr on lr.slot_key = p.slot_key
+  where p.enabled and (p.kind <> 'always' or d.run_date = v_today)
+  order by p.sort_order, d.run_date;
+end;
 $$;
 
 -- 3) RPC schedule_move_once — 그 날짜·그 요일 한정 시간 변경
@@ -73,9 +97,9 @@ declare
   v_conflict record;
   v_new_key text;
   v_suffix integer := 1;
-  v_now timestamp with time zone := now() at time zone 'Asia/Seoul';
-  v_today date := v_now::date;
-  v_current_time smallint := extract(hour from v_now)::smallint * 60 + extract(minute from v_now)::smallint;
+  v_now timestamptz := now();
+  v_today date := (now() at time zone 'Asia/Seoul')::date;
+  v_current_time smallint := (extract(hour from (now() at time zone 'Asia/Seoul')) * 60 + extract(minute from (now() at time zone 'Asia/Seoul')))::smallint;
 begin
   if not public.is_representative() then
     raise exception '대표 계정만 시간표를 수정할 수 있습니다' using errcode = '42501';
@@ -97,9 +121,26 @@ begin
     and (once_date is null or once_date = p_date)
     and extract(isodow from p_date)::smallint = any(weekdays)
     and not (p_date = any(coalesce(skip_dates,'{}'::date[])))
+
+  -- 오늘 슬롯이 이미 지난 경우 삭제 금지
+  if p_date = v_today and v_plan.start_min <= v_current_time then
+    raise exception '이미 지난 슬롯은 삭제할 수 없습니다' using errcode = '22023';
+  end if;
+    and not (p_date = any(coalesce(skip_dates,'{}'::date[])))
+
+  -- 오늘 슬롯이 이미 지난 경우 삭제 금지
+  if p_date = v_today and v_plan.start_min <= v_current_time then
+    raise exception '이미 지난 슬롯은 삭제할 수 없습니다' using errcode = '22023';
+  end if;
+    and not (p_date = any(coalesce(skip_dates,'{}'::date[])))
   limit 1;
   if not found then
     raise exception '대상 슬롯을 찾을 수 없습니다' using errcode = 'P0002';
+  end if;
+
+  -- 오늘 슬롯이 이미 지난 경우 삭제 금지
+  if p_date = v_today and v_plan.start_min <= v_current_time then
+    raise exception '이미 지난 슬롯은 삭제할 수 없습니다' using errcode = '22023';
   end if;
 
   -- 길이 유지, 종료 시각 계산
@@ -122,7 +163,7 @@ begin
   limit 1;
   if found then
     raise exception '시간 충돌: % %시%분', v_conflict.title,
-      lpad(v_conflict.start_min / 60::text, 2, '0'), lpad(v_conflict.start_min % 60::text, 2, '0')
+      lpad((v_conflict.start_min / 60)::text, 2, '0'), lpad((v_conflict.start_min % 60)::text, 2, '0')
       using errcode = '22023';
   end if;
 
@@ -166,8 +207,8 @@ begin
     set description = regexp_replace(
       description,
       '\d{1,2}:\d{2}~\d{1,2}:\d{2}',
-      lpad(p_start_min / 60::text, 2, '0') || ':' || lpad(p_start_min % 60::text, 2, '0') || '~' ||
-      lpad(v_new_end / 60::text, 2, '0') || ':' || lpad(v_new_end % 60::text, 2, '0')
+      lpad((p_start_min / 60)::text, 2, '0') || ':' || lpad((p_start_min % 60)::text, 2, '0') || '~' ||
+      lpad((v_new_end / 60)::text, 2, '0') || ':' || lpad((v_new_end % 60)::text, 2, '0')
     )
     where id = (v_plan.detail->>'task_id')::uuid;
   end if;
@@ -189,9 +230,9 @@ set search_path = ''
 as $$
 declare
   v_plan record;
-  v_now timestamp with time zone := now() at time zone 'Asia/Seoul';
-  v_today date := v_now::date;
-  v_current_time smallint := extract(hour from v_now)::smallint * 60 + extract(minute from v_now)::smallint;
+  v_now timestamptz := now();
+  v_today date := (now() at time zone 'Asia/Seoul')::date;
+  v_current_time smallint := (extract(hour from (now() at time zone 'Asia/Seoul')) * 60 + extract(minute from (now() at time zone 'Asia/Seoul')))::smallint;
   v_task_count integer := 0;
 begin
   if not public.is_representative() then
@@ -240,16 +281,18 @@ begin
     where id = (v_plan.detail->>'task_id')::uuid and status = 'pending'
     returning 1 into v_task_count;
 
-    insert into public.task_events (task_id, event_type, actor_type, details)
-    values (
-      (v_plan.detail->>'task_id')::uuid, 'status_changed', 'agent',
-      jsonb_build_object(
-        'note', '주간 시간표 슬롯 삭제',
-        'slot_key', p_slot_key,
-        'from', 'pending',
-        'to', 'cancelled'
-      )
-    );
+    if v_task_count > 0 then
+      insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, details)
+      values (
+        (v_plan.detail->>'task_id')::uuid, 'status_changed', 'pending', 'cancelled', 'agent',
+        jsonb_build_object(
+          'note', '주간 시간표 슬롯 삭제',
+          'slot_key', p_slot_key,
+          'from', 'pending',
+          'to', 'cancelled'
+        )
+      );
+    end if;
   end if;
 
   -- description 에 slot_key 포함된 pending tasks 취소
@@ -262,9 +305,9 @@ begin
   select count(*) into v_task_count from cancelled;
 
   if v_task_count > 0 then
-    insert into public.task_events (task_id, event_type, actor_type, details)
+    insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, details)
     select
-      id, 'status_changed', 'agent',
+      id, 'status_changed', 'pending', 'cancelled', 'agent',
       jsonb_build_object(
         'note', '주간 시간표 슬롯 삭제',
         'slot_key', p_slot_key,
