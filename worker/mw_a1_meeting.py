@@ -32,6 +32,7 @@ MIN_IMAGE_BYTES = 4000
 IMAGE_URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+\.(?:jpe?g|png|webp)(?:\?[^\s\"'<>)\]]*)?", re.I)
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.I)
 OFFICIAL_HOST_RE = re.compile(r"https?://(?:[a-z0-9-]+\.)+(?:go\.kr|or\.kr|gov|gokr|gov\.kr)(?::\d+)?(?:[/?#]|$)", re.I)
+OFFICIAL_LINK_RE = re.compile(r"https?://[^\s\"<>\']*(?:go\.kr|or\.kr|gov\.kr|\.gov(?:\b|/))", re.I)
 OFFICIAL_WORD_RE = re.compile(r"공고문?|포스터|공식|official|poster|보도자료|공문|안내문|notice|announcement|leaflet", re.I)
 WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\"'<>|\r\n]+\.(?:jpe?g|png|webp)", re.I)
 
@@ -49,17 +50,19 @@ MEETING_PROMPT = """당신은 Lab Studio의 '제작회의' 심의자입니다. �
 [확보한 시각 자료] {images_desc}
 [시각 자료 요건] {visual_label} — 이 요건은 프로그램이 이미 확인해 통과시켰다.
 
-점검 기준 (2가지만 판정):
+점검 기준 (3가지를 판정):
 ① timeliness 시기·유행·시의성 — 이 주제를 지금(오늘) 영상으로 올려도 되는가?
    유효기간·마감(신청 기간·행사일·계절·시즌·뉴스 시점)이 지났거나, 지나간 유행·철지난 소재·이미 끝난 이벤트면 fail.
    시의성에 의문이 있으면 보수적으로 fail.
 ② fit 채널 타겟·수익/조회 적합성 — 채널 고정 타겟과 수익/조회 관점에 맞는가?
 {fit_criteria}
    타겟을 벗어나거나 주제와 무관한 내용이면 fail.
+③ meta 메타 주제 — 채널 성장·구독자·유튜버·유튜브 수익·수익화·알고리즘·조회수 올리기·썸네일·크리에이터·편집 팁·유튜브 운영처럼
+   시청자(라이더·시니어·쇼핑 구매자)의 삶과 무관한 '메타 주제'는 즉시 탈락(fail)이다.
 
-[판정 규칙] ①·② 모두 통과일 때만 result="pass" 입니다. 하나라도 미달이면 result="blocked" 이고 reasons 에 사유를 적으세요.
+[판정 규칙] ①·②·③ 모두 통과일 때만 result="pass" 입니다. 하나라도 미달이면 result="blocked" 이고 reasons 에 사유를 적으세요.
 출력 JSON 하나만:
-{{"result":"pass"|"blocked","checks":{{"timeliness":{{"pass":true,"reason":".."}},"fit":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
+{{"result":"pass"|"blocked","checks":{{"timeliness":{{"pass":true,"reason":".."}},"fit":{{"pass":true,"reason":".."}},"meta":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
 
 
 # ---------------------------------------------------------------- 작은 도우미
@@ -188,16 +191,24 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
     else:
         hit = valid
     auto_scene = required == "scene" and _auto_scene_available(conf)
-    passed = bool(hit) or auto_scene
+    news_official = ""
+    if required == "official" and job.get("news_issue"):
+        m = OFFICIAL_LINK_RE.search(" ".join(str(job.get(k) or "") for k in ("link", "memo", "source_url", "official_link")))
+        news_official = m.group(0) if m else ""
+    passed = bool(hit) or auto_scene or bool(news_official)
     if passed:
-        reason = ("확보 이미지 " + str(len(hit)) + "장 — " + ", ".join(sorted({i["kind"] for i in hit}) or ["auto_scene"])
-                  if hit else "A1 장면 이미지 자동 실사 소싱 가능")
+        if hit:
+            reason = "확보 이미지 " + str(len(hit)) + "장 — " + ", ".join(sorted({i["kind"] for i in hit}) or ["auto_scene"])
+        elif news_official:
+            reason = "공식 출처 링크 확인(뉴스 이슈) — " + news_official[:120]
+        else:
+            reason = "A1 장면 이미지 자동 실사 소싱 가능"
     else:
         reason = policy.get("fail_reason") or f"{policy.get('label')} 미확보"
         if images and not hit:
             reason += f" · 후보 {len(images)}개가 요건({required})에 맞지 않거나 파일이 없음"
     return {"pass": passed, "required_kind": required, "label": policy.get("label") or "",
-            "reason": reason, "found": images[:8], "auto_scene": auto_scene}
+            "reason": reason, "found": images[:8], "auto_scene": auto_scene, "news_official_link": news_official}
 
 
 # ---------------------------------------------------------------- 소싱 결과 규칙 충족 체크 (쇼핑 2채널 상세페이지 풀 정보)
@@ -296,17 +307,20 @@ def _parse_verdict(raw: str) -> dict | None:
     checks = data.get("checks") if isinstance(data.get("checks"), dict) else {}
     timeliness = checks.get("timeliness") if isinstance(checks.get("timeliness"), dict) else {}
     fit = checks.get("fit") if isinstance(checks.get("fit"), dict) else {}
+    meta = checks.get("meta") if isinstance(checks.get("meta"), dict) else {}
     reasons: list[str] = []
     if isinstance(data.get("reasons"), list):
         reasons = [str(r)[:200] for r in data["reasons"] if str(r).strip()]
-    for label, item in (("시의성", timeliness), ("적합성", fit)):
+    for label, item in (("시의성", timeliness), ("적합성", fit), ("메타 주제", meta)):
         if item.get("pass") is False:
             txt = str(item.get("reason") or "").strip()[:200]
             reasons.append(f"{label}: {txt}" if txt else f"{label} 기준 미달")
-    blocked = result == "blocked" or timeliness.get("pass") is False or fit.get("pass") is False
+    blocked = (result == "blocked" or timeliness.get("pass") is False or fit.get("pass") is False
+               or meta.get("pass") is False)
     return {"blocked": blocked,
             "timeliness": {"pass": timeliness.get("pass") is not False, "reason": str(timeliness.get("reason") or "")[:300]},
             "fit": {"pass": fit.get("pass") is not False, "reason": str(fit.get("reason") or "")[:300]},
+            "meta": {"pass": meta.get("pass") is not False, "reason": str(meta.get("reason") or "")[:300]},
             "reasons": reasons}
 
 
@@ -467,6 +481,7 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
 
     checks["timeliness"] = verdict["timeliness"]
     checks["fit"] = verdict["fit"]
+    checks["meta"] = verdict.get("meta") or {"pass": True, "reason": ""}
     if verdict["blocked"]:
         reasons = verdict["reasons"] or ["제작회의 기준 미달"]
         log("INFO", f"제작회의 차단(LLM): {base['channel_name']} · {base['topic'][:50]} — {' / '.join(reasons)[:160]}")
