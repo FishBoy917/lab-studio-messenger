@@ -19,7 +19,7 @@ import json
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from mw_core import DB, DEFAULT_REF, KST, load_env, lit, log
 
@@ -29,6 +29,8 @@ DISCOVER_TIMEOUT = float(os.environ.get("MINI_SPEAKER_DISCOVER_TIMEOUT", "10") o
 DEVICE_NAME = os.environ.get("MINI_SPEAKER_NAME", "").strip()
 CLAIM_LIMIT = 3
 NIGHT_TEXT = "야간(22:30~07:00)에는 볼륨을 변경할 수 없습니다."
+NIGHT_VOLUME = 40          # 22:30 심야 자동 전환 볼륨(%)
+NIGHT_SLOT = "mini-night-2230"   # 22:30 심야 전환 슬롯 키(schedule_runs 기록용)
 
 _state: dict = {"thread": None}
 
