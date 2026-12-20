@@ -158,3 +158,17 @@ function settingsSaveJobs(w, v, c, S) {
   else if (w === 'traffic.sourcing_scope') jobs.push(['traffic.sourcing_scope', { enabled: c('set-src-enabled'), period_days: Math.max(1, Number(v('set-src-days')) || 7), categories: listS(v('set-src-cats')), metrics: Array.isArray(src.metrics) ? src.metrics : ['views', 'likes', 'comments'] }]);
   return jobs;
 }
+function settingsBindSave(root, S) {
+  root.onclick = async (e) => {
+    const btn = e.target.closest('button[data-save]');
+    if (!btn || btn.disabled) return;
+    const w = btn.dataset.save, note = root.querySelector('[data-note="' + w + '"]');
+    const v = (id) => { const el = $(id); return el ? el.value : ''; }, c = (id) => { const el = $(id); return !!(el && el.checked); };
+    const jobs = settingsSaveJobs(w, v, c, S);
+    btn.disabled = true;
+    let msg = '저장했습니다 · 1분 안에 반영';
+    for (const [key, val] of jobs) { const res = await saveS(key, val); if (res.indexOf('저장하지 못했습니다') === 0) msg = res; }
+    btn.disabled = false;
+    if (note) { note.textContent = msg; note.className = 'set-note ' + (msg.indexOf('저장하지 못했습니다') === 0 ? 'bad' : 'ok'); }
+  };
+}
