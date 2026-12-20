@@ -855,9 +855,6 @@ function openEmergencyModal(dateStr, hour) {
   ensureModal();
   state.emg.date = dateStr;
   state.emg.hour = hour;
-  const endLabel = hour === 23 ? '24:00' : fmtHM((hour + 1) * 60);
-  const when = $('emg-when');
-  if (when) when.textContent = dateLabel(dateStr) + ' ' + pad2(hour) + ':00 ~ ' + endLabel + ' · 빈 슬롯에 긴급 영상제작을 편성합니다';
   const err = $('emg-error');
   if (err) err.textContent = '';
   const topic = $('emg-topic');
@@ -867,6 +864,8 @@ function openEmergencyModal(dateStr, hour) {
   const ch = $('emg-channel');
   if (ch) ch.selectedIndex = 0;
   syncEmergencyChannel();
+  renderEmgTimes(dateStr, hour);
+  updateEmgWhen();
   const overlay = $('emg-overlay');
   if (overlay) overlay.classList.remove('hidden');
   if (topic) setTimeout(() => topic.focus(), 30);
@@ -886,6 +885,7 @@ async function submitEmergency(e) {
   const memo = (($('emg-memo') || {}).value || '').trim();
   const errEl = $('emg-error');
   if (channelTopicRequired(channelKey) && !topic) { if (errEl) errEl.textContent = '주제 또는 뉴스 링크를 입력해 주세요.'; return; }
+  if (state.emg.startMin == null) { if (errEl) errEl.textContent = '가능한 시작 시각을 먼저 선택해 주세요.'; return; }
 
   state.emg.saving = true;
   const saveBtn = $('emg-save');
@@ -893,7 +893,7 @@ async function submitEmergency(e) {
   try {
     const { data, error } = await supabase.rpc('schedule_emergency', {
       p_date: state.emg.date,
-      p_start_min: state.emg.hour * 60,
+      p_start_min: Number(state.emg.startMin),
       p_channel: channelKey,
       p_channel_name: ch.name,
       p_topic: topic,
@@ -905,7 +905,7 @@ async function submitEmergency(e) {
     closeEmergencyModal();
     await loadWeek();
     const taskId = data && data.task_id ? '#' + String(data.task_id).slice(0, 8) : '';
-    toast('🚨 긴급 편성 등록 · ' + ch.name + ' · ' + dateLabel(state.emg.date) + ' ' + pad2(state.emg.hour) + ':00 ' + taskId);
+    toast('🚨 긴급 편성 등록 · ' + ch.name + ' · ' + dateLabel(state.emg.date) + ' ' + fmtHM(Number(state.emg.startMin)) + ' ' + taskId);
   } catch (err2) {
     state.emg.saving = false;
     if (saveBtn) saveBtn.disabled = false;
