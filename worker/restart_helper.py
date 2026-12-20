@@ -42,3 +42,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+# lab_deploy sync marker 2026-12-21: lab_ops thread recovery restart
