@@ -57,6 +57,13 @@ jchecks = [
     ("week.js 여유 숨김", "r.kind === 'rest' || r.category === '여유'" in week and "'여유', '뉴스'" not in week),
     ("week.js 건너뜀 버튼 스타일", "skip-btn" in week),
     ("styles.css drawer 비활성 스타일", ".drawer-actions .btn:disabled" in css and "not-allowed" in css),
+    ("week.js 직접 입력창 제거", "prompt(" not in week),
+    ("week.js 가능 시작 시각 계산 함수", "function allowedStartMins(" in week and "function moveBlockingSpans(" in week and "function kstNowSec(" in week),
+    ("week.js 겹침+앞뒤 30분 여유 규칙", "c + len + MOVE_BUFFER_MIN <= b.s || c >= b.e + MOVE_BUFFER_MIN" in week),
+    ("week.js 시간 변경 모달", "wk-move-overlay" in week and "function openMoveModal(" in week and "function submitMoveModal(" in week),
+    ("week.js 가능 시각 칩·접근성", 'class="wk-chip"' in week and "aria-pressed" in week and "wk-times-empty" in week),
+    ("week.js 긴급 모달 시각 칩", "emg-times" in week and "function renderEmgTimes(" in week and "function updateEmgWhen(" in week and "p_start_min: Number(state.emg.startMin)" in week),
+    ("styles.css 가능 시각 칩 스타일", ".wk-chip.on" in css and ".wk-times" in css and ".wk-times-empty" in css),
 ]
 for name, ok in jchecks:
     check(name, ok)
