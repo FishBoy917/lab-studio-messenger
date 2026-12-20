@@ -245,6 +245,7 @@ function itemsForAlways(dateStr) {
 }
 async function slotVisual(it) {
   const r = it.row;
+  const isPast = r.start_min != null && isPastSlot(String(r.run_date).slice(0, 10), Math.floor(r.start_min / 60));
   if (r.kind === 'rest') return { icon: '⚪', label: '여유', cls: 'rest' };
   if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
   
@@ -487,9 +488,15 @@ function slotDetailHtml(it) {
   if (r.kind === 'slot' || r.kind === 'always') {
     const sk = esc(r.slot_key);
     const rd = esc(String(r.run_date).slice(0, 10));
+    const isPast = r.start_min != null && isPastSlot(String(r.run_date).slice(0, 10), Math.floor(r.start_min / 60));
     parts.push('<div class="drawer-actions">'
       + '<button type="button" class="btn primary small" data-act="done" data-slot="' + sk + '" data-date="' + rd + '">✅ 완료로 표시</button>'
       + '<button type="button" class="btn ghost small" data-act="skip" data-slot="' + sk + '" data-date="' + rd + '">⏭ 건너뜀</button>'
+      + (r.kind === 'slot' && !isPast 
+        ? '<button type="button" class="btn small" data-act="move" data-slot="' + sk + '" data-date="' + rd + '" title="이 날짜·요일 한정 시간 변경">🕒 시간 변경</button>'
+        + '<button type="button" class="btn danger small" data-act="delete" data-slot="' + sk + '" data-date="' + rd + '" title="이 날짜 편성만 삭제">🗑 삭제</button>'
+        : '<button type="button" class="btn small" disabled title="이미 지난 슬롯">🕒 시간 변경</button>'
+        + '<button type="button" class="btn danger small" disabled title="이미 지난 슬롯">🗑 삭제</button>')
       + '</div>');
   }
   return '<div class="wk-slot-detail">' + parts.join('') + '</div>';
@@ -507,6 +514,49 @@ function bindDrawerButtons() {
     const runDate = btn.dataset.date;
     if (btn.dataset.act === 'done') markDone(slotKey, runDate);
     else if (btn.dataset.act === 'skip') markSkipped(slotKey, runDate);
+    else if (btn.dataset.act === 'move') {
+      const currentHour = Math.floor((it.row.start_min || 0) / 60);
+      const currentMin = (it.row.start_min || 0) % 60;
+      const newTime = prompt(
+        `새 시작 시각을 입력하세요 (현재 ${currentHour}:${currentMin < 10 ? '0' + currentMin : currentMin})\n` +
+        'HH:MM 형식 (예: 14:30), 앞뒤 30분 이내 다른 영상 제작·공개 슬롯과 충돌하면 안 됩니다',
+        `${currentHour}:${currentMin < 10 ? '0' + currentMin : currentMin}`
+      );
+      if (!newTime) return;
+      const [h, m] = newTime.split(':').map(Number);
+      if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+        toast('올바른 시간 형식이 아닙니다 (HH:MM)', true);
+        return;
+      }
+      const newStartMin = h * 60 + m;
+      supabase.rpc('schedule_move_once', {
+        p_slot_key: slotKey,
+        p_date: runDate,
+        p_start_min: newStartMin
+      }).then(({ error }) => {
+        if (error) {
+          toast(error.message, true);
+        } else {
+          closeDrawer();
+          loadWeek();
+          toast(`🕒 ${slotKey} → ${h}:${m < 10 ? '0' + m : m} 이동 완료`);
+        }
+      });
+    } else if (btn.dataset.act === 'delete') {
+      if (!confirm(`정말 ${runDate} ${slotKey} 편성을 삭제하시겠습니까?\n연결된 대기 작업도 취소됩니다.`)) return;
+      supabase.rpc('schedule_delete_once', {
+        p_slot_key: slotKey,
+        p_date: runDate
+      }).then(({ error, data }) => {
+        if (error) {
+          toast(error.message, true);
+        } else {
+          closeDrawer();
+          loadWeek();
+          toast(`🗑 삭제 완료 · 취소된 대기 작업 ${data?.tasks_cancelled || 0}건`);
+        }
+      });
+    }
   });
 }
 

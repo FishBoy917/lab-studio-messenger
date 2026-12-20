@@ -48,7 +48,8 @@ select coalesce(json_agg(row_to_json(p) order by p.sort_order), '[]'::json) as r
   select slot_key, title, weekdays, start_min, end_min, grace_min, sort_order,
          once_date::text as once_date,
          coalesce(detail->>'handler', '') as handler,
-         coalesce(detail, '{}'::jsonb) as detail
+         coalesce(detail, '{}'::jsonb) as detail,
+         coalesce(skip_dates,'{}'::date[])::text[] as skip_dates
   from public.schedule_plan
   where enabled and coalesce(detail->>'runner', '') = 'server'
 ) p
@@ -550,6 +551,8 @@ def tick(db: DB, now: datetime | None = None) -> int:
             once = str(plan.get("once_date") or "").strip()[:10]
             if once and once != run_date:
                 continue          # 일회성(once_date) 슬롯 — 그 날에만 실행한다
+            if run_date in (plan.get("skip_dates") or []):
+                continue          # skip_dates 에 있는 날짜는 건너뛴다
             start = int(plan.get("start_min") or 0)
             end = int(plan.get("end_min") or start)
             grace = int(plan.get("grace_min") or 90)
