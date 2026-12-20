@@ -84,14 +84,22 @@ function miniSpeakerVolume() {
 
 export function renderMiniSpeaker() {
   const vol = miniSpeakerVolume();
+  const locked = miniSpeakerNightBlocked();
   const range = $("mini-spk-range");
-  if (range) range.value = String(vol);
+  if (range) { range.value = String(vol); range.disabled = locked; }
   const val = $("mini-spk-val");
   if (val) val.textContent = `${vol}%`;
   const status = $("mini-spk-status");
-  if (status) status.textContent = `${vol}%`;
+  if (status) {
+    status.textContent = locked ? MINI_NIGHT_TEXT : `${vol}%`;
+    status.classList.toggle("night-lock", locked);
+  }
   const pill = $("mini-spk-mute-state");
-  if (pill) pill.textContent = state.miniMute === true ? "음소거 켜짐" : state.miniMute === false ? "음소거 꺼짐" : "음소거 상태 -";
+  if (pill) pill.textContent = locked ? "야간 잠금 중" : state.miniMute === true ? "음소거 켜짐" : state.miniMute === false ? "음소거 꺼짐" : "음소거 상태 -";
+  for (const id of MINI_BUTTON_IDS) {
+    const btn = $(id);
+    if (btn) btn.disabled = locked || Boolean(state.iotSendBusy);
+  }
   const muteBtn = $("mini-spk-mute");
   if (muteBtn) {
     const muted = state.miniMute === true;
@@ -130,6 +138,10 @@ onEl("mini-spk-down", "click", () => {
 onEl("mini-spk-mute", "click", () => {
   sendMiniSpeaker(miniSpeakerVolume(), !state.miniMute);
 });
+
+// 22:30 / 07:00 경계에서 화면을 열어 둔 채도 잠금 표시가 바뀌도록 30초마다 맞춘다.
+setInterval(() => { if (state.session) renderMiniSpeaker(); }, 30000);
+renderMiniSpeaker();
 
 
 export function renderIotAutomation(auto) {
