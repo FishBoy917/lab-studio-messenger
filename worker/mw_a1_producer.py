@@ -644,7 +644,7 @@ def make_thumbnail(mp4: Path) -> Path:
 AUDIT_PROMPT = channel_audit_template("comma")   # 호환용(기본 채널 템플릿) — 실제 _audit_prompt 는 채널별 템플릿 사용
 
 # ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
-REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused", "product")
+REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused", "product", "chart")
 
 
 def _gemini_key() -> str:
@@ -709,7 +709,15 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
     scene_table = []
     for i, scene in enumerate(script.get("scenes") or []):
         img = images_meta[i] if i < len(images_meta) else {}
-        scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}")
+        chart = img.get("chart") if isinstance(img.get("chart"), dict) else {}
+        chart_note = ""
+        if chart:
+            cparams = chart.get("parameters") or {}
+            keys = ("center_radius", "shaft_length", "fin_length", "fin_angle_deg", "bar_length", "bar_y_top", "bar_y_bottom",
+                    "ring_count", "max_radius", "ring_gap", "square_px", "grid", "edge", "zoom", "cut")
+            pv = ", ".join(f"{k}={cparams.get(k)}" for k in keys if k in cparams)
+            chart_note = f" | 생성기록: {chart.get('type') or ''} ({pv}) · 정답: {str(chart.get('answer') or '')[:80]}"
+        scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
     subscribe_label = str(sub_kw[0]).capitalize() if conf.get("english") else str(sub_kw[0])
     return channel_audit_template(conf.get("key") or "").format(

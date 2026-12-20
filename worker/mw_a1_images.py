@@ -551,6 +551,8 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
             elif str(rec.get("match") or "") not in ("verified", "custom_ok"):
                 rec["match"] = "custom_ok"
             continue
+        if str(rec.get("source") or "") == "chart" and str(rec.get("match") or "") == "verified":
+            continue
         if not rec.get("path"):
             rec["match"] = "none"
             continue
@@ -642,6 +644,43 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         except OSError:
             pass
         return results
+    # ---- 2026-12-20 모듈 3: 눈깜빡(nyunkkambbak) — Pillow 착시 도표 직접 생성(실사 소싱 대신) ----
+    if str((conf or {}).get("key") or "") == "nyunkkambbak" and scenes:
+        try:
+            import mw_pillow_chart as _pc
+        except Exception as error:  # noqa: BLE001
+            _log(log_fn, "WARN", f"mw_pillow_chart 불러오기 실패: {str(error)[:120]}")
+        else:
+            outdir.mkdir(parents=True, exist_ok=True)
+            seed = int(hashlib.sha1(f"{video_id}-chart".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
+            chart_type = _pc.pick_chart(str(topic or ""), str(script.get("title") or ""), seed=seed)
+            results: list[dict] = []
+            for i, sc in enumerate(scenes):
+                out = outdir / f"scene_{i + 1:02d}.jpg"
+                prompt = build_prompt(sc, conf, str(topic or ""), i)
+                rec = {"scene": i + 1, "path": "", "source": "chart", "prompt": prompt[:240], "credit": "", "match": ""}
+                try:
+                    ev = _pc.generate_chart(chart_type, out, seed=seed) if i == 0 else _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=i)
+                    problems = _pc.validate_evidence(ev, str(out))
+                    rec.update({"path": str(out) if out.exists() else "",
+                                "credit": "AI 도표(" + str(ev.get("type") or "") + ")",
+                                "match": "verified" if not problems else "mismatch",
+                                "chart": {"type": ev.get("type"), "parameters": ev.get("parameters"),
+                                          "answer": ev.get("answer"), "prompt_hint": ev.get("prompt_hint"),
+                                          "template_version": ev.get("template_version"), "seed": ev.get("seed"),
+                                          "sha256": ev.get("sha256")}})
+                    if problems:
+                        _log(log_fn, "WARN", f"A1 도표 검증 문제 {video_id[:8]} #{i + 1}: " + ",".join(problems))
+                except Exception as error:  # noqa: BLE001
+                    _log(log_fn, "WARN", f"A1 도표 생성 실패 {video_id[:8]} #{i + 1}: {str(error)[:140]}")
+                if rec["path"]:
+                    _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i + 1} ← chart {chart_type}")
+                results.append(rec)
+            try:
+                manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+            return results
     global _CROP_MODE
     _policy0 = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
     _CROP_MODE = str(_policy0.get("crop_mode") or "pad")
