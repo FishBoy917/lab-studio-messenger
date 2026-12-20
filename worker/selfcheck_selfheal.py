@@ -34,32 +34,43 @@ import os
 import time
 
 def test_cleanup_whitelist():
-    """화이트리스트 정리 작업 검증"""
+    """화이트리스트 정리 작업 검증 (실제 파일 건드리지 않음)"""
     import tempfile
-    from unittest.mock import MagicMock
+    from unittest.mock import patch
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        
+        # Monkey patch paths
+        with patch.object(S, 'TEMP_DIR', tmp_path), \
+             patch.object(S, 'WORKER_LOG_PATH', tmp_path / "worker.log"):
+            
+            # Create test files
+            new_file = tmp_path / "new_file.txt"
+            old_file = tmp_path / "old_file.txt"
+            new_file.write_text("new")
+            old_file.write_text("old")
+            
+            # Make old file appear 8 days old
+            old_mtime = time.time() - (S.WHITELIST_DELETE_DAYS + 1) * 86400
+            os.utime(old_file, (old_mtime, old_mtime))
+            
+            # Create oversized log file
+            log_path = S.WORKER_LOG_PATH
+            log_path.write_bytes(b"x" * (S.WORKER_LOG_MAX + 1))
+            
+            # Run cleanup
+            cleaned = S.cleanup({})
+            
+            # Verify
+            assert any("TEMP 폴더" in item["message"] for item in cleaned)
+            assert any("worker.log" in item["message"] for item in cleaned)
+            assert not old_file.exists()  # Old file deleted
+            assert new_file.exists()      # New file remains
+            assert log_path.with_suffix(".1").exists()  # Log rotated
     
-    # 임시 파일 생성
-    with tempfile.NamedTemporaryFile(dir=S.TEMP_DIR) as new_file, \
-         tempfile.NamedTemporaryFile(dir=S.TEMP_DIR) as old_file:
-        # 오래된 파일로 조작
-        old_file_mtime = time.time() - (S.WHITELIST_DELETE_DAYS + 1) * 86400
-        os.utime(old_file.name, (old_file_mtime, old_file_mtime))
-        
-        # worker.log 모의
-        log_path = Path(S.__file__).parent / "worker.log"
-        log_path.touch()
-        log_path.write_bytes(b"x" * (S.WORKER_LOG_MAX + 1))
-        
-        # 정리 실행
-        cleaned = S.cleanup({})
-        
-        # 검증
-        assert any("TEMP 폴더" in item["message"] for item in cleaned)
-        assert any("worker.log" in item["message"] for item in cleaned)
-        assert Path(old_file.name).exists() is False  # 오래된 파일 삭제
-        assert Path(new_file.name).exists() is True   # 새 파일 유지
-    
-    print("✅ 화이트리스트 정리 검증 통과")
+    print("✅ 화이트리스트 정리 검증 통과 (격리된 임시 폴더 사용)")
 
 def test_check_resources():
     """자원 점검 타입 검증"""
@@ -82,26 +93,43 @@ def test_no_taskkill():
 
 def test_purge_sql_safety():
     """30일 정리 SQL 안전성 검증"""
-    source = inspect.getsource(S)
-    assert "30 days" in source
-    assert "limit 5000" in source
+    # Check constants
+    assert S.PURGE_ROW_LIMIT == 5000
+    assert hasattr(S, 'PROTECTED_TABLES')
+    assert len(S.PROTECTED_TABLES) == 5
     
-    # 화이트리스트 테이블 검증
-    for table in ["mp4_reviews", "video_ledger", "commerce_products", 
-                  "schedule_plan", "agents"]:
-        assert table not in source
+    # Get purge SQL
+    purge_func = inspect.getsource(S.purge_old_rows)
+    assert "30 days" in purge_func
+    assert f"LIMIT {S.PURGE_ROW_LIMIT}" in purge_func
+    
+    # Check protected tables not in SQL
+    for table in S.PROTECTED_TABLES:
+        assert table not in purge_func
     
     print("✅ 30일 정리 SQL 안전성 검증 통과")
 
 if __name__ == "__main__":
-    try:
-        test_alert_throttling()
-        test_cleanup_whitelist()
-        test_check_resources()
-        test_no_taskkill()
-        test_purge_sql_safety()
+    tests = [
+        ("알림 제한", test_alert_throttling),
+        ("화이트리스트 정리", test_cleanup_whitelist),
+        ("자원 점검", test_check_resources),
+        ("taskkill 금지", test_no_taskkill),
+        ("SQL 안전성", test_purge_sql_safety),
+    ]
+    
+    failed = 0
+    for name, test in tests:
+        try:
+            test()
+            print(f"✅ {name} 통과")
+        except AssertionError as e:
+            print(f"❌ {name} 실패: {str(e)}")
+            failed += 1
+    
+    if failed == 0:
         print("SELFCHECK OK 5/5")
         sys.exit(0)
-    except AssertionError as e:
-        print(f"FAIL: {str(e)}")
+    else:
+        print(f"SELFCHECK FAIL {failed}/5")
         sys.exit(1)

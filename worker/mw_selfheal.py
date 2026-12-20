@@ -30,7 +30,9 @@ TEMP_DIR = Path(os.environ.get("TEMP") or r"C:\Users\Admin\AppData\Local\Temp")
 WHITELIST_DELETE_DAYS = 7
 WORKER_LOG_MAX = 5 * 1024 * 1024  # 5MB
 PURGE_ROW_LIMIT = 5000  # 하루 최대 정리 행 수
-PURGE_TABLES_WHITELIST = {"messages", "tasks", "task_events"}  # 절대 건드리지 않을 테이블
+PURGE_ALLOWED_TABLES = {"messages", "tasks", "task_events"}  # 정리 허용 테이블
+# 절대 삭제 금지 테이블 - tasks 중 pending/in_progress/on_hold도 나이 무관 보존
+PROTECTED_TABLES = ("mp4_reviews", "video_ledger", "commerce_products", "schedule_plan", "agents")
 
 # psutil 폴백을 위한 ctypes 메모리 구조체
 class MEMORYSTATUSEX(ctypes.Structure):
@@ -51,7 +53,12 @@ def _load_state() -> dict:
     try:
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         if STATE_PATH.exists():
-            return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            # Ensure required keys exist
+            state.setdefault("alerts", {})
+            state.setdefault("last_run", None)
+            state.setdefault("last_result", None)
+            return state
     except Exception:
         pass
     return {"alerts": {}, "last_run": None, "last_result": None}
@@ -89,7 +96,8 @@ def _get_memory() -> Optional[int]:
 
 def _alert(db: DB, reason_key: str, text: str, state: dict) -> bool:
     """메신저 알림 보내기 (6시간 1회 제한)"""
-    last_alert = state["alerts"].get(reason_key, 0)
+    alerts = state.setdefault("alerts", {})
+    last_alert = alerts.get(reason_key, 0)
     if time.time() - last_alert < ALERT_GAP_S:
         return False
     
@@ -329,63 +337,80 @@ def check_stalled_tasks(db: DB) -> list[dict]:
     return issues
 
 def purge_old_rows(db: DB, state: dict) -> dict:
-    """30일 지난 메신저·태스크 데이터 정리 (하루 5,000행 상한)"""
+    """30일 지난 메신저·태스크 데이터 정리 (하루 5,000행 상한 단일 트랜잭션)"""
     today = datetime.now(KST).strftime("%Y-%m-%d")
     if state.get("last_purge_date") == today:
         return {"messages": 0, "tasks": 0, "task_events": 0}
     
     result = {"messages": 0, "tasks": 0, "task_events": 0}
     try:
-        # 메시지 정리
-        rows = db.q(f"""
-            with deleted as (
-                delete from public.messages 
-                where ctid in (
-                    select ctid from public.messages 
-                    where created_at < now() - interval '30 days' 
-                      and (task_id is null or task_id not in (
-                          select id from public.tasks 
-                          where status in ('pending','in_progress','on_hold')
-                      ))
-                    limit {PURGE_ROW_LIMIT}
-                ) 
-                returning 1
-            )
-            select count(*) as n from deleted
-        """)
-        result["messages"] = rows[0]["n"] if rows else 0
-        
-        # 태스크 정리
-        task_ids = []
-        rows = db.q(f"""
-            delete from public.tasks 
-            where id in (
-                select id from public.tasks 
-                where status in ('completed','rejected','cancelled') 
-                  and updated_at < now() - interval '30 days' 
-                limit {PURGE_ROW_LIMIT}
-            )
-            returning id::text
-        """)
-        task_ids = [r["id"] for r in rows]
-        result["tasks"] = len(task_ids)
-        
-        # 태스크 이벤트 정리
-        if task_ids:
-            rows = db.q(f"""
-                delete from public.task_events 
-                where task_id in ({','.join(f"'{id}'" for id in task_ids)})
-                  or (task_id in (
-                      select id from public.tasks 
-                      where status in ('completed','rejected','cancelled') 
-                        and updated_at < now() - interval '30 days'
+        # 단일 트랜잭션으로 3개 테이블 정리 (합계 5,000행 이내)
+        sql = f"""
+        WITH 
+        -- 메시지 정리 (남은 한도 내에서)
+        deleted_messages AS (
+            DELETE FROM public.messages 
+            WHERE ctid IN (
+                SELECT ctid FROM public.messages 
+                WHERE created_at < now() - interval '30 days' 
+                  AND (task_id IS NULL OR task_id NOT IN (
+                      SELECT id FROM public.tasks 
+                      WHERE status IN ('pending','in_progress','on_hold')
                   ))
-                limit {PURGE_ROW_LIMIT}
-                returning 1
-            """)
-            result["task_events"] = len(rows) if rows else 0
+                LIMIT {PURGE_ROW_LIMIT}
+            )
+            RETURNING 1
+        ),
+        message_count AS (SELECT COUNT(*) AS n FROM deleted_messages),
+        
+        -- 태스크 정리 (남은 한도 내에서)
+        deleted_tasks AS (
+            DELETE FROM public.tasks 
+            WHERE id IN (
+                SELECT id FROM public.tasks 
+                WHERE status IN ('completed','rejected','cancelled') 
+                  AND updated_at < now() - interval '30 days' 
+                LIMIT {PURGE_ROW_LIMIT} - COALESCE((SELECT n FROM message_count), 0)
+            )
+            RETURNING id::text
+        ),
+        task_ids AS (SELECT array_agg(id) AS ids FROM deleted_tasks),
+        
+        -- 태스크 이벤트 정리 (남은 한도 내에서)
+        deleted_events AS (
+            DELETE FROM public.task_events 
+            WHERE task_id = ANY(SELECT ids FROM task_ids)
+               OR (task_id IN (
+                   SELECT id FROM public.tasks 
+                   WHERE status IN ('completed','rejected','cancelled') 
+                     AND updated_at < now() - interval '30 days'
+               ))
+            LIMIT {PURGE_ROW_LIMIT} - COALESCE((SELECT n FROM message_count), 0) 
+                - COALESCE((SELECT array_length(ids, 1) FROM task_ids), 0)
+            RETURNING 1
+        )
+        
+        SELECT 
+            (SELECT n FROM message_count) AS messages,
+            (SELECT array_length(ids, 1) FROM task_ids) AS tasks,
+            (SELECT COUNT(*) FROM deleted_events) AS task_events
+        """
+        
+        rows = db.q(sql)
+        if rows:
+            result = {
+                "messages": rows[0].get("messages", 0) or 0,
+                "tasks": rows[0].get("tasks", 0) or 0,
+                "task_events": rows[0].get("task_events", 0) or 0
+            }
         
         state["last_purge_date"] = today
+        state["last_purge"] = {
+            "messages": result["messages"],
+            "tasks": result["tasks"],
+            "task_events": result["task_events"],
+            "at": datetime.now(KST).isoformat()
+        }
         return result
     except Exception as error:
         log("WARN", f"30일 데이터 정리 실패: {error}")
