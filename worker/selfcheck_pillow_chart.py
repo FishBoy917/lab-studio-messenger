@@ -25,9 +25,9 @@ def check(name, ok, detail=""):
 
 OUT = Path(tempfile.mkdtemp(prefix="pillow_chart_"))
 TYPES = C.chart_types()
-check("8 templates", len(TYPES) == 8 and set(TYPES) == {
-    "ebbinghaus", "muller_lyer", "hering", "ponzo", "frazer_spiral", "checker_shadow", "necker_cube", "penrose_triangle"},
-    str(TYPES))
+check("4 active templates", list(TYPES) == ["ebbinghaus", "frazer_spiral", "checker_shadow", "penrose_triangle"], str(TYPES))
+check("weak charts excluded", all(C.generate_chart(k, OUT / f"off_{k}.jpg")["type"] == "ebbinghaus"
+      for k in ("muller_lyer", "ponzo", "hering", "necker_cube")))
 
 from PIL import Image  # noqa: E402
 
@@ -49,6 +49,26 @@ for key in TYPES:
           and ev2["parameters"].get("zoom") == 0.94 and ev3["parameters"].get("zoom") == 0.88
           and float(ev2["parameters"].get("zoom") or 9) <= 1.0 and float(ev3["parameters"].get("zoom") or 9) <= 1.0
           and ev2["parameters"].get("fit") == "full" and ev3["parameters"].get("fit") == "full")
+
+# 2026-12-20(대표님): 활성 4종 실제 그림이 자막 안전선(1300px) 위에서 끝나는지 픽셀 검사 + 3컷 0.82
+def _lowest_content_row(path):
+    with Image.open(path) as im0:
+        im0 = im0.convert("RGB")
+        w0, h0 = im0.size
+        bg0 = im0.getpixel((0, h0 - 1))
+        for yy in range(h0 - 1, -1, -1):
+            for xx in range(0, w0, 4):
+                px = im0.getpixel((xx, yy))
+                if abs(px[0] - bg0[0]) + abs(px[1] - bg0[1]) + abs(px[2] - bg0[2]) > 24:
+                    return yy
+    return 0
+
+
+for key in TYPES:
+    low = _lowest_content_row(OUT / f"{key}_1.jpg")
+    check(f"{key} bottom safe margin", low <= 1300, f"lowest={low}")
+    ev4 = C.generate_chart_zoom(key, OUT / f"{key}_4.jpg", seed=7, cut=3)
+    check(f"{key} zoom cut3 0.82", ev4["parameters"].get("zoom") == 0.82)
 
 # 같은 seed → 같은 그림 / 다른 seed → 다른 그림
 a = C.generate_chart("ebbinghaus", OUT / "same1.jpg", seed=5)
