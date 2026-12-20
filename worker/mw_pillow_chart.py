@@ -44,7 +44,7 @@ def _draw_ebbinghaus(rng, p):
     """에빙하우스 원 크기 착시 — 가운데 두 원(같은 반지름)이 주변 원 크기에 따라 달라 보인다."""
     img, d = _new_canvas()
     cy = H // 2 - 60
-    cx_l, cx_r = 380, 680
+    cx_l, cx_r = 350, 730
     for i in range(p["left_surround_count"]):
         a = 2 * math.pi * i / p["left_surround_count"]
         x = cx_l + p["left_surround_dist"] * math.cos(a)
@@ -205,11 +205,11 @@ def _draw_penrose_triangle(rng, p):
 
 CHARTS = {
     "ebbinghaus": {
-        "defaults": {"center_radius": 110, "left_surround_radius": 170, "left_surround_count": 6,
-                     "left_surround_dist": 345, "right_surround_radius": 52, "right_surround_count": 8,
-                     "right_surround_dist": 190},
+        "defaults": {"center_radius": 90, "left_surround_radius": 100, "left_surround_count": 6,
+                     "left_surround_dist": 195, "right_surround_radius": 45, "right_surround_count": 8,
+                     "right_surround_dist": 150},
         "draw": _draw_ebbinghaus,
-        "answer": "두 가운데 원은 같은 크기(반지름 110px)입니다.",
+        "answer": "두 가운데 원은 같은 크기(반지름 90px)입니다.",
         "prompt_hint": "ebbinghaus illusion, two equal center circles surrounded by large left circles and small right circles, clean infographic",
     },
     "muller_lyer": {
@@ -315,19 +315,18 @@ def generate_chart(chart_type: str, out_path, seed: int = 0) -> dict:
 
 
 def generate_chart_zoom(chart_type: str, out_path, seed: int = 0, cut: int = 1) -> dict:
-    """확대 컷(cut 1=1.35배, 2=1.9배) — 같은 도표를 중앙 기준으로 잘라 다시 저장."""
+    """2·3컷 — 확대/크롭 금지(대표님 2026-12-20): 전체 도표를 여백과 함께 축소 배치해 착시 구조를 그대로 유지한다.
+    cut 1=0.94배, 2=0.88배(같은 배경 위 중앙 정렬, 잘림 없음)."""
     key, params, img = _render(chart_type, seed)
-    zoom = 1.35 if int(cut) == 1 else 1.9
-    side = int(round(W / zoom))
-    cx = W // 2
-    cy = int(H * 0.44)
-    x0 = max(0, min(W - side, cx - side // 2))
-    y0 = max(0, min(H - side, cy - side // 2))
-    crop = img.crop((x0, y0, x0 + side, y0 + side)).resize((W, H), Image.LANCZOS)
+    scale = 0.94 if int(cut) == 1 else 0.88
+    nw, nh = int(round(W * scale)), int(round(H * scale))
+    small = img.resize((nw, nh), Image.LANCZOS)
+    canvas = Image.new("RGB", (W, H), BG)
+    canvas.paste(small, ((W - nw) // 2, (H - nh) // 2))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    crop.save(out, "JPEG", quality=95)
-    return _evidence(key, params, CHART_HINTS, out, extra={"zoom": zoom, "cut": int(cut), "crop_box": [x0, y0, side]})
+    canvas.save(out, "JPEG", quality=95)
+    return _evidence(key, params, CHART_HINTS, out, extra={"zoom": scale, "cut": int(cut), "fit": "full", "scale": scale})
 
 
 def validate_evidence(ev: dict, path: str = "") -> list:
