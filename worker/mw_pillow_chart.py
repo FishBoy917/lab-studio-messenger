@@ -257,6 +257,9 @@ CHARTS = {
     },
 }
 
+# 2026-12-20(대표님): 한눈에 착시가 느껴지는 대표 4종만 선택 풀에 둔다
+ACTIVE_CHARTS = ("ebbinghaus", "frazer_spiral", "checker_shadow", "penrose_triangle")
+
 CHART_HINTS = (
     ("ebbinghaus", ("ebbinghaus", "에빙하우스", "원 크기", "circle size")),
     ("muller_lyer", ("muller", "뮐러", "라이어", "선분", "화살", "line length")),
@@ -270,18 +273,17 @@ CHART_HINTS = (
 
 
 def chart_types() -> list:
-    return list(CHARTS.keys())
+    return list(ACTIVE_CHARTS)
 
 
 def pick_chart(topic: str = "", memo: str = "", seed: int = 0) -> str:
-    """주제·메모에서 도표 종류를 고른다 — 힌트가 없으면 seed 로 고르고, 그래도 없으면 ebbinghaus."""
+    """주제·메모에서 도표 종류를 고른다 — 활성 4종만. 힌트→seed→ebbinghaus 폴백."""
     text = (str(topic or "") + " " + str(memo or "")).lower()
     for key, words in CHART_HINTS:
-        if any(w in text for w in words):
+        if key in ACTIVE_CHARTS and any(w in text for w in words):
             return key
     if seed:
-        keys = list(CHARTS.keys())
-        return keys[int(seed) % len(keys)]
+        return ACTIVE_CHARTS[int(seed) % len(ACTIVE_CHARTS)]
     return "ebbinghaus"
 
 
@@ -299,7 +301,7 @@ def _shift_up(img):
 
 
 def _render(chart_type: str, seed: int = 0):
-    key = chart_type if chart_type in CHARTS else "ebbinghaus"
+    key = chart_type if chart_type in ACTIVE_CHARTS else "ebbinghaus"
     params = dict(CHARTS[key]["defaults"])
     params["seed"] = int(seed or 0)
     rng = random.Random(int(seed or 0) + sum(ord(c) for c in key))
@@ -349,7 +351,7 @@ def validate_evidence(ev: dict, path: str = "") -> list:
     if not isinstance(ev, dict):
         return ["evidence 없음"]
     key = str(ev.get("type") or "")
-    if key not in CHARTS:
+    if key not in ACTIVE_CHARTS:
         problems.append("type")
     if ev.get("template_version") != TEMPLATE_VERSION:
         problems.append("template_version")
