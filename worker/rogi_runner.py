@@ -2005,8 +2005,7 @@ def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: 
     say(db, f"[{member_name}{extra_note}] 개발완료({engine_label}) — {title[:60]} · 커밋 {sha} · "
             f"{', '.join(changed)}{ds_note} | 루다 검수대기(전산팀은 다음 순위로 넘어감)",
         task_id, agent_key=member)
-    touch_agent(db, "idle", f"개발완료·검수대기({engine_label}) — {sha} ({datetime.now(KST):%H:%M})",
-                agent_key=member)
+    touch_agent(db, "idle", "개발 완료 · 검수 대기", agent_key=member)
     state["last_commit"] = {"commit": sha, "files": changed, "at": now_iso(), "engine": engine_label}
     log("INFO", f"개발완료·검수대기({engine_label}) {task_id[:8]} → 커밋 {sha} ({', '.join(changed)})")
     return "review"
@@ -2263,7 +2262,7 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
                                              "summary": summary}, from_status="in_progress", agent_key=member)
     say(db, f"[{member_name}] 개발완료 — {title[:60]} · 커밋 {sha} · {', '.join(updated)}{ds_note} "
             f"| 루다 검수대기(전산팀은 다음 순위로 넘어감)", task_id, agent_key=member)
-    touch_agent(db, "idle", f"개발완료·검수대기 — {sha} ({datetime.now(KST):%H:%M})", agent_key=member)
+    touch_agent(db, "idle", "개발 완료 · 검수 대기", agent_key=member)
     state["last_commit"] = {"commit": sha, "files": list(updated), "at": now_iso()}
     log("INFO", f"개발완료·검수대기 {task_id[:8]} → 커밋 {sha} ({', '.join(updated)})")
     return "review"
@@ -2476,7 +2475,7 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
                 if prev_assignee and prev_assignee != member_name else f" · {kind_note}")
     started = state.get("started", [])
     if task["id"] not in started:
-        touch_agent(db, "working", f"자동개발 착수 — {(task.get('title') or '')[:40]}", agent_key=member)
+        touch_agent(db, "working", "개발 작업 시작", agent_key=member)
         say(db, f"[{member_name}] 착수{dispatch} — {(task.get('title') or '')[:80]}", task["id"],
             agent_key=member)
         started = (started + [task["id"]])[-200:]
