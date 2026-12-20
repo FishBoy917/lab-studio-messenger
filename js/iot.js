@@ -4,7 +4,7 @@
    ===================================================================== */
 import { $, state, supabase, sleep } from './core.js';
 import { refreshAll, scheduleRefresh } from './data.js';
-import { loadIotCommands, renderIotCommandLog } from './iot-controls.js';
+import { loadIotCommands, renderIotCommandLog } from './iot-controls.js?v=2';
 
 /* ---------- IoT 현황 ---------- */
 export function fmtNum(v, unit = "") {
@@ -65,11 +65,21 @@ export function setIotStatus(kind, text) {
   el.textContent = text || "";
 }
 
+/* 22:30~07:00 KST — 구글 미니 볼륨 잠금 시간(화면·DB·워커와 같은 기준). */
+export function miniSpeakerNightBlocked() {
+  const kst = new Date(Date.now() + 9 * 3600 * 1000);
+  const mins = kst.getUTCHours() * 60 + kst.getUTCMinutes();
+  return mins >= 22 * 60 + 30 || mins < 7 * 60;
+}
+
 export function setIotBusy(busy) {
   state.iotSendBusy = Boolean(busy);
+  const miniLocked = miniSpeakerNightBlocked();
   for (const btn of document.querySelectorAll("#seq-btns button, #life-btns button, #spk-presets button, #spk-apply, #spk-stop, #mini-spk-apply, #mini-spk-down, #mini-spk-mute")) {
-    btn.disabled = state.iotSendBusy;
+    btn.disabled = state.iotSendBusy || (miniLocked && btn.id.startsWith("mini-spk-"));
   }
+  const miniRange = $("mini-spk-range");
+  if (miniRange) miniRange.disabled = miniLocked;
   for (const btn of document.querySelectorAll("#iot-strips .seat-tile")) {
     if (!btn.dataset.locked) btn.disabled = state.iotSendBusy;
   }
