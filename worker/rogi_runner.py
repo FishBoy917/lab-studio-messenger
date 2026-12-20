@@ -116,7 +116,7 @@ def proc_flags() -> dict:
     return {"creationflags": CREATE_NO_WINDOW} if CREATE_NO_WINDOW else {}
 
 ALLOW_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".json", ".md", ".txt",
-             ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv"}
+             ".yml", ".yaml", ".sql", ".ps1", ".sh", ".csv", ".gradle"}
 DEV_STATUS_NAME = "dev-status.json"
 BOOKKEEPING_FILES = {DEV_STATUS_NAME}   # 대장 파일만 바뀐 커밋은 '실제 변경 0줄'로 본다
 REVIEW_PROGRESS = 90          # 개발완료·검수대기 진행률
