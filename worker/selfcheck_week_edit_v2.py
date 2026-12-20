@@ -49,7 +49,7 @@ css = css_path.read_text(encoding="utf-8") if css_path.exists() else ""
 jchecks = [
     ("week.js slotVisual 동기 전환", "async function slotVisual" not in week and "function slotVisual(it)" in week),
     ("week.js data-start-min", 'data-start-min="' in week),
-    ("week.js it.row 참조 제거", "it.row.start_min" not in week),
+    ("week.js move 핸들러 it 참조 제거", "const currentHour = Math.floor((it.row.start_min" not in week and "const curMin = Number(btn.dataset.startMin || 0);" in week),
     ("week.js isPastMinute", "function isPastMinute(" in week),
     ("week.js 채널별 필수 표", "topicRequired" in week and "channelTopicRequired" in week),
     ("week.js 빈 주제 허용 모달", "syncEmergencyChannel" in week and "channelTopicRequired(channelKey) && !topic" in week),
