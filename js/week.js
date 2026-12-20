@@ -57,7 +57,7 @@ const state = {
   mp4Map: new Map(),   // 2026-12-19: mp4_reviews 상태 일괄 조회(셀마다 개별 await → 표 지연 방지)
   selectedDay: 0,
   loadSeq: 0,
-  emg: { date: '', hour: 0, saving: false },
+  emg: { date: '', hour: 0, startMin: null, saving: false },
   move: { slotKey: '', date: '', curMin: 0, len: 60, sel: null, saving: false },
   resizeTimer: null
 };
@@ -761,6 +761,8 @@ function ensureModal() {
     + '    <button type="button" id="emg-close" class="drawer-close" aria-label="닫기">×</button></div>'
     + '  <form id="emg-form" class="emg-form">'
     + '    <p class="emg-when" id="emg-when"></p>'
+    + '    <label class="emg-label">시작 시각 <span class="emg-req">(가능한 시각만 표시)</span></label>'
+    + '    <div class="wk-times" id="emg-times" role="group" aria-label="가능한 시작 시각"></div>'
     + '    <label class="emg-label" for="emg-channel">채널</label>'
     + '    <select id="emg-channel">' + CHANNELS.map((c) => '<option value="' + c.key + '">' + esc(c.name) + '</option>').join('') + '</select>'
     + '    <label class="emg-label" for="emg-topic">주제 / 뉴스 링크 <span class="emg-req" id="emg-topic-req">(필수)</span></label>'
@@ -779,6 +781,19 @@ function ensureModal() {
   wrap.querySelector('#emg-cancel').addEventListener('click', closeEmergencyModal);
   wrap.querySelector('#emg-form').addEventListener('submit', submitEmergency);
   wrap.querySelector('#emg-channel').addEventListener('change', syncEmergencyChannel);
+  wrap.querySelector('#emg-times').addEventListener('click', (e) => {
+    const chip = e.target.closest('.wk-chip');
+    if (!chip) return;
+    state.emg.startMin = Number(chip.dataset.min);
+    wrap.querySelectorAll('#emg-times .wk-chip').forEach((c) => {
+      const on = c === chip;
+      c.classList.toggle('on', on);
+      c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const errEl = document.getElementById('emg-error');
+    if (errEl) errEl.textContent = '';
+    updateEmgWhen();
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !wrap.classList.contains('hidden')) closeEmergencyModal();
   });
