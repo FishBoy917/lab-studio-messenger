@@ -1513,6 +1513,19 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                              "fail_cause": result.get("fail_cause") or "meeting_blocked",
                              "reason": reason_text, "rendered": False}}
 
+    # 2026-12-20 품질 규칙 — 빈 컷 폐기·구체 수치 차단(deterministic) → 재시도 없이 skipped + 알림
+    if not result.get("ok") and result.get("reason") in ("empty_cut", "no_concrete_number"):
+        verdict = result.get("verdict") or {}
+        reason_text = str(verdict.get("summary") or result.get("reason"))[:300]
+        ch_name = job.get("channel_name") or _channel(job.get("channel") or "vector")["name"]
+        topic = str(job.get("topic") or job.get("slot_title") or "").strip()
+        _meeting_alert(db, f"🚫 [품질 폐기] {ch_name} · {topic[:60]} — {reason_text[:200]}")
+        return {"status": "skipped", "note": f"🚫 품질 폐기({result.get('reason')}) — {reason_text[:400]}", "link": "",
+                "evidence": {"disposed": True, "dispose_reason": result.get("reason"),
+                             "channel": job.get("channel") or "", "channel_name": ch_name, "slot_key": slot_key,
+                             "topic": topic[:150], "failure_class": "deterministic",
+                             "fail_cause": result.get("reason"), "rendered": True}}
+
     if not result.get("ok"):
         verdict = result.get("verdict") or {}
         gate = (result.get("job") or {}).get("meeting") or {}
