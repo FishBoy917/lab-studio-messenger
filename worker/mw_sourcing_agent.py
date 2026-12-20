@@ -33,6 +33,43 @@ DEFAULT_KEYWORDS = {
     "comma": ["올리브영 뷰티", "반려견 용품"]
 }
 
+
+def categories_from_settings(db=None) -> dict:
+    """채널별 소싱 카테고리 — public.lab_settings(sourcing.categories) 우선, 없으면 코드 기본값(SOURCING_CATEGORIES)."""
+    from mw_channel_config import SOURCING_CATEGORIES
+    base = {ch: list(SOURCING_CATEGORIES.get(ch) or ()) for ch in ("comma", "commafinds")}
+    if db is not None:
+        try:
+            from mw_settings import get_setting
+            val = get_setting(db, "sourcing.categories", None)
+            if isinstance(val, dict):
+                for ch in list(base):
+                    picked = [str(x).strip() for x in (val.get(ch) or []) if str(x).strip()] if isinstance(val.get(ch), list) else []
+                    if picked:
+                        base[ch] = picked
+        except Exception as error:  # noqa: BLE001 - 설정 읽기 실패는 기본값으로
+            log("INFO", f"sourcing.categories 설정 읽기 생략(기본값): {str(error)[:100]}")
+    return base
+
+
+def top5_pool(db, ch: str, exclude_ids=None, limit: int = None) -> list[dict]:
+    """합격 상품 TOP5 풀 — 설정 카테고리별 updated_at DESC·slug 상위 SOURCING_TOP_N 안에서 고른다(삭제·비활성 안 함)."""
+    from mw_channel_config import SOURCING_TOP_N
+    limit = int(limit or SOURCING_TOP_N)
+    cats = list((categories_from_settings(db).get(ch) or []))
+    excl = ", ".join(lit(x) for x in (exclude_ids or [])) or "''"
+    cat_filter = (" and cp.category in (" + ", ".join(lit(c) for c in cats) + ")") if cats else ""
+    rows = db.q(
+        "select * from (select cp.*, row_number() over (partition by cp.category order by cp.updated_at desc nulls last, cp.slug) rn "
+        "from public.commerce_products cp where cp.channel = " + lit(ch) +
+        " and cp.active = true and cp.detail_status = 'full' and cp.id::text not in (" + excl + ")" +
+        " and cp.cost is not null and cp.cost > 0"
+        " and jsonb_array_length(coalesce(cp.images,'[]'::jsonb)) >= 2"
+        " and coalesce(cp.shipping_fee, -1) >= 0 and coalesce(cp.shipping_days,'') <> ''"
+        " and coalesce(cp.origin,'') <> ''" + cat_filter + ") x where rn <= " + str(int(SOURCING_TOP_N)) +
+        " order by updated_at desc nulls last, slug limit " + str(limit))
+    return rows if isinstance(rows, list) else []
+
 def category_ok(channel: str, text: str) -> bool:
     """채널별 카테고리 필터링."""
     text = (text or "").lower()
@@ -254,7 +291,7 @@ def run_sourcing_task(db, task, agent_key="moa") -> dict:
     # 1) 키워드 생성
     keywords = {}
     for ch in channels:
-        ch_keywords = [kw for kw in generate_keywords(ch) if category_ok(ch, kw)]
+        ch_keywords = [kw for kw in generate_keywords(ch, categories_from_settings(db).get(ch)) if category_ok(ch, kw)]
         keywords[ch] = ch_keywords[:8] or DEFAULT_KEYWORDS.get(ch, [])
     
     # 2) 네이버 트렌딩 (채널당 1회 호출)
@@ -613,33 +650,27 @@ URL: {detail_url}
     
     return None
 
-def generate_keywords(channel: str) -> list[str]:
-    """채널별 키워드 생성."""
+def generate_keywords(channel: str, categories: list | tuple | None = None) -> list[str]:
+    """채널 카테고리(설정값) 기반 키워드 생성 — 카테고리가 바뀌면 다음 소싱부터 바로 새 카테고리로."""
+    cats = [str(c) for c in (categories or []) if str(c).strip()] or list(sourcing_categories(channel) or ())
     system = "너는 Lab Studio 쇼핑 소싱 담당 모아다."
-    if channel == "commafinds":
-        prompt = (
-            "채널 고정 카테고리: 직구(쉼표 직구템) — 캠핑/아웃도어, 차량/바이크 만"
-            "(비전자·KC 비대상, 충전·LED·무선·배터리 단어 제외). "
-            "한국어 키워드 5~8개를 JSON 배열로만 답하라."
-        )
-    elif channel == "comma":
-        prompt = (
-            "채널 고정 카테고리: 국내(쉼표의자리) — 뷰티/화장품(올리브영 기준), "
-            "반려견/반려동물 만. 한국어 키워드 5~8개를 JSON 배열로만 답하라."
-        )
-    
+    blocked = sorted({b for c in cats for b in SOURCING_CATEGORY_BLOCK.get(c, ())})[:12]
+    prompt = (
+        "채널 고정 카테고리: " + (", ".join(cats) if cats else "쇼핑 실용템") + " 만"
+        + (" (제외 단어: " + ", ".join(blocked) + ")" if blocked else "")
+        + ". 한국어 소싱 키워드 5~8개를 JSON 배열로만 답하라. 위 카테고리에 맞는 상품만 골라라."
+    )
     try:
         response = call_gemini(SOURCING_MODEL, system, prompt)
-        # JSON 배열 추출
         match = re.search(r'\[.*?\]', response)
         if match:
             keywords = json.loads(match.group())
             if isinstance(keywords, list):
-                # 카테고리 필터링 후 최대 8개 반환
                 filtered = [kw for kw in keywords if category_ok(channel, kw)][:8]
                 if filtered:
                     return filtered
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         log("warn", f"Keyword generation failed: {str(e)[:200]}")
-    
+    if cats:
+        return list(cats)[:8]
     return DEFAULT_KEYWORDS.get(channel, [])
