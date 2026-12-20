@@ -188,15 +188,15 @@ def _draw_penrose_triangle(rng, p):
         d.polygon(poly, fill=fill, outline=BG)
         d.line(poly + [poly[0]], fill=INK, width=6)
 
-    a = (540, 460)
-    b = (170, 1510)
-    c = (910, 1510)
+    a = (540, 520)
+    b = (190, 1360)
+    c = (890, 1360)
     width = p["bar_width"]
     bar(a, b, width, 0.0, 0.90, fill=INK)
     bar(b, c, width, 0.0, 0.93, fill=(70, 74, 82))
     bar(c, a, width, 0.0, 0.78, fill=(150, 154, 162))
     # 안쪽 삼각형 구멍
-    cx, cy = 540, 1130
+    cx, cy = 540, 1065
     hole = [(cx, cy - p["hole_radius"]), (cx - p["hole_radius"] * 0.9, cy + p["hole_radius"] * 0.65),
             (cx + p["hole_radius"] * 0.9, cy + p["hole_radius"] * 0.65)]
     d.polygon(hole, fill=BG)
@@ -285,12 +285,26 @@ def pick_chart(topic: str = "", memo: str = "", seed: int = 0) -> str:
     return "ebbinghaus"
 
 
+CHART_Y_SHIFT = -130   # 2026-12-20(대표님): 도표를 위로 올려 하단 자막·그라데이션에서 벗어나게(안전 여백)
+
+
+def _shift_up(img):
+    if not CHART_Y_SHIFT:
+        return img
+    src = img.convert("RGB")
+    fill = src.getpixel((0, src.size[1] - 1))
+    out = Image.new("RGB", (W, H), fill)
+    out.paste(src, (0, CHART_Y_SHIFT))
+    return out
+
+
 def _render(chart_type: str, seed: int = 0):
     key = chart_type if chart_type in CHARTS else "ebbinghaus"
     params = dict(CHARTS[key]["defaults"])
     params["seed"] = int(seed or 0)
     rng = random.Random(int(seed or 0) + sum(ord(c) for c in key))
-    img = CHARTS[key]["draw"](rng, params).convert("RGB")
+    img = _shift_up(CHARTS[key]["draw"](rng, params).convert("RGB"))
+    params["y_shift"] = CHART_Y_SHIFT
     return key, params, img
 
 
@@ -318,7 +332,7 @@ def generate_chart_zoom(chart_type: str, out_path, seed: int = 0, cut: int = 1) 
     """2·3컷 — 확대/크롭 금지(대표님 2026-12-20): 전체 도표를 여백과 함께 축소 배치해 착시 구조를 그대로 유지한다.
     cut 1=0.94배, 2=0.88배(같은 배경 위 중앙 정렬, 잘림 없음)."""
     key, params, img = _render(chart_type, seed)
-    scale = 0.94 if int(cut) == 1 else 0.88
+    scale = 0.94 if int(cut) == 1 else (0.88 if int(cut) == 2 else 0.82)
     nw, nh = int(round(W * scale)), int(round(H * scale))
     small = img.resize((nw, nh), Image.LANCZOS)
     canvas = Image.new("RGB", (W, H), BG)
