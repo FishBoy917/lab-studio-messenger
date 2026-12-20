@@ -131,3 +131,19 @@ function settingsCardsBottom(S) {
     cardS('⑤ 유튜브 트래픽 조회 설정', '채널 영상의 조회 지표를 볼 기간과 채널입니다.', '<div class="set-chks">' + bac('set-yt-enabled', '트래픽 조회 사용', yt.enabled !== false) + '</div>' + inpS('set-yt-days', '조회 기간 (일)', numS(yt.period_days, 7), ' type="number" min="1" max="90"') + '<div class="set-chks">' + ytCh + '</div>', 'traffic.youtube_scope') +
     cardS('⑥ 상품 소싱 트래픽 조회 설정', '소싱 상품의 조회 지표를 볼 기간과 카테고리입니다.', '<div class="set-chks">' + bac('set-src-enabled', '트래픽 조회 사용', src.enabled !== false) + '</div>' + inpS('set-src-days', '조회 기간 (일)', numS(src.period_days, 7), ' type="number" min="1" max="90"') + inpS('set-src-cats', '카테고리 (쉼표 구분)', csvS(src.categories)), 'traffic.sourcing_scope'));
 }
+async function renderSettings() {
+  const root = $('settings-root');
+  if (!root) return;
+  root.innerHTML = '<p class="set-hint">불러오는 중…</p>';
+  let S = {};
+  try {
+    const { data, error } = await supabase.from('lab_settings').select('key,value');
+    if (error) throw error;
+    for (const row of (data || [])) S[row.key] = row.value;
+  } catch (err) {
+    root.innerHTML = '<p class="set-note bad">설정을 불러오지 못했습니다: ' + escS(err && err.message ? err.message : err) + '</p>';
+    return;
+  }
+  root.innerHTML = settingsCardsTop(S) + settingsCardsBottom(S);
+  settingsBindSave(root, S);
+}
