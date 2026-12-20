@@ -35,10 +35,11 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from mw_core import KST, REPO_ROOT, UA, lit, log, proc_flags
+from mw_core import KST, REPO_ROOT, STATE_DIR, UA, lit, log, proc_flags
 from mw_gemini import call_gemini, call_groq
 from mw_messages import insert_reply
-from mw_channel_config import CHANNEL_NAMES, CHANNEL_ORDER
+from mw_channel_config import (CHANNEL_NAMES, CHANNEL_ORDER, FALLBACK_TOPICS, NEWS_TARGET_FILTER,
+                               QUALITY_META_KEYWORDS, TOPIC_TRAFFIC, get_channel)
 
 WORKSPACE = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace")
 ROUTINE_DIR = WORKSPACE / "routines"
@@ -177,7 +178,7 @@ def _rss_items(url: str, timeout: int = 20) -> list[dict]:
         tag = elem.tag.split("}")[-1]
         if tag not in ("item", "entry"):
             continue
-        title = link = pub = summary = ""
+        title = link = pub = summary = src_url = ""
         for child in elem:
             ctag = child.tag.split("}")[-1]
             text = (child.text or "").strip()
@@ -188,13 +189,19 @@ def _rss_items(url: str, timeout: int = 20) -> list[dict]:
                     link = text
                 elif child.attrib.get("href"):
                     link = child.attrib["href"].strip()
+            elif ctag == "source":
+                src_url = (child.attrib.get("url") or "").strip()
+                if not text and child.text:
+                    text = child.text.strip()
+                if text and not src_url:
+                    src_url = text
             elif ctag in ("pubDate", "published", "updated", "date") and text:
                 pub = text
             elif ctag in ("description", "summary") and text:
                 summary = re.sub(r"<[^>]+>", " ", text)[:400]
         if title:
             items.append({"title": re.sub(r"\s+", " ", title)[:200], "link": link,
-                          "published": _feed_date(pub), "summary": summary})
+                          "published": _feed_date(pub), "summary": summary, "source_url": src_url})
     return items
 
 
