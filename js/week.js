@@ -531,7 +531,7 @@ function slotDetailHtml(it) {
       + '<div class="wk-d-row"><span>출처</span><b>' + esc(run.source || '-') + '</b></div>'
       + (run.note ? '<div class="wk-d-note">' + esc(run.note) + '</div>' : '')
       + (run.link_url ? '<div class="wk-d-row"><span>링크</span><b><a class="drawer-link" href="' + esc(run.link_url) + '" target="_blank" rel="noopener">' + esc(run.link_url) + '</a></b></div>' : '')
-      + (run.evidence && run.evidence.mp4_review_id ? '<div class="wk-d-row"><span>MP4 결재</span><b><button type="button" class="btn small primary" data-act="mp4" data-review="' + esc(run.evidence.mp4_review_id) + '">🎬 MP4 결재 보기</button></b></div>' : '')
+      + resultBitsHtml(run.evidence || {})
       + ev
       + '</div>');
   } else {
