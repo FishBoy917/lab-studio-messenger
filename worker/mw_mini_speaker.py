@@ -194,8 +194,37 @@ def apply_night_volume() -> tuple[bool, str]:
             pass
 
 
+def night_catchup(db: DB) -> None:
+    """22:30 루틴을 놓친 밤(워커가 23:00 이후 기동 등) 1회 보완 — 밤당 1회만 확인한다."""
+    now = datetime.now(KST)
+    mins = now.hour * 60 + now.minute
+    if not (mins >= 23 * 60 or mins < 7 * 60):
+        return
+    nd = (now - timedelta(hours=7)).date().isoformat()
+    if _state.get("night_checked") == nd:
+        return
+    _state["night_checked"] = nd
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (select status from public.schedule_runs "
+                          f"where slot_key = '{NIGHT_SLOT}' and run_date = '{nd}'::date and attempt = 1 limit 1) x")
+        st = str(rows[0].get("status") or "") if rows else ""
+        if st in ("done", "partial", "running"):
+            return
+        ok, text = apply_night_volume()
+        log("INFO", f"심야 볼륨 보완 {'완료' if ok else '실패'} — {text}")
+        if ok:
+            ev = json.dumps({"night_volume": NIGHT_VOLUME, "detail": text}, ensure_ascii=False)
+            db.q("insert into public.schedule_runs (slot_key, run_date, attempt, status, finished_at, note, evidence, source, tries, updated_at) values "
+                 f"('{NIGHT_SLOT}', '{nd}'::date, 1, 'done', now(), {lit(text[:500])}, {lit(ev)}::jsonb, 'cron', 1, now()) "
+                 "on conflict (slot_key, run_date, attempt) do update set status = 'done', finished_at = now(), "
+                 "note = excluded.note, evidence = excluded.evidence, updated_at = now()")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"심야 볼륨 보완 점검 실패: {str(error)[:160]}")
+
+
 def run_once(db: DB) -> int:
     """대기 중인 mini_speaker_volume 명령을 집어 실행하고 결과를 기록한다."""
+    night_catchup(db)
     commands = claim_commands(db)
     for cmd in commands:
         cmd_id = str(cmd.get("id") or "")
