@@ -8,6 +8,7 @@
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
+import { resultBitsHtml } from './week-result-bits.js?v=1';
 import { setTab } from './tabs.js?v=4';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
@@ -531,7 +532,7 @@ function slotDetailHtml(it) {
       + '<div class="wk-d-row"><span>출처</span><b>' + esc(run.source || '-') + '</b></div>'
       + (run.note ? '<div class="wk-d-note">' + esc(run.note) + '</div>' : '')
       + (run.link_url ? '<div class="wk-d-row"><span>링크</span><b><a class="drawer-link" href="' + esc(run.link_url) + '" target="_blank" rel="noopener">' + esc(run.link_url) + '</a></b></div>' : '')
-      + resultBitsHtml(run.evidence || {})
+      + resultBitsHtml(run.evidence || {}, esc)
       + ev
       + '</div>');
   } else {
