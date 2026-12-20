@@ -100,6 +100,16 @@ $("desk-clear").addEventListener("click", () => {
   renderThreads();
 });
 
+function bubbleShort(text) {
+  let s = cleanBotText(String(text || ""));
+  s = s.replace(/\([^)]*\)/g, " ").replace(/#\s*[0-9a-f]{6,10}\b/gi, " ").replace(/\b[0-9a-f]{7,8}\b/gi, " ");
+  s = s.replace(/[A-Za-z][A-Za-z0-9_:.+\-/]*/g, " ").replace(/\b\d{1,2}:\d{2}\b/g, " ");
+  s = s.replace(/(안녕하세요|감사합니다|고생하셨습니다|수고하셨습니다|완료했습니다|작업을 시작합니다|조사를 시작합니다)[.!]?/g, " ");
+  s = s.split(/\s*[—–]\s*|\s*·\s*/)[0].replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  return s.length > 15 ? s.slice(0, 15).replace(/[\s,·]+$/, "") + "…" : s;
+}
+
 export function renderOffice() {
   const root = $("desks");
   root.replaceChildren();
@@ -162,7 +172,7 @@ export function renderOffice() {
     const bubble = document.createElement("div");
     bubble.className = "bubble";
     const speech = row.status_note || row.last_body || "";
-    bubble.textContent = summarize(cleanBotText(speech)) || "아직 남긴 말이 없습니다.";
+    bubble.textContent = bubbleShort(speech) || (st.label === "작업 중" ? "일하는 중" : "대기 중");
     if (speech) bubble.title = cleanBotText(speech);
 
     card.append(who, bubble);
