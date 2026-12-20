@@ -474,5 +474,29 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
         "            else public.schedule_runs.note || ' | ' || excluded.note end, "
         "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence"
     )
+    # 2026-12-20(대표님): 공개 슬롯(publish-*) 상세에도 MP4 ID·유튜브 ID를 보이도록 공개 슬롯 행 upsert
+    try:
+        ch_key = str(row.get("channel") or "")
+        pub_slot = SHOP23_PUBLISH_SLOT if is_shop23(row) else str(((CHANNEL_CONFIG.get(ch_key) or {}).get("publish") or {}).get("slot_key") or "")
+        if pub_slot:
+            try:
+                _pa = datetime.fromisoformat(str(upload.get("publish_at") or "").replace("Z", "+00:00")) if upload.get("publish_at") else None
+            except Exception:  # noqa: BLE001
+                _pa = None
+            pub_date = (_pa.astimezone(KST).date().isoformat() if _pa else run_date)
+            ev_p = {"mp4_review_id": review_id, "upload_video_id": video_id, "youtube_id": video_id,
+                    "upload_url": upload.get("url") or "", "publish_at": upload.get("publish_at") or "", "channel": ch_key}
+            db.q(
+                "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
+                "note, link_url, evidence, source, tries, updated_at) values ("
+                + lit(pub_slot) + ", " + lit(pub_date) + "::date, 1, 'done', now(), now(), "
+                + lit(f"[공개 체크인] {meta['name']} · {title[:70]} · 유튜브 {video_id}")
+                + ", " + lit(str(upload.get("url") or "")) + ", " + _jsonb(ev_p) + ", 'cron', 1, now()) "
+                "on conflict (slot_key, run_date, attempt) do update set status = 'done', finished_at = now(), "
+                "updated_at = now(), note = excluded.note, link_url = excluded.link_url, "
+                "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence"
+            )
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"공개 슬롯 체크인 실패: {str(error)[:140]}")
     log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} + W1 {slot_key} done 체크인 ({run_date})")
     return {"task_id": task_id, "slot_key": slot_key, "run_date": run_date}
