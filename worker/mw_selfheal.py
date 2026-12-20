@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""mw_selfheal.py — 상시 자기정비(Self-Heal) 프로그램 + 30일 롤링 메신저·DB 일일 정리.
+
+기능:
+- 10분 주기로 시스템 자원·프로세스·태스크 상태 점검
+- 화이트리스트 기반 정리 작업 수행
+- 문제 발견 시 6시간 간격으로 메신저 알림
+- 매일 30일 지난 메신저·태스크 데이터 롤링 정리(하루 5,000행 상한)
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import shutil
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Optional
+
+from mw_core import DB, KST, log
+from mw_messages import insert_reply
+
+# 상수
+INTERVAL = int(os.environ.get("SELFHEAL_INTERVAL_S", "600") or 600)  # 10분
+STATE_PATH = Path(__file__).resolve().parent / "state" / "selfheal.json"
+REPORT_DIR = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace") / "selfheal"
+ALERT_GAP_S = 6 * 3600  # 같은 사유 메신저 알림 6시간 1회
+TEMP_DIR = Path(os.environ.get("TEMP") or r"C:\Users\Admin\AppData\Local\Temp")
+WHITELIST_DELETE_DAYS = 7
+WORKER_LOG_MAX = 5 * 1024 * 1024  # 5MB
+PURGE_ROW_LIMIT = 5000  # 하루 최대 정리 행 수
+PURGE_TABLES_WHITELIST = {"messages", "tasks", "task_events"}  # 절대 건드리지 않을 테이블
+
+# psutil 폴백을 위한 ctypes 메모리 구조체
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+def _load_state() -> dict:
+    """상태 파일 로드"""
+    try:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if STATE_PATH.exists():
+            return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {"alerts": {}, "last_run": None, "last_result": None}
+
+def _save_state(data: dict) -> None:
+    """상태 파일 저장"""
+    try:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        STATE_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+def _psutil() -> Optional[object]:
+    """psutil 모듈 로드 시도"""
+    try:
+        import psutil
+        return psutil
+    except ImportError:
+        return None
+
+def _get_memory() -> Optional[int]:
+    """사용 가능한 메모리(MB) 반환"""
+    ps = _psutil()
+    if ps:
+        return ps.virtual_memory().available // 1048576
+    
+    # ctypes 폴백
+    try:
+        stat = MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+        return stat.ullAvailPhys // 1048576
+    except Exception:
+        return None
+
+def _alert(db: DB, reason_key: str, text: str, state: dict) -> bool:
+    """메신저 알림 보내기 (6시간 1회 제한)"""
+    last_alert = state["alerts"].get(reason_key, 0)
+    if time.time() - last_alert < ALERT_GAP_S:
+        return False
+    
+    try:
+        insert_reply(db, "ruda", text, None)
+        state["alerts"][reason_key] = time.time()
+        return True
+    except Exception:
+        return False
+
+def check_resources() -> list[dict]:
+    """시스템 자원 점검"""
+    issues = []
+    
+    # 메모리 체크
+    mem = _get_memory()
+    if mem is not None and mem < 600:
+        issues.append({
+            "kind": "resource",
+            "key": "ram",
+            "message": f"메모리 여유 {mem}MB (600MB 미만)"
+        })
+    
+    # 디스크 체크
+    for drive in ("C:", "D:"):
+        try:
+            total, used, free = shutil.disk_usage(drive)
+            if free < 5 * 1024**3:  # 5GB
+                issues.append({
+                    "kind": "resource", 
+                    "key": f"disk_{drive[0].lower()}",
+                    "message": f"{drive} 여유 {free // 1024**3}GB (5GB 미만)"
+                })
+        except Exception:
+            pass
+    
+    # TEMP 폴더 체크
+    try:
+        temp_size = sum(f.stat().st_size for f in TEMP_DIR.glob("*") if f.is_file())
+        if temp_size > 1024**3:  # 1GB
+            issues.append({
+                "kind": "resource",
+                "key": "temp",
+                "message": f"TEMP 폴더 크기 {temp_size // 1024**2}MB (1GB 초과)"
+            })
+    except Exception:
+        pass
+    
+    return issues
+
+def check_processes(db: DB) -> list[dict]:
+    """프로세스 상태 점검"""
+    issues = []
+    ps = _psutil()
+    
+    # Heartbeat 체크
+    try:
+        rows = db.q("select 1 from public.worker_heartbeat where updated_at > now() - interval '3 minutes'")
+        if not rows:
+            issues.append({"key": "heartbeat_stale", "message": "워커 하트비트 3분 이상 갱신 안 됨"})
+    except Exception:
+        pass
+    
+    # 오래된 lab_ops 마감
+    try:
+        rows = db.q("""
+            select id::text from public.lab_ops 
+            where status='running' and started_at < now() - interval '10 minutes'
+        """)
+        if rows:
+            ids = [r["id"] for r in rows]
+            db.q(f"""
+                update public.lab_ops set status='error', 
+                result=coalesce(result,'') || '\n[selfheal] 10분 초과 — error 마감',
+                finished_at=now() 
+                where id in ({','.join(f"'{id}'" for id in ids)})
+            """)
+            issues.append({
+                "key": "stale_lab_ops",
+                "ids": ids,
+                "message": f"오래된 lab_ops {len(ids)}건 마감"
+            })
+    except Exception:
+        pass
+    
+    # 고아 프로세스 종료
+    if ps:
+        orphans = []
+        for proc in ps.process_iter(['pid', 'name', 'ppid']):
+            try:
+                name = proc.info['name'].lower()
+                if (("aider" in name or "opencode" in name or "cmd.exe" in name) and
+                    proc.info['ppid'] not in (0, 1)):
+                    parent = ps.Process(proc.info['ppid'])
+                    parent_name = parent.name().lower()
+                    if not (parent_name.startswith(("python", "pythonw", "explorer"))):
+                        orphans.append(proc)
+            except (ps.NoSuchProcess, ps.AccessDenied):
+                continue
+        
+        for proc in orphans:
+            try:
+                proc.terminate()
+                time.sleep(2)
+                if proc.is_running():
+                    proc.kill()
+                issues.append({
+                    "key": "orphan_process",
+                    "pid": proc.pid,
+                    "name": proc.name(),
+                    "message": f"고아 프로세스 종료: {proc.name()} (PID {proc.pid})"
+                })
+            except Exception:
+                pass
+    
+    return issues
+
+def check_status_mismatch(db: DB) -> list[dict]:
+    """상태 불일치 점검 (rogi_runner.watchdog_tick 재사용)"""
+    try:
+        import rogi_runner
+        rogi_runner.watchdog_tick(db)
+        return []
+    except Exception:
+        return []
+
+def cleanup(state: dict) -> list[dict]:
+    """화이트리스트 기반 정리 작업"""
+    cleaned = []
+    
+    # TEMP 폴더 정리
+    temp_cleaned = 0
+    temp_size = 0
+    try:
+        for f in TEMP_DIR.glob("*"):
+            if f.is_file() and (time.time() - f.stat().st_mtime) > WHITELIST_DELETE_DAYS * 86400:
+                if f.stat().st_size < 500 * 1024**2:  # 500MB 미만
+                    temp_size += f.stat().st_size
+                    f.unlink()
+                    temp_cleaned += 1
+        if temp_cleaned:
+            cleaned.append({
+                "key": "temp_files",
+                "count": temp_cleaned,
+                "size_mb": temp_size // 1024**2,
+                "message": f"TEMP 폴더 {temp_cleaned}개 파일 삭제 ({temp_size//1024**2}MB)"
+            })
+    except Exception:
+        pass
+    
+    # ops_job_*.py 잔여 정리
+    ops_cleaned = 0
+    try:
+        for f in (Path(__file__).parent / "state").glob("ops_job_*.py"):
+            if f.is_file() and (time.time() - f.stat().st_mtime) > 86400:
+                f.unlink()
+                ops_cleaned += 1
+        if ops_cleaned:
+            cleaned.append({
+                "key": "ops_jobs",
+                "count": ops_cleaned,
+                "message": f"ops_job 잔여 {ops_cleaned}개 삭제"
+            })
+    except Exception:
+        pass
+    
+    # 로그 정리
+    log_cleaned = 0
+    try:
+        logs_dir = Path(__file__).parent.parent / "logs"
+        if logs_dir.exists():
+            for f in logs_dir.glob("*"):
+                if f.is_file() and (time.time() - f.stat().st_mtime) > WHITELIST_DELETE_DAYS * 86400:
+                    f.unlink()
+                    log_cleaned += 1
+            if log_cleaned:
+                cleaned.append({
+                    "key": "old_logs",
+                    "count": log_cleaned,
+                    "message": f"오래된 로그 {log_cleaned}개 삭제"
+                })
+    except Exception:
+        pass
+    
+    # worker.log 로테이트
+    try:
+        log_path = Path(__file__).parent / "worker.log"
+        if log_path.exists() and log_path.stat().st_size > WORKER_LOG_MAX:
+            backup = Path(__file__).parent / "worker.log.1"
+            if backup.exists():
+                backup.unlink()
+            log_path.replace(backup)
+            cleaned.append({
+                "key": "log_rotate",
+                "message": f"worker.log 로테이트 ({log_path.stat().st_size//1024**2}MB)"
+            })
+    except Exception:
+        pass
+    
+    # __pycache__ 정리
+    try:
+        cache_dir = Path(__file__).parent / "__pycache__"
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+            cleaned.append({
+                "key": "pycache",
+                "message": "__pycache__ 폴더 정리"
+            })
+    except Exception:
+        pass
+    
+    return cleaned
+
+def check_stalled_tasks(db: DB) -> list[dict]:
+    """멈춘 태스크 점검"""
+    issues = []
+    try:
+        rows = db.q("""
+            select t.id::text, left(t.title,60) as title 
+            from public.tasks t
+            where t.status='in_progress' and t.updated_at < now() - interval '30 minutes'
+              and not exists (
+                select 1 from public.messages m 
+                where m.task_id = t.id and m.created_at > now() - interval '30 minutes'
+                limit 1
+              )
+        """)
+        for row in rows:
+            issues.append({
+                "key": "stalled_task",
+                "id": row["id"],
+                "title": row["title"],
+                "message": f"멈춘 태스크: {row['title']} ({row['id'][:8]})"
+            })
+    except Exception:
+        pass
+    return issues
+
+def purge_old_rows(db: DB, state: dict) -> dict:
+    """30일 지난 메신저·태스크 데이터 정리 (하루 5,000행 상한)"""
+    today = datetime.now(KST).strftime("%Y-%m-%d")
+    if state.get("last_purge_date") == today:
+        return {"messages": 0, "tasks": 0, "task_events": 0}
+    
+    result = {"messages": 0, "tasks": 0, "task_events": 0}
+    try:
+        # 메시지 정리
+        rows = db.q(f"""
+            with deleted as (
+                delete from public.messages 
+                where ctid in (
+                    select ctid from public.messages 
+                    where created_at < now() - interval '30 days' 
+                      and (task_id is null or task_id not in (
+                          select id from public.tasks 
+                          where status in ('pending','in_progress','on_hold')
+                      ))
+                    limit {PURGE_ROW_LIMIT}
+                ) 
+                returning 1
+            )
+            select count(*) as n from deleted
+        """)
+        result["messages"] = rows[0]["n"] if rows else 0
+        
+        # 태스크 정리
+        task_ids = []
+        rows = db.q(f"""
+            delete from public.tasks 
+            where id in (
+                select id from public.tasks 
+                where status in ('completed','rejected','cancelled') 
+                  and updated_at < now() - interval '30 days' 
+                limit {PURGE_ROW_LIMIT}
+            )
+            returning id::text
+        """)
+        task_ids = [r["id"] for r in rows]
+        result["tasks"] = len(task_ids)
+        
+        # 태스크 이벤트 정리
+        if task_ids:
+            rows = db.q(f"""
+                delete from public.task_events 
+                where task_id in ({','.join(f"'{id}'" for id in task_ids)})
+                  or (task_id in (
+                      select id from public.tasks 
+                      where status in ('completed','rejected','cancelled') 
+                        and updated_at < now() - interval '30 days'
+                  ))
+                limit {PURGE_ROW_LIMIT}
+                returning 1
+            """)
+            result["task_events"] = len(rows) if rows else 0
+        
+        state["last_purge_date"] = today
+        return result
+    except Exception as error:
+        log("WARN", f"30일 데이터 정리 실패: {error}")
+        return result
+
+def run_once(db: DB) -> dict:
+    """자기정비 1회 실행"""
+    state = _load_state()
+    now = datetime.now(KST)
+    today = now.strftime("%Y-%m-%d")
+    
+    # 리포트 디렉터리 준비
+    try:
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        report_path = REPORT_DIR / f"report-{today}.md"
+        if not report_path.exists():
+            report_path.write_text(f"# 자기정비 리포트 {today}\n", encoding="utf-8")
+    except Exception:
+        pass
+    
+    # 점검 실행
+    issues = []
+    issues.extend(check_resources())
+    issues.extend(check_processes(db))
+    issues.extend(check_status_mismatch(db))
+    issues.extend(check_stalled_tasks(db))
+    cleaned = cleanup(state)
+    
+    # 30일 데이터 정리 (매일 1회)
+    purge_result = {}
+    if state.get("last_purge_date") != today:
+        try:
+            purge_result = purge_old_rows(db, state)
+            if sum(purge_result.values()) > 0:
+                cleaned.append({
+                    "key": "purge_old",
+                    "messages": purge_result["messages"],
+                    "tasks": purge_result["tasks"],
+                    "task_events": purge_result["task_events"],
+                    "message": f"30일 정리: 메시지 {purge_result['messages']} · 태스크 {purge_result['tasks']} · 이벤트 {purge_result['task_events']}"
+                })
+        except Exception as error:
+            log("WARN", f"30일 데이터 정리 실패: {error}")
+    
+    # 리포트 기록
+    try:
+        with report_path.open("a", encoding="utf-8") as f:
+            f.write(f"\n## {now.strftime('%H:%M')} selfheal\n")
+            for item in issues:
+                f.write(f"- ⚠️ {item['message']}\n")
+            for item in cleaned:
+                f.write(f"- 🧹 {item['message']}\n")
+            if purge_result:
+                f.write(f"- 🗑️ 30일 정리: 메시지 {purge_result['messages']} · 태스크 {purge_result['tasks']} · 이벤트 {purge_result['task_events']}\n")
+    except Exception:
+        pass
+    
+    # 알림 발송
+    for issue in issues:
+        _alert(db, issue["key"], f"🛠️ [자기정비] {issue['message']}", state)
+    
+    # 상태 저장
+    result = {
+        "at": now.isoformat(),
+        "issues": len(issues),
+        "cleaned": cleaned,
+        "notes": [i["message"] for i in issues],
+        "purge": purge_result
+    }
+    state["last_run"] = now.isoformat()
+    state["last_result"] = result
+    _save_state(state)
+    
+    return result
+
+def selfheal_loop(db: DB, interval: float | None = None) -> None:
+    """자기정비 메인 루프"""
+    while True:
+        try:
+            run_once(db)
+        except Exception as error:
+            log("WARN", f"자기정비 실행 실패: {error}")
+        time.sleep(interval or INTERVAL)
+
+import threading
+
+def start_loop(db: DB, interval: float | None = None) -> threading.Thread:
+    """자기정비 스레드 시작"""
+    global _thread
+    if _thread is not None and _thread.is_alive():
+        return _thread
+    
+    _thread = threading.Thread(
+        target=selfheal_loop,
+        args=(db, interval),
+        name="selfheal_loop",
+        daemon=True
+    )
+    _thread.start()
+    return _thread
+
+_thread = None

@@ -278,6 +278,12 @@ def main() -> None:
         log("INFO", f"구글 미니 스피커 워커 연결 — {mw_mini_speaker.POLL_INTERVAL:g}s 간격")
     except Exception as error:
         log("WARN", f"구글 미니 스피커 워커를 붙이지 못했습니다(답장은 계속): {error}")
+    try:  # 🛠️ 상시 자기정비 — 10분 주기
+        import mw_selfheal
+        mw_selfheal.start_loop(db)
+        log("INFO", "자기정비(Self-Heal) 스레드 연결 — 10분 간격")
+    except Exception as error:
+        log("WARN", f"자기정비 스레드를 붙이지 못했습니다(답장은 계속): {error}")
     try:  # 🗓️ 공통 루틴 러너 — schedule_plan/schedule_runs(스케줄 레지스트리)를 읽어 루틴을 실행·체크한다
         import mw_routines
         mw_routines.start_loop(db)
