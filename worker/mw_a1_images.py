@@ -526,6 +526,8 @@ def check_scene_duplicates(images: list[dict], reuse_zoom_ok: bool = False, thre
         path = str((rec or {}).get("path") or "")
         if not path or not Path(path).exists():
             continue
+        if str((rec or {}).get("source") or "") == "chart":
+            continue   # 2026-12-20: 눈깜빡 차트 3컷은 같은 도표의 전체 컷(확대 금지) — 중복 검사 제외(증거 sha256·scale로 구분)
         h = _dhash(path)
         for prev_i, prev_h in seen:
             if h and prev_h and _hamming(h, prev_h) < threshold:

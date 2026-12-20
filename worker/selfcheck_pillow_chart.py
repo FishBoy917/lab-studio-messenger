@@ -46,7 +46,9 @@ for key in TYPES:
     ev2 = C.generate_chart_zoom(key, p2, seed=7, cut=1)
     ev3 = C.generate_chart_zoom(key, p3, seed=7, cut=2)
     check(f"{key} zoom cuts distinct", ev1["sha256"] != ev2["sha256"] and ev2["sha256"] != ev3["sha256"]
-          and ev2["parameters"].get("zoom") == 1.35 and ev3["parameters"].get("zoom") == 1.9)
+          and ev2["parameters"].get("zoom") == 0.94 and ev3["parameters"].get("zoom") == 0.88
+          and float(ev2["parameters"].get("zoom") or 9) <= 1.0 and float(ev3["parameters"].get("zoom") or 9) <= 1.0
+          and ev2["parameters"].get("fit") == "full" and ev3["parameters"].get("fit") == "full")
 
 # 같은 seed → 같은 그림 / 다른 seed → 다른 그림
 a = C.generate_chart("ebbinghaus", OUT / "same1.jpg", seed=5)
