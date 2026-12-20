@@ -380,6 +380,7 @@ def handle_ledger(ctx: dict) -> dict:
             "settings_issues": settings_issues[:20], "path": str(out_path),
             "evicted": evicted,
             "evict_meeting": evict_meeting,
+            "report_md": (ROUTINE_DIR / ('ledger-report-' + str(run_date) + '.md')).read_text(encoding='utf-8')[:6000] if (ROUTINE_DIR / ('ledger-report-' + str(run_date) + '.md')).is_file() else '',
             "manual": ["노션 관리대장 조회수·상태 갱신"],
         },
     }
