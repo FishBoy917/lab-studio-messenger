@@ -9,6 +9,36 @@ from mw_core import HISTORY_MESSAGES, DB, lit, log
 
 _TOUCH_LAST: dict = {}  # 상태·메모 중복 생략을 위한 마지막 값 캐시
 
+import re
+
+def clean_status_note(note: str) -> str:
+    """직원 상태 문구 정리 — 모델명·해시·토큰·시각 제거 후 앞 20자만 남김.
+    ① 괄호 안 gemini·opencode·groq·aider·프리랜서·deepseek 모델명 제거
+    ② #해시 6~10자리 제거
+    ③ 7~8자리 영문·숫자 커밋 해시 제거
+    ④ 영문 토큰 제거
+    ⑤ HH:MM 시각 제거
+    ⑥ 공백·기호 정리 후 앞 20자만 남기고 비면 '대기 중' 반환
+    """
+    if not note:
+        return "대기 중"
+    s = str(note)
+    # ① 모델명 제거
+    for _ in range(3):
+        s = re.sub(r'\s*\([^()]*(gemini|opencode|groq|aider|프리랜서|deepseek)[^()]*\)', '', s)
+    # ② #해시 제거
+    s = re.sub(r'#[a-f0-9]{6,10}', '', s)
+    # ③ 커밋 해시 제거
+    s = re.sub(r'\b[a-f0-9]{7,8}\b', '', s)
+    # ④ 영문 토큰 제거
+    s = re.sub(r'\b[a-z]{20,}\b', '', s)
+    # ⑤ 시각 제거
+    s = re.sub(r'\d{1,2}:\d{2}', '', s)
+    # ⑥ 공백·기호 정리
+    s = re.sub(r'\s+', ' ', s)
+    s = re.sub(r'[^\w\s가-힣]', '', s).strip()
+    return s[:20] or "대기 중"
+
 # ---------------------------------------------------------------- 메신저 읽기/쓰기
 def fetch_messages(db: DB, since: str, limit: int = 5) -> list[dict]:
     sql = f"""
@@ -95,7 +125,8 @@ def insert_reply(db: DB, agent_key: str, body: str, task_id, gem: str = "") -> s
 
 
 def touch_agent(db: DB, agent_key: str, status: str, note: str) -> None:
-    sig = (str(status), str(note or "")[:200])
+    note = clean_status_note(note)
+    sig = (str(status), note[:200])
     if _TOUCH_LAST.get(agent_key) == sig:   # 현재 상태·메모가 같으면 쓰기 생략
         return
     sql = (
@@ -120,6 +151,7 @@ def release_claim(db: DB, message_id: str) -> None:
 
 def claim_and_touch(db: DB, message_id: str, agent_key: str, host: str, note: str = "") -> bool:
     """답장 선점 + 직원 상태(working) 를 SQL 1회(CTE)로 — Management API 왕복 절감."""
+    note = clean_status_note(note) if note else note
     sql = f"""
     with ins as (
       insert into public.worker_claims (message_id, agent_key, host)
@@ -144,6 +176,7 @@ def claim_and_touch(db: DB, message_id: str, agent_key: str, host: str, note: st
 def insert_reply_and_touch(db: DB, agent_key: str, body: str, task_id, gem: str = "",
                            note: str = "") -> str:
     """답장 INSERT + 직원 상태(idle) 를 SQL 1회(CTE)로. 답장 id 를 돌려준다."""
+    note = clean_status_note(note) if note else note
     if gem:  # 💎 Gems 답장 — 질문과 같은 머리표를 붙여야 일반 메신저 피드에서 걸러진다
         body = f"{gem} {body}"
     sql = f"""
