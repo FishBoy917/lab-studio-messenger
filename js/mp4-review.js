@@ -497,8 +497,10 @@ function cardHtml(r) {
     +   note
     +   markBlock(r)
     +   uploadBlock(r)
-    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '">대표 코멘트 <em>(수정 요청 시 필수)</em></label>'
-    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="예: 첫 컷 숫자를 더 크게, 마지막 구독 문구 빼고…">' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : (r.comment || '')) + '</textarea>'
+    +   '<div class="mp4-clabel">✏️ 수정 요청 사유 <em>(해당하는 항목을 모두 선택)</em></div>'
+    +   '<div class="mp4-reasons" data-mid="' + esc(r.id) + '">' + REV_REASONS.map((x) => '<button type="button" class="mp4-sum-chip mp4-rchip" data-rev-code="' + x.code + '" aria-pressed="false">' + esc(x.label) + '</button>').join('') + '</div>'
+    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '" hidden>기타 내용 <em>(기타 선택 시 필수)</em></label>'
+    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="직접 적어 주세요" hidden>' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : '') + '</textarea>'
     +   '<div class="mp4-actions">'
     +     '<button type="button" class="btn ghost small" data-mp4-act="mic">🎤 말로 입력</button>'
     +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
