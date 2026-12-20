@@ -79,10 +79,24 @@ def _run_revisions(db) -> int:
                 "run_date": row.get("run_date") or "", "source": "revision",
             }
             log("INFO", f"P2 수정 요청 {rid[:8]} → 재제작 시작 · 코멘트: {comment[:60]!r}")
+            # 2026-12-20(대표님): #mp4 정형 수정 사유("사유: ...") → 재제작 분기 (모아·마크 합의)
+            bypass_meeting = True
+            extra_hint = ""
+            raw_c = str(comment or "").strip()
+            if raw_c.startswith("사유:"):
+                head = raw_c.split("사유:", 1)[1].split("/")[0]
+                labels = [x.strip() for x in head.split(",") if x.strip()]
+                if any(x in labels for x in ("주제·소재 부적합", "대본·훅 부족")):
+                    bypass_meeting = False
+                    extra_hint = "대표 수정 사유가 소재·대본이다. 같은 구성에 머물지 말고 새 각도·새 훅의 대본으로 다시 기획하라."
+                elif labels and all(x == "음성·BGM 이상" for x in labels):
+                    extra_hint = "대표 수정 사유가 음성·BGM이다. 대본·장면 구성은 유지하고 TTS 발음·속도와 BGM 품질만 바로잡아라."
+                elif labels and not all(x == "기타" for x in labels):
+                    extra_hint = "대표 수정 사유가 장면 조립이다. 주제·대본은 유지하고 장면 구도·자막·전환·화질만 다시 잡아라."
             result = produce_video(
                 db, job, revision_round=int(row.get("revision_round") or 0) + 1,
                 parent_id=rid, revision_note=comment, comment=comment,
-                bypass_meeting=True,     # 수정 재제작은 이미 통과한 소재 — 제작회의 재판정 생략(2026-12-19)
+                bypass_meeting=bypass_meeting, extra_hint=extra_hint,
             )
             if result.get("ok"):
                 db.q(
