@@ -108,9 +108,8 @@ def test_purge_sql_safety():
     # Get purge SQL
     purge_func = inspect.getsource(S.purge_old_rows)
     assert "30 days" in purge_func
-    assert f"LIMIT {S.PURGE_ROW_LIMIT}" in purge_func
     
-    # Check SQL contains LIMIT {PURGE_ROW_LIMIT} template and value is 5000
+    # purge_old_rows 소스에는 f-string 원문 `LIMIT {PURGE_ROW_LIMIT}` 가 들어 있고, 상수 값은 5000 이다
     assert "LIMIT {PURGE_ROW_LIMIT}" in purge_func and S.PURGE_ROW_LIMIT == 5000
     
     # Check protected tables not in SQL
