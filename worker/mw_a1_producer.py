@@ -418,7 +418,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         prompt = (
             common + "\n조건:\n"
             "- 이 채널은 영어(en-US) 음성 채널이다. 화면 자막(text)과 낭독(tts)을 모두 아주 쉬운 영어 짧은 문장으로 써라.\n"
-            "- 장면 3~5개. 각 장면은 {\"text\": 화면 자막(영어, 24자 이내), \"tts\": 낭독 문장(영어, 40자 이내)}\n"
+            "- 장면 3개(전체 도표 → 가까이 → 정답 직전). 각 장면은 {\"text\": 화면 자막(영어, 24자 이내), \"tts\": 낭독 문장(영어, 55~80자 이내)}\n"
             f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. "
             f"영어 TTS 는 1초에 약 2.2단어 → 전체 tts 분량을 약 {int(round(target_sec * 2.2))}단어로 맞춰라.\n"
             "- 첫 장면 text·tts 에는 내용상 실제 숫자(개수·금액·기간 등, 예: 2, 3,500원)만 쓴다. EP 번호 같은 회차 숫자는 쓰지 마라. 내용에 숫자가 없으면 억지로 지어내지 말고 숫자 없이 쓴다.\n"
@@ -1081,8 +1081,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             if new_pct > rate_pct:
                 rate_pct = new_pct
                 mp4, draft_json, render_out, bgm_used, images = render_video(
-                    script, conf, video_id, channel_name, rate_override=f"{rate_pct:+d}%",
-                    pre_images=custom_pre or None)
+                     script, conf, video_id, conf.get("label") or channel_name, rate_override=f"{rate_pct:+d}%",
+                     pre_images=custom_pre or None)
                 job["bgm_used"] = bgm_used
                 job["images_meta"] = images
                 duration = ffprobe_duration(mp4)
