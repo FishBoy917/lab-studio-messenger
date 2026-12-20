@@ -110,7 +110,7 @@ def test_purge_sql_safety():
     assert "30 days" in purge_func
     assert f"LIMIT {S.PURGE_ROW_LIMIT}" in purge_func
     
-    # Check SQL contains LIMIT {PURGE_ROW_LIMIT} and value is 5000
+    # Check SQL contains LIMIT {PURGE_ROW_LIMIT} template and value is 5000
     assert "LIMIT {PURGE_ROW_LIMIT}" in purge_func and S.PURGE_ROW_LIMIT == 5000
     
     # Check protected tables not in SQL
