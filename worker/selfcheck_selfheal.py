@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """selfcheck_selfheal.py — mw_selfheal.py 모듈 검증 스크립트."""
+try:
+    import sys
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 import inspect
 import sys
 from pathlib import Path
@@ -44,7 +49,9 @@ def test_cleanup_whitelist():
         
         # Monkey patch paths
         with patch.object(S, 'TEMP_DIR', tmp_path), \
-             patch.object(S, 'WORKER_LOG_PATH', tmp_path / "worker.log"):
+             patch.object(S, 'WORKER_LOG_PATH', tmp_path / "worker.log"), \
+             patch.object(S, 'LOGS_DIR', tmp_path / "logs"), \
+             patch.object(S, 'PYCACHE_DIR', tmp_path / "pycache"):
             
             # Create test files
             new_file = tmp_path / "new_file.txt"
@@ -68,7 +75,7 @@ def test_cleanup_whitelist():
             assert any("worker.log" in item["message"] for item in cleaned)
             assert not old_file.exists()  # Old file deleted
             assert new_file.exists()      # New file remains
-            assert log_path.with_suffix(".1").exists()  # Log rotated
+            assert (tmp_path / "worker.log.1").exists()  # Log rotated
     
     print("✅ 화이트리스트 정리 검증 통과 (격리된 임시 폴더 사용)")
 
@@ -102,6 +109,9 @@ def test_purge_sql_safety():
     purge_func = inspect.getsource(S.purge_old_rows)
     assert "30 days" in purge_func
     assert f"LIMIT {S.PURGE_ROW_LIMIT}" in purge_func
+    
+    # Check SQL contains LIMIT {PURGE_ROW_LIMIT} and value is 5000
+    assert "LIMIT {PURGE_ROW_LIMIT}" in purge_func and S.PURGE_ROW_LIMIT == 5000
     
     # Check protected tables not in SQL
     for table in S.PROTECTED_TABLES:

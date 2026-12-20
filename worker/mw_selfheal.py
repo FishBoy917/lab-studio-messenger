@@ -25,6 +25,9 @@ from mw_messages import insert_reply
 INTERVAL = int(os.environ.get("SELFHEAL_INTERVAL_S", "600") or 600)  # 10분
 STATE_PATH = Path(__file__).resolve().parent / "state" / "selfheal.json"
 REPORT_DIR = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace") / "selfheal"
+WORKER_LOG_PATH = Path(__file__).resolve().parent / "worker.log"
+LOGS_DIR = Path(__file__).resolve().parent.parent / "logs"
+PYCACHE_DIR = Path(__file__).resolve().parent / "__pycache__"
 ALERT_GAP_S = 6 * 3600  # 같은 사유 메신저 알림 6시간 1회
 TEMP_DIR = Path(os.environ.get("TEMP") or r"C:\Users\Admin\AppData\Local\Temp")
 WHITELIST_DELETE_DAYS = 7
@@ -267,9 +270,8 @@ def cleanup(state: dict) -> list[dict]:
     # 로그 정리
     log_cleaned = 0
     try:
-        logs_dir = Path(__file__).parent.parent / "logs"
-        if logs_dir.exists():
-            for f in logs_dir.glob("*"):
+        if LOGS_DIR.exists():
+            for f in LOGS_DIR.glob("*"):
                 if f.is_file() and (time.time() - f.stat().st_mtime) > WHITELIST_DELETE_DAYS * 86400:
                     f.unlink()
                     log_cleaned += 1
@@ -284,24 +286,22 @@ def cleanup(state: dict) -> list[dict]:
     
     # worker.log 로테이트
     try:
-        log_path = Path(__file__).parent / "worker.log"
-        if log_path.exists() and log_path.stat().st_size > WORKER_LOG_MAX:
-            backup = Path(__file__).parent / "worker.log.1"
+        if WORKER_LOG_PATH.exists() and WORKER_LOG_PATH.stat().st_size > WORKER_LOG_MAX:
+            backup = Path(str(WORKER_LOG_PATH) + ".1")
             if backup.exists():
                 backup.unlink()
-            log_path.replace(backup)
+            WORKER_LOG_PATH.replace(backup)
             cleaned.append({
                 "key": "log_rotate",
-                "message": f"worker.log 로테이트 ({log_path.stat().st_size//1024**2}MB)"
+                "message": f"worker.log 로테이트 ({WORKER_LOG_PATH.stat().st_size//1024**2}MB)"
             })
     except Exception:
         pass
     
     # __pycache__ 정리
     try:
-        cache_dir = Path(__file__).parent / "__pycache__"
-        if cache_dir.exists():
-            shutil.rmtree(cache_dir)
+        if PYCACHE_DIR.exists():
+            shutil.rmtree(PYCACHE_DIR)
             cleaned.append({
                 "key": "pycache",
                 "message": "__pycache__ 폴더 정리"
