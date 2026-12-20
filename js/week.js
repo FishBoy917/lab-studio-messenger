@@ -8,7 +8,6 @@
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
-import { resultBitsHtml } from './week-result-bits.js?v=1';
 import { setTab } from './tabs.js?v=5';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
@@ -928,4 +927,23 @@ function toast(msg, bad) {
   el.className = 'week-toast' + (bad ? ' bad' : '') + ' show';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.classList.remove('show'); }, 3600);
+}
+
+function resultBitsHtml(ev, esc) {
+ev = ev || {}; const out = []; let mp4 = ev.mp4_review_id || '';
+if (!mp4 && Array.isArray(ev.reviews) && ev.reviews[0]) mp4 = ev.reviews[0].mp4_review_id || '';
+if (mp4) out.push('<div class=\u0022wk-d-row\u0022><span>MP4 ID</span><b>#' + esc(String(mp4).slice(0, 8)) + ' <button type=\u0022button\u0022 class=\u0022btn small primary\u0022 data-act=\u0022mp4\u0022 data-review=\u0022' + esc(mp4) + '\u0022>🎬 MP4 결재 보기</button></b></div>');
+const yt = ev.upload_video_id || ev.youtube_id || '';
+if (yt) out.push('<div class=\u0022wk-d-row\u0022><span>유튜브 ID</span><b><a class=\u0022drawer-link\u0022 href=\u0022' + esc(ev.upload_url || ('https://youtu.be/' + yt)) + '\u0022 target=\u0022_blank\u0022 rel=\u0022noopener\u0022>' + esc(yt) + '</a></b></div>');
+if (ev.report_md) out.push('<details class=\u0022wk-evidence\u0022><summary>📋 모아·마크 퇴출 평가서</summary><pre>' + esc(String(ev.report_md).slice(0, 6000)) + '</pre></details>');
+if (ev.rounds != null || ev.approved || ev.queued_tasks || ev.sourcing_task_id) {
+const ap = ev.approved || {}; const cnt = Object.keys(ap).map((k) => k + ' ' + ((ap[k] || []).length) + '건').join(' · ') || '0건';
+const rj = Array.isArray(ev.rejected_today) ? ev.rejected_today.length : 0;
+const qn = Array.isArray(ev.queued_tasks) ? ev.queued_tasks.length : 0;
+out.push('<div class=\u0022wk-d-row\u0022><span>사전 소싱</span><b>' + esc((ev.rounds != null ? ev.rounds : '-') + 'R · 채택 ' + cnt + ' · 제외 ' + rj + '건 · 대기열 ' + qn + '건') + '</b></div>');
+}
+if (Array.isArray(ev.drafts)) out.push('<div class=\u0022wk-d-row\u0022><span>홍보 초안</span><b>' + esc(ev.drafts.length) + '건</b></div>');
+if (Array.isArray(ev.items) && ev.items.length) out.push('<div class=\u0022wk-d-row\u0022><span>뉴스 이슈</span><b>신규 ' + esc(ev.new != null ? ev.new : ev.items.length) + '건 · 긴급 ' + esc(ev.urgent != null ? ev.urgent : 0) + '건</b></div>');
+if (ev.alerted === true && !out.length) out.push('<div class=\u0022wk-d-row\u0022><span>결과</span><b>알림만 발송(새 초안 없음)</b></div>');
+return out.join('');
 }
