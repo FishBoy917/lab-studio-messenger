@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """mw_upload.py — P2 승인본 채널별 업로드(dry-run 기본) + 홍보 후속 트리거 (2026-12-18)
 
-등대지기·벡터 '쇼핑 쇼츠'(meta.publish_track='shop23') 전용 — 2026-12-19 대표님 지시 #58085·#58097
+등대지기·벡터 '상품 쇼츠'(meta.publish_track='shop23') 전용 — 2026-12-19 대표님 지시 #58085·#58097
 채널 설정은 mw_channel_config.py 를 참조한다.
   · 대표님 승인(mp4_reviews pending → approved) 게이트 그대로 → 승인 뒤 업로드 시
     publishAt = 매일 23:00 KST 의 가장 이른 빈 슬롯(하루 1편 · 이미 예약된 23:00 은 건너뜀, mw_publish.next_shop23_publish_at)
-  · 대가성 고지: 설명란 첫 줄 문구 + 고정댓글(프로필 life.market ○○ 구역) — 12-17 3채널 맞춤 쇼핑 쇼츠 기획
+  · 대가성 고지: 설명란 첫 줄 문구 + 고정댓글(프로필 life.market ○○ 구역) — 12-17 3채널 맞춤 상품 쇼츠 기획
   · 홍보 후속 task 는 SNS 게재 제외 규칙, W1 체크인 슬롯은 publish-2300-shop
 
 흐름
@@ -45,7 +45,7 @@ def _jsonb(value) -> str:
     return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
 
 
-# ---------------------------------------------------------------- 등대·벡터 쇼핑 쇼츠(23:00 트랙) 도우미
+# ---------------------------------------------------------------- 등대·벡터 상품 쇼츠(23:00 트랙) 도우미
 SHOP23_DISCLOSURE = ("이 영상은 쿠팡 파트너스·알리익스프레스 어필리에이트 활동의 일환으로, "
                      "구매 발생 시 일정액의 수수료를 받습니다.")
 SHOP23_ZONE = {"lighthouse": "등대지기", "vector": "벡터 라이더 랩"}
@@ -400,9 +400,9 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     pin = build_pinned_comment(row)          # 참고용 기본 템플릿 (실제 게시 문구는 게시 시각 +1분에 카피라이터가 작성)
     pinned_model = str(upload.get("pinned_model") or "template")
     if is_shop23(row):
-        # 12-17 기획 — 등대·벡터 맞춤 쇼핑 쇼츠는 트래픽 탭·SNS 게재 제외(유튜브 쇼츠 단독)
+        # 12-17 기획 — 등대·벡터 맞춤 상품 쇼츠는 트래픽 탭·SNS 게재 제외(유튜브 쇼츠 단독)
         rules = (
-            "■ 채널: 등대·벡터 쇼핑 쇼츠(23:00 공개) 규칙\n"
+            "■ 채널: 등대·벡터 상품 쇼츠(23:00 공개) 규칙\n"
             "- SNS 게재 제외(인스타·스레드·커뮤니티 게시 없음 · 트래픽 탭 별도 분리 없음)\n"
             "- 유튜브 고정댓글(대가성 문구 포함) + 프로필 링크(life.market)만\n"
             "- 대가성 고지 3중: 설명란 첫 줄·고정댓글(자동) · 화면 '광고' 배지(영상)\n"
