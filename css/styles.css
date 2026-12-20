@@ -445,6 +445,20 @@
 .emg-error { min-height: 18px; margin: 6px 0 0; color: var(--bad); font-size: 12.5px; white-space: pre-wrap; }
 .emg-actions { display: flex; gap: 8px; margin-top: 6px; }
 .emg-actions .btn { flex: 1; min-height: 44px; }
+/* 2026-12-20: #week 가능 시작 시각 선택(시간 변경·긴급 편성) 칩 */
+.wk-move-modal { width: min(480px, 100%); }
+.wk-move-body { padding: 0 16px 16px; }
+.wk-move-target { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--tint-2); font-size: 13px; line-height: 1.5; }
+.wk-move-hint { margin: 10px 0 6px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.wk-times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-height: 46vh; overflow-y: auto; padding: 2px; }
+.wk-times-empty { grid-column: 1 / -1; padding: 14px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 13px; text-align: center; line-height: 1.5; }
+.wk-chip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 46px; padding: 6px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 700; cursor: pointer; }
+.wk-chip small { font-size: 11px; font-weight: 500; color: var(--muted); }
+.wk-chip:hover { border-color: var(--brand-line); }
+.wk-chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.wk-chip.on small { color: rgba(255, 255, 255, .85); }
+.wk-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (max-width: 420px) { .wk-times { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* 토스트 */
 .week-toast { position: fixed; left: 50%; bottom: 24px; z-index: 130; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 999px; background: #101a30; color: #fff; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transform: translate(-50%, 16px); transition: opacity .2s, transform .2s; }

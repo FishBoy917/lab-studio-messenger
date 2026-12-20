@@ -58,6 +58,7 @@ const state = {
   selectedDay: 0,
   loadSeq: 0,
   emg: { date: '', hour: 0, saving: false },
+  move: { slotKey: '', date: '', curMin: 0, len: 60, sel: null, saving: false },
   resizeTimer: null
 };
 
@@ -88,6 +89,51 @@ function mondayOf(dateStr) {
   return addDaysStr(dateStr, -dowIdx(dateStr));
 }
 function fmtHM(min) { return pad2(Math.floor(min / 60)) + ':' + pad2(min % 60); }
+
+/* ---------- 가능 시작 시각 자동 계산 (2026-12-20 — 대표 승인 · 모아·마크 합의) ----------
+   그 날짜 화면 표시 영상제작 슬롯(제작·긴급제작·정리·공개·홍보·뉴스)과 겹치지 않고 앞뒤 30분 여유가 있는
+   시작 시각만 30분 격자로 돌려준다. 이동 대상 자신(excludeSlotKey)은 차단 대상에서 뺀다. */
+const MOVE_STEP_MIN = 30;
+const MOVE_BUFFER_MIN = 30;
+function kstNowSec() {
+  const d = new Date(Date.now() + 9 * 3600 * 1000);
+  return d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
+}
+function moveBlockingSpans(dateStr, excludeSlotKey) {
+  const ds = String(dateStr || '').slice(0, 10);
+  const out = [];
+  for (const r of (state.rpcByDate.get(ds) || [])) {
+    if (!r || r.start_min == null) continue;
+    if (excludeSlotKey && r.slot_key === excludeSlotKey) continue;
+    if (!(r.kind === 'publish' || VIDEO_CATEGORIES.has(r.category))) continue;
+    const s = Number(r.start_min);
+    const e = r.end_min != null ? Number(r.end_min) : s;
+    out.push({ s: s, e: Math.max(s, e) });
+  }
+  return out;
+}
+function allowedStartMins(dateStr, lengthMin, excludeSlotKey) {
+  const ds = String(dateStr || '').slice(0, 10);
+  const len = Math.max(1, Number(lengthMin) || 60);
+  if (ds < kstDateStr()) return { mins: [], reason: 'past' };
+  const maxStart = Math.min(1380, 1439 - len);
+  const floorSec = ds === kstDateStr() ? (kstNowSec() + MOVE_BUFFER_MIN * 60) : 0;
+  const blocks = moveBlockingSpans(ds, excludeSlotKey);
+  const mins = [];
+  for (let c = 0; c <= maxStart; c += MOVE_STEP_MIN) {
+    if (c * 60 < floorSec) continue;
+    let ok = true;
+    for (const b of blocks) {
+      if (!(c + len + MOVE_BUFFER_MIN <= b.s || c >= b.e + MOVE_BUFFER_MIN)) { ok = false; break; }
+    }
+    if (ok) mins.push(c);
+  }
+  if (!mins.length) {
+    const why = (ds === kstDateStr() && maxStart * 60 < floorSec) ? 'today-none' : 'no-slot';
+    return { mins: [], reason: why };
+  }
+  return { mins: mins, reason: 'ok' };
+}
 function fmtShort(dateStr) {
   const d = new Date(dateStr + 'T00:00:00Z');
   return (d.getUTCMonth() + 1) + '/' + d.getUTCDate();
@@ -530,34 +576,7 @@ function bindDrawerButtons() {
     else if (btn.dataset.act === 'skip') markSkipped(slotKey, runDate);
     else if (btn.dataset.act === 'move') {
       const curMin = Number(btn.dataset.startMin || 0);
-      const currentHour = Math.floor(curMin / 60);
-      const currentMin = curMin % 60;
-      const curLabel = pad2(currentHour) + ':' + pad2(currentMin);
-      const newTime = prompt(
-        `새 시작 시각을 입력하세요 (현재 ${curLabel})\n` +
-        'HH:MM 형식 (예: 14:30) — 오늘은 지금부터 30분 이후, 앞뒤 30분 이내 다른 영상 제작·공개 슬롯과 충돌하면 안 됩니다',
-        curLabel
-      );
-      if (!newTime) return;
-      const [h, m] = newTime.split(':').map(Number);
-      if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) {
-        toast('올바른 시간 형식이 아닙니다 (HH:MM)', true);
-        return;
-      }
-      const newStartMin = h * 60 + m;
-      supabase.rpc('schedule_move_once', {
-        p_slot_key: slotKey,
-        p_date: runDate,
-        p_start_min: newStartMin
-      }).then(({ error }) => {
-        if (error) {
-          toast(error.message, true);
-        } else {
-          closeDrawer();
-          loadWeek();
-          toast(`🕒 ${slotKey} → ${h}:${m < 10 ? '0' + m : m} 이동 완료`);
-        }
-      });
+      openMoveModal(slotKey, runDate, curMin);
     } else if (btn.dataset.act === 'delete') {
       if (!confirm(`정말 ${runDate} ${slotKey} 편성을 삭제하시겠습니까?\n연결된 대기 작업도 취소됩니다.`)) return;
       supabase.rpc('schedule_delete_once', {
@@ -606,6 +625,128 @@ async function markRun(slotKey, runDate, status) {
   closeDrawer();
   await loadWeek();
   toast(status === 'done' ? '🟢 완료로 표시했습니다' : '⚪ 건너뜀으로 표시했습니다');
+}
+
+/* ---------- 시간 변경 모달 (2026-12-20 — 직접 입력창 대체 · 가능 시각 칩) ---------- */
+function ensureMoveModal() {
+  if (document.getElementById('wk-move-overlay')) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'wk-move-overlay';
+  wrap.className = 'emg-overlay hidden';
+  wrap.innerHTML = ''
+    + '<div class="emg-modal wk-move-modal" role="dialog" aria-modal="true" aria-labelledby="wk-move-title">'
+    + '  <div class="emg-head"><h3 id="wk-move-title">🕒 시간 변경</h3>'
+    + '    <button type="button" id="wk-move-close" class="drawer-close" aria-label="닫기">×</button></div>'
+    + '  <div class="wk-move-body">'
+    + '    <div class="wk-move-target" id="wk-move-target"></div>'
+    + '    <p class="wk-move-hint">그 날 다른 영상제작·공개 일정과 겹치지 않는 시작 시각만 보여 줍니다. 소요 시간은 그대로 유지됩니다.</p>'
+    + '    <div class="wk-times" id="wk-move-times" role="group" aria-label="가능한 시작 시각"></div>'
+    + '    <p class="emg-error" id="wk-move-error" role="alert"></p>'
+    + '    <div class="emg-actions">'
+    + '      <button type="button" id="wk-move-cancel" class="btn ghost">취소</button>'
+    + '      <button type="button" id="wk-move-ok" class="btn primary" disabled>변경 확정</button>'
+    + '    </div>'
+    + '  </div></div>';
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeMoveModal(); });
+  wrap.querySelector('#wk-move-close').addEventListener('click', closeMoveModal);
+  wrap.querySelector('#wk-move-cancel').addEventListener('click', closeMoveModal);
+  wrap.querySelector('#wk-move-ok').addEventListener('click', submitMoveModal);
+  wrap.querySelector('#wk-move-times').addEventListener('click', (e) => {
+    const chip = e.target.closest('.wk-chip');
+    if (!chip) return;
+    state.move.sel = Number(chip.dataset.min);
+    wrap.querySelectorAll('#wk-move-times .wk-chip').forEach((c) => {
+      const on = c === chip;
+      c.classList.toggle('on', on);
+      c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const okBtn = document.getElementById('wk-move-ok');
+    if (okBtn) okBtn.disabled = false;
+    const errEl = document.getElementById('wk-move-error');
+    if (errEl) errEl.textContent = '';
+  });
+  // 드로어의 Esc 리스너(drawer.js)보다 먼저 잡아 모달만 닫는다(이중 닫힘 방지)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !wrap.classList.contains('hidden')) {
+      e.stopPropagation();
+      closeMoveModal();
+    }
+  }, true);
+}
+
+function openMoveModal(slotKey, runDate, curMin) {
+  const rd = String(runDate || '').slice(0, 10);
+  const items = state.rpcByDate.get(rd) || [];
+  const row = items.find((r) => r.slot_key === slotKey && String(r.run_date).slice(0, 10) === rd) || null;
+  const len = (row && row.start_min != null && row.end_min != null && Number(row.end_min) > Number(row.start_min))
+    ? Number(row.end_min) - Number(row.start_min) : 60;
+  const cur = curMin ? Number(curMin) : (row && row.start_min != null ? Number(row.start_min) : 0);
+  ensureMoveModal();
+  state.move = { slotKey: slotKey, date: rd, curMin: cur, len: len, sel: null, saving: false };
+  const target = $('wk-move-target');
+  if (target) {
+    target.innerHTML = '<b>' + esc(row && row.title ? row.title : slotKey) + '</b><br>'
+      + esc(dateLabel(rd)) + ' ' + esc(fmtHM(cur)) + '~' + esc(fmtHM(cur + len)) + ' (' + len + '분)';
+  }
+  const res = allowedStartMins(rd, len, slotKey);
+  const mins = res.mins.filter((m) => m !== cur);
+  const timesEl = $('wk-move-times');
+  const errEl = $('wk-move-error');
+  const okBtn = $('wk-move-ok');
+  const cancelBtn = $('wk-move-cancel');
+  if (errEl) errEl.textContent = '';
+  if (okBtn) { okBtn.disabled = true; okBtn.classList.remove('hidden'); }
+  if (cancelBtn) cancelBtn.textContent = '취소';
+  if (!mins.length) {
+    const msg = res.reason === 'past' ? '과거 날짜는 시간을 변경할 수 없습니다.'
+      : (res.reason === 'today-none' ? '오늘 남은 시간에 가능한 시작 시각이 없습니다.'
+      : '그 날 다른 영상제작 일정과 겹치지 않는 시작 시각이 없습니다.');
+    if (timesEl) timesEl.innerHTML = '<div class="wk-times-empty" role="status">' + esc(msg) + '</div>';
+    if (okBtn) okBtn.classList.add('hidden');
+    if (cancelBtn) cancelBtn.textContent = '닫기';
+  } else if (timesEl) {
+    timesEl.innerHTML = mins.map((m) => '<button type="button" class="wk-chip" data-min="' + m + '" aria-pressed="false">'
+      + fmtHM(m) + '<small>~' + fmtHM(m + len) + '</small></button>').join('');
+  }
+  const overlay = $('wk-move-overlay');
+  if (overlay) overlay.classList.remove('hidden');
+  const first = timesEl ? timesEl.querySelector('.wk-chip') : null;
+  if (first) setTimeout(() => first.focus(), 30);
+}
+
+function closeMoveModal() {
+  const overlay = $('wk-move-overlay');
+  if (overlay) overlay.classList.add('hidden');
+  if (state.move) state.move.saving = false;
+}
+
+async function submitMoveModal() {
+  const mv = state.move;
+  if (!mv || !mv.slotKey || mv.saving || mv.sel == null) return;
+  mv.saving = true;
+  const okBtn = $('wk-move-ok');
+  if (okBtn) okBtn.disabled = true;
+  try {
+    const { error } = await supabase.rpc('schedule_move_once', {
+      p_slot_key: mv.slotKey,
+      p_date: mv.date,
+      p_start_min: mv.sel
+    });
+    if (error) throw error;
+    const sel = mv.sel;
+    const len = mv.len;
+    const rd = mv.date;
+    closeMoveModal();
+    closeDrawer();
+    await loadWeek();
+    toast('🕒 ' + dateLabel(rd) + ' ' + fmtHM(sel) + '~' + fmtHM(sel + len) + ' 이동 완료');
+  } catch (err2) {
+    mv.saving = false;
+    if (okBtn) okBtn.disabled = false;
+    const errEl = $('wk-move-error');
+    if (errEl) errEl.textContent = '이동 실패: ' + (err2 && err2.message ? err2.message : err2);
+  }
 }
 
 /* ---------- 긴급 영상제작 편성 모달 ---------- */
