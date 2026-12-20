@@ -1091,15 +1091,30 @@ def handle_news(ctx: dict) -> dict:
             break
         _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
 
-    # ④ 폴백 — 판독 후보 자체가 없을 때만 상시 주제 풀에서 1건(기록용)
+    # ④ 폴백 — 판독 후보가 없을 때 상시 주제 풀에서 1건 → 제작회의 → 대기열(최근 7일 중복 제외, 교차검수 반영)
     used_fallback = ""
     if not selected and not parsed:
         for ch in ("vector", "lighthouse"):
-            for topic in (FALLBACK_TOPICS.get(ch) or []):
-                if not _news_duplicate(topic_state, topic, ch):
-                    used_fallback = f"{ch}:{topic}"
+            for fb_topic in (FALLBACK_TOPICS.get(ch) or []):
+                if _news_duplicate(topic_state, fb_topic, ch):
+                    continue
+                conf = get_channel(ch)
+                job = {"channel": ch, "channel_name": conf["name"], "topic": fb_topic,
+                       "memo": "폴백 주제 풀(뉴스 후보 0건)", "link": "", "news_issue": True, "source": "news_fallback"}
+                try:
+                    fb_res = run_production_meeting(db, job, conf, now.date())
+                except Exception as error:  # noqa: BLE001
+                    log("WARN", f"폴백 제작회의 실패: {str(error)[:120]}")
+                    continue
+                meeting_results.append({"channel": ch, "topic": fb_topic[:120], "result": fb_res.get("result"),
+                                        "reasons": (fb_res.get("reasons") or [])[:3]})
+                if fb_res.get("result") == "pass":
+                    selected = {"channel": ch, "conf": conf, "topic": fb_topic,
+                                "reason": "폴백 주제 풀(뉴스 후보 0건)", "link": "", "traffic": {}}
+                    used_fallback = f"{ch}:{fb_topic}"
                     break
-            if used_fallback:
+                _news_record_topic(topic_state, fb_topic, ch, "blocked", run_date)
+            if selected and used_fallback:
                 break
 
     passed = 0
