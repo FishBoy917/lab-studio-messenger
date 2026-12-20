@@ -9,6 +9,7 @@ import { loadIotCommands } from './iot-controls.js';
 import { renderTraffic } from './traffic.js';
 import { renderDev } from './dev.js';
 import { renderMp4Review } from './mp4-review.js?v=8';
+import { renderSettings } from './settings.js?v=1';
 
 /* ---------- 탭 ---------- */
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
@@ -18,7 +19,7 @@ const TAB_FLAGS = { dev: false, gems: false };
 const TAB_ORDER_ALL = ["office", "traffic", "iot", "week", "mp4", "dev", "gems"];  // 재활성화 시 원래 순서 복원용
 
 // 활성 탭만. 비활성(flag false) dev·gems 는 제외하고, iot 는 맨 마지막에 오도록
-const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "iot"];const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
+const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "settings", "iot"];const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
   const rows = kpiRows(k);
   const wrap = document.createElement("div");
   wrap.style.cssText = "position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.55);padding:24px 12px;overflow:auto";
@@ -70,6 +71,7 @@ export function setTab(name, { updateHash = true } = {}) {
   $("tab-mp4")?.classList.toggle("hidden", state.tab !== "mp4");
   $("tab-dev")?.classList.toggle("hidden", state.tab !== "dev");
   $("tab-gems")?.classList.toggle("hidden", state.tab !== "gems");
+  $("tab-settings")?.classList.toggle("hidden", state.tab !== "settings");
   for (const btn of document.querySelectorAll(".tab")) {
     const on = btn.dataset.tab === state.tab;
     btn.classList.toggle("active", on);
@@ -91,6 +93,7 @@ export function setTab(name, { updateHash = true } = {}) {
   }
   if (state.tab === "mp4") renderMp4Review();
   if (state.tab === "dev") renderDev();
+  if (state.tab === "settings") renderSettings();
 }
 
 
