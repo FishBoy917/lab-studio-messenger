@@ -23,8 +23,10 @@ const FILTERS = [
   { key: 'pending', label: '⏳ 승인 대기' },
   { key: 'approved', label: '✅ 승인' },
   { key: 'hold', label: '⏸ 보류' },
-  { key: 'revision', label: '✏️ 수정' }
+  { key: 'revision', label: '✏️ 수정' },
+  { key: 'uploaded', label: '📤 업로드 완료' }
 ];
+function isUploaded(r) { return !!(r && r.status === 'approved' && r.uploaded_at); }
 
 const state = {
   ready: false,
@@ -344,8 +346,8 @@ async function decideSns(id, decision) {
 
 /* ---------- 그리기 ---------- */
 function counts() {
-  const visible = state.rows.filter((r) => r.status !== 'discarded');
-  const c = { all: visible.length, pending: 0, approved: 0, hold: 0, revision: 0 };
+  const visible = state.rows.filter((r) => r.status !== 'discarded' && !isUploaded(r));
+  const c = { all: visible.length, pending: 0, approved: 0, hold: 0, revision: 0, uploaded: state.rows.filter(isUploaded).length };
   for (const r of visible) if (c[r.status] != null) c[r.status] += 1;
   return c;
 }
@@ -361,13 +363,13 @@ function paint() {
     )).join('');
   }
   const meta = $('mp4-meta');
-  const visibleCount = state.rows.filter((r) => r.status !== 'discarded').length;
+  const visibleCount = state.rows.filter((r) => r.status !== 'discarded' && !isUploaded(r)).length;
   if (meta) meta.textContent = visibleCount ? ('최근 ' + visibleCount + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '아직 검수 대기 MP4가 없습니다';
 
   const box = $('mp4-list');
   if (!box) return;
-  const rows = state.rows.filter((r) => 
-    r.status !== 'discarded' && (state.filter === 'all' || r.status === state.filter)
+  const rows = state.rows.filter((r) =>
+    r.status !== 'discarded' && (state.filter === 'uploaded' ? isUploaded(r) : (!isUploaded(r) && (state.filter === 'all' || r.status === state.filter)))
   );
   if (!rows.length) {
     const empty = state.filter === 'pending'
