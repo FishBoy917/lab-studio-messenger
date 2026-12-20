@@ -290,10 +290,11 @@ def cleanup(state: dict) -> list[dict]:
             backup = Path(str(WORKER_LOG_PATH) + ".1")
             if backup.exists():
                 backup.unlink()
+            size_mb = WORKER_LOG_PATH.stat().st_size // 1024**2
             WORKER_LOG_PATH.replace(backup)
             cleaned.append({
                 "key": "log_rotate",
-                "message": f"worker.log 로테이트 ({WORKER_LOG_PATH.stat().st_size//1024**2}MB)"
+                "message": f"worker.log 로테이트 ({size_mb}MB)"
             })
     except Exception:
         pass
