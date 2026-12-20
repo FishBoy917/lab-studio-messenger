@@ -398,7 +398,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     persona = ("당신은 유튜브 쇼츠 대본 작가입니다. 반드시 JSON 하나만 출력하세요.")
     english = _english_channel(conf)      # 2026-12-19: en-US 음성 채널(눈깜빡)은 영어 대본으로
     if str(job.get("publish_track") or "") == "shop23":
-        extra_hint = (extra_hint + " / " if extra_hint else "") + "쇼핑 쇼츠다. 마지막 1~2장면은 상품 정보 안내 컷이다 — 메모의 상품 효과·스펙을 사실만 골라 쓰고 가격·할인·구매 유도 문구는 넣지 마라."
+        extra_hint = (extra_hint + " / " if extra_hint else "") + "상품 쇼츠다. 마지막 1~2장면은 상품 정보 안내 컷이다 — 메모의 상품 효과·스펙을 사실만 골라 쓰고 가격·할인·구매 유도 문구는 넣지 마라."
     common = (
         f"채널: {conf['name']} — 타겟: {conf['target']}\n"
         f"주제: {topic}\n"
@@ -1353,12 +1353,12 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
             "evidence": {"no_material": True, "pause_slot": True, "slot_key": slot_key, "skipped": skipped}}
 
 
-# ====================================================================== 등대·벡터 쇼핑 쇼츠 23:00 트랙 (2026-12-19 #58085·#58097)
+# ====================================================================== 등대·벡터 상품 쇼츠 23:00 트랙 (2026-12-19 #58085·#58097)
 SHOP23_PREFIX = "[쇼핑쇼츠]"
 
 
 def _shop23_queue_task(db) -> dict:
-    """쇼핑 쇼츠 대기열 1건 — public.tasks 의 pending '[쇼핑쇼츠] <채널명> — <주제>' (가장 오래된 것)."""
+    """상품 쇼츠 대기열 1건 — public.tasks 의 pending '[쇼핑쇼츠] <채널명> — <주제>' (가장 오래된 것)."""
     rows = _rows(db, f"""
     select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (
       select id::text as id, title, coalesce(description,'') as description, created_at::text as created_at
@@ -1378,7 +1378,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     """
     task = _shop23_queue_task(db)
     if not task:
-        return {"status": "skipped", "note": "쇼핑 쇼츠 대기열 없음 — [쇼핑쇼츠] pending 대기 소재 0건", "link": "",
+        return {"status": "skipped", "note": "상품 쇼츠 대기열 없음 — [쇼핑쇼츠] pending 대기 소재 0건", "link": "",
                 "evidence": {"no_material": True, "shop23": True, "slot_key": slot_key}}
     raw = str(task.get("title") or "")
     text = raw.replace(SHOP23_PREFIX, "", 1).strip()
@@ -1391,7 +1391,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         if task_id:
             db.q(f"update public.tasks set status = 'rejected', updated_at = now() where id = {lit(task_id)}::uuid")
         return {"status": "skipped",
-                "note": f"쇼핑 쇼츠 대기열 채널 오류 — '{name.strip()}' (등대지기·벡터만 허용) · task #{task_id[:8]} 제외",
+                "note": f"상품 쇼츠 대기열 채널 오류 — '{name.strip()}' (등대지기·벡터만 허용) · task #{task_id[:8]} 제외",
                 "link": "", "evidence": {"shop23": True, "bad_channel": conf["key"], "task_id": task_id}}
     memo = str(task.get("description") or "")
     job = {
@@ -1400,7 +1400,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         "memo": memo, "link": "", "task_id": task_id,
         "description": memo, "source": "shop23", "publish_track": "shop23",
     }
-    log("INFO", f"A1 쇼핑 쇼츠(23시) 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
+    log("INFO", f"A1 상품 쇼츠(23시) 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
     result = produce_video(db, job)
     if result.get("ok"):
         if task_id:
@@ -1411,7 +1411,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                 "video_url": result.get("video_url") or "", "publish_track": "shop23"}
         gate = (result.get("job") or {}).get("meeting") or {}
         return {"status": "done",
-                "note": (f"A1 쇼핑 쇼츠 제작 → 마크 1차 검수 pass → 승인 대기(pending) · {item['title'][:60]} · "
+                "note": (f"A1 상품 쇼츠 제작 → 마크 1차 검수 pass → 승인 대기(pending) · {item['title'][:60]} · "
                          f"{item['duration_sec']}초 · review #{str(item['mp4_review_id'])[:8]} · 승인 후 23:00 예약 공개"),
                 "link": item["video_url"],
                 "evidence": {"produced": 1, "reviews": [item], "slot_key": slot_key, "publish_track": "shop23",
