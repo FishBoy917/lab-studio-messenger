@@ -32,8 +32,9 @@ from datetime import datetime
 from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
-from mw_channel_config import (CHANNEL_CONFIG, DEFAULT_BGM_VOLUME, NAME_TO_KEY, SHOP23_CHANNELS,
-                               get_channel, script_rules as channel_script_rules, channel_audit_template)
+from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, DEFAULT_BGM_VOLUME, NAME_TO_KEY,
+                               QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, get_channel,
+                               script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
 DRAFT_DIR = VIDEO_ROOT / "01_draft"
@@ -253,9 +254,18 @@ def _pending_queue_jobs(db, base: dict) -> list:
     """)
     for r in rows:
         text = (r.get("title") or "").replace("[긴급 영상제작]", "").replace("[영상제작]", "").strip()
-        name, _, topic = text.partition(" — ")
-        if not topic:
-            name, topic = "가끔,상추", text
+        name, sep, topic = text.partition(" — ")
+        if not sep:
+            # 빈 주제 제목("[긴급 영상제작] 눈깜빡"·"[영상제작] 등대지기") — 채널명 접두로 채널을 찾고 topic=""
+            matched = ""
+            for nm in sorted(list(NAME_TO_KEY.keys()) + list(CHANNEL_CONFIG.keys()), key=len, reverse=True):
+                if nm and text.startswith(nm):
+                    matched = nm
+                    break
+            if matched:
+                name, topic = matched, text[len(matched):].strip()
+            else:
+                name, topic = "가끔,상추", text
         conf = _channel(name.strip())
         jobs.append({**base, "channel": conf["key"], "channel_name": conf["name"],
                      "topic": topic.strip(), "memo": "", "link": "", "task_id": r.get("id") or "",
