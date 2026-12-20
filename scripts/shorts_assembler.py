@@ -444,9 +444,7 @@ def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[i
         draw.text((x, y), ln, font=font, fill=(255, 255, 255, 255))
         y += line_h
 
-    # 강조 밑줄
-    bar_w = int(min(max_w, draw.textlength(max(lines, key=len), font=font)) * 0.42)
-    draw.rectangle([(w - bar_w) / 2, y + 14, (w + bar_w) / 2, y + 22], fill=accent)
+    # 2026-12-20(대표님): 자막 아래 노란 강조 밑줄 제거
 
 
 def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
@@ -469,15 +467,21 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
 
         img = bg.convert("RGBA")
         d = ImageDraw.Draw(img)
+        # 2026-12-20(대표님): 상단 장면 진행 표시바(노란 가로선) 제거 · 상단 채널명은 부드러운 상단 그라데이션 + soft drop shadow로 부각(박스·테두리 없음)
         if channel:
+            grad = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            gd = ImageDraw.Draw(grad)
+            top_h = int(height * 0.22)
+            for gy in range(top_h):
+                ga = int(110 * (1 - gy / top_h))
+                gd.line([(0, gy), (width, gy)], fill=(0, 0, 0, ga))
+            img = Image.alpha_composite(img, grad)
+            d = ImageDraw.Draw(img)
             f = ImageFont.truetype(font_path, 40)
-            d.text((SAFE_LEFT, SAFE_TOP - 100), channel, font=f, fill=(255, 255, 255, 210))
-        # 진행 표시(장면 번호)
-        if len(scenes) > 1:
-            seg = (width - SAFE_LEFT * 2) / len(scenes)
-            y0 = SAFE_TOP - 110
-            d.rectangle([SAFE_LEFT, y0, width - SAFE_RIGHT, y0 + 6], fill=(255, 255, 255, 60))
-            d.rectangle([SAFE_LEFT, y0, SAFE_LEFT + seg * (i + 1), y0 + 6], fill=accent + (235,))
+            tx, ty = SAFE_LEFT, SAFE_TOP - 100
+            d.text((tx + 2, ty + 3), channel, font=f, fill=(0, 0, 0, 120))
+            d.text((tx + 1, ty + 2), channel, font=f, fill=(0, 0, 0, 70))
+            d.text((tx, ty), channel, font=f, fill=(255, 255, 255, 252))
 
         draw_text_block(img, sc.text, font_path, accent)
         frame = work / f"frame_{i:02d}.png"
