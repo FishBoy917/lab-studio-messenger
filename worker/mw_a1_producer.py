@@ -1096,6 +1096,31 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         duration = ffprobe_duration(mp4)
         log("INFO", f"A1 렌더 재시도 {video_id[:8]} · {duration:.2f}초")
 
+    # 2026-12-20 품질 규칙 — 1컷이라도 비면 폐기(QM 대기열 진입 직전): 장면 수·파일·대본 컷 확인
+    def _empty_cut_reason() -> str:
+        sc_list = script.get("scenes") or []
+        if not sc_list or len(images or []) != len(sc_list):
+            return f"장면 수 불일치(대본 {len(sc_list)}컷 / 이미지 {len(images or [])}장)"
+        for idx, row in enumerate(images or []):
+            p = str((row or {}).get("path") or "")
+            if not p or not Path(p).is_file() or Path(p).stat().st_size < 4000:
+                return f"{idx + 1}컷 이미지 비어 있음"
+            sc = sc_list[idx] or {}
+            if not str(sc.get("text") or "").strip() or not str(sc.get("tts") or sc.get("text") or "").strip():
+                return f"{idx + 1}컷 대본 비어 있음"
+        return ""
+
+    empty_cut = _empty_cut_reason()
+    if empty_cut:
+        verdict = {"overall": "fail", "summary": "빈 컷이 있어 폐기합니다(empty_cut) — " + empty_cut,
+                   "items": {}, "fatal_defects": ["empty_cut"], "model": "precheck:empty_cut",
+                   "duration_probe": round(duration or 0, 2)}
+        log("WARN", f"A1 빈 컷 폐기 {video_id[:8]} · {conf['name']} · {topic[:40]} — {empty_cut}")
+        return {"ok": False, "video_id": video_id, "reason": "empty_cut", "verdict": verdict,
+                "failure_class": "deterministic", "fail_cause": "empty_cut",
+                "mp4": str(mp4), "video_url": "", "thumb_url": "", "duration": duration,
+                "job": job, "title": (script.get("title") or topic)[:120], "script": script}
+
     # ---- meta.images 0장 사전 차단 (2026-12-19 #7e8f050f) — 업로드·마크 검수 전에 거른다 ----
     if not _valid_images(images):
         verdict = {"overall": "fail",
