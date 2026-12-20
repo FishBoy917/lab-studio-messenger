@@ -111,7 +111,7 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
             "1. 핵심 분석",
             "2. 실행안 (0원 우선 · 유료는 예상 비용)",
             "3. 주의할 점 / 확인 필요",
-            "마지막 줄: 출처: (근거 URL이 있으면 적고, 없으면 '모델 지식 기반 — 현장 확인 필요')",
+            "마지막 줄: 출처: (실제 URL이 있을 때만 링크를 적고, 없으면 출처 줄을 쓰지 마라)",
         ]
     return system, "\n".join(lines)
 
@@ -165,7 +165,7 @@ def format_task_report_message(task: dict, agent_name: str, text: str, model: st
     src_line = ""
     if sources:
         src_line = "\n\n출처: " + " · ".join(sources[:5])
-    footer = f"\n\n— {agent_name} · {model}"
+    footer = ""
     budget = 9500 - len(header) - len(footer) - len(src_line) - 8
     if len(body) > budget:
         body = body[:max(200, budget)].rstrip() + " …"
@@ -191,7 +191,7 @@ def process_claimed_task(db: DB, task: dict, agent_key: str) -> None:
             "model": model, "sources": sources[:5], "summary": first_line,
             "standing": is_standing_task(task), "reply_id": reply_id,
         }, agent_key)
-        touch_agent(db, agent_key, "idle", f"지시 조사 보고 완료 — #{task_id[:8]} ({model})")
+        touch_agent(db, agent_key, "idle", "조사 보고 완료")
         log("INFO", f"[{agent_name}] 지시 보고 완료 #{task_id[:8]} — {model}, {len(body)}자")
     except Exception as error:  # noqa: BLE001 - 실패해도 on_hold 로 남기고 다음 지시로 넘어간다
         reason = str(error)[:300]
@@ -206,4 +206,4 @@ def process_claimed_task(db: DB, task: dict, agent_key: str) -> None:
             "source": "messenger_worker", "mode": "task_poll", "agent_key": agent_key,
             "reason": reason,
         }, agent_key)
-        touch_agent(db, agent_key, "idle", f"지시 조사 실패 — #{task_id[:8]}")
+        touch_agent(db, agent_key, "idle", "조사 실패 — 다시 확인 필요")
