@@ -343,6 +343,16 @@ def _validate_script(data: dict, english: bool = False, conf: dict | None = None
     return True
 
 
+CONCRETE_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:원|만원|천원|억원|%|퍼센트|개월|일|년|세|명|회|시간|분|개)")
+
+
+def _has_concrete_number(script: dict) -> bool:
+    """등대지기 대본 구체 수치 규칙 — scene text·tts 에 '숫자+단위' 패턴이 1개 이상 있어야 한다."""
+    text = " ".join(str((s or {}).get("text") or "") + " " + str((s or {}).get("tts") or "")
+                    for s in (script.get("scenes") or []))
+    return bool(CONCRETE_NUMBER_RE.search(text))
+
+
 def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
     topic = (job.get("topic") or job.get("title") or conf["name"] + " 새 소식").strip()
     topic = re.sub(r"^https?://\S+$", "새로 나온 소식", topic)
@@ -960,6 +970,19 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     script = _apply_mandatory_line(script, mandatory_line)
+    # 2026-12-20 품질 규칙 — 등대지기 구체 수치 명시(하드): 숫자+단위가 없으면 힌트 1회 재생성 → 그래도 없으면 차단
+    if conf["key"] in QUALITY_CONCRETE_NUMBER_CHANNELS and not _has_concrete_number(script):
+        script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
+                                            "금액·기간·대상 등 구체적인 숫자를 대본에 반드시 넣어라(예: 기초연금 40만원, 신청 12월 24일까지). '어느 정도' 같은 두루뭉술한 표현 금지.")
+        script = _apply_mandatory_line(script, mandatory_line)
+        if not _has_concrete_number(script):
+            verdict = {"overall": "fail", "summary": "구체 수치 없음(시니어 대본 규칙) — deterministic 차단",
+                       "items": {}, "fatal_defects": ["no_concrete_number"], "model": "precheck:no_concrete_number",
+                       "duration_probe": 0}
+            log("WARN", f"A1 구체 수치 차단 {conf['name']} · {topic[:40]}")
+            return {"ok": False, "reason": "no_concrete_number", "verdict": verdict, "failure_class": "deterministic",
+                    "fail_cause": "no_concrete_number", "mp4": "", "video_url": "", "thumb_url": "", "duration": 0,
+                    "job": job, "title": topic[:120], "script": script}
     if custom_pre and len(script.get("scenes") or []) != len(custom_pre):
         # 사진 4장 ↔ 장면 수를 맞춘다(가이드로도 4장면을 요청하지만 어긋나면 한 번 더).
         h = (f"장면을 정확히 {len(custom_pre)}개로 구성하라. 사진 순서: "
