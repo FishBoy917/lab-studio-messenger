@@ -743,6 +743,217 @@ NEWS_KEYWORDS = (
 )
 
 
+# ================================================================ ⑥-b 뉴스 주제 필터·트래픽 (2026-12-20, 모듈 1)
+NEWS_TOPICS_FILE = "news_topics.json"
+NEWS_TOPIC_DAYS = 7
+NEWS_BLACKLIST_MAX = 30
+NEWS_TOPIC_SIMILARITY = 0.55
+NEWS_TOPIC_TOKEN_OVERLAP = 0.5
+NEWS_MAX_PER_RUN_DEFAULT = 1
+YT_DAILY_UNIT_CAP = 9000
+YT_SEARCH_UNITS = 100
+YT_LIST_UNITS = 1
+_PUBLISHER_TAIL_RE = re.compile(r"\s[-–—|:]\s*[^-–—|:]{2,30}$")
+_BRACKET_RE = re.compile(r"[\[\(（].*?[\]\)）]")
+_TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}")
+_NEWS_CH_RE = re.compile(r"\[(등대지기|등대|벡터[^\]]*)\]")
+_OFFICIAL_LINK_RE = re.compile(r"https?://[^\s\"'<>]*(?:go\.kr|or\.kr|gov\.kr|\.gov(?:\b|/))", re.I)
+
+
+def _norm_news_title(title: str) -> str:
+    """제목 정규화 — 말줄임(…·...) 뒤 정리, 언론사 꼬리 제거, 괄호·구두점 제거, 소문자."""
+    text = str(title or "").strip()
+    text = text.split("…")[0].split("...")[0]
+    text = _PUBLISHER_TAIL_RE.sub("", text)
+    text = _BRACKET_RE.sub(" ", text)
+    text = re.sub(r"[^가-힣A-Za-z0-9 ]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _news_tokens(title: str) -> set:
+    norm = _norm_news_title(title)
+    return {t for t in _TOKEN_RE.findall(norm) if len(t) >= 2 and t not in ("대한", "위한", "관련")}
+
+
+def _news_topic_similar(a: str, b: str) -> bool:
+    """두 제목이 같은 사건인가 — 정규화 제목 유사도 ≥0.55 또는 토큰 겹침 ≥0.5."""
+    na, nb = _norm_news_title(a), _norm_news_title(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    ta, tb = _news_tokens(a), _news_tokens(b)
+    if ta and tb:
+        overlap = len(ta & tb) / max(1, min(len(ta), len(tb)))
+        if overlap >= NEWS_TOPIC_TOKEN_OVERLAP:
+            return True
+    import difflib
+    return difflib.SequenceMatcher(None, na, nb).ratio() >= NEWS_TOPIC_SIMILARITY
+
+
+def _load_news_topics(now: datetime) -> dict:
+    """news_topics.json — 최근 7일 topics + 최근 30개 blacklist (오래된 것 정리)."""
+    data = _load_json(ROUTINE_DIR / NEWS_TOPICS_FILE, {}) or {}
+    if not isinstance(data, dict):
+        data = {}
+    topics = data.get("topics") if isinstance(data.get("topics"), list) else []
+    blacklist = data.get("blacklist") if isinstance(data.get("blacklist"), list) else []
+    old_cut = (now.date() - timedelta(days=NEWS_TOPIC_DAYS)).isoformat()
+    topics = [t for t in topics if isinstance(t, dict) and str(t.get("date") or "") >= old_cut]
+    blacklist = [str(x) for x in blacklist if str(x).strip()][-NEWS_BLACKLIST_MAX:]
+    return {"version": 1, "topics": topics, "blacklist": blacklist}
+
+
+def _save_news_topics(state: dict) -> None:
+    topics = [t for t in (state.get("topics") or []) if isinstance(t, dict)][-200:]
+    blacklist = [str(x) for x in (state.get("blacklist") or []) if str(x).strip()][-NEWS_BLACKLIST_MAX:]
+    state["topics"], state["blacklist"] = topics, blacklist
+    try:
+        ROUTINE_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    _save_json(ROUTINE_DIR / NEWS_TOPICS_FILE, {"version": 1, "topics": topics, "blacklist": blacklist})
+
+
+def _news_duplicate(topic_state: dict, title: str, channel: str) -> dict | None:
+    """최근 7일 주제 또는 블랙리스트와 같은 사건이면 그 항목, 아니면 None."""
+    for t in topic_state.get("topics") or []:
+        ch = str(t.get("channel") or "")
+        if ch and ch not in (channel, "common"):
+            continue
+        if _news_topic_similar(title, str(t.get("title") or "")):
+            return t
+    for b in topic_state.get("blacklist") or []:
+        if _news_topic_similar(title, b):
+            return {"title": b, "blacklist": True}
+    return None
+
+
+def _news_record_topic(topic_state: dict, title: str, channel: str, status: str, run_date: str) -> None:
+    """주제 기록 — 같은 주제가 이미 있으면 strikes 증가, 2회 연속 blocked 면 discarded + blacklist 등록."""
+    title = str(title or "").strip()[:200]
+    for t in topic_state.setdefault("topics", []):
+        if t.get("channel") == channel and _news_topic_similar(title, str(t.get("title") or "")):
+            if status == "blocked":
+                t["strikes"] = int(t.get("strikes") or 0) + 1
+                if t["strikes"] >= 2:
+                    t["status"] = "discarded"
+                    topic_state.setdefault("blacklist", []).append(str(t.get("title") or title)[:120])
+            else:
+                t["status"] = status
+                t["date"] = run_date
+            return
+    topic_state["topics"].append({
+        "channel": channel, "title": title, "norm": _norm_news_title(title)[:200],
+        "tokens": sorted(_news_tokens(title))[:20], "date": run_date, "status": status,
+        "strikes": 1 if status == "blocked" else 0,
+    })
+    if status in ("passed", "queued"):
+        topic_state.setdefault("blacklist", []).append(title[:120])
+
+
+def _parse_news_line(line: str) -> dict | None:
+    """판독 한 줄 '[그룹] 제목 — 이유' → {channel, topic, reason}. 그룹 변형(벡터 라이더 랩·등대) 허용."""
+    m = _NEWS_CH_RE.search(line or "")
+    if not m:
+        return None
+    ch = "lighthouse" if m.group(1).startswith("등대") else "vector"
+    parts = line.split("—", 1)
+    if len(parts) < 2:
+        parts = re.split(r"\s+[-–]\s+", line, 1)
+        if len(parts) < 2:
+            return None
+    topic = parts[0].replace(m.group(0), "").strip()
+    reason = parts[1].strip()
+    if not topic:
+        return None
+    return {"channel": ch, "topic": topic[:200], "reason": reason[:200]}
+
+
+def _yt_quota(now: datetime, units: int = 0, kind: str = "") -> dict:
+    """YouTube Data API 하루 할당량 누계(worker/state/yt_quota.json · 상한 9000유닛)."""
+    path = STATE_DIR / "yt_quota.json"
+    today = now.date().isoformat()
+    data = _load_json(path, {}) or {}
+    if not isinstance(data, dict) or data.get("date") != today:
+        data = {"date": today, "search": 0, "list": 0, "units": 0}
+    if units:
+        data["units"] = int(data.get("units") or 0) + int(units)
+        key = "search" if kind == "search" else "list"
+        data[key] = int(data.get(key) or 0) + 1
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        _save_json(path, data)
+    data["remaining"] = max(0, YT_DAILY_UNIT_CAP - int(data.get("units") or 0))
+    return data
+
+
+def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) -> dict:
+    """후보 1건 트래픽 점검.
+    lighthouse: 공식 출처 링크(go.kr·or.kr·gov) 확인이 합격 조건.
+    vector: YouTube 검색(같은 날 캐시 → 있으면 재사용, 일일 9000유닛 상한) 평균 조회수 ≥ min_views 또는 관련 기사 mentions ≥ alt_news_mentions."""
+    ch = conf.get("key") or cand.get("channel") or ""
+    rule = TOPIC_TRAFFIC.get(ch) or {}
+    out = {"channel": ch, "source_url": cand.get("source_url") or "", "link": cand.get("link") or ""}
+    if ch == "lighthouse" or rule.get("official_required"):
+        blob = " ".join([str(cand.get("source_url") or ""), str(cand.get("link") or "")])
+        m = _OFFICIAL_LINK_RE.search(blob)
+        official = bool(m)
+        out.update({"official_source": m.group(0) if m else "", "passed": official or not rule.get("official_required"),
+                    "reason": "official_source_ok" if official else "official_source_missing"})
+        return out
+    q = " ".join(_norm_news_title(cand.get("topic") or "").split()[:4]) or str(cand.get("topic") or "")[:30]
+    cache_path = STATE_DIR / "yt_search_cache.json"
+    cache = _load_json(cache_path, {}) or {}
+    today = now.date().isoformat()
+    cache = {k: v for k, v in cache.items() if isinstance(v, dict) and str(v.get("date") or "") == today}
+    hit = cache.get(q)
+    if hit:
+        stats = hit.get("stats") or {}
+    else:
+        quota = _yt_quota(now)
+        if int(quota.get("remaining") or 0) < YT_SEARCH_UNITS + 5:
+            out.update({"passed": True, "reason": "quota_skip", "quota": quota.get("remaining")})
+            return out
+        try:
+            key = _yt_key(db)
+            after = (now - timedelta(days=int(rule.get("days_within") or 3))).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            data = _yt("search", {"part": "snippet", "type": "video", "q": q, "order": "viewCount",
+                                  "publishedAfter": after, "relevanceLanguage": "ko", "maxResults": 5}, key)
+            _yt_quota(now, YT_SEARCH_UNITS, "search")
+            ids = [((i.get("id") or {}).get("videoId")) for i in (data.get("items") or [])]
+            ids = [x for x in ids if x][:5]
+            views, comments = [], []
+            if ids:
+                vids = _yt("videos", {"part": "statistics", "id": ",".join(ids)}, key)
+                _yt_quota(now, YT_LIST_UNITS, "list")
+                for v in vids.get("items") or []:
+                    st = v.get("statistics") or {}
+                    views.append(int(st.get("viewCount") or 0))
+                    comments.append(int(st.get("commentCount") or 0))
+            stats = {"top_views": max(views) if views else 0,
+                     "avg_views": int(sum(views) / len(views)) if views else 0,
+                     "avg_comments": int(sum(comments) / len(comments)) if comments else 0,
+                     "count": len(views)}
+            cache[q] = {"date": today, "stats": stats}
+            try:
+                STATE_DIR.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            _save_json(cache_path, cache)
+        except Exception as error:  # noqa: BLE001 - 트래픽 확인 실패는 차단하지 않는다
+            out.update({"passed": True, "reason": "traffic_unavailable:" + str(error)[:80]})
+            return out
+    min_views = int(rule.get("min_views") or 1000)
+    alt_mentions = int(rule.get("alt_news_mentions") or 3)
+    ok = int(stats.get("avg_views") or 0) >= min_views or int(mentions or 0) >= alt_mentions
+    out.update({"passed": bool(ok), "query": q, "stats": stats, "mentions": int(mentions or 0),
+                "reason": ("traffic_ok" if ok else f"traffic_low(avg_views {stats.get('avg_views')} < {min_views}, mentions {mentions} < {alt_mentions})")})
+    return out
+
+
 def handle_news(ctx: dict) -> dict:
     """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈를 모으고 Gemini 로 긴급/핵심만 판독한다."""
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
@@ -1053,7 +1264,7 @@ def _pre_source_meeting(db, now, ch: str, row: dict) -> dict:
                             "delivery_days": row.get("shipping_days"), "origin": row.get("origin"),
                             "cost": row.get("cost")}}
     try:
-        return run_production_meeting(db, job, {"key": ch, "name": CHANNELS[ch]["name"]}, now.date())
+        return run_production_meeting(db, job, get_channel(ch), now.date())
     except Exception as error:  # noqa: BLE001
         return {"result": "blocked", "reasons": ["제작회의 오류: " + str(error)[:160]]}
 
