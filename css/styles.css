@@ -832,7 +832,8 @@
 .set-lb { display: block; margin: 8px 0 4px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
 .set-in { width: 100%; box-sizing: border-box; min-height: 42px; padding: 8px 10px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13.5px; }
 .set-chks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0; }
-.set-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.set-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); cursor: pointer; margin: 0; white-space: nowrap; }
+.set-chk input[type="checkbox"] { width: auto; height: auto; margin: 0; padding: 0; flex: 0 0 auto; accent-color: var(--brand); }
 .set-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .set-note { font-size: 12px; color: var(--muted); }
 .set-note.ok { color: var(--ok); }
