@@ -124,3 +124,10 @@ function settingsCardsTop(S) {
     cardS('② 뉴스 범위·건수', '뉴스 이슈를 모을 채널과 한 번에 다룰 건수입니다.', '<div class="set-chks">' + bac('set-news-lighthouse', '등대지기', nch.lighthouse !== false) + bac('set-news-vector', '벡터 라이더 랩', nch.vector !== false) + '</div>' + inpS('set-news-max', '한 번에 다룰 건수 (1~5)', numS(S['news.max_per_run'], 2), ' type="number" min="1" max="5"'), 'news') +
     cardS('③ 제작·공개 스위치', '자동으로 처리할지 직접 결재할지 고릅니다.', '<div class="set-chks">' + bac('set-mp4-auto', '영상 자동 승인 — 끄면 직접 결재', S['mp4.auto_approve'] === true) + bac('set-sns-auto', 'SNS 자동 게시 — 끄면 직접 결재', S['sns.auto_post'] === true) + bac('set-ledger-private', 'D+3 퇴출 영상 자동 비공개', S['ledger.auto_private'] === true) + '</div>' + inpS('set-ledger-views', 'D+3 퇴출 기준 조회수', numS(S['ledger.evict_min_views'], 300), ' type="number" min="0"'), 'produce'));
 }
+function settingsCardsBottom(S) {
+  const yt = S['traffic.youtube_scope'] || {}, src = S['traffic.sourcing_scope'] || {};
+  const ytCh = SET_CH.map(([k, l]) => bac('set-yt-ch-' + k, l, Array.isArray(yt.channels) ? yt.channels.includes(k) : true)).join('');
+  return (cardS('④ 프리랜서', '큰 작업을 맡길 임시 개발자 사용 여부와 충전금 알림 기준입니다.', '<div class="set-chks">' + bac('set-fr-enabled', '유료 프리랜서 사용', S['freelancer.enabled'] !== false) + '</div>' + inpS('set-fr-min', '충전금 최소 알림 기준 (달러)', numS(S['freelancer.min_balance_usd'], 1), ' type="number" min="0" step="0.1"'), 'freelancer') +
+    cardS('⑤ 유튜브 트래픽 조회 설정', '채널 영상의 조회 지표를 볼 기간과 채널입니다.', '<div class="set-chks">' + bac('set-yt-enabled', '트래픽 조회 사용', yt.enabled !== false) + '</div>' + inpS('set-yt-days', '조회 기간 (일)', numS(yt.period_days, 7), ' type="number" min="1" max="90"') + '<div class="set-chks">' + ytCh + '</div>', 'traffic.youtube_scope') +
+    cardS('⑥ 상품 소싱 트래픽 조회 설정', '소싱 상품의 조회 지표를 볼 기간과 카테고리입니다.', '<div class="set-chks">' + bac('set-src-enabled', '트래픽 조회 사용', src.enabled !== false) + '</div>' + inpS('set-src-days', '조회 기간 (일)', numS(src.period_days, 7), ' type="number" min="1" max="90"') + inpS('set-src-cats', '카테고리 (쉼표 구분)', csvS(src.categories)), 'traffic.sourcing_scope'));
+}
