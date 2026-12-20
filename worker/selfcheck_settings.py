@@ -7,6 +7,11 @@ import os
 import sys
 from pathlib import Path
 
+try:  # Windows 콘솔(cp1252)에서 한글 로그 print 가 터지지 않게
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.chdir(HERE)
