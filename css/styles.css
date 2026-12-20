@@ -470,6 +470,11 @@
 .drawer-link { color: var(--brand); text-decoration: underline; word-break: break-all; }
 .drawer-actions { display: flex; gap: 8px; padding: 16px 0 4px; border-top: 1px solid var(--line); }
 .drawer-actions .btn { flex: 1; min-height: 44px; }
+/* 2026-12-20 — #week 드로어 버튼 활성/비활성 구분 + [건너뜀] 시인성 (다른 화면 영향 없게 drawer 범위로만) */
+.drawer-actions .btn:not(.primary):not(.danger) { border-color: var(--line); color: var(--ink); }
+.drawer-actions .btn:not(:disabled) { box-shadow: 0 1px 2px rgba(0, 0, 0, .08); cursor: pointer; }
+.drawer-actions .btn:disabled { opacity: .3; filter: grayscale(.7); cursor: not-allowed; pointer-events: none; box-shadow: none; }
+.drawer-actions .btn.skip-btn { background: var(--tint-2); border: 1px solid var(--line); color: var(--ink); font-weight: 700; }
 
 /* 드로어 내용 — 드로어 안의 슬롯 상세 */
 .wk-slot-detail { display: block; }

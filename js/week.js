@@ -12,13 +12,17 @@ import { setTab } from './tabs.js?v=4';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const CHANNELS = [
-  { key: 'gakkeum', name: '가끔,상추' },
-  { key: 'vector', name: '벡터 라이더 랩' },
-  { key: 'lighthouse', name: '등대지기' },
-  { key: 'comma', name: '쉼표의자리' },
-  { key: 'nyunkkambbak', name: '눈깜빡' },
-  { key: 'commafinds', name: '쉼표 직구템' }
+  { key: 'gakkeum', name: '가끔,상추', topicRequired: false },
+  { key: 'vector', name: '벡터 라이더 랩', topicRequired: true },
+  { key: 'lighthouse', name: '등대지기', topicRequired: true },
+  { key: 'comma', name: '쉼표의자리', topicRequired: false },
+  { key: 'nyunkkambbak', name: '눈깜빡', topicRequired: false },
+  { key: 'commafinds', name: '쉼표 직구템', topicRequired: false }
 ];
+function channelTopicRequired(key) {
+  const ch = CHANNELS.find((c) => c.key === key);
+  return !!(ch && ch.topicRequired);
+}
 const STATE_META = {
   done:    { icon: '🟢', label: '완료', cls: 'done' },
   pending: { icon: '🟡', label: '진행', cls: 'pending' },
@@ -34,9 +38,10 @@ const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개', always: 
    그대로 읽어 실행하므로 DB 는 한 줄도 건드리지 않고, 화면 표시만 아래 카테고리(화이트리스트)로 거른다.
    - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개(publish-*) · 홍보 · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
    - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽·제휴 등 비제작 루틴 */
-const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '여유', '뉴스']);
+const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '뉴스']);
 function isVideoRow(r) {
   if (!r) return false;
+  if (r.kind === 'rest' || r.category === '여유') return false;   // 여유 더미 슬롯은 화면에서 숨긴다(DB 행은 유지)
   if (r.layer === 'life' || r.kind === 'always') return false;
   return VIDEO_CATEGORIES.has(r.category);
 }
@@ -61,7 +66,9 @@ const $ = (id) => document.getElementById(id);
 /* ---------- KST 날짜 도우미 (UTC toISOString 금지) ---------- */
 function pad2(n) { return String(n).padStart(2, '0'); }
 function slotStartMs(dateStr, hour) { return new Date(dateStr + 'T' + pad2(hour) + ':00:00+09:00').getTime(); }
+function slotStartMsMin(dateStr, startMin) { return new Date(dateStr + 'T00:00:00+09:00').getTime() + Number(startMin || 0) * 60000; }
 function isPastSlot(dateStr, hour) { return slotStartMs(dateStr, hour) <= Date.now(); }
+function isPastMinute(dateStr, startMin) { return slotStartMsMin(dateStr, startMin) <= Date.now(); }
 export function kstDateStr(d = new Date()) {
   const k = new Date(d.getTime() + 9 * 3600 * 1000);
   return k.toISOString().slice(0, 10);
@@ -180,7 +187,8 @@ async function loadWeek() {
     // 영상제작 전용 — get_schedule_week 결과 중 영상제작 파이프라인 행만 남긴다(planMap/runMap 은 상세 조회용으로 전체 유지).
     const allRows = Array.isArray(rpcRes.data) ? rpcRes.data : [];
     state.rpcRows = allRows.filter(isVideoRow);
-    state.hiddenCount = allRows.length - state.rpcRows.length;
+    const restRows = allRows.filter((r0) => r0 && (r0.kind === 'rest' || r0.category === '여유')).length;
+    state.hiddenCount = Math.max(0, allRows.length - state.rpcRows.length - restRows);
     state.planMap = new Map((planRes.data || []).map((p) => [p.slot_key, p]));
     const rm = new Map();
     for (const r of (runRes.data || [])) {
@@ -243,10 +251,8 @@ function itemsForCell(dateStr, hour) {
 function itemsForAlways(dateStr) {
   return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
 }
-async function slotVisual(it) {
+function slotVisual(it) {
   const r = it.row;
-  const isPast = r.start_min != null && isPastSlot(String(r.run_date).slice(0, 10), Math.floor(r.start_min / 60));
-  if (r.kind === 'rest') return { icon: '⚪', label: '여유', cls: 'rest' };
   if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
   
   // 2026-12-19: mp4_reviews 상태는 loadWeek 에서 한 번에 읽어 둔 map 에서 바로 꺼낸다(셀마다 await 조회 제거)
@@ -318,12 +324,12 @@ async function cellInner(items) {
   const count = s.total > 0
     ? '<span class="week-cell-count">완료 ' + s.done + '/' + s.total + '</span>'
     : '<span class="week-cell-count week-muted">' + (items.some((it) => it.row.kind === 'publish') ? '공개' : '여유') + '</span>';
-  const chips = (await Promise.all(items.map(async (it) => {
-    const v = await slotVisual(it);
+  const chips = items.map((it) => {
+    const v = slotVisual(it);
     const time = it.row.start_min != null ? '<span class="week-slot-time">' + fmtHM(it.row.start_min) + '</span> ' : '';
     return '<div class="week-slot state-' + v.cls + '" title="' + esc(it.row.title) + '">'
       + time + '<span class="week-slot-title">' + v.icon + ' ' + esc(shortTitle(it.row.title)) + '</span></div>';
-  }))).join('');
+  }).join('');
   return '<div class="week-cell-head sig-' + s.signal + '"><span class="week-cell-sig">' + sigEmoji + '</span>' + count + '</div>' + chips;
 }
 
@@ -441,6 +447,7 @@ function slotDetailHtml(it) {
   const run = it.run;
   const v = slotVisual(it);
   const parts = [];
+  const pastMark = (r.start_min != null && isPastMinute(String(r.run_date).slice(0, 10), r.start_min)) ? ' <em class="week-muted">(지난 슬롯)</em>' : '';
   const when = r.start_min != null
     ? dateLabel(String(r.run_date).slice(0, 10)) + ' ' + fmtHM(r.start_min) + '~' + fmtHM(r.end_min)
     : dateLabel(String(r.run_date).slice(0, 10)) + ' 상시 (24시간)';
@@ -452,7 +459,7 @@ function slotDetailHtml(it) {
     + (r.category ? '<span class="wk-badge">' + esc(r.category) + '</span>' : '')
     + (r.assignee && r.assignee !== '—' ? '<span class="wk-badge">담당 ' + esc(r.assignee) + '</span>' : '')
     + '</div>'
-    + '<div class="wk-d-row"><span>일시</span><b>' + esc(when) + (r.judged ? ' <em class="week-muted">(유예 +' + esc(p.grace_min != null ? p.grace_min : 90) + '분)</em>' : '') + '</b></div>'
+    + '<div class="wk-d-row"><span>일시</span><b>' + esc(when) + pastMark + (r.judged ? ' <em class="week-muted">(유예 +' + esc(p.grace_min != null ? p.grace_min : 90) + '분)</em>' : '') + '</b></div>'
     + (d.note ? '<div class="wk-d-row"><span>메모</span><b>' + esc(d.note) + '</b></div>' : '')
     + (p.action_name ? '<div class="wk-d-row"><span>예약 액션</span><b>' + esc(p.action_name) + '</b></div>' : '')
     + '<div class="wk-d-row"><span>실행 주체</span><b>' + (d.runner === 'server' ? ('집 서버 루틴 · ' + esc(d.handler || '')) : (d.emergency ? '긴급 편성 (수동)' : '수동')) + '</b></div>'
@@ -488,15 +495,22 @@ function slotDetailHtml(it) {
   if (r.kind === 'slot' || r.kind === 'always') {
     const sk = esc(r.slot_key);
     const rd = esc(String(r.run_date).slice(0, 10));
-    const isPast = r.start_min != null && isPastSlot(String(r.run_date).slice(0, 10), Math.floor(r.start_min / 60));
+    const runStatus = String(r.run_status || (run && run.status) || '');
+    const locked = ['done', 'partial', 'running', 'retry'].indexOf(runStatus) >= 0;
+    const skipped = runStatus === 'skipped' || String(r.state || '') === 'rest';
+    const startMin = r.start_min != null ? Number(r.start_min) : '';
     parts.push('<div class="drawer-actions">'
-      + '<button type="button" class="btn primary small" data-act="done" data-slot="' + sk + '" data-date="' + rd + '">✅ 완료로 표시</button>'
-      + '<button type="button" class="btn ghost small" data-act="skip" data-slot="' + sk + '" data-date="' + rd + '">⏭ 건너뜀</button>'
-      + (r.kind === 'slot' && !isPast 
-        ? '<button type="button" class="btn small" data-act="move" data-slot="' + sk + '" data-date="' + rd + '" title="이 날짜·요일 한정 시간 변경">🕒 시간 변경</button>'
-        + '<button type="button" class="btn danger small" data-act="delete" data-slot="' + sk + '" data-date="' + rd + '" title="이 날짜 편성만 삭제">🗑 삭제</button>'
-        : '<button type="button" class="btn small" disabled title="이미 지난 슬롯">🕒 시간 변경</button>'
-        + '<button type="button" class="btn danger small" disabled title="이미 지난 슬롯">🗑 삭제</button>')
+      + '<button type="button" class="btn primary small" data-act="done" data-slot="' + sk + '" data-date="' + rd + '"'
+      + (locked ? ' disabled title="이미 완료되었거나 실행 중인 슬롯입니다"' : '') + '>✅ 완료로 표시</button>'
+      + '<button type="button" class="btn small skip-btn" data-act="skip" data-slot="' + sk + '" data-date="' + rd + '"'
+      + ((locked || skipped) ? ' disabled title="' + (skipped ? '이미 건너뜀 처리된 슬롯입니다' : '이미 완료되었거나 실행 중인 슬롯입니다') + '"' : '') + '>⏭ 건너뜀</button>'
+      + (r.kind === 'slot'
+        ? '<button type="button" class="btn small" data-act="move" data-slot="' + sk + '" data-date="' + rd + '" data-start-min="' + startMin + '"'
+          + (locked ? ' disabled title="이미 완료되었거나 실행 중인 슬롯은 시간을 변경할 수 없습니다"' : ' title="이 날짜·요일 한정 시간 변경(오늘은 지금+30분 이후)"') + '>🕒 시간 변경</button>'
+          + '<button type="button" class="btn danger small" data-act="delete" data-slot="' + sk + '" data-date="' + rd + '"'
+          + (locked ? ' disabled title="이미 완료되었거나 실행 중인 슬롯은 삭제할 수 없습니다"' : ' title="이 날짜 편성만 삭제"') + '>🗑 삭제</button>'
+        : '<button type="button" class="btn small" disabled title="상시 루틴은 이동·삭제를 지원하지 않습니다">🕒 시간 변경</button>'
+          + '<button type="button" class="btn danger small" disabled title="상시 루틴은 이동·삭제를 지원하지 않습니다">🗑 삭제</button>')
       + '</div>');
   }
   return '<div class="wk-slot-detail">' + parts.join('') + '</div>';
@@ -515,12 +529,14 @@ function bindDrawerButtons() {
     if (btn.dataset.act === 'done') markDone(slotKey, runDate);
     else if (btn.dataset.act === 'skip') markSkipped(slotKey, runDate);
     else if (btn.dataset.act === 'move') {
-      const currentHour = Math.floor((it.row.start_min || 0) / 60);
-      const currentMin = (it.row.start_min || 0) % 60;
+      const curMin = Number(btn.dataset.startMin || 0);
+      const currentHour = Math.floor(curMin / 60);
+      const currentMin = curMin % 60;
+      const curLabel = pad2(currentHour) + ':' + pad2(currentMin);
       const newTime = prompt(
-        `새 시작 시각을 입력하세요 (현재 ${currentHour}:${currentMin < 10 ? '0' + currentMin : currentMin})\n` +
-        'HH:MM 형식 (예: 14:30), 앞뒤 30분 이내 다른 영상 제작·공개 슬롯과 충돌하면 안 됩니다',
-        `${currentHour}:${currentMin < 10 ? '0' + currentMin : currentMin}`
+        `새 시작 시각을 입력하세요 (현재 ${curLabel})\n` +
+        'HH:MM 형식 (예: 14:30) — 오늘은 지금부터 30분 이후, 앞뒤 30분 이내 다른 영상 제작·공개 슬롯과 충돌하면 안 됩니다',
+        curLabel
       );
       if (!newTime) return;
       const [h, m] = newTime.split(':').map(Number);
@@ -566,6 +582,16 @@ export async function markSkipped(slotKey, runDate) { return markRun(slotKey, ru
 
 async function markRun(slotKey, runDate, status) {
   if (!slotKey || !runDate) return;
+  const cur = state.runMap.get(slotKey + '|' + String(runDate).slice(0, 10));
+  const curStatus = String((cur && cur.status) || '');
+  if (['done', 'partial', 'running', 'retry'].indexOf(curStatus) >= 0) {
+    toast('이미 완료되었거나 실행 중인 슬롯은 상태를 바꿀 수 없습니다', true);
+    return;
+  }
+  if (status === 'skipped' && curStatus === 'skipped') {
+    toast('이미 건너뜀 처리된 슬롯입니다', true);
+    return;
+  }
   const row = {
     slot_key: slotKey,
     run_date: runDate,
@@ -596,8 +622,8 @@ function ensureModal() {
     + '    <p class="emg-when" id="emg-when"></p>'
     + '    <label class="emg-label" for="emg-channel">채널</label>'
     + '    <select id="emg-channel">' + CHANNELS.map((c) => '<option value="' + c.key + '">' + esc(c.name) + '</option>').join('') + '</select>'
-    + '    <label class="emg-label" for="emg-topic">주제 / 뉴스 링크 <span class="emg-req">(필수)</span></label>'
-    + '    <input id="emg-topic" type="text" required maxlength="200" autocomplete="off" placeholder="예) 기초연금 감액 기준 뉴스 링크 또는 주제">'
+    + '    <label class="emg-label" for="emg-topic">주제 / 뉴스 링크 <span class="emg-req" id="emg-topic-req">(필수)</span></label>'
+    + '    <input id="emg-topic" type="text" maxlength="200" autocomplete="off" placeholder="예) 기초연금 감액 기준 뉴스 링크 또는 주제">'
     + '    <label class="emg-label" for="emg-memo">한 줄 메모 <span class="emg-req">(선택)</span></label>'
     + '    <input id="emg-memo" type="text" maxlength="200" autocomplete="off" placeholder="예) 오늘 저녁 공개 목표">'
     + '    <p class="emg-error" id="emg-error" role="alert"></p>'
@@ -611,9 +637,24 @@ function ensureModal() {
   wrap.querySelector('#emg-close').addEventListener('click', closeEmergencyModal);
   wrap.querySelector('#emg-cancel').addEventListener('click', closeEmergencyModal);
   wrap.querySelector('#emg-form').addEventListener('submit', submitEmergency);
+  wrap.querySelector('#emg-channel').addEventListener('change', syncEmergencyChannel);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !wrap.classList.contains('hidden')) closeEmergencyModal();
   });
+}
+
+function syncEmergencyChannel() {
+  const key = ($('emg-channel') || {}).value || CHANNELS[0].key;
+  const req = channelTopicRequired(key);
+  const reqEl = $('emg-topic-req');
+  if (reqEl) reqEl.textContent = req ? '(필수)' : '(선택 — 비우면 자동 주제·자동 소싱)';
+  const topicEl = $('emg-topic');
+  if (topicEl) {
+    topicEl.required = req;
+    topicEl.placeholder = req ? '예) 기초연금 감액 기준 뉴스 링크 또는 주제' : '비워 두면 자동 주제·자동 소싱으로 처리됩니다';
+  }
+  const errEl = $('emg-error');
+  if (errEl) errEl.textContent = '';
 }
 
 function openEmergencyModal(dateStr, hour) {
@@ -632,6 +673,7 @@ function openEmergencyModal(dateStr, hour) {
   if (memo) memo.value = '';
   const ch = $('emg-channel');
   if (ch) ch.selectedIndex = 0;
+  syncEmergencyChannel();
   const overlay = $('emg-overlay');
   if (overlay) overlay.classList.remove('hidden');
   if (topic) setTimeout(() => topic.focus(), 30);
@@ -650,7 +692,7 @@ async function submitEmergency(e) {
   const topic = (($('emg-topic') || {}).value || '').trim();
   const memo = (($('emg-memo') || {}).value || '').trim();
   const errEl = $('emg-error');
-  if (!topic) { if (errEl) errEl.textContent = '주제 또는 뉴스 링크를 입력해 주세요.'; return; }
+  if (channelTopicRequired(channelKey) && !topic) { if (errEl) errEl.textContent = '주제 또는 뉴스 링크를 입력해 주세요.'; return; }
 
   state.emg.saving = true;
   const saveBtn = $('emg-save');

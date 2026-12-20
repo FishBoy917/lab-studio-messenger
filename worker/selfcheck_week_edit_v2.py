@@ -41,9 +41,30 @@ checks = [
 for name, ok in checks:
     check(name, ok)
 
+# --- 1-B: js/week.js · css/styles.css ---
+week_path = HERE.parent / "js" / "week.js"
+week = week_path.read_text(encoding="utf-8") if week_path.exists() else ""
+css_path = HERE.parent / "css" / "styles.css"
+css = css_path.read_text(encoding="utf-8") if css_path.exists() else ""
+jchecks = [
+    ("week.js slotVisual 동기 전환", "async function slotVisual" not in week and "function slotVisual(it)" in week),
+    ("week.js data-start-min", 'data-start-min="' in week),
+    ("week.js it.row 참조 제거", "it.row.start_min" not in week),
+    ("week.js isPastMinute", "function isPastMinute(" in week),
+    ("week.js 채널별 필수 표", "topicRequired" in week and "channelTopicRequired" in week),
+    ("week.js 빈 주제 허용 모달", "syncEmergencyChannel" in week and "channelTopicRequired(channelKey) && !topic" in week),
+    ("week.js markRun 가드", "이미 완료되었거나 실행 중인 슬롯은 상태를 바꿀 수 없습니다" in week),
+    ("week.js 여유 숨김", "r.kind === 'rest' || r.category === '여유'" in week and "'여유', '뉴스'" not in week),
+    ("week.js 건너뜀 버튼 스타일", "skip-btn" in week),
+    ("styles.css drawer 비활성 스타일", ".drawer-actions .btn:disabled" in css and "not-allowed" in css),
+]
+for name, ok in jchecks:
+    check(name, ok)
+
 if fails:
     print("FAIL")
     for f in fails:
         print(" -", f)
     sys.exit(1)
-print(f"SELFCHECK OK {len(checks)}/{len(checks)}")
+total = len(checks) + len(jchecks)
+print(f"SELFCHECK OK {total}/{total}")
