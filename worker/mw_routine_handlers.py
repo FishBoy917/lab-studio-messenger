@@ -1294,12 +1294,50 @@ def handle_shop23(ctx: dict) -> dict:
 
 
 # ================================================================ ⑨ 사전 소싱 루프
+def _ensure_top5_shortage_task(db, now) -> dict:
+    """카테고리별 합격 상품이 SOURCING_TOP_N(5)개 미만이면 모아 보충 태스크 1건(채널별) 등록 — 같은 제목 pending 있으면 건너뜀."""
+    from mw_channel_config import SOURCING_TOP_N
+    from mw_sourcing_agent import categories_from_settings, top5_pool
+    out = {}
+    cats_map = categories_from_settings(db)
+    today = now.date().isoformat()
+    who = ", (select representative_user_id from app_private.settings where singleton))"
+    marker = "[SOURCING_" + "TASK] "
+    prefix = "[" + "소싱 보완] "
+    for ch in ("comma", "commafinds"):
+        cats = list(cats_map.get(ch) or [])
+        if not cats:
+            continue
+        pool = top5_pool(db, ch, limit=200) or []
+        counts = {c: sum(1 for r in pool if str(r.get("category") or "") == c) for c in cats}
+        out[ch] = counts
+        short = [c for c in cats if counts.get(c, 0) < int(SOURCING_TOP_N)]
+        if not short:
+            continue
+        title = (prefix + CHANNEL_NAMES.get(ch, ch) + " TOP5 부족 — " + ", ".join(short))[:180]
+        exists = db.q("select 1 from public.tasks where status in ('pending','in_progress') and title = " + lit(title))
+        if isinstance(exists, list) and exists:
+            continue
+        desc = ("21:00 사전 소싱 전 카테고리별 TOP" + str(int(SOURCING_TOP_N)) + " 풀 보충: "
+                + ", ".join(f"{c} {counts.get(c, 0)}/{int(SOURCING_TOP_N)}" for c in short)
+                + " · 합격 기준: validate_product 통과(full)·active·category 일치·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지.\n"
+                + marker + json.dumps({"channel": ch, "need": int(SOURCING_TOP_N) * len(short), "categories": short,
+                                       "plan_b_allowed": True, "source": "top5-shortage", "date": today}, ensure_ascii=False))
+        try:
+            db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                 + lit(title) + ", " + lit(desc) + ", 'pending', '모아'" + who)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", "TOP5 보충 태스크 등록 실패: " + str(error)[:120])
+    return out
+
+
 def handle_pre_source(ctx: dict) -> dict:
     """pre-source-2100 — 내일 01:00 쇼핑 4편(comma 2 + commafinds 2) 사전 소싱↔제작회의 핑퐁(최대 3R)."""
     db, now = ctx["db"], ctx["now"]
     targets = {"comma": 2, "commafinds": 2}
     approved = {ch: [] for ch in targets}
-    rejected, round_log = set(), []
+    top5_counts = _ensure_top5_shortage_task(db, now)
+    rejected, round_log = set(), [{"round": 0, "top5_counts": top5_counts}]
     rounds = 1
     for rounds in range(1, 4):
         for ch in targets:
@@ -1321,14 +1359,21 @@ def handle_pre_source(ctx: dict) -> dict:
 
 
 def _pre_source_candidates(db, ch: str, rejected: set, need: int) -> list:
-    """commerce_products full·active 후보 — 당일 탈락(rejected) id 제외, 무작위 need건."""
+    """합격 후보 — 설정 카테고리별 TOP5(최신 updated_at DESC·slug) 안에서만, 당일 탈락(rejected) id 제외, 최신순 need건."""
+    from mw_channel_config import SOURCING_TOP_N
+    from mw_sourcing_agent import categories_from_settings
+    cats = list((categories_from_settings(db).get(ch) or []))
     excl = ", ".join(lit(x) for x in sorted(rejected)) or "''"
-    rows = db.q("select * from public.commerce_products where channel = " + lit(ch) +
-                " and active = true and detail_status = 'full' and id::text not in (" + excl + ")" +
-                " and cost is not null and cost > 0 and jsonb_array_length(coalesce(images,'[]'::jsonb)) >= 2" +
-                " and coalesce(shipping_fee, -1) >= 0 and coalesce(shipping_days,'') <> ''" +
-                " and coalesce(origin,'') <> ''" +
-                " order by random() limit " + str(int(need)))
+    cat_filter = (" and cp.category in (" + ", ".join(lit(c) for c in cats) + ")") if cats else ""
+    rows = db.q(
+        "select * from (select cp.*, row_number() over (partition by cp.category order by cp.updated_at desc nulls last, cp.slug) rn "
+        "from public.commerce_products cp where cp.channel = " + lit(ch) +
+        " and cp.active = true and cp.detail_status = 'full' and cp.id::text not in (" + excl + ")" +
+        " and cp.cost is not null and cp.cost > 0"
+        " and jsonb_array_length(coalesce(cp.images,'[]'::jsonb)) >= 2"
+        " and coalesce(cp.shipping_fee, -1) >= 0 and coalesce(cp.shipping_days,'') <> ''"
+        " and coalesce(cp.origin,'') <> ''" + cat_filter + ") x where rn <= " + str(int(SOURCING_TOP_N)) +
+        " order by updated_at desc nulls last, slug limit " + str(int(need)))
     return rows if isinstance(rows, list) else []
 
 
