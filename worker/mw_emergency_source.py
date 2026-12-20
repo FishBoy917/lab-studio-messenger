@@ -283,6 +283,70 @@ def _mark_attempt(db, slot_key: str, model: str, reason: str = "") -> None:
          "where slot_key = " + lit(slot_key))
 
 
+_SHOP_CHANNELS = ("comma", "commafinds")
+
+
+def _assign_pool_product(db, slot_key: str, plan: dict, ch: str) -> dict:
+    """설정 카테고리별 TOP5 풀에서 다음 합격 상품 1건을 골라 긴급 슬롯 detail 에 상품 정보를 배정한다(같은 슬롯 tried 상품 제외)."""
+    try:
+        from mw_sourcing_agent import top5_pool
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "memo": "", "link": "", "model": "", "reason": "import:" + str(error)[:100]}
+    d = _detail(plan)
+    tried = [str(x) for x in (d.get("tried_product_ids") or []) if str(x).strip()]
+    rows = top5_pool(db, ch, exclude_ids=tried, limit=1) or []
+    if not rows:
+        return {"ok": False, "memo": "", "link": "", "model": "", "reason": "pool_empty"}
+    row = rows[0]
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    imgs = [{"src": os.path.join(root, str(x).replace("/", os.sep)), "kind": "product"}
+            for x in (row.get("images") or []) if str(x).strip()]
+    patch = {
+        "topic": str(row.get("title") or ""),
+        "memo": str(row.get("subtitle") or row.get("title") or "")[:400],
+        "link": str(row.get("affiliate_url") or ""),
+        "images": imgs, "image_kind": "product",
+        "product_info": {"specs": row.get("specs"), "selling_points": row.get("selling_points"),
+                         "cautions": row.get("cautions"), "shipping_fee": row.get("shipping_fee"),
+                         "delivery_days": row.get("shipping_days"), "origin": row.get("origin"),
+                         "cost": row.get("cost")},
+        "cost": row.get("cost"), "shipping_fee": row.get("shipping_fee"),
+        "delivery_days": row.get("shipping_days"), "origin": row.get("origin"),
+        "certification": row.get("certification") or "",
+        "product_id": str(row.get("id") or ""), "slug": row.get("slug") or "",
+        "assign_source": "top5_pool",
+        "assigned_at": datetime.now(KST).isoformat(timespec="seconds"),
+        "tried_product_ids": tried + [str(row.get("id") or "")],
+    }
+    db.q("update public.schedule_plan set detail = coalesce(detail, '{}'::jsonb) || "
+         + lit(json.dumps(patch, ensure_ascii=False)) + "::jsonb, updated_at = now() where slot_key = " + lit(slot_key))
+    log("INFO", f"긴급 편성 TOP5 상품 배정 {slot_key} ← {str(row.get('title') or '')[:40]} ({ch}/{row.get('category')})")
+    return {"ok": True, "memo": patch["memo"], "link": patch["link"], "model": "top5_pool", "reason": "",
+            "product_id": str(row.get("id") or "")}
+
+
+def _request_moa_sourcing(db, plan: dict, slot_key: str, ch: str, now: datetime) -> dict:
+    """긴급 편성 쇼핑 슬롯 — 합격 상품 풀이 비어 있으면 모아에게 소싱 태스크 1건 등록(같은 슬롯 중복 등록 안 함)."""
+    title = ("[" + "소싱] " + ch + " 긴급 편성 풀 보충 — " + slot_key)[:180]
+    exists = db.q("select 1 from public.tasks where status in ('pending','in_progress') and assignee = '모아' and description like "
+                  + lit("%" + slot_key + "%"))
+    if not (isinstance(exists, list) and exists):
+        marker = "[SOURCING_" + "TASK] "
+        desc = ("긴급 편성 슬롯(" + slot_key + ") 상품 풀이 비어 있음 — 합격 상품 1건 이상 소싱해 commerce_products 에 저장해 주세요. "
+                "합격 기준: validate_product 통과(full)·active·category 일치·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지.\n"
+                + marker + json.dumps({"channel": ch, "need": 1, "plan_b_allowed": True, "source": "emergency",
+                                       "slot_key": slot_key}, ensure_ascii=False))
+        who = ", (select representative_user_id from app_private.settings where singleton))"
+        try:
+            db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                 + lit(title) + ", " + lit(desc) + ", 'pending', '모아'" + who)
+            log("INFO", f"긴급 편성 모아 소싱 요청 {slot_key} ({ch})")
+        except Exception as error:  # noqa: BLE001
+            log("WARN", "긴급 편성 모아 소싱 요청 실패: " + str(error)[:120])
+            return {"ok": False, "memo": "", "link": "", "model": "", "reason": str(error)[:160]}
+    return {"ok": False, "memo": "", "link": "", "model": "moa_sourcing", "reason": "sourcing_requested"}
+
+
 def ensure_sourced(db, plan: dict, today: str = "", now: datetime | None = None) -> dict:
     """긴급 슬롯 1건을 소싱해 detail.memo·link 를 채운다 — 캐비넷 먼저, 없으면 모아 새 소싱.
     반환 {'ok': bool, 'memo': str, 'link': str, 'model': str, 'reason': str}"""
@@ -301,6 +365,17 @@ def ensure_sourced(db, plan: dict, today: str = "", now: datetime | None = None)
         log("INFO", f"긴급 편성 캐비넷 재사용 {slot_key} — {cab.get('from')} · {str(cab.get('ref') or '')[:40]}")
         return {"ok": True, "memo": cab["memo"], "link": cab.get("link") or "",
                 "model": "cabinet:" + str(cab.get("from") or ""), "reason": ""}
+    # 2026-12-20 모듈 4: 쇼핑 2채널 긴급 슬롯 — 일반 리서치 대신 합격 상품 TOP5 풀 배정 → 없으면 모아 직접 소싱 요청
+    ch = str(_detail(plan).get("channel") or "").strip()
+    if ch in _SHOP_CHANNELS:
+        pool_res = _assign_pool_product(db, slot_key, plan, ch)
+        if pool_res.get("ok"):
+            _save_source(db, slot_key, pool_res.get("memo") or "", pool_res.get("link") or "", "top5_pool")
+            return pool_res
+        req = _request_moa_sourcing(db, plan, slot_key, ch, now)
+        _mark_attempt(db, slot_key, "moa_sourcing", req.get("reason") or "")
+        log("INFO", f"긴급 편성 쇼핑 슬롯 {slot_key} ({ch}) — 풀 비어 모아 소싱 요청")
+        return req
     try:
         res = research_topic(plan, today)
     except Exception as error:  # noqa: BLE001
