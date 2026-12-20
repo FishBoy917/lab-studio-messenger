@@ -41,32 +41,32 @@ CHANNEL_CONFIG = {
     "comma": {
         "key": "comma", "name": "쉼표의자리", "name_en": "쉼표의자리", "label": "쉼표의자리",
         "language": "ko", "english": False, "shopping": True, "category_id": "26",
-        "target": "원룸·살림·생활용품을 직접 사는 20~40대 여성",
+        "target": "올리브영 뷰티·반려견 용품을 직접 사는 20~40대 여성",
         "tone": "20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.",
         "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
         "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
         "hashtags": ["#쉼표의자리", "#생활꿀템", "#자취꿀템", "#원룸살림"], "tags": [],
         "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": SHOP_COMMENT, "visual": PRODUCT_VISUAL,
-        "image": {"theme": "small apartment living, household item in use, tidy bright interior, realistic photo",
-                  "queries": ["home organization", "small apartment interior", "kitchen shelf", "laundry room"]},
+        "image": {"theme": "clean minimalist beauty products and cozy pet lifestyle, bright realistic photo",
+                  "queries": ["olive young beauty product flatlay", "k-beauty skincare texture", "pet supplies product shot", "happy dog toy lifestyle"]},
         "account": "fishboy917", "shop23": False,
         "publish": {"times": ("10:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1000",
                     "slot_key": "publish-1000", "slot_title": "쉼표의자리 공개"},
         "sns": {"handle": "@comma.seat", "label": "쉼표의자리", "audience": "20~40대 여성, 원룸·자취 살림"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
-        "qm_tone": "잔잔한 일상 살림 감성. 원룸·자취 생활에 바로 쓰는 생활용품을 담백하고 친근한 말투로 소개한다. BGM은 밝고 산뜻한 생활감. 상품 스펙·가격은 정확하게 안내하고 과장·최상급·허위 체험담·근거 없는 효능은 금지.",
+        "qm_tone": "잔잔한 일상 감성. 뷰티·반려견 용품을 담백하고 친근한 말투로 소개한다. BGM은 밝고 산뜻한 생활감. 상품 스펙·가격은 정확하게 안내하고 과장·최상급·허위 체험담·근거 없는 효능은 금지.",
     },
     "commafinds": {
         "key": "commafinds", "name": "쉼표 직구템", "name_en": "쉼표 직구템", "label": "쉼표 직구템",
         "language": "ko", "english": False, "shopping": True, "category_id": "26",
-        "target": "알리·1688 직구 생활꿈템을 찾는 20~40대 여성",
+        "target": "캠핑·차량·바이크 실용템을 찾는 20~40대",
         "tone": "20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.",
         "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
         "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
         "hashtags": ["#쉼표직구템", "#알리직구", "#직구꿀템", "#가성비템"], "tags": [],
         "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": SHOP_COMMENT, "visual": PRODUCT_VISUAL,
-        "image": {"theme": "useful household item on a clean desk, unboxing, bright home, realistic photo",
-                  "queries": ["household items", "storage basket", "kitchen gadget", "home products"]},
+        "image": {"theme": "rugged outdoor camping gear and modern car bike accessories, bright realistic photo",
+                  "queries": ["ultralight camping gear setup", "portable outdoor stove equipment", "motorcycle phone mount waterproof", "car interior accessory"]},
         "account": "lighthouse", "shop23": False,
         "publish": {"times": ("16:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1600",
                     "slot_key": "publish-1600", "slot_title": "쉼표 직구템 공개"},
@@ -224,6 +224,43 @@ SOURCING_CATEGORY_BLOCK = {
     "올리브영 뷰티": ("충전", "led", "무선", "배터리", "usb", "전기", "콘센트", "플러그"),
     "반려견/반려동물": ("충전", "led", "무선", "배터리", "usb", "전기", "콘센트", "플러그")
 }
+
+# ---------------------------------------------------------------- 2026-12-20 소재찾기·품질 규칙 설정 (모듈 1·4·5)
+# 뉴스 이슈 타겟 제외 키워드 — 프로그램 1차 필터 + 판독 프롬프트에 함께 쓴다.
+NEWS_TARGET_FILTER = {
+    "lighthouse": {
+        "exclude": ["청소년", "청년", "영유아", "임산부", "여성청소년", "생리용품", "육아", "출산", "어린이집",
+                    "해외", "미국", "일본", "중국", "유럽", "연예", "아이돌", "게임", "주식", "코인"],
+    },
+    "vector": {
+        "exclude": ["연예", "아이돌", "정치", "대선", "부동산", "주식", "코인", "해외축구", "야구", "게임", "날씨"],
+    },
+}
+
+# 뉴스 후보 트래픽 합격선(기본값 — 실운영 분포로 보정 가능)
+TOPIC_TRAFFIC = {
+    "vector": {"days_within": 3, "min_views": 1000, "min_comments": 5, "min_sub_ratio": 0.5, "alt_news_mentions": 3},
+    "lighthouse": {"days_within": 7, "official_required": True},
+}
+
+# 후보 0건일 때 상시 주제 풀(앞에서부터 1건, 최근 7일 중복은 제외)
+FALLBACK_TOPICS = {
+    "vector": ["배달 수수료·단가 정산 구조", "이륜차 산재보험 적용", "배달 라이더 안전·법규 변화"],
+    "lighthouse": ["기초연금 신청·지급 기준", "주거급여 지원 기준", "통신비 감면 제도"],
+}
+
+# 공통 품질 규칙(집 서버 백업 JSON 이식) — 메타 주제 키워드와 구체 수치 명시 하드 적용 채널
+QUALITY_META_KEYWORDS = (
+    "채널 성장", "구독자", "유튜버", "유튜브 수익", "유튜브 수익화", "수익화", "알고리즘",
+    "조회수 올리", "썸네일", "크리에이터", "편집 팁", "유튜브 운영",
+)
+QUALITY_CONCRETE_NUMBER_CHANNELS = ("lighthouse",)
+
+# 자동 소재 수집 대상에서 제외하는 채널 — 계획 슬롯에 대기 소재가 없어도 '정상 건너뜀'(알림·슬롯 중지 없음)
+AUTO_SOURCE_EXCLUDED = ("gakkeum",)
+
+# 쇼핑 카테고리별 TOP 풀 크기
+SOURCING_TOP_N = 5
 
 def sourcing_categories(key_or_name: str = "") -> tuple[str, ...]:
     """해당 채널 허용 카테고리(모르면 ())."""

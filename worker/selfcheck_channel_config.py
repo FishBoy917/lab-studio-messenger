@@ -218,6 +218,23 @@ except Exception as e:  # noqa: BLE001
 
 # ⑤ 채널별 QM·제작회의 규정 분리 1단계 — 6채널 산출 프롬프트가 골든(작업 전)과 100% 같은가
 _gold_path = HERE / "state" / "prompt_golden_20261220.json"
+if os.environ.get("LAB_UPDATE_PROMPT_GOLDEN") == "1" and _gold_path.exists():
+    try:
+        _g0 = json.loads(_gold_path.read_text(encoding="utf-8"))
+        _job0 = {"topic": "주제", "images_meta": [{"source": "wikimedia", "credit": "c", "prompt": "p", "desc": "d"}]}
+        _script0 = {"title": "제목", "scenes": [{"text": "t1", "tts": "tts1", "image_prompt": "ip1"},
+                                                {"text": "t2", "tts": "tts2", "image_prompt": "ip2"}]}
+        for ch in CH:
+            _conf0 = mw_a1_producer._channel(ch)
+            _g0.setdefault(ch, {})["audit"] = mw_a1_producer._audit_prompt(_job0, _conf0, _script0, _job0["images_meta"])
+            _g0[ch]["meeting"] = mw_a1_meeting.MEETING_PROMPT.format(
+                today="2026-12-20", channel_name=_conf0["name"], target=_conf0.get("target") or "",
+                topic="주제", memo="m", link="", images_desc="i", visual_label="v",
+                fit_criteria=(_conf0.get("meeting") or {}).get("fit_criteria") or C.fit_criteria_text())
+        _gold_path.write_text(json.dumps(_g0, ensure_ascii=False, indent=1), encoding="utf-8")
+        print("PROMPT GOLDEN UPDATED")
+    except Exception as e:  # noqa: BLE001
+        print("PROMPT GOLDEN UPDATE FAILED:", type(e).__name__, e)
 if _gold_path.exists():
     try:
         _g = json.loads(_gold_path.read_text(encoding="utf-8"))
@@ -236,6 +253,14 @@ if _gold_path.exists():
             check(f"qm block {ch}", bool((conf.get("qm") or {}).get("items")) and (conf.get("meeting") or {}).get("fit_criteria"))
     except Exception as e:  # noqa: BLE001
         check("golden prompt compare", False, f"{type(e).__name__}: {e}")
+
+# ⑥ 2026-12-20 모듈 1·4·5 설정 존재 확인
+check("news_target_filter", set(C.NEWS_TARGET_FILTER) == {"lighthouse", "vector"} and bool(C.NEWS_TARGET_FILTER["lighthouse"]["exclude"]))
+check("topic_traffic", C.TOPIC_TRAFFIC["vector"]["days_within"] == 3 and C.TOPIC_TRAFFIC["lighthouse"]["official_required"] is True)
+check("fallback_topics", all(C.FALLBACK_TOPICS.get(k) for k in ("vector", "lighthouse")))
+check("quality_meta_keywords", "채널 성장" in C.QUALITY_META_KEYWORDS and C.QUALITY_CONCRETE_NUMBER_CHANNELS == ("lighthouse",))
+check("auto_source_excluded", C.AUTO_SOURCE_EXCLUDED == ("gakkeum",))
+check("sourcing_top_n", C.SOURCING_TOP_N == 5)
 
 if fails:
     print("FAIL")
