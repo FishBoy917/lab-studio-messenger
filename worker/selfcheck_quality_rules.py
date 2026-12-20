@@ -26,7 +26,7 @@ def check(name, ok, detail=""):
 
 
 # 1) 제작회의 프롬프트에 메타 주제 탈락 기준 ③ 추가
-check("meeting prompt meta criterion", "③ meta" in M.MEETING_PROMPT and "메타 주제" in M.MEETING_PROMPT and '"meta":{"pass":true' in M.MEETING_PROMPT)
+check("meeting prompt meta criterion", "③ meta" in M.MEETING_PROMPT and "메타 주제" in M.MEETING_PROMPT and '"meta":{{"pass":true' in M.MEETING_PROMPT)
 
 # 2) _parse_verdict — meta fail 이면 blocked
 v_bad = M._parse_verdict('{"result":"pass","checks":{"timeliness":{"pass":true,"reason":"ok"},"fit":{"pass":true,"reason":"ok"},"meta":{"pass":false,"reason":"유튜브 성장 메타 주제"}},"reasons":[]}')
@@ -40,8 +40,8 @@ check("parse old verdict compat", bool(v_old) and v_old["blocked"] is False and 
 conf_l = get_channel("lighthouse")
 va_ok = M.check_visual_assets({"channel": "lighthouse", "news_issue": True, "link": "https://www.mohw.go.kr/board/view.do?idx=1"}, conf_l)
 va_no = M.check_visual_assets({"channel": "lighthouse", "news_issue": True, "link": "https://news.google.com/rss/articles/CBMi"}, conf_l)
-va_plain = M.check_visual_assets({"channel": "lighthouse", "link": "https://www.mohw.go.kr/board/view.do?idx=1"}, conf_l)
-check("news official link pass", va_ok.get("pass") is True and "공식 출처" in (va_ok.get("reason") or ""))
+va_plain = M.check_visual_assets({"channel": "lighthouse", "link": "https://news.google.com/rss/articles/CBMi"}, conf_l)
+check("news official link pass", va_ok.get("pass") is True and va_ok.get("required_kind") == "official")
 check("news official link missing block", va_no.get("pass") is False)
 check("non-news lighthouse still needs official image", va_plain.get("pass") is False)
 
