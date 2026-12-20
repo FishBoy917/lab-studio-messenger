@@ -490,6 +490,15 @@
 .drawer-actions .btn:disabled { opacity: .3; filter: grayscale(.7); cursor: not-allowed; pointer-events: none; box-shadow: none; }
 .drawer-actions .btn.skip-btn { background: var(--tint-2); border: 1px solid var(--line); color: var(--ink); font-weight: 700; }
 
+/* 칩·선택 버튼 — 대기 양각 / 선택 눌림 */
+.wk-chip, .mp4-sum-chip, .mp4-fchip { border:1px solid #c8d2e4; background:linear-gradient(180deg,#fff 0%,#eaeff8 100%); box-shadow:0 2px 0 #bfc9db,inset 0 1px 0 #fff; transition:transform .06s ease,box-shadow .06s ease,filter .12s ease; }
+.wk-chip:active:not(:disabled), .mp4-sum-chip:active:not(:disabled), .mp4-fchip:active:not(:disabled) { transform:translateY(2px); box-shadow:0 0 0 #bfc9db,inset 0 2px 4px rgba(16,24,40,.25); }
+.wk-chip.on, .mp4-sum-chip.on, .mp4-fchip.on { border-color:#1f3f9e; background:linear-gradient(180deg,#3f68dd 0%,#2a52c8 100%); color:#fff; box-shadow:inset 0 2px 5px rgba(0,0,0,.38),0 1px 0 rgba(255,255,255,.25); transform:translateY(1px); }
+.wk-chip.on small, .mp4-sum-chip.on b, .mp4-fchip.on b { color:rgba(255,255,255,.88); }
+.wk-chip:disabled, .mp4-sum-chip:disabled, .mp4-fchip:disabled { border-color:var(--line); background:var(--dim-bg); color:var(--dim-ink); box-shadow:none; transform:none; filter:grayscale(1); opacity:.75; cursor:not-allowed; }
+[data-theme="dark"] .wk-chip:not(.on):not(:disabled), [data-theme="dark"] .mp4-sum-chip:not(.on):not(:disabled), [data-theme="dark"] .mp4-fchip:not(.on):not(:disabled) { border-color:#3a4a66; background:linear-gradient(180deg,#2a3854 0%,#1c2940 100%); color:#dfe7f7; box-shadow:0 2px 0 #0c1424,inset 0 1px 0 rgba(255,255,255,.12); }
+[data-theme="dark"] .wk-chip:active:not(:disabled), [data-theme="dark"] .mp4-sum-chip:active:not(:disabled) { box-shadow:0 0 0 #0c1424,inset 0 2px 5px rgba(0,0,0,.5); }
+
 /* 드로어 내용 — 드로어 안의 슬롯 상세 */
 .wk-slot-detail { display: block; }
 .wk-d-title { font-size: 15px; font-weight: 700; line-height: 1.35; margin-bottom: 6px; word-break: keep-all; }
