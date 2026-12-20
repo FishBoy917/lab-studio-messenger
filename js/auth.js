@@ -5,7 +5,7 @@
 import { $, state, supabase, initialHash } from './core.js';
 import { setLive, subscribe, refreshAll } from './data.js';
 import { setTab } from './tabs.js?v=6';
-import { loadIotCommands } from './iot-controls.js';
+import { loadIotCommands } from './iot-controls.js?v=2';
 import { startNotify, stopNotify } from './notify.js';
 
 /* ---------- 로그인 ---------- */
