@@ -4,8 +4,8 @@
    ===================================================================== */
 import { $, state, kstDayStartIso, statusLabels, easyTitle, supabase } from './core.js';
 import { selectThread } from './chat.js';
-import { renderIot } from './iot-board.js';
-import { loadIotCommands } from './iot-controls.js';
+import { renderIot } from './iot-board.js?v=2';
+import { loadIotCommands } from './iot-controls.js?v=2';
 import { renderTraffic } from './traffic.js';
 import { renderDev } from './dev.js';
 import { renderMp4Review } from './mp4-review.js?v=8';
