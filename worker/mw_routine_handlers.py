@@ -1450,6 +1450,16 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
                          "sourcing_task_id": sourcing_task_id}}
 
 
+def handle_mini_night(ctx: dict) -> dict:
+    """mini-night-2230 — 22:30 심야 볼륨 40% 자동 전환(내부 자동 경로 · 사람의 수동 명령 잠금과 별개)."""
+    from mw_mini_speaker import apply_night_volume
+    ok, text = apply_night_volume()
+    if not ok:
+        raise RuntimeError(text)
+    return {"status": "done", "note": text, "link": "",
+            "evidence": {"night_volume": 40, "detail": text}}
+
+
 # ================================================================ 등록표
 HANDLERS = {
     "ledger": handle_ledger,
@@ -1464,4 +1474,5 @@ HANDLERS = {
     "promo": handle_promo,
     "pre_source": handle_pre_source,
     "shop23": handle_shop23,
+    "mini_night": handle_mini_night,
 }
