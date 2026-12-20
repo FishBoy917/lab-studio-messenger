@@ -955,10 +955,12 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
 
 
 def handle_news(ctx: dict) -> dict:
-    """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈를 모으고 Gemini 로 긴급/핵심만 판독한다."""
+    """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈 수집 → [2026-12-20 모듈 1]
+    타겟·메타·7일 중복 필터 → 판독(블랙리스트 30개·최근 7일 주제 주입) → 트래픽 확인 → 제작회의 → 1건 대기열 등록."""
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
     seen_path = ROUTINE_DIR / "news_seen.json"
     seen = _load_json(seen_path, {}) or {}
+    topic_state = _load_news_topics(now)
     cutoff = now - timedelta(hours=36)
     fresh = {}
     for group, query in NEWS_QUERIES:
@@ -977,6 +979,7 @@ def handle_news(ctx: dict) -> dict:
             if key in seen or key in fresh:
                 continue
             fresh[key] = {"key": key, "group": group, "title": title, "link": item["link"],
+                          "source_url": item.get("source_url") or "",
                           "published": published.isoformat() if published else ""}
     items = list(fresh.values())[:20]
 
@@ -991,19 +994,51 @@ def handle_news(ctx: dict) -> dict:
         return {"status": "done", "note": "새 뉴스 이슈 없음(중복 제외)", "link": "",
                 "evidence": {"new": 0}}
 
+    # ① 프로그램 1차 필터 — 타겟 제외어 · 메타 주제 · 최근 7일 중복
+    group_channel = {"등대지기": "lighthouse", "벡터": "vector"}
+    filtered, dropped = [], []
+    for it in items:
+        ch = group_channel.get(it["group"], "")
+        if not ch:
+            continue
+        title_l = it["title"].lower()
+        ex = next((w for w in (NEWS_TARGET_FILTER.get(ch, {}).get("exclude") or []) if w.lower() in title_l), "")
+        if ex:
+            dropped.append({"title": it["title"][:80], "channel": ch, "reason": "target_exclude:" + ex})
+            continue
+        meta = next((w for w in QUALITY_META_KEYWORDS if w.lower() in title_l), "")
+        if meta:
+            dropped.append({"title": it["title"][:80], "channel": ch, "reason": "meta_topic:" + meta})
+            continue
+        if _news_duplicate(topic_state, it["title"], ch):
+            dropped.append({"title": it["title"][:80], "channel": ch, "reason": "duplicate_7d"})
+            continue
+        filtered.append(it)
+    items = filtered[:20]
+    if not items:
+        _save_news_topics(topic_state)
+        return {"status": "done", "note": f"새 뉴스 이슈 없음(필터 뒤 0건 · 제외 {len(dropped)}건)", "link": "",
+                "evidence": {"new": 0, "dropped": dropped[:12]}}
+
+    # ② 판독 — 최근 7일 주제·30개 블랙리스트·타겟 제외어 주입
     listing = "\n".join(f"{i + 1}. [{it['group']}] {it['title']}" for i, it in enumerate(items))
+    recent_titles = [str(t.get("title") or "") for t in (topic_state.get("topics") or [])][-15:]
+    blacklist = [str(x) for x in (topic_state.get("blacklist") or [])][-30:]
     persona = ("너는 Lab Studio 뉴스 데스크 판독가다. 두 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고른다. "
                "추측하지 않는다.")
     prompt = (
         "채널: ① 등대지기(40~70대 복지·연금·지원금·경제) ② 벡터 라이더 랩(배달 플랫폼·수수료·단가·도로·안전 정책·배달 현장 갑질·출입 제한 등 라이더 사회 이슈)\n"
-        f"오늘 수집한 뉴스 제목:\n{listing}\n\n"
+        "· 타겟 제외(이런 제목은 고르지 말 것) — 등대지기: " + ", ".join(NEWS_TARGET_FILTER["lighthouse"]["exclude"][:12])
+        + " / 벡터: " + ", ".join(NEWS_TARGET_FILTER["vector"]["exclude"]) + "\n"
+        "· 메타 주제(채널 성장·구독자·유튜버·수익화 운영 등)는 즉시 탈락(DROP).\n"
+        + ("· 최근 7일 다룬 주제(같은 사건은 다시 고르지 말 것): " + " / ".join(recent_titles) + "\n" if recent_titles else "")
+        + ("· 이미 다룬/폐기한 주제(최근 30개, 다시 고르지 말 것): " + " / ".join(blacklist) + "\n" if blacklist else "")
+        + f"오늘 수집한 뉴스 제목:\n{listing}\n\n"
         "이 중 당일 새로 뜬 파급력 큰 정책 변경·지원금 마감/신설·배달 플랫폼/단가/법규 이슈·배달 현장 갑질·출입 제한 등 라이더 사회 이슈만 골라 "
-        "'[그룹] 제목 — 한 줄 이유' 형식으로 최대 3건. 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
+        "'[그룹] 제목 — 한 줄 이유' 형식으로 최대 5건(긴급한 순). 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
     )
-    urgent_lines = []
-    model = ""
+    urgent_lines, model = [], ""
     try:
-        from mw_a1_meeting import run_production_meeting
         text, model = _llm(persona, prompt)
         for line in text.splitlines():
             line = line.strip()
@@ -1012,61 +1047,93 @@ def handle_news(ctx: dict) -> dict:
     except Exception as error:  # noqa: BLE001 - 판독 실패해도 수집 기록은 남긴다
         log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
 
-    urgent_lines = urgent_lines[:3]
-    meeting_results = []
-    if urgent_lines:
-        passed = 0
-        blocked = 0
-        for line in urgent_lines:
-            try:
-                # Parse line format: "[벡터] 제목 — 이유"
-                m = re.search(r"\[(등대지기|벡터)\]", line)
-                if not m:
-                    continue
-                ch = "lighthouse" if m.group(1) == "등대지기" else "vector"
-                parts = line.split("—", 1)
-                if len(parts) < 2:
-                    parts = re.split(r"\s+[-–]\s+", line, 1)
-                    if len(parts) < 2:
-                        continue
-                topic, reason = parts[0].replace(m.group(0), "").strip(), parts[1].strip()
-                
-                # Run production meeting
-                job = {"channel": ch, "channel_name": CHANNELS[ch]["name"], "topic": topic, "memo": reason}
-                res = run_production_meeting(db, job, {"key": ch, "name": CHANNELS[ch]["name"]}, now.date())
-                
-                if res.get("result") == "pass":
-                    title = f"[영상제작] {CHANNELS[ch]['name']} — {topic}"
-                    # Check for duplicate pending tasks
-                    exists = db.q(f"select 1 from public.tasks where status in ('pending','in_progress') and title = {lit(title)}")
-                    if not (isinstance(exists, list) and exists):
-                        db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
-                            f"{lit(title)}, {lit('[뉴스 이슈 → 제작회의 통과]\n사유: ' + reason)}, 'pending', '루다', "
-                            "(select representative_user_id from app_private.settings where singleton=true))")
-                        passed += 1
-                else:
-                    blocked += 1
-                
-                meeting_results.append({
-                    "channel": ch,
-                    "topic": topic,
-                    "result": res.get("result"),
-                    "reasons": (res.get("reasons") or [])[:3]
-                })
-            except Exception as error:  # noqa: BLE001
-                log("WARN", f"뉴스 제작회의 실패: {str(error)[:120]}")
-        
+    urgent_lines = urgent_lines[:5]
+    parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
+
+    # ③ 트래픽 확인 + 1건 선정 — 판독 1순위 → 제작회의 blocked 면 차순위 1건(회차 최대 2건 시도, 선정 1건)
+    from mw_a1_meeting import run_production_meeting
+    try:
+        from mw_settings import get_setting
+        max_per_run = max(1, int(get_setting(db, "news.max_per_run", NEWS_MAX_PER_RUN_DEFAULT) or 1))
+        enabled_map = get_setting(db, "news.channels", None)
+    except Exception:  # noqa: BLE001
+        max_per_run, enabled_map = NEWS_MAX_PER_RUN_DEFAULT, None
+    if isinstance(enabled_map, dict):
+        parsed = [p for p in parsed if enabled_map.get(p["channel"], True)]
+    selected, meeting_results, offered = None, [], 0
+    for cand in parsed:
+        ch = cand["channel"]
+        if offered >= 2:
+            break
+        offered += 1
+        conf = get_channel(ch)          # B1: 전체 채널 설정(타겟·image.queries 포함)
+        mentions = sum(1 for it in fresh.values() if _news_topic_similar(it["title"], cand["topic"]))
+        traffic = _news_traffic(db, cand, conf, now, mentions=mentions)
+        cand["traffic"] = traffic
+        if not traffic.get("passed", True):
+            meeting_results.append({"channel": ch, "topic": cand["topic"][:120], "result": "skipped",
+                                    "reasons": [traffic.get("reason") or "traffic_low"]})
+            _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
+            continue
+        job = {"channel": ch, "channel_name": conf["name"], "topic": cand["topic"], "memo": cand["reason"],
+               "link": traffic.get("source_url") or traffic.get("link") or "",
+               "news_issue": True, "source": "news"}
         try:
-            insert_reply(db, "ruda",
-                         f"📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines) +
-                         f"  (제작회의 통과 {passed}건 → 제작 대기열 / 차단 {blocked}건)", None)
+            res = run_production_meeting(db, job, conf, now.date())
         except Exception as error:  # noqa: BLE001
-            log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
-        note = f"신규 후보 {len(items)}건 · 긴급/핵심 {len(urgent_lines)}건 — " + " / ".join(urgent_lines)[:300]
-    else:
-        note = f"신규 후보 {len(items)}건 · 긴급/핵심 없음 — " + ", ".join(it["title"][:40] for it in items[:3])
+            log("WARN", f"뉴스 제작회의 실패: {str(error)[:120]}")
+            continue
+        meeting_results.append({"channel": ch, "topic": cand["topic"][:120], "result": res.get("result"),
+                                "reasons": (res.get("reasons") or [])[:3]})
+        if res.get("result") == "pass":
+            selected = {"channel": ch, "conf": conf, "topic": cand["topic"], "reason": cand["reason"],
+                        "link": job["link"], "traffic": traffic}
+            break
+        _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
+
+    # ④ 폴백 — 판독 후보 자체가 없을 때만 상시 주제 풀에서 1건(기록용)
+    used_fallback = ""
+    if not selected and not parsed:
+        for ch in ("vector", "lighthouse"):
+            for topic in (FALLBACK_TOPICS.get(ch) or []):
+                if not _news_duplicate(topic_state, topic, ch):
+                    used_fallback = f"{ch}:{topic}"
+                    break
+            if used_fallback:
+                break
+
+    passed = 0
+    if selected and max_per_run >= 1:
+        conf = selected["conf"]
+        title = f"[영상제작] {conf['name']} — {selected['topic']}"
+        exists = db.q(f"select 1 from public.tasks where status in ('pending','in_progress') and title = {lit(title)}")
+        if not (isinstance(exists, list) and exists):
+            desc = ("[뉴스 이슈 → 제작회의 통과]\n사유: " + str(selected["reason"])[:200] + "\n"
+                    + ("출처: " + str(selected["link"])[:300] + "\n" if selected.get("link") else "")
+                    + "주제 고정(뉴스 이슈) — 주제·소재 교체 금지\n"
+                    + "트래픽: " + json.dumps(selected.get("traffic") or {}, ensure_ascii=False)[:300])
+            db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+                 f"{lit(title)}, {lit(desc)}, 'pending', '루다', "
+                 "(select representative_user_id from app_private.settings where singleton=true))")
+            passed += 1
+        _news_record_topic(topic_state, selected["topic"], selected["channel"], "queued", run_date)
+    _save_news_topics(topic_state)
+
+    blocked = sum(1 for r in meeting_results if r.get("result") == "blocked")
+    try:
+        tail = f" — 선정: {selected['topic'][:60]}" if selected else ""
+        fb = f" · 폴백 후보: {used_fallback}" if used_fallback else ""
+        insert_reply(db, "ruda",
+                     f"📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines)[:300] +
+                     f"  (제작회의 통과 {passed}건 → 제작 대기열 / 차단 {blocked}건{tail}{fb})", None)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
+    note = (f"신규 후보 {len(fresh)}건 · 필터 제외 {len(dropped)}건 · 판독 {len(urgent_lines)}건 — "
+            + " / ".join(urgent_lines)[:300])
     return {"status": "done", "note": note, "link": "",
-            "evidence": {"new": len(items), "urgent": urgent_lines, "meeting": meeting_results, "model": model, "items": items}}
+            "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
+                         "meeting": meeting_results, "selected": (selected or {}).get("topic", ""),
+                         "fallback": used_fallback, "model": model, "items": items}}
 
 
 # ================================================================ ⑦ 유튜브 노하우 탐사
