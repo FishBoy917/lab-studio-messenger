@@ -6,45 +6,24 @@ comment on column public.commerce_products.category is '소싱 카테고리(허�
 create index if not exists commerce_products_category_idx on public.commerce_products (channel, category);
 
 -- get_commerce_products RPC 업데이트 — 반환 JSON에 category 추가
-create or replace function public.get_commerce_products(p_channel text)
+create or replace function public.get_commerce_products(p_channel text default null)
 returns jsonb
-language plpgsql
+language sql
 stable
 security definer
 set search_path = ''
-as $$
-declare
-  v_result jsonb;
-begin
-  select jsonb_agg(jsonb_build_object(
-    'id', p.id::text,
-    'slug', p.slug,
-    'title', p.title,
-    'subtitle', p.subtitle,
-    'price', p.price,
-    'original_price', p.original_price,
-    'shipping_fee', p.shipping_fee,
-    'shipping_days', p.shipping_days,
-    'origin', p.origin,
-    'images', p.images,
-    'specs', p.specs,
-    'selling_points', p.selling_points,
-    'cautions', p.cautions,
-    'affiliate_url', p.affiliate_url,
-    'affiliate_platform', p.affiliate_platform,
-    'detail_status', p.detail_status,
-    'active', p.active,
-    'sort_order', p.sort_order,
-    'source', p.source,
-    'badge', p.badge,
-    'cost', p.cost,
-    'category', p.category,
-    'sourcing_evidence', p.sourcing_evidence
-  )) into v_result
-  from public.commerce_products as p
-  where p.channel = p_channel and p.active = true
-  order by p.sort_order, p.title;
-
-  return coalesce(v_result, '[]'::jsonb);
-end;
-$$;
+as $function$
+  select jsonb_build_object(
+    'ok', true,
+    'updated_at', max(updated_at),
+    'products', coalesce(jsonb_agg(jsonb_build_object(
+        'slug', slug, 'channel', channel, 'emoji', emoji, 'title', title, 'subtitle', subtitle,
+        'price', price, 'original_price', original_price, 'shipping_fee', shipping_fee, 'shipping_days', shipping_days,
+        'images', images, 'specs', specs, 'selling_points', selling_points, 'cautions', cautions,
+        'origin', origin, 'affiliate_url', affiliate_url, 'affiliate_platform', affiliate_platform,
+        'detail_status', detail_status, 'sort_order', sort_order, 'badge', badge, 'category', category, 'updated_at', updated_at
+      ) order by sort_order, slug), '[]'::jsonb)
+  )
+  from public.commerce_products
+  where active and (p_channel is null or p_channel = '' or channel = p_channel);
+$function$;

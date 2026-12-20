@@ -27,7 +27,7 @@ BROWSER_PATH = os.path.join(ROOT, "worker", "mw_sourcing_browser.py")
 SOURCING_MODEL = "gemini-3.5-flash-lite"
 FX_CACHE = os.path.join(ROOT, "worker", "state", "fx_cache.json")
 
-from mw_channel_config import SOURCING_CATEGORY_KEYWORDS, SOURCING_CATEGORY_BLOCK, sourcing_categories
+from mw_channel_config import SOURCING_CATEGORY_KEYWORDS, SOURCING_CATEGORY_BLOCK, sourcing_categories, normalize_sourcing_category
 DEFAULT_KEYWORDS = {
     "commafinds": ["캠핑 장비", "낚시 용품", "백패킹 소품", "차량 용품", "바이크 용품"],
     "comma": ["올리브영 뷰티", "반려견 용품"]
@@ -501,6 +501,16 @@ URL: {detail_url}
             blocked.append({"title": cand["title"], "reason": "images_insufficient"})
             continue
             
+        # 카테고리 판별
+        cat_text = " ".join(str(x) for x in ([cand.get("title") or "", draft.get("title") or ""] + list(cand.get("keywords") or [])))
+        category = normalize_sourcing_category(ch, str(draft.get("category") or "")) or classify_category(ch, cat_text)
+        if not category:
+            blocked.append({
+                "title": cand["title"], 
+                "reason": "category_missing"
+            })
+            continue
+            
         # ⑥ upsert
         cost = cand["cost"]
         is_affiliate = (cand.get("wholesale") or {}).get("source") == "aliexpress"
@@ -510,6 +520,7 @@ URL: {detail_url}
             price = max(cost + 100, int(math.ceil(cost * 1.5 / 100.0)) * 100)
         payload = {
             "channel": ch,
+            "category": category,
             "slug": slug,
             "emoji": "",
             "badge": "",
@@ -553,7 +564,8 @@ URL: {detail_url}
                 "title": payload["title"],
                 "cost": cost,
                 "price": price,
-                "images": len(saved_images)
+                "images": len(saved_images),
+                "category": category
             })
         else:
             blocked.append({

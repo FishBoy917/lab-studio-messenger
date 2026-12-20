@@ -55,13 +55,14 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     channel = payload.get("channel")
     if channel in SOURCING_CHANNELS:
         raw_category = (payload.get("category") or "").strip()
-        category = normalize_sourcing_category(channel, raw_category)
-        if not category:
+        if not raw_category:
             errors.append("category")
-        elif category not in sourcing_categories(channel):
-            errors.append("category_not_allowed")
         else:
-            norm["category"] = category
+            category = normalize_sourcing_category(channel, raw_category)
+            if not category or category not in sourcing_categories(channel):
+                errors.append("category_not_allowed")
+            else:
+                norm["category"] = category
 
     slug = payload.get("slug", "").strip()
     if not SLUG_RE.match(slug):
