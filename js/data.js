@@ -5,11 +5,11 @@
 import { $, state, supabase, kstDayStartIso } from './core.js';
 import { renderStats, renderDayStats, renderOffice } from './office.js';
 import { renderThreads, renderChat, renderDeliveries } from './chat.js';
-import { renderIot } from './iot-board.js';
+import { renderIot } from './iot-board.js?v=2';
 import { renderTraffic } from './traffic.js';
 import { renderDev } from './dev.js';
 import { isGemMessage } from './gems.js';
-import { loadIotCommands } from './iot-controls.js';
+import { loadIotCommands } from './iot-controls.js?v=2';
 
 /* ---------- 실시간 ---------- */
 export function setLive(kind, text) {
