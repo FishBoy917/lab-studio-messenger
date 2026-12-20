@@ -147,3 +147,14 @@ async function renderSettings() {
   root.innerHTML = settingsCardsTop(S) + settingsCardsBottom(S);
   settingsBindSave(root, S);
 }
+function settingsSaveJobs(w, v, c, S) {
+  const yt = S['traffic.youtube_scope'] || {}, src = S['traffic.sourcing_scope'] || {};
+  const jobs = [];
+  if (w === 'sourcing.categories') jobs.push(['sourcing.categories', { comma: listS(v('set-src-comma')), commafinds: listS(v('set-src-commafinds')) }]);
+  else if (w === 'news') { jobs.push(['news.channels', { lighthouse: c('set-news-lighthouse'), vector: c('set-news-vector') }]); jobs.push(['news.max_per_run', Math.max(1, Math.min(5, Number(v('set-news-max')) || 2))]); }
+  else if (w === 'produce') { jobs.push(['mp4.auto_approve', c('set-mp4-auto')]); jobs.push(['sns.auto_post', c('set-sns-auto')]); jobs.push(['ledger.auto_private', c('set-ledger-private')]); jobs.push(['ledger.evict_min_views', Math.max(0, Number(v('set-ledger-views')) || 0)]); }
+  else if (w === 'freelancer') { jobs.push(['freelancer.enabled', c('set-fr-enabled')]); jobs.push(['freelancer.min_balance_usd', Number(v('set-fr-min')) || 0]); }
+  else if (w === 'traffic.youtube_scope') jobs.push(['traffic.youtube_scope', { enabled: c('set-yt-enabled'), period_days: Math.max(1, Number(v('set-yt-days')) || 7), channels: SET_CH.map(([k]) => k).filter((k) => c('set-yt-ch-' + k)), metrics: Array.isArray(yt.metrics) ? yt.metrics : ['views', 'watch_time', 'subs'] }]);
+  else if (w === 'traffic.sourcing_scope') jobs.push(['traffic.sourcing_scope', { enabled: c('set-src-enabled'), period_days: Math.max(1, Number(v('set-src-days')) || 7), categories: listS(v('set-src-cats')), metrics: Array.isArray(src.metrics) ? src.metrics : ['views', 'likes', 'comments'] }]);
+  return jobs;
+}
