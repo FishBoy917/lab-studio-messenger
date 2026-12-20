@@ -80,10 +80,10 @@ def _start_task_research(db: DB, task: dict, agent_key: str) -> None:
     if not task.get("from_messenger"):  # 메신저발 지시는 답장의 `[지시 등록: #…]`이 이미 접수 안내 — 중복 줄 생략
         try:
             insert_reply(db, agent_key,
-                         f"[{agent_name} 접수] #{task_id[:8]} {title[:120]} — 조사를 시작합니다.", task_id)
+                         f"[{agent_name}] 맡은 일 확인 — {title[:30]}", task_id)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"[{agent_name}] 접수 메시지 저장 실패 #{task_id[:8]}: {str(error)[:120]}")
-    touch_agent(db, agent_key, "working", f"지시 조사 중 — #{task_id[:8]} {title[:40]}")
+    touch_agent(db, agent_key, "working", f"조사 중 — {title[:20]}")
     log("INFO", f"[{agent_name}] 지시 접수 #{task_id[:8]} → 조사 시작: {title[:70]}")
 
     def _run() -> None:
@@ -140,10 +140,10 @@ def run_pending_task_once(db: DB) -> str:
     if not task.get("from_messenger"):
         try:
             insert_reply(db, agent_key,
-                         f"[{agent_name} 접수] #{task_id[:8]} {title[:120]} — 조사를 시작합니다.", task_id)
+                         f"[{agent_name}] 맡은 일 확인 — {title[:30]}", task_id)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"[{agent_name}] 접수 메시지 저장 실패 #{task_id[:8]}: {str(error)[:120]}")
-    touch_agent(db, agent_key, "working", f"지시 조사 중 — #{task_id[:8]} {title[:40]}")
+    touch_agent(db, agent_key, "working", f"조사 중 — {title[:20]}")
     process_claimed_task(db, task, agent_key)
     return "done"
 
