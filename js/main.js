@@ -7,7 +7,7 @@ import './data.js';
 import './office.js';
 import './chat.js';
 import './gems.js';
-import './tabs.js?v=4';
+import './tabs.js?v=5';
 import './dev.js';
 import './traffic.js';
 import './iot.js';

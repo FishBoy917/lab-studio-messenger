@@ -9,7 +9,7 @@
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
 import { resultBitsHtml } from './week-result-bits.js?v=1';
-import { setTab } from './tabs.js?v=4';
+import { setTab } from './tabs.js?v=5';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const CHANNELS = [
