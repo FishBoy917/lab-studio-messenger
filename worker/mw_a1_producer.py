@@ -1305,6 +1305,11 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                     "cause": cause, "failure_class": fclass,
                     "summary": str(verdict.get("summary") or "")[:200]}
             (transient if fclass == "transient" else skipped).append(item)
+            if fclass != "transient" and cause in ("empty_cut", "no_concrete_number"):
+                if task_id:
+                    db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
+                         f"where id = {lit(task_id)}::uuid and status = 'pending'")
+                _meeting_alert(db, f"🚫 [품질 폐기] {conf['name']} · {topic[:60]} — {item.get('summary', '')[:160]}")
 
     if produced:
         first = produced[0]
@@ -1332,6 +1337,10 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                              "topic": b.get("topic") or "", "slot_key": slot_key,
                              "failure_class": "deterministic", "fail_cause": "meeting_blocked",
                              "skipped": blocked + skipped}}
+    excluded_only = bool(skipped) and all(str(x.get("channel") or "") in AUTO_SOURCE_EXCLUDED for x in skipped)
+    if excluded_only and not produced and not transient and not blocked:
+        return {"status": "done", "note": "자동 수집 제외 채널 — 정상 건너뜀", "link": "",
+                "evidence": {"auto_source_excluded": True, "slot_key": slot_key, "skipped": skipped}}
     return {"status": "skipped", "note": "소재 없음 — [영상제작] 대기 소재가 없습니다", "link": "",
             "evidence": {"no_material": True, "pause_slot": True, "slot_key": slot_key, "skipped": skipped}}
 

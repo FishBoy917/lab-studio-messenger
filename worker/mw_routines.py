@@ -391,7 +391,7 @@ def _post_result_rules(db: DB, plan: dict, run_date: str, status: str, evidence:
         return
     slot_key = plan.get("slot_key") or ""
     detail = plan.get("detail") or {}
-    if evidence.get("no_material"):
+    if evidence.get("no_material") and not evidence.get("auto_source_excluded"):
         orig = str(detail.get("rescheduled_from") or slot_key)
         _alert(db, f"⚠️ [소재 소진] {plan.get('title') or slot_key} ({slot_key}) — [영상제작] 대기 소재가 없어 "
                    f"오늘 공실 보충을 하지 못했습니다. 슬롯을 일시 중지(enabled=false)합니다.")
