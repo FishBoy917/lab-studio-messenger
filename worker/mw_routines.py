@@ -510,11 +510,8 @@ def _run_slot(db: DB, plan: dict, run_date: str, now: datetime, tries_so_far: in
             return
         _finish_run(db, slot_key, run_date, status, note, link, evidence)
         log("INFO", f"루틴 완료 {slot_key} — {status} · {note[:140]!r}")
-        if status == "done" and str(plan.get("once_date") or "").strip():
-            # 일회성(once_date) 슬롯은 완료 후 재실행을 막는다 — 다음 주 같은 요일 재실행 방지
-            db.q("update public.schedule_plan set enabled = false, updated_at = now() "
-                 "where slot_key = " + lit(slot_key) + " and once_date is not null")
-            log("INFO", f"일회성 슬롯 완료 → enabled=false {slot_key}")
+        # 2026-12-20(대표님): once_date 슬롯은 완료 후에도 enabled=true 유지 — tick 이 once != run_date 를 건너뛰므로
+        # 재실행되지 않고, #week 상세에서 완료 결과(MP4 ID·유튜브 ID)를 계속 확인할 수 있다.
         try:  # 2026-12-19: 소재 소진(no_material) → 알림+일시 중지
             _post_result_rules(db, plan, run_date, status, evidence)
         except Exception as rule_error:  # noqa: BLE001
