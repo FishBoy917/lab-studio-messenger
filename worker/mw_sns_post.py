@@ -5,10 +5,12 @@
 1) validate_draft() - SNS 초안 유효성 검사(길이·1인칭 체험담·가격·링크 등)
 2) post_to_threads() - Playwright로 Threads에 실제 게시 시도
 3) post_pending_sns() - mw_routines.tick()에서 호출되는 주 게시 루프
+4) AI 1차 검수 + 대표 승인 게이트 (임시 안정화 기간)
 
 연결:
 - mw_routines.tick() → post_pending_sns() 매 tick 호출
 - mw_sns.py 생성 초안 → 이 모듈이 실제 게시 담당
+- #mp4 결재함 → sns_review_decide RPC 호출
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -26,6 +29,7 @@ import psutil
 from playwright.sync_api import sync_playwright
 
 from mw_core import KST, lit, log
+from mw_gemini import call_gemini
 from mw_messages import insert_reply
 
 
@@ -37,6 +41,97 @@ def _jsonb(value) -> str:
 MIN_GAP_MIN = 5
 MAX_TRIES = 3
 PROFILE_DIR = os.environ.get("LAB_SNS_PROFILE_DIR") or r"D:\LabStudio\chrome-sns-profile"
+APPROVAL_GATE = os.environ.get("LAB_SNS_APPROVAL_GATE", "1").strip() == "1"  # 임시 안정화 기간 기본 ON
+AI_REVIEW_MODEL = "gemini-3.5-flash-lite"  # mw_sns.GEMINI_MODELS 와 동일 계열
+
+# ---------------------------------------------------------------- 오디오·AI 검수
+def video_has_audio(path: str) -> bool:
+    """ffprobe 로 오디오 스트림 유무 확인 — ffprobe 없음/오류는 False."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a",
+             "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=20)
+    except Exception:
+        return False
+    if out.returncode != 0:
+        return False
+    return "audio" in (out.stdout or "").lower()
+
+
+def _video_path_of(row: dict) -> str:
+    kind = str(row.get("kind") or "")
+    if kind not in ("video", "shorts", "reel"):
+        return ""
+    for key in ("video_path", "media_path", "file_path", "path"):
+        if row.get(key):
+            return str(row[key])
+    return ""
+
+
+REVIEW_PERSONA = (
+    "너는 한국어 SNS(Threads) 게시 전 검수자다. "
+    "아래 초안이 그대로 게시돼도 되는지 심사해 JSON 하나만 출력하라."
+)
+
+
+def _extract_json(text: str):
+    s = str(text or "").strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*```$", "", s)
+    i, j = s.find("{"), s.rfind("}")
+    if i < 0 or j <= i:
+        return None
+    try:
+        return json.loads(s[i:j + 1])
+    except Exception:
+        return None
+
+
+def ai_review_draft(row: dict) -> dict | None:
+    """마크(내용·톤)·모아(금기·대가성·링크) 1차 AI 검수 — 통과 dict 또는 None(파싱/호출 실패)."""
+    payload = {
+        "kind": row.get("kind") or "",
+        "topic": row.get("topic") or "",
+        "body": row.get("body") or "",
+        "link_url": row.get("link_url") or "",
+        "channel": row.get("channel") or "",
+    }
+    user_text = (
+        "검사 항목:\n"
+        "(a) 허위·과장·효과 보장·근거 없는 수치 없음\n"
+        "(b) 1인칭 체험담('제가 해봤어요'·'덕분에') 없음\n"
+        "(c) 존댓말·담백한 톤 유지\n"
+        "(d) daily 는 가격·상품명·URL·구매 유도 없음 / ad 는 '수수료를 받습니다' 대가성 문구 포함 + 본문에 link_url 포함\n"
+        "(e) 해시태그 daily ≤2\n"
+        "(f) topic·body 모순 없음\n\n"
+        "출력 JSON 형식: {\"pass\": true|false, \"summary\": \"한 문장\", \"issues\": [\"...\"]}\n\n"
+        "초안:\n" + json.dumps(payload, ensure_ascii=False)
+    )
+    try:
+        raw = call_gemini(AI_REVIEW_MODEL, REVIEW_PERSONA, user_text)
+    except Exception:
+        return None
+    data = _extract_json(raw)
+    if not isinstance(data, dict):
+        return None
+    passed = data.get("pass")
+    if isinstance(passed, str):
+        passed = passed.strip().lower() in ("true", "1", "yes", "pass")
+    if not isinstance(passed, bool):
+        return None
+    issues = data.get("issues")
+    if not isinstance(issues, list):
+        issues = [str(issues)] if issues else []
+    return {
+        "at": datetime.now(KST).isoformat(),
+        "model": AI_REVIEW_MODEL,
+        "by": "마크·모아 (Gemini flash-lite)",
+        "pass": passed,
+        "summary": str(data.get("summary") or "").strip(),
+        "issues": [str(x) for x in issues][:20],
+    }
+
 
 # ---------------------------------------------------------------- 페이지 분류
 def classify_page(url: str, text: str) -> str:
@@ -186,40 +281,67 @@ def candidate_sql(run_date: str) -> str:
             f"and coalesce((evidence->>'post_tries')::int, 0) < 3 "
             f"order by created_at asc limit 1")
 
-# ---------------------------------------------------------------- 주 게시 루프
-def post_pending_sns(db, run_date: str, now: datetime) -> int:
-    """대기 중인 SNS 게시 처리 — 처리 건수 반환."""
-    # 최소 게시 간격 확인
+
+def approved_sql(run_date: str) -> str:
+    """대표 승인(approved) 게시 대기 후보 조회 SQL."""
+    return (f"select id::text, slot_key, channel, platform, kind, topic, body, link_url, source, "
+            f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
+            f"where status='approved' and platform='threads' and kind in ('daily','ad') "
+            f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
+            f"or (source='followup' and (created_at at time zone 'Asia/Seoul')::date = {lit(run_date)}::date) ) "
+            f"order by created_at asc limit 1")
+
+
+def _gap_ok(db, now: datetime) -> bool:
     last_at = db.q("select coalesce(max((evidence->'post'->>'at')::timestamptz), null) as last_at "
                    "from public.sns_logs where status='posted'")
     if last_at and isinstance(last_at, list) and last_at[0].get("last_at"):
         last = datetime.fromisoformat(str(last_at[0]["last_at"])).astimezone(KST)
         if (now - last) < timedelta(minutes=MIN_GAP_MIN):
-            return 0
-    
-    # 후보 조회
-    row = db.q(candidate_sql(run_date))
-    if not row or not isinstance(row, list) or not row[0]:
-        return 0
-    row = row[0]
-    
-    # 초안 검증
-    valid, reason = validate_draft(row)
-    if not valid:
-        db.q(f"update public.sns_logs set status='skipped', evidence=coalesce(evidence,'{{}}'::jsonb) || "
-             f"{_jsonb({'decision': f'skipped_{reason}'})} where id={lit(row['id'])}")
-        return 1
-    
-    # 중복 주제 확인
-    if is_duplicate_topic(db, row.get("topic"), now):
-        db.q(f"update public.sns_logs set status='skipped', evidence=coalesce(evidence,'{{}}'::jsonb) || "
-             f"{_jsonb({'decision': 'skipped_duplicate'})} where id={lit(row['id'])}")
-        return 1
-    
-    # 게시 시도
+            return False
+    return True
+
+
+def _skip_row(db, row: dict, decision: str, extra: dict | None = None) -> None:
+    ev = {"decision": decision}
+    if extra:
+        ev.update(extra)
+    db.q(f"update public.sns_logs set status='skipped', evidence=coalesce(evidence,'{{}}'::jsonb) || "
+         f"{_jsonb(ev)} where id={lit(row['id'])}")
+
+
+def _notify_ai_rejected(db, row: dict, now: datetime, review: dict) -> None:
+    try:
+        already = db.q(
+            "select 1 from public.sns_logs where evidence->>'decision'='skipped_ai_review' "
+            "and evidence->>'rejected_date'=" + lit(now.date().isoformat()) +
+            " and id<>" + lit(row.get("id")) + " limit 1")
+    except Exception:
+        already = []
+    if already:
+        return
+    summary = str((review or {}).get("summary") or "사유 미상")[:300]
+    try:
+        insert_reply(db, "ruda", f"[홍보] SNS 초안 1차 검수 반려 — {summary}", None)
+    except Exception:
+        pass
+
+
+def _review_failure(db, row: dict, now: datetime) -> int:
+    ev = row.get("evidence") or {}
+    tries = int(ev.get("review_error_tries") or 0) + 1
+    patch = {"review_error_tries": tries}
+    if tries >= 3:
+        patch["review_error"] = {"at": now.isoformat(), "model": AI_REVIEW_MODEL, "tries": tries}
+    db.q(f"update public.sns_logs set evidence=coalesce(evidence,'{{}}'::jsonb) || "
+         f"{_jsonb(patch)} where id={lit(row['id'])}")
+    return 0
+
+
+def _finish_post(db, row: dict, now: datetime) -> int:
     result = post_to_threads(row["body"])
     tries = int((row.get("evidence") or {}).get("post_tries") or 0) + 1
-    
+
     if result.get("ok"):
         db.q(f"update public.sns_logs set status='posted', posted_url={lit(result['url'])}, "
              f"evidence=evidence || {_jsonb({'post': {'at': now.isoformat(), 'url': result['url'], 'method': 'playwright'}})} "
@@ -234,7 +356,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
         ]}
         if not alerted:
             ev["alerted_at"] = now.isoformat()
-            insert_reply(db, "ruda", 
+            insert_reply(db, "ruda",
                 f"[홍보] Threads 자동 게시 막힘 — {result['blocked']}. "
                 f"서버 크롬 프로필({PROFILE_DIR}) threads.com 로그인이 필요합니다.", None)
         db.q(f"update public.sns_logs set status='blocked', evidence=coalesce(evidence,'{{}}'::jsonb) || "
@@ -247,8 +369,77 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
         else:
             db.q(f"update public.sns_logs set evidence=coalesce(evidence,'{{}}'::jsonb) || "
                  f"{_jsonb(ev)} where id={lit(row['id'])}")
-    
+
     return 1
+
+
+# ---------------------------------------------------------------- 주 게시 루프
+def post_pending_sns(db, run_date: str, now: datetime) -> int:
+    """대기 중인 SNS 게시 처리 — 처리 건수 반환."""
+    if APPROVAL_GATE:
+        # (A) AI 1차 검수 단계 — draft 후보 1건
+        rows = db.q(candidate_sql(run_date))
+        row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
+        if row:
+            valid, reason = validate_draft(row)
+            if not valid:
+                _skip_row(db, row, f"skipped_{reason}")
+                return 1
+            if is_duplicate_topic(db, row.get("topic"), now):
+                _skip_row(db, row, "skipped_duplicate")
+                return 1
+            review = ai_review_draft(row)
+            if review is None:
+                return _review_failure(db, row, now)
+            if not review.get("pass"):
+                _notify_ai_rejected(db, row, now, review)
+                _skip_row(db, row, "skipped_ai_review", {
+                    "review": review, "rejected_date": now.date().isoformat()})
+                return 1
+            if _video_path_of(row) or str(row.get("kind") or "") in ("video", "shorts", "reel"):
+                if not video_has_audio(_video_path_of(row)):
+                    _skip_row(db, row, "skipped_no_audio", {"review": review})
+                    return 1
+            db.q(f"update public.sns_logs set status='pending', evidence=coalesce(evidence,'{{}}'::jsonb) || "
+                 f"{_jsonb({'review': review, 'pending_at': now.isoformat()})} where id={lit(row['id'])}")
+            return 1
+
+        # (B) 대표 승인(approved) 게시 단계
+        rows = db.q(approved_sql(run_date))
+        row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
+        if not row:
+            return 0
+        if not _gap_ok(db, now):
+            return 0
+        return _finish_post(db, row, now)
+
+    # APPROVAL_GATE=0 — AI 검수 통과 후 즉시 게시 (기존 즉시 게시 흐름 + AI 검수)
+    if not _gap_ok(db, now):
+        return 0
+    rows = db.q(candidate_sql(run_date))
+    row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
+    if not row:
+        return 0
+    valid, reason = validate_draft(row)
+    if not valid:
+        _skip_row(db, row, f"skipped_{reason}")
+        return 1
+    if is_duplicate_topic(db, row.get("topic"), now):
+        _skip_row(db, row, "skipped_duplicate")
+        return 1
+    review = ai_review_draft(row)
+    if review is None:
+        return _review_failure(db, row, now)
+    if not review.get("pass"):
+        _notify_ai_rejected(db, row, now, review)
+        _skip_row(db, row, "skipped_ai_review", {
+            "review": review, "rejected_date": now.date().isoformat()})
+        return 1
+    if _video_path_of(row) or str(row.get("kind") or "") in ("video", "shorts", "reel"):
+        if not video_has_audio(_video_path_of(row)):
+            _skip_row(db, row, "skipped_no_audio", {"review": review})
+            return 1
+    return _finish_post(db, row, now)
 
 # ---------------------------------------------------------------- CLI
 def main(argv=None):
@@ -265,11 +456,16 @@ def main(argv=None):
     if args.dry:
         row = db.q(candidate_sql(now.date().isoformat()))
         candidate = row[0] if row else None
+        review_result = None
         if candidate:
             valid, reason = validate_draft(candidate)
             candidate["valid"] = valid
             candidate["valid_reason"] = reason
-        print(json.dumps({"ok": True, "now": now.isoformat(), "candidate": candidate}, 
+            if valid:
+                review_result = ai_review_draft(candidate)
+            candidate["review"] = review_result
+        print(json.dumps({"ok": True, "now": now.isoformat(), "candidate": candidate,
+                          "review_result": review_result},
                          ensure_ascii=False, indent=2))
         return 0
     
