@@ -118,3 +118,9 @@ async function saveS(key, val) {
     return '저장하지 못했습니다: ' + String(err && err.message ? err.message : err);
   }
 }
+function settingsCardsTop(S) {
+  const cat = S['sourcing.categories'] || {}, nch = S['news.channels'] || {};
+  return (cardS('① 채널별 소싱 카테고리', '쉼표로 구분해 적습니다.', inpS('set-src-comma', '쉼표의자리 카테고리', csvS(cat.comma)) + inpS('set-src-commafinds', '쉼표 직구템 카테고리', csvS(cat.commafinds)), 'sourcing.categories') +
+    cardS('② 뉴스 범위·건수', '뉴스 이슈를 모을 채널과 한 번에 다룰 건수입니다.', '<div class="set-chks">' + bac('set-news-lighthouse', '등대지기', nch.lighthouse !== false) + bac('set-news-vector', '벡터 라이더 랩', nch.vector !== false) + '</div>' + inpS('set-news-max', '한 번에 다룰 건수 (1~5)', numS(S['news.max_per_run'], 2), ' type="number" min="1" max="5"'), 'news') +
+    cardS('③ 제작·공개 스위치', '자동으로 처리할지 직접 결재할지 고릅니다.', '<div class="set-chks">' + bac('set-mp4-auto', '영상 자동 승인 — 끄면 직접 결재', S['mp4.auto_approve'] === true) + bac('set-sns-auto', 'SNS 자동 게시 — 끄면 직접 결재', S['sns.auto_post'] === true) + bac('set-ledger-private', 'D+3 퇴출 영상 자동 비공개', S['ledger.auto_private'] === true) + '</div>' + inpS('set-ledger-views', 'D+3 퇴출 기준 조회수', numS(S['ledger.evict_min_views'], 300), ' type="number" min="0"'), 'produce'));
+}
