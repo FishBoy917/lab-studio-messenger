@@ -1,0 +1,355 @@
+# -*- coding: utf-8 -*-
+"""mw_pillow_chart.py — 눈깜빡 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-20)
+
+· 템플릿 8종: ebbinghaus(기본 폴백) · muller_lyer · hering · ponzo · frazer_spiral ·
+  checker_shadow · necker_cube · penrose_triangle
+· 1080×1920 세로 JPEG. 3컷 구성은 같은 도표를 '전체 → 확대 → 더 확대' 로 크롭해 만든다
+  (generate_chart = 전체 1컷, generate_chart_zoom(cut=1|2) = 확대 컷).
+· 생성 수치(템플릿 · 파라미터 · 정답 · prompt_hint · seed · sha256)를 evidence 로 남긴다 →
+  마크 Vision 검수(QM)가 화면과 이 기록을 대조한다.
+· 도표 안에는 정답 문구를 그리지 않는다(글자 자체를 넣지 않음). 정답은 대본·자막·evidence 로만.
+· 같은 seed → 같은 그림(재현 가능).
+"""
+import hashlib
+import json
+import math
+import random
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+W, H = 1080, 1920
+BG = (242, 239, 232)
+INK = (28, 30, 36)
+ACCENT = (226, 120, 40)
+ACCENT2 = (58, 116, 196)
+LIGHT = (248, 248, 248)
+TEMPLATE_VERSION = "2026-12-20.v1"
+
+
+def _lum(rgb, alpha):
+    """밝은 RGB 에 검은 그림자 alpha(0~255) 합성 결과 RGB(정수)."""
+    a = alpha / 255.0
+    return tuple(int(round(c * (1 - a))) for c in rgb)
+
+
+# ============================================================ 템플릿별 그리기
+
+def _new_canvas(color=BG):
+    img = Image.new("RGB", (W, H), color)
+    return img, ImageDraw.Draw(img)
+
+
+def _draw_ebbinghaus(rng, p):
+    """에빙하우스 원 크기 착시 — 가운데 두 원(같은 반지름)이 주변 원 크기에 따라 달라 보인다."""
+    img, d = _new_canvas()
+    cy = H // 2 - 60
+    cx_l, cx_r = 380, 680
+    for i in range(p["left_surround_count"]):
+        a = 2 * math.pi * i / p["left_surround_count"]
+        x = cx_l + p["left_surround_dist"] * math.cos(a)
+        y = cy + p["left_surround_dist"] * math.sin(a)
+        r = p["left_surround_radius"]
+        d.ellipse((x - r, y - r, x + r, y + r), outline=ACCENT2, width=5)
+    for i in range(p["right_surround_count"]):
+        a = 2 * math.pi * i / p["right_surround_count"]
+        x = cx_r + p["right_surround_dist"] * math.cos(a)
+        y = cy + p["right_surround_dist"] * math.sin(a)
+        r = p["right_surround_radius"]
+        d.ellipse((x - r, y - r, x + r, y + r), outline=ACCENT, width=5)
+    for cx in (cx_l, cx_r):
+        r = p["center_radius"]
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=LIGHT, outline=INK, width=7)
+    return img
+
+
+def _draw_muller_lyer(rng, p):
+    """뮐러-라이어 선분 착시 — 깃(화살촉) 방향이 달라 두 가로선이 다르게 보인다(실제 길이 같음)."""
+    img, d = _new_canvas()
+    cx = W // 2
+    half = p["shaft_length"] / 2
+    f = p["fin_length"]
+    ang = math.radians(p["fin_angle_deg"])
+    dx, dy = f * math.cos(ang), f * math.sin(ang)
+    for y, outward in ((p["y_top"], True), (p["y_bottom"], False)):
+        d.line((cx - half, y, cx + half, y), fill=INK, width=11)
+        for sx in (-1, 1):
+            x0 = cx + sx * half
+            fx = sx * (dx if outward else -dx)
+            d.line((x0, y, x0 + fx, y - dy), fill=ACCENT2, width=8)
+            d.line((x0, y, x0 + fx, y + dy), fill=ACCENT2, width=8)
+    return img
+
+
+def _draw_hering(rng, p):
+    """헤링 착시 — 방사선 배경 위의 두 세로선은 실제로 곧은 평행선이다."""
+    img, d = _new_canvas()
+    cx, cy = W // 2, H // 2
+    for i in range(p["radial_count"]):
+        a = math.pi * i / p["radial_count"]
+        dx, dy = 1500 * math.cos(a), 1500 * math.sin(a)
+        d.line((cx - dx, cy - dy, cx + dx, cy + dy), fill=(176, 180, 188), width=4)
+    half = p["line_length"] / 2
+    for x in p["line_x"]:
+        d.line((x, cy - half, x, cy + half), fill=INK, width=13)
+    return img
+
+
+def _draw_ponzo(rng, p):
+    """폰조 착시 — 수렴하는 기찻길 위 같은 길이의 두 막대가 위쪽이 더 길어 보인다."""
+    img, d = _new_canvas()
+    cx = W // 2
+    vx, vy = cx, p["vanishing_y"]
+    d.line((vx, vy, 130, 1770), fill=(186, 188, 194), width=9)
+    d.line((vx, vy, W - 130, 1770), fill=(186, 188, 194), width=9)
+    half = p["bar_length"] / 2
+    for y, col in ((p["bar_y_top"], ACCENT2), (p["bar_y_bottom"], ACCENT2)):
+        d.rectangle((cx - half, y - p["bar_half_height"], cx + half, y + p["bar_half_height"]), fill=col)
+    return img
+
+
+def _draw_frazer_spiral(rng, p):
+    """프레이저 나선 착시 — 동심원(나선 아님)이 나선으로 보인다."""
+    img, d = _new_canvas()
+    cx, cy = W // 2, H // 2
+    for i in range(p["ring_count"]):
+        r = p["max_radius"] - i * p["ring_gap"]
+        if r < 34:
+            break
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=INK, width=4)
+        n = max(12, int(2 * math.pi * r / 34))
+        for j in range(n):
+            a = 2 * math.pi * j / n + i * 0.09
+            x, y = cx + r * math.cos(a), cy + r * math.sin(a)
+            rr = 8
+            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=BG, outline=(92, 94, 100), width=2)
+    return img
+
+
+def _draw_checker_shadow(rng, p):
+    """체커 그림자 착시 — 그림자 밖 어두운 칸 A 와 그림자 안 밝은 칸 B 는 같은 회색이다."""
+    img, d = _new_canvas((235, 235, 235))
+    sq = int(p["square_px"])
+    cols = rows = int(p["grid"])
+    x0 = (W - sq * cols) // 2
+    y0 = (H - sq * rows) // 2 - 80
+    dark_rgb = (120, 120, 122)
+    light_rgb = (235, 235, 235)
+    for r in range(rows):
+        for c in range(cols):
+            fill = dark_rgb if (r + c) % 2 == 0 else light_rgb
+            d.rectangle((x0 + c * sq, y0 + r * sq, x0 + (c + 1) * sq - 1, y0 + (r + 1) * sq - 1), fill=fill)
+    ar, ac = int(p["a_index"][0]), int(p["a_index"][1])
+    br, bc = int(p["b_index"][0]), int(p["b_index"][1])
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    sx0 = x0 + (bc - 1) * sq
+    sy0 = y0 + (br - 1) * sq
+    od.ellipse((sx0, sy0, sx0 + sq * 3.2, sy0 + sq * 3.2), fill=(0, 0, 0, int(p["shadow_alpha"])))
+    img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+    d = ImageDraw.Draw(img)
+    for (rr, cc), col in (((ar, ac), ACCENT2), ((br, bc), ACCENT)):
+        bx, by = x0 + cc * sq, y0 + rr * sq
+        d.rectangle((bx, by, bx + sq - 1, by + sq - 1), outline=col, width=6)
+    return img
+
+
+def _draw_necker_cube(rng, p):
+    """네커 정육면체 — 앞뒤 어느 면이 앞인지 뒤집혀 보이는 선화."""
+    img, d = _new_canvas()
+    cx, cy = W // 2, H // 2 - 40
+    e = p["edge"]
+    ox, oy = p["offset"]
+    front = [(cx - e, cy - e), (cx + e, cy - e), (cx + e, cy + e), (cx - e, cy + e)]
+    back = [(x + ox, y - oy) for x, y in front]
+    for pts in (front, back):
+        d.line(pts + [pts[0]], fill=INK, width=p["line_width"])
+    for (x1, y1), (x2, y2) in zip(front, back):
+        d.line((x1, y1, x2, y2), fill=INK, width=p["line_width"])
+    return img
+
+
+def _draw_penrose_triangle(rng, p):
+    """펜로즈 불가능 삼각형 — 세 막대가 순환하며 이어져 불가능한 입체로 보인다."""
+    img, d = _new_canvas()
+
+    def bar(a, b, width, start, end, fill=INK):
+        x1, y1 = a
+        x2, y2 = b
+        dx, dy = x2 - x1, y2 - y1
+        length = math.hypot(dx, dy)
+        ux, uy = dx / length, dy / length
+        nx, ny = -uy, ux
+        ax, ay = x1 + dx * start, y1 + dy * start
+        bx, by = x1 + dx * end, y1 + dy * end
+        h = width / 2.0
+        poly = [(ax + nx * h, ay + ny * h), (bx + nx * h, by + ny * h),
+                (bx - nx * h, by - ny * h), (ax - nx * h, ay - ny * h)]
+        d.polygon(poly, fill=fill, outline=BG)
+        d.line(poly + [poly[0]], fill=INK, width=6)
+
+    a = (540, 460)
+    b = (170, 1510)
+    c = (910, 1510)
+    width = p["bar_width"]
+    bar(a, b, width, 0.0, 0.90, fill=INK)
+    bar(b, c, width, 0.0, 0.93, fill=(70, 74, 82))
+    bar(c, a, width, 0.0, 0.78, fill=(150, 154, 162))
+    # 안쪽 삼각형 구멍
+    cx, cy = 540, 1130
+    hole = [(cx, cy - p["hole_radius"]), (cx - p["hole_radius"] * 0.9, cy + p["hole_radius"] * 0.65),
+            (cx + p["hole_radius"] * 0.9, cy + p["hole_radius"] * 0.65)]
+    d.polygon(hole, fill=BG)
+    return img
+
+
+CHARTS = {
+    "ebbinghaus": {
+        "defaults": {"center_radius": 110, "left_surround_radius": 170, "left_surround_count": 6,
+                     "left_surround_dist": 345, "right_surround_radius": 52, "right_surround_count": 8,
+                     "right_surround_dist": 190},
+        "draw": _draw_ebbinghaus,
+        "answer": "두 가운데 원은 같은 크기(반지름 110px)입니다.",
+        "prompt_hint": "ebbinghaus illusion, two equal center circles surrounded by large left circles and small right circles, clean infographic",
+    },
+    "muller_lyer": {
+        "defaults": {"shaft_length": 520, "fin_length": 120, "fin_angle_deg": 35, "y_top": 780, "y_bottom": 1140},
+        "draw": _draw_muller_lyer,
+        "answer": "두 가로선은 같은 길이(520px)입니다.",
+        "prompt_hint": "muller lyer illusion, two horizontal lines of equal length, fins pointing outward on top and inward on bottom",
+    },
+    "hering": {
+        "defaults": {"line_x": [420, 660], "line_length": 900, "radial_count": 24},
+        "draw": _draw_hering,
+        "answer": "두 세로선은 평행한 직선입니다.",
+        "prompt_hint": "hering illusion, two straight parallel vertical lines on a radial line background",
+    },
+    "ponzo": {
+        "defaults": {"bar_length": 360, "bar_half_height": 20, "bar_y_top": 820, "bar_y_bottom": 1340,
+                     "vanishing_y": 320},
+        "draw": _draw_ponzo,
+        "answer": "두 막대는 같은 길이(360px)입니다.",
+        "prompt_hint": "ponzo illusion, two equal horizontal bars over converging railway perspective lines",
+    },
+    "frazer_spiral": {
+        "defaults": {"ring_count": 14, "max_radius": 430, "ring_gap": 30},
+        "draw": _draw_frazer_spiral,
+        "answer": "동심원입니다 — 나선이 아닙니다.",
+        "prompt_hint": "frazer spiral illusion, concentric circles with small ring texture that look like a spiral",
+    },
+    "checker_shadow": {
+        "defaults": {"square_px": 120, "grid": 6, "a_index": [2, 2], "b_index": [4, 5], "shadow_alpha": 125},
+        "draw": _draw_checker_shadow,
+        "answer": "A와 B 사각형은 같은 회색(RGB 120,120,122)입니다.",
+        "prompt_hint": "checker shadow illusion, checkerboard with a soft circular shadow, marked squares A and B are the same gray",
+    },
+    "necker_cube": {
+        "defaults": {"edge": 280, "offset": [150, 120], "line_width": 9},
+        "draw": _draw_necker_cube,
+        "answer": "앞뒤가 뒤집혀 보이는 네커 정육면체 선화입니다.",
+        "prompt_hint": "necker cube wireframe line drawing on plain background, ambiguous depth",
+    },
+    "penrose_triangle": {
+        "defaults": {"bar_width": 92, "hole_radius": 150},
+        "draw": _draw_penrose_triangle,
+        "answer": "실제로는 만들 수 없는 펜로즈 불가능 삼각형입니다.",
+        "prompt_hint": "penrose impossible triangle, three connected beams, clean geometric infographic",
+    },
+}
+
+CHART_HINTS = (
+    ("ebbinghaus", ("ebbinghaus", "에빙하우스", "원 크기", "circle size")),
+    ("muller_lyer", ("muller", "뮐러", "라이어", "선분", "화살", "line length")),
+    ("hering", ("hering", "헤링", "방사선", "parallel")),
+    ("ponzo", ("ponzo", "폰조", "기찻길", "막대", "railway")),
+    ("frazer_spiral", ("frazer", "프레이저", "나선", "spiral", "동심원")),
+    ("checker_shadow", ("checker", "체커", "그림자", "same gray", "회색")),
+    ("necker_cube", ("necker", "네커", "정육면체", "cube")),
+    ("penrose_triangle", ("penrose", "펜로즈", "불가능", "impossible", "triangle")),
+)
+
+
+def chart_types() -> list:
+    return list(CHARTS.keys())
+
+
+def pick_chart(topic: str = "", memo: str = "", seed: int = 0) -> str:
+    """주제·메모에서 도표 종류를 고른다 — 힌트가 없으면 seed 로 고르고, 그래도 없으면 ebbinghaus."""
+    text = (str(topic or "") + " " + str(memo or "")).lower()
+    for key, words in CHART_HINTS:
+        if any(w in text for w in words):
+            return key
+    if seed:
+        keys = list(CHARTS.keys())
+        return keys[int(seed) % len(keys)]
+    return "ebbinghaus"
+
+
+def _render(chart_type: str, seed: int = 0):
+    key = chart_type if chart_type in CHARTS else "ebbinghaus"
+    params = dict(CHARTS[key]["defaults"])
+    params["seed"] = int(seed or 0)
+    rng = random.Random(int(seed or 0) + sum(ord(c) for c in key))
+    img = CHARTS[key]["draw"](rng, params).convert("RGB")
+    return key, params, img
+
+
+def _evidence(key, params, answer_hint, img_path, extra=None):
+    raw = img_path.read_bytes()
+    ev = {"type": key, "parameters": params, "answer": CHARTS[key]["answer"],
+          "prompt_hint": CHARTS[key]["prompt_hint"], "width": W, "height": H,
+          "template_version": TEMPLATE_VERSION, "seed": int(params.get("seed") or 0),
+          "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(img_path)}
+    if extra:
+        ev["parameters"] = dict(params, **extra)
+    return ev
+
+
+def generate_chart(chart_type: str, out_path, seed: int = 0) -> dict:
+    """전체 1컷(1080×1920 JPEG) 생성 → evidence dict 반환."""
+    key, params, img = _render(chart_type, seed)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out, "JPEG", quality=95)
+    return _evidence(key, params, CHART_HINTS, out)
+
+
+def generate_chart_zoom(chart_type: str, out_path, seed: int = 0, cut: int = 1) -> dict:
+    """확대 컷(cut 1=1.35배, 2=1.9배) — 같은 도표를 중앙 기준으로 잘라 다시 저장."""
+    key, params, img = _render(chart_type, seed)
+    zoom = 1.35 if int(cut) == 1 else 1.9
+    side = int(round(W / zoom))
+    cx = W // 2
+    cy = int(H * 0.44)
+    x0 = max(0, min(W - side, cx - side // 2))
+    y0 = max(0, min(H - side, cy - side // 2))
+    crop = img.crop((x0, y0, x0 + side, y0 + side)).resize((W, H), Image.LANCZOS)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    crop.save(out, "JPEG", quality=95)
+    return _evidence(key, params, CHART_HINTS, out, extra={"zoom": zoom, "cut": int(cut), "crop_box": [x0, y0, side]})
+
+
+def validate_evidence(ev: dict, path: str = "") -> list:
+    """자동 코드 검증 — 문제 목록(빈 목록이면 통과). OCR 없이 스키마·수치만 본다."""
+    problems = []
+    if not isinstance(ev, dict):
+        return ["evidence 없음"]
+    key = str(ev.get("type") or "")
+    if key not in CHARTS:
+        problems.append("type")
+    if ev.get("template_version") != TEMPLATE_VERSION:
+        problems.append("template_version")
+    if not str(ev.get("answer") or "").strip():
+        problems.append("answer")
+    params = ev.get("parameters")
+    if not isinstance(params, dict) or not params:
+        problems.append("parameters")
+    else:
+        for k in (CHARTS.get(key) or {}).get("defaults") or {}:
+            if k not in params:
+                problems.append("param:" + k)
+    p = Path(path or ev.get("path") or "")
+    if not p.is_file() or p.stat().st_size < 4000:
+        problems.append("file")
+    return problems
