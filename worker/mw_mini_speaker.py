@@ -149,6 +149,51 @@ def execute_command(cmd: dict) -> tuple[bool, str]:
             pass
 
 
+def apply_night_volume() -> tuple[bool, str]:
+    """22:30 심야 볼륨 자동 전환(내부 자동 경로) — night_blocked 와 무관하게 40% 초과일 때만 40%로 낮춘다. 음소거는 건드리지 않는다."""
+    try:
+        import pychromecast
+    except Exception as error:  # noqa: BLE001
+        return False, f"pychromecast 를 불러오지 못했습니다: {error}"
+    try:
+        ccs, browser = pychromecast.get_chromecasts(timeout=DISCOVER_TIMEOUT)
+    except Exception as error:  # noqa: BLE001
+        return False, f"구글 미니 탐색 실패: {error}"
+    try:
+        if not ccs:
+            return False, "같은 Wi-Fi에서 구글 미니 스피커를 찾지 못했습니다(전원·Wi-Fi 확인)."
+        cc = _pick_device(ccs)
+        name = getattr(cc.cast_info, "friendly_name", "") or "구글 미니"
+        try:
+            cc.wait(timeout=10)
+        except Exception as error:  # noqa: BLE001
+            return False, f"{name} 연결 실패: {error}"
+        try:
+            level = getattr(cc.status, "volume_level", None)
+        except Exception:  # noqa: BLE001
+            level = None
+        before = round(level * 100) if isinstance(level, (int, float)) else None
+        if before is not None and before <= NIGHT_VOLUME:
+            return True, f"{name} 이미 심야 볼륨 이하({before}%) — 그대로 둠"
+        try:
+            cc.set_volume(NIGHT_VOLUME / 100.0)
+        except Exception as error:  # noqa: BLE001
+            return False, f"{name} 볼륨 변경 실패: {error}"
+        time.sleep(1.0)
+        try:
+            after = round(getattr(cc.status, "volume_level", NIGHT_VOLUME / 100.0) * 100)
+        except Exception:  # noqa: BLE001
+            after = NIGHT_VOLUME
+        was = f"{before}%" if before is not None else "?"
+        return True, f"{name} 심야 볼륨 {was} → {after}% 자동 전환"
+    finally:
+        try:
+            if browser is not None:
+                browser.stop_discovery()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def run_once(db: DB) -> int:
     """대기 중인 mini_speaker_volume 명령을 집어 실행하고 결과를 기록한다."""
     commands = claim_commands(db)
