@@ -328,8 +328,9 @@ def _assign_pool_product(db, slot_key: str, plan: dict, ch: str) -> dict:
 def _request_moa_sourcing(db, plan: dict, slot_key: str, ch: str, now: datetime) -> dict:
     """긴급 편성 쇼핑 슬롯 — 합격 상품 풀이 비어 있으면 모아에게 소싱 태스크 1건 등록(같은 슬롯 중복 등록 안 함)."""
     title = ("[" + "소싱] " + ch + " 긴급 편성 풀 보충 — " + slot_key)[:180]
-    exists = db.q("select 1 from public.tasks where status in ('pending','in_progress') and assignee = '모아' and description like "
-                  + lit("%" + slot_key + "%"))
+    exists = db.q("select 1 from public.tasks where assignee = '모아' and description like "
+                  + lit("%" + slot_key + "%")
+                  + " and (status in ('pending','in_progress') or created_at > now() - interval '30 minutes')")
     if not (isinstance(exists, list) and exists):
         marker = "[SOURCING_" + "TASK] "
         desc = ("긴급 편성 슬롯(" + slot_key + ") 상품 풀이 비어 있음 — 합격 상품 1건 이상 소싱해 commerce_products 에 저장해 주세요. "
