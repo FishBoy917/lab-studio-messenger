@@ -3,7 +3,7 @@
    연결: iot.js(sendIotCommand→loadIotCommands) · iot-board.js(renderIotAutomation/renderIotSeasonals)
    ===================================================================== */
 import { $, state, supabase, onEl, shortWhen } from './core.js';
-import { IOT_LIFE_MODES, IOT_KIND_LABELS, iotCmdTitle, setIotStatus, sendIotCommand, toggleIotDevice, renderIotControls } from './iot.js';
+import { IOT_LIFE_MODES, IOT_KIND_LABELS, iotCmdTitle, setIotStatus, sendIotCommand, toggleIotDevice, renderIotControls, miniSpeakerNightBlocked } from './iot.js?v=2';
 
 /* ---------- IoT 원격 제어 입력기 ---------- */
 onEl("life-btns", "click", (e) => {
@@ -74,11 +74,8 @@ onEl("spk-stop", "click", () => {
 /* ---------- 🔊 구글 미니 스피커 로컬 볼륨 (미니PC Chromecast) ----------
    빅스비(클라우드)와 별도로 집 Wi-Fi 안 미니PC가 pychromecast로 실행한다.
    KST 22:30~07:00은 화면에서 먼저 막고(야간 소음 방지), DB·워커도 같은 시간을 막는다. */
-function miniSpeakerNightBlocked() {
-  const kst = new Date(Date.now() + 9 * 3600 * 1000);
-  const mins = kst.getUTCHours() * 60 + kst.getUTCMinutes();
-  return mins >= 22 * 60 + 30 || mins < 7 * 60;
-}
+const MINI_NIGHT_TEXT = "🌙 야간 잠금 (22:30~07:00 · 40%)";
+const MINI_BUTTON_IDS = ["mini-spk-apply", "mini-spk-down", "mini-spk-mute"];
 
 function miniSpeakerVolume() {
   if (!Number.isFinite(state.miniVolume)) state.miniVolume = 45;
