@@ -813,6 +813,43 @@ function syncEmergencyChannel() {
   if (errEl) errEl.textContent = '';
 }
 
+function updateEmgWhen() {
+  const when = $('emg-when');
+  if (!when) return;
+  const d = state.emg.date;
+  if (state.emg.startMin == null) {
+    when.textContent = dateLabel(d) + ' · 가능한 시작 시각이 없어 편성할 수 없습니다';
+    return;
+  }
+  const s = Number(state.emg.startMin);
+  when.textContent = dateLabel(d) + ' ' + fmtHM(s) + ' ~ ' + fmtHM(Math.min(s + 60, 1439))
+    + ' · 빈 슬롯에 긴급 영상제작을 편성합니다';
+}
+
+function renderEmgTimes(dateStr, hour) {
+  const timesEl = $('emg-times');
+  const saveBtn = $('emg-save');
+  state.emg.startMin = null;
+  if (!timesEl) return;
+  const res = allowedStartMins(dateStr, 60, null);
+  const mins = res.mins;
+  if (!mins.length) {
+    const msg = res.reason === 'today-none' ? '오늘 남은 시간에 가능한 시작 시각이 없습니다.'
+      : '그 날 다른 영상제작 일정과 겹치지 않는 시각이 없습니다.';
+    timesEl.innerHTML = '<div class="wk-times-empty" role="status">' + esc(msg) + '</div>';
+    if (saveBtn) saveBtn.disabled = true;
+    return;
+  }
+  const want = hour * 60;
+  let sel = mins.indexOf(want) >= 0 ? want : null;
+  if (sel == null) { for (const m of mins) { if (m >= want) { sel = m; break; } } }
+  if (sel == null) sel = mins[mins.length - 1];
+  state.emg.startMin = sel;
+  timesEl.innerHTML = mins.map((m) => '<button type="button" class="wk-chip' + (m === sel ? ' on' : '') + '" data-min="' + m + '" aria-pressed="' + (m === sel ? 'true' : 'false') + '">'
+    + fmtHM(m) + '<small>~' + fmtHM(Math.min(m + 60, 1439)) + '</small></button>').join('');
+  if (saveBtn) saveBtn.disabled = false;
+}
+
 function openEmergencyModal(dateStr, hour) {
   if (isPastSlot(dateStr, hour)) { toast('이미 지난 시간은 긴급 편성할 수 없습니다', true); return; }
   ensureModal();
