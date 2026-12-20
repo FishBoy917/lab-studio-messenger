@@ -28,6 +28,13 @@ const FILTERS = [
 ];
 function isUploaded(r) { return !!(r && r.status === 'approved' && r.uploaded_at); }
 
+const REV_REASONS = [
+  { code: 'cut', label: '화면 잘림·구도' }, { code: 'dup', label: '장면 중복' },
+  { code: 'sub', label: '자막·싱크' }, { code: 'qual', label: '화질·전환' },
+  { code: 'topic', label: '주제·소재 부적합' }, { code: 'script', label: '대본·훅 부족' },
+  { code: 'audio', label: '음성·BGM 이상' }, { code: 'etc', label: '기타' }
+];
+
 const state = {
   ready: false,
   rows: [],
@@ -102,6 +109,22 @@ export function initMp4Review() {
       if (ta && ta.dataset.mid) state.drafts[ta.dataset.mid] = ta.value;
     });
     list.addEventListener('click', (e) => {
+      const rchip = e.target.closest('.mp4-rchip');
+      if (rchip) {
+        const on = !rchip.classList.contains('on');
+        rchip.classList.toggle('on', on);
+        rchip.setAttribute('aria-pressed', on ? 'true' : 'false');
+        const card0 = rchip.closest('[data-mp4-id]');
+        if (card0) {
+          const etcOn = !!card0.querySelector('.mp4-rchip[data-rev-code="etc"].on');
+          const ta0 = card0.querySelector('.mp4-comment');
+          const lb0 = card0.querySelector('label.mp4-clabel');
+          if (ta0) ta0.hidden = !etcOn;
+          if (lb0) lb0.hidden = !etcOn;
+          if (etcOn && ta0) ta0.focus();
+        }
+        return;
+      }
       const btn = e.target.closest('[data-mp4-act]');
       if (!btn) return;
       const card = btn.closest('[data-mp4-id]');
