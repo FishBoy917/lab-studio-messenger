@@ -137,7 +137,7 @@ CHANNEL_CONFIG = {
         "target": "심심한 사람 누구나(글로벌 착시·시각 실험)",
         "tone": "착시·시각 실험 등 심심한 사람 누구나 볼 소재여야 pass.",
         "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
-        "bgm": "blinking", "min_s": 8, "max_s": 10, "lufs": -16,
+        "bgm": "blinking", "min_s": 15, "max_s": 20, "lufs": -16,
         "hashtags": ["#opticalillusion", "#illusion", "#eyetest", "#visualtest", "#shorts"],
         "tags": ["optical illusion", "optical illusions", "eye test", "brain teaser", "visual test",
                  "mind trick", "color illusion", "checker shadow illusion", "shorts"],
@@ -164,7 +164,7 @@ CHANNEL_CONFIG = {
         "followup_body": ("{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n"
                           "👉 https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"),
         "followup_url": "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ",
-        "qm_tone": "영어 8~10초 루프 착시 실험. 첫 2초에 강한 호기심 훅 → 직접 체험(시선 고정) → 정답 직전 컷(댓글 유도) 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
+        "qm_tone": "영어 15~20초 착시 실험. 첫 2~3초에 강한 호기심 훅 → 직접 체험(시선 고정·비교할 시간 충분) → 정답 직전 컷(댓글 유도) 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
     },
 }
 
