@@ -519,11 +519,21 @@ async function decide(id, status) {
   if (status === 'discarded' && !window.confirm('이 영상을 폐기할까요?\n서버 원본(mp4·srt·jpg)과 저장소 파일이 삭제되고 화면에서 사라집니다.')) return;
   const card = document.getElementById('mp4-card-' + id);
   const ta = card ? card.querySelector('.mp4-comment') : null;
-  const comment = ta ? ta.value.trim() : '';
-  if (status === 'revision' && !comment) {
-    toast('✏️ 수정 요청에는 코멘트를 적어 주세요', true);
-    if (ta) ta.focus();
-    return;
+  const etcTxt = ta ? ta.value.trim() : '';
+  let comment = etcTxt;
+  if (status === 'revision') {
+    const picked = card ? Array.from(card.querySelectorAll('.mp4-rchip.on')).map((b) => b.dataset.revCode) : [];
+    if (!picked.length) {
+      toast('✏️ 수정 요청 사유를 하나 이상 선택해 주세요', true);
+      return;
+    }
+    const labels = REV_REASONS.filter((x) => picked.includes(x.code) && x.code !== 'etc').map((x) => x.label);
+    if (picked.includes('etc') && picked.length === 1 && !etcTxt) {
+      toast('기타를 선택했으면 내용을 적어 주세요', true);
+      if (ta) ta.focus();
+      return;
+    }
+    comment = '사유: ' + (labels.join(', ') || '기타') + (etcTxt ? ' / ' + etcTxt : '');
   }
   state.busy = id;
   if (card) card.classList.add('is-busy');
