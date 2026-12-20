@@ -33,6 +33,7 @@ valid_product = {
     "channel": "comma",
     "slug": "valid-product-123",
     "title": "유효한 상품",
+    "category": "올리브영 뷰티",
     "subtitle": "부제목",
     "price": 10000,
     "cost": 8000,
@@ -51,6 +52,8 @@ valid_product = {
 # 실패 케이스들
 invalid_cases = [
     ({"images": ["hub-img/selfcheck_small.jpg", "hub-img/selfcheck_valid2.jpg"]}, "image_file:hub-img/selfcheck_small.jpg", "3,999B"),
+    ({"category": ""}, "category", "빈값"),
+    ({"category": "잘못된 카테고리"}, "category_not_allowed", "잘못된 카테고리"),
     ({"cost": None}, "cost", "None"),
     ({"price": None}, "price", "None"),
     ({"cost": 12000, "price": 10000}, "cost>price", "12000>10000"),
@@ -83,6 +86,12 @@ try:
               f"{reason} 통과됨: {result.get('missing')}")
 
     # 3. 추가 통과 케이스
+    # 카테고리 별칭 통과 케이스
+    alias_case = valid_product.copy()
+    alias_case.update({"category": "뷰티"})
+    alias_result = S.validate_product(alias_case, ".")
+    check("alias_category", alias_result["ok"] and alias_result["normalized"]["category"] == "올리브영 뷰티")
+
     affiliate_case = valid_product.copy()
     affiliate_case.update({"cost": 10000, "price": 10000, "margin_mode": "affiliate"})
     aff_result = S.validate_product(affiliate_case, ".")
@@ -109,6 +118,13 @@ try:
     check("upsert_sql", upsert_result["ok"] and upsert_result["saved"], 
           f"upsert 실패: {upsert_result.get('error')}")
     check("upsert_sql_insert", any("INSERT INTO public.commerce_products" in s for s in db.sqls))
+    check("upsert_sql_category", any("category" in s for s in db.sqls))
+    check("upsert_sql_excluded", any("EXCLUDED.category" in s for s in db.sqls))
+    
+    # 채널별 허용 카테고리 확인
+    from mw_channel_config import sourcing_categories
+    check("commafinds_categories", sourcing_categories("commafinds") == ("캠핑/아웃도어", "차량/바이크"))
+    check("comma_categories", sourcing_categories("comma") == ("올리브영 뷰티", "반려견/반려동물"))
     check("upsert_sql_update", any("ON CONFLICT (slug) DO UPDATE" in s for s in db.sqls))
 
     get_result = S.get_product_by_slug(db, "test")

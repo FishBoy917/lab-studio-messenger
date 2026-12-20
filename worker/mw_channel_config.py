@@ -197,6 +197,58 @@ NAME_TO_KEY = {
     "쉼표직구템": "commafinds", "눈깜빡": "nyunkkambbak",
 }
 
+# 2026-12-20 대표님 확정 — 채널별 소싱 허용 카테고리(단일 관리). 트래픽 통계에 따라 이 목록만 바꾸면 된다.
+SOURCING_CATEGORIES = {
+    "commafinds": ("캠핑/아웃도어", "차량/바이크"),
+    "comma": ("올리브영 뷰티", "반려견/반려동물"),
+}
+SOURCING_CATEGORY_ALIASES = {  # 별칭 → 정식 카테고리명 (필요 시)
+    "캠핑": "캠핑/아웃도어", "아웃도어": "캠핑/아웃도어", "캠핑/아웃도어": "캠핑/아웃도어",
+    "차량": "차량/바이크", "바이크": "차량/바이크", "차량/바이크": "차량/바이크",
+    "뷰티": "올리브영 뷰티", "화장품": "올리브영 뷰티", "올리브영": "올리브영 뷰티", "올리브영 뷰티": "올리브영 뷰티",
+    "반려견": "반려견/반려동물", "반려동물": "반려견/반려동물", "반려견/반려동물": "반려견/반려동물",
+}
+
+# 카테고리별 판별 키워드(하드코딩 분산 금지)
+SOURCING_CATEGORY_KEYWORDS = {
+    "캠핑/아웃도어": ("캠핑", "아웃도어", "낚시", "백패킹", "등산", "차박", "텐트", "타프", "랜턴", "스토브"),
+    "차량/바이크": ("차량", "바이크", "자동차", "오토바이", "트렁크", "커버", "햇빛", "선글라스", "거치대"),
+    "올리브영 뷰티": ("뷰티", "화장품", "올리브영", "스킨", "에센스", "세럼", "크림", "토너", "립", "마스크"),
+    "반려견/반려동물": ("반려견", "반려동물", "강아지", "애견", "펫", "개껌", "리드줄", "하네스", "배변", "사료")
+}
+
+# 차단 키워드
+SOURCING_CATEGORY_BLOCK = {
+    "캠핑/아웃도어": ("충전", "led", "무선", "배터리", "usb", "전기", "콘센트", "플러그", "주방", "조리"),
+    "차량/바이크": ("충전", "led", "무선", "배터리", "usb", "전기", "콘센트", "플러그"),
+    "올리브영 뷰티": ("충전", "led", "무선", "배터리", "usb", "전기", "콘센트", "플러그"),
+    "반려견/반려동물": ("충전", "led", "무선", "배터리", "usb", "전기", "콘센트", "플러그")
+}
+
+def sourcing_categories(key_or_name: str = "") -> tuple[str, ...]:
+    """해당 채널 허용 카테고리(모르면 ())."""
+    key = channel_key(key_or_name)
+    return SOURCING_CATEGORIES.get(key, ())
+
+def normalize_sourcing_category(channel: str, raw: str = "") -> str:
+    """별칭/부분문자열 → 정식명(허용 목록 밖이면 "")."""
+    if not raw:
+        return ""
+    key = channel_key(channel)
+    allowed = SOURCING_CATEGORIES.get(key, ())
+    # 정식명이면 바로 반환
+    if raw in allowed:
+        return raw
+    # 별칭 확인
+    norm = SOURCING_CATEGORY_ALIASES.get(raw, "")
+    if norm in allowed:
+        return norm
+    # 허용 목록에서 부분 일치 확인
+    for cat in allowed:
+        if raw in cat:
+            return cat
+    return ""
+
 # ---------------------------------------------------------------- 파생 상수 (다른 모듈은 여기서 조회만 한다)
 CHANNEL_KEYS = CHANNEL_ORDER
 CHANNEL_NAMES = {k: c["name"] for k, c in CHANNEL_CONFIG.items()}

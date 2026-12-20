@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from mw_core import DB, log, lit
+from mw_channel_config import sourcing_categories, normalize_sourcing_category
 
 SOURCING_CHANNELS = ("comma", "commafinds")
 AFFILIATE_PLATFORMS = ("coupang", "aliexpress", "other")
@@ -49,6 +50,18 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     if not payload.get("channel") in SOURCING_CHANNELS:
         errors.append("channel")
     norm["channel"] = payload.get("channel")
+    
+    # 카테고리 검증
+    channel = payload.get("channel")
+    if channel in SOURCING_CHANNELS:
+        raw_category = (payload.get("category") or "").strip()
+        category = normalize_sourcing_category(channel, raw_category)
+        if not category:
+            errors.append("category")
+        elif category not in sourcing_categories(channel):
+            errors.append("category_not_allowed")
+        else:
+            norm["category"] = category
 
     slug = payload.get("slug", "").strip()
     if not SLUG_RE.match(slug):
@@ -209,7 +222,7 @@ def upsert_commerce_product(db: DB, payload: dict, repo_root: Optional[str] = No
             "INSERT INTO public.commerce_products "
             "(slug, channel, emoji, title, subtitle, price, original_price, shipping_fee, shipping_days, "
             "images, specs, selling_points, cautions, origin, affiliate_url, affiliate_platform, "
-            "detail_status, active, sort_order, source, badge, cost, sourcing_evidence) "
+            "detail_status, active, sort_order, source, badge, cost, sourcing_evidence, category) "
             "VALUES (" + lit(norm["slug"]) + ", " + lit(norm["channel"]) + ", " + lit(norm["emoji"]) + ", " + 
             lit(norm["title"]) + ", " + lit(norm["subtitle"]) + ", " + str(norm["price"]) + ", " + 
             str(original_price) + ", " + str(norm["shipping_fee"]) + ", " + lit(norm["shipping_days"]) + ", " + 
@@ -220,7 +233,8 @@ def upsert_commerce_product(db: DB, payload: dict, repo_root: Optional[str] = No
             lit(norm["origin"]) + ", " + lit(norm["affiliate_url"]) + ", " + lit(norm["affiliate_platform"]) + ", " + 
             lit(norm["detail_status"]) + ", true, " + str(norm["sort_order"]) + ", " + 
             lit(norm["source"]) + ", " + lit(norm["badge"]) + ", " + str(norm["cost"]) + ", " + 
-            lit(json.dumps(norm["sourcing_evidence"], ensure_ascii=False)) + "::jsonb) "
+            lit(json.dumps(norm["sourcing_evidence"], ensure_ascii=False)) + "::jsonb, " + 
+            lit(norm["category"]) + ") "
             "ON CONFLICT (slug) DO UPDATE SET "
             "channel = EXCLUDED.channel, "
             "emoji = EXCLUDED.emoji, "
@@ -242,6 +256,7 @@ def upsert_commerce_product(db: DB, payload: dict, repo_root: Optional[str] = No
             "source = EXCLUDED.source, "
             "badge = EXCLUDED.badge, "
             "cost = EXCLUDED.cost, "
+            "category = EXCLUDED.category, "
             "sourcing_evidence = coalesce(public.commerce_products.sourcing_evidence, '{}'::jsonb) || EXCLUDED.sourcing_evidence, "
             "updated_at = now() "
             "RETURNING id::text AS id, slug, detail_status, cost"
@@ -267,7 +282,7 @@ def get_product_by_slug(db: DB, slug: str) -> Optional[dict]:
     """
     try:
         sql = (
-            "SELECT id::text, slug, channel, title, detail_status, cost "
+            "SELECT id::text, slug, channel, title, detail_status, cost, category "
             "FROM public.commerce_products "
             "WHERE slug = " + lit(slug) + " "
             "LIMIT 1"

@@ -27,11 +27,7 @@ BROWSER_PATH = os.path.join(ROOT, "worker", "mw_sourcing_browser.py")
 SOURCING_MODEL = "gemini-3.5-flash-lite"
 FX_CACHE = os.path.join(ROOT, "worker", "state", "fx_cache.json")
 
-# 카테고리 필터 상수
-COMMAFINDS_ALLOW = ("캠핑","아웃도어","낚시","백패킹","등산","차박","차량","자동차","바이크","오토바이","자전거","트렁크","커버","햇빛","선글라스","거치대","수납","가방","테이블","의자","매트","텐트","타프","랜턴","스토브","버너","쿨러","아이스박스","헬멧","장갑","미러","핸들","시트","송풍구","훅","걸이","행거")
-COMMAFINDS_BLOCK = ("화장품","뷰티","크림","세럼","로션","마스카라","립","충전","led","무선","배터리","usb","전기","콘센트","플러그","주방","조리","냄비","프라이팬","식기","청소","세제","욕실","문구","공구","조명","전구","반려","강아지","고양이","스마트홈","육아","아동","패션","의류","신발")
-COMMA_ALLOW = ("뷰티","화장품","올리브영","스킨","에센스","세럼","크림","토너","립","마스크","클렌징","선크림","쿠션","블러셔","향수","샴푸","헤어","네일","반려견","반려동물","강아지","애견","펫","개껌","리드줄","하네스","배변","사료","간식")
-COMMA_BLOCK = ("충전","led","무선","배터리","usb","전기","콘센트","플러그")
+from mw_channel_config import SOURCING_CATEGORY_KEYWORDS, SOURCING_CATEGORY_BLOCK, sourcing_categories
 DEFAULT_KEYWORDS = {
     "commafinds": ["캠핑 장비", "낚시 용품", "백패킹 소품", "차량 용품", "바이크 용품"],
     "comma": ["올리브영 뷰티", "반려견 용품"]
@@ -40,15 +36,42 @@ DEFAULT_KEYWORDS = {
 def category_ok(channel: str, text: str) -> bool:
     """채널별 카테고리 필터링."""
     text = (text or "").lower()
-    if channel == "commafinds":
-        if any(b in text for b in COMMAFINDS_BLOCK):
-            return False
-        return any(a in text for a in COMMAFINDS_ALLOW)
-    elif channel == "comma":
-        if any(b in text for b in COMMA_BLOCK):
-            return False
-        return any(a in text for a in COMMA_ALLOW)
+    categories = sourcing_categories(channel)
+    if not categories:
+        return False
+    
+    # 차단 키워드 확인
+    for cat in categories:
+        for block in SOURCING_CATEGORY_BLOCK.get(cat, ()):
+            if block.lower() in text:
+                return False
+    
+    # 허용 키워드 확인
+    for cat in categories:
+        for allow in SOURCING_CATEGORY_KEYWORDS.get(cat, ()):
+            if allow.lower() in text:
+                return True
     return False
+
+def classify_category(channel: str, text: str) -> str:
+    """허용 카테고리 중 텍스트에 맞는 정식 카테고리명 반환, 없으면 ""."""
+    text = (text or "").lower()
+    categories = sourcing_categories(channel)
+    if not categories:
+        return ""
+    
+    # 차단 키워드 확인
+    for cat in categories:
+        for block in SOURCING_CATEGORY_BLOCK.get(cat, ()):
+            if block.lower() in text:
+                return ""
+    
+    # 허용 키워드 확인
+    for cat in categories:
+        for allow in SOURCING_CATEGORY_KEYWORDS.get(cat, ()):
+            if allow.lower() in text:
+                return cat
+    return ""
 
 def is_sourcing_task(task: dict) -> bool:
     """소싱 태스크 여부 판정."""
