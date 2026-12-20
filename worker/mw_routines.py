@@ -641,6 +641,8 @@ def _deadline_sweep(db: DB, plans: list, runs: dict, now: datetime, minute: int,
         slot_key = plan.get("slot_key") or ""
         if weekday not in _weekdays(plan.get("weekdays")):
             continue
+        if bool((plan.get("detail") or {}).get("no_deadline_alert")):
+            continue  # 2026-12-21: 22:30 심야 볼륨 자동 전환 슬롯은 마감 미완료 경고 대상에서 제외
         row = runs.get(slot_key)
         if row and row.get("status") in ("done", "partial", "skipped"):
             continue
