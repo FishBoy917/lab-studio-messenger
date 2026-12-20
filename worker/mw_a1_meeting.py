@@ -174,7 +174,7 @@ def _auto_scene_available(conf: dict) -> bool:
 def check_visual_assets(job: dict, conf: dict) -> dict:
     """② 시각 자료 확보 여부 — 채널별 요건(하드 규칙).
 
-    2026-12-19(모아 #120e49a1 · 마크 #10873bd9 합의): 등대·벡터 '쇼핑 쇼츠'(publish_track='shop23')는
+    2026-12-19(모아 #120e49a1 · 마크 #10873bd9 합의): 등대·벡터 '상품 쇼츠'(publish_track='shop23')는
     official(정부·공공 포스터) 대신 scene(확보 이미지 또는 A1 자동 실사 소싱) 요건으로 완화한다.
     """
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
@@ -341,8 +341,8 @@ def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict |
         fit_criteria=((conf.get("meeting") or {}).get("fit_criteria") or fit_criteria_text()),
     )
     if str(job.get("publish_track") or "") == "shop23":
-        # 12-17 3채널 맞춤 쇼핑 쇼츠 기획 — 광고가 아닌 상품 정보 안내 톤(정보 3 : 상품 1)
-        prompt += ("\n\n※ 이 소재는 등대지기·벡터 채널의 '쇼핑 쇼츠'(3채널 맞춤 쇼핑 쇼츠 기획)다 — "
+        # 12-17 3채널 맞춤 상품 쇼츠 기획 — 광고가 아닌 상품 정보 안내 톤(정보 3 : 상품 1)
+        prompt += ("\n\n※ 이 소재는 등대지기·벡터 채널의 '상품 쇼츠'(3채널 맞춤 상품 쇼츠 기획)다 — "
                    "광고가 아닌 상품 정보 안내 톤(정보 3 : 상품 1 · 가격·할인·구매 유도 금지 · 마지막 1~2장면 상품 소개). "
                    "fit 은 이 상품 정보가 채널 타겟(라이더 / 40~70대 시니어)에게 유용한지로 판단하라 — 뉴스·정책 이슈 소재가 아니다.")
     errors: list[str] = []
