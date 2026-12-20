@@ -50,6 +50,7 @@
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
       <button id="tab-btn-dev" class="tab" type="button" role="tab" aria-selected="false" data-tab="dev" hidden data-feature="dev">💻 개발현황<span class="n" id="tab-dev-badge"></span></button>
       <button id="tab-btn-gems" class="tab" type="button" role="tab" aria-selected="false" data-tab="gems" hidden data-feature="gems">💎 Gems</button>
+      <button id="tab-btn-settings" class="tab" type="button" role="tab" aria-selected="false" data-tab="settings">⚙️ 설정</button>
     </nav>
     <!-- 탭 1: 사무실 + 메신저 -->
     <section id="tab-office" class="tabpane">
@@ -367,6 +368,17 @@
           <p class="meta dev-empty hidden" id="dev-empty">조건에 맞는 항목이 없습니다.</p>
         </div>
         <p class="meta" id="dev-foot">상태·제목은 Supabase 로기 작업에서 실시간으로 읽고, 구분·개발 목적·검수담당·진행률·기간은 이 화면의 대장(dev-status.json)으로 채웁니다. 진행률은 완료 100% · 대기 0% 기준이고, 기간 '2026-12-22 ~'는 미니PC 도착 이후 착수 예정입니다. 순서는 완료 → 진행 중 → 대기.</p>
+      </div>
+    </section>
+    <!-- ⚙️ 설정 탭 (2026-12-20) — 채널별 소싱 카테고리·뉴스 범위·제작/공개 스위치·프리랜서·트래픽 조회 설정 -->
+    <section id="tab-settings" class="tabpane hidden">
+      <div class="page">
+        <div class="page-bar">
+          <h2>⚙️ 설정</h2>
+          <span class="badge">관리자</span>
+          <span class="meta">저장하면 1분 안에 서버 루틴에 반영됩니다</span>
+        </div>
+        <div id="settings-root">불러오는 중…</div>
       </div>
     </section>
     <!-- 💎 Gems 탭 (개인 대화) -->
