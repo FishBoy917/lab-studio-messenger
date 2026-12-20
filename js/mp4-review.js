@@ -34,6 +34,8 @@ const state = {
   loadSeq: 0,
   focusId: '',
   drafts: {},      // 입력 중인 코멘트 보존(15초 자동 새로고침에 덮이지 않게)
+  snsRows: [],
+  snsBusy: false,
   timer: null
 };
 
@@ -187,7 +189,19 @@ export function initMp4Review() {
       paint();
     });
   }
-  $('mp4-refresh')?.addEventListener('click', () => loadMp4());
+  $('mp4-refresh')?.addEventListener('click', () => { loadMp4(); loadSnsReview(); });
+
+  // SNS 게시 승인 대기 섹션 — 결재 버튼 위임
+  const snsList = $('sns-review-list');
+  if (snsList) {
+    snsList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-sns-act]');
+      if (!btn) return;
+      const card = btn.closest('[data-sns-id]');
+      if (!card) return;
+      decideSns(card.dataset.snsId, btn.dataset.snsAct);
+    });
+  }
 
   // 이 탭이 보일 때만 15초마다 자동 재조회 (워커가 승인/수정 후속을 반영한 결과를 따라간다)
   clearInterval(state.timer);
@@ -196,12 +210,14 @@ export function initMp4Review() {
     if (!pane || pane.classList.contains('hidden')) return;
     if (state.busy) return;
     loadMp4(true);
+    loadSnsReview(true);
   }, 15000);
 }
 
 export function renderMp4Review() {
   initMp4Review();
   loadMp4();
+  loadSnsReview();
 }
 
 export async function loadMp4(silent = false) {
@@ -224,6 +240,105 @@ export async function loadMp4(silent = false) {
     if (box && !silent) {
       box.innerHTML = '<div class="mp4-empty">목록을 불러오지 못했습니다: ' + esc(err && err.message ? err.message : err) + '</div>';
     }
+  }
+}
+
+/* ---------- SNS 게시 승인 대기 (임시 안정화) ---------- */
+const SNS_STATUS = {
+  pending:  { icon: '⏳', label: '승인 대기', cls: 'pending' },
+  approved: { icon: '✅', label: '승인됨·게시 대기', cls: 'approved' },
+  hold:     { icon: '⏸', label: '보류', cls: 'hold' }
+};
+function snsKindLabel(k) { return k === 'ad' ? '광고' : '일상'; }
+function snsEvidence(r) {
+  const ev = r && r.evidence;
+  if (ev && typeof ev === 'object') return ev;
+  try { return JSON.parse(ev || '{}') || {}; } catch (_) { return {}; }
+}
+function snsCardHtml(r) {
+  const st = SNS_STATUS[r.status] || { icon: '·', label: r.status, cls: 'pending' };
+  const ev = snsEvidence(r);
+  const rev = ev.review && typeof ev.review === 'object' ? ev.review : null;
+  const review = rev
+    ? '<div class="mp4-mark ' + (rev.pass ? 'pass' : 'fail') + '">'
+      + '<div class="mp4-mark-head"><span class="mp4-mark-badge">AI 1차 검수 ' + (rev.pass ? '✅ 통과' : '❌ 반려') + '</span>'
+      + '<span class="mp4-mark-model">' + esc(rev.model || '') + '</span></div>'
+      + (rev.summary ? '<div class="mp4-mark-sum">' + esc(rev.summary) + '</div>' : '')
+      + '</div>'
+    : '';
+  const link = r.link_url
+    ? '<div class="mp4-path"><a class="drawer-link" href="' + esc(r.link_url) + '" target="_blank" rel="noopener">' + esc(r.link_url) + '</a></div>'
+    : '';
+  const actions = r.status === 'pending'
+    ? '<div class="mp4-actions">'
+      + '<button type="button" class="btn ok small" data-sns-act="approve">✅ 승인</button>'
+      + '<button type="button" class="btn small" data-sns-act="hold">⏸ 보류</button>'
+      + '<button type="button" class="btn warn small" data-sns-act="reject">❌ 반려</button>'
+      + '</div>'
+    : '';
+  return '<article class="mp4-card st-' + esc(st.cls) + '" data-sns-id="' + esc(r.id) + '">'
+    + '<div class="mp4-body">'
+    +   '<div class="mp4-head">'
+    +     '<span class="mp4-ch">' + esc(snsKindLabel(r.kind)) + ' · ' + esc(channelName(r)) + '</span>'
+    +     '<span class="mp4-st st-' + esc(st.cls) + '">' + st.icon + ' ' + esc(st.label) + '</span>'
+    +   '</div>'
+    +   '<div class="mp4-info"><span>🕒 ' + esc(fmtTs(r.created_at)) + '</span></div>'
+    +   (r.topic ? '<h3 class="mp4-title">' + esc(r.topic) + '</h3>' : '')
+    +   '<div class="mp4-body-text">' + esc(r.body || '').replace(/\n/g, '<br>') + '</div>'
+    +   link
+    +   review
+    +   actions
+    + '</div>'
+    + '</article>';
+}
+function paintSnsReview() {
+  const sec = $('sns-review-section');
+  const box = $('sns-review-list');
+  if (!sec || !box) return;
+  const rows = Array.isArray(state.snsRows) ? state.snsRows : [];
+  if (!rows.length) {
+    sec.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  sec.hidden = false;
+  box.innerHTML = rows.map(snsCardHtml).join('');
+}
+export async function loadSnsReview(silent = false) {
+  try {
+    const { data, error } = await supabase
+      .from('sns_logs')
+      .select('id,created_at,platform,kind,channel,topic,body,link_url,status,evidence')
+      .in('status', ['pending', 'approved', 'hold'])
+      .order('created_at', { ascending: false })
+      .limit(20);
+    if (error) throw error;
+    state.snsRows = Array.isArray(data) ? data : [];
+    paintSnsReview();
+  } catch (err) {
+    if (!silent) console.warn('SNS review load failed', err);
+    state.snsRows = [];
+    paintSnsReview();
+  }
+}
+async function decideSns(id, decision) {
+  if (!id || !decision || state.snsBusy) return;
+  if (decision === 'approve' && !window.confirm('이 SNS 초안을 게시 승인할까요?')) return;
+  if (decision === 'reject' && !window.confirm('이 SNS 초안을 반려(게시 건너뜀)할까요?')) return;
+  state.snsBusy = true;
+  try {
+    const { error } = await supabase.rpc('sns_review_decide', {
+      p_id: id, p_decision: decision, p_comment: ''
+    });
+    if (error) throw error;
+    toast(decision === 'approve' ? '✅ SNS 승인 — 게시 대기로 넘겼습니다'
+      : decision === 'hold' ? '⏸ SNS 보류로 두었습니다'
+      : '❌ SNS 반려 — 게시를 건너뜁니다');
+    await loadSnsReview();
+  } catch (err) {
+    toast('SNS 결재 저장 실패: ' + (err && err.message ? err.message : err), true);
+  } finally {
+    state.snsBusy = false;
   }
 }
 

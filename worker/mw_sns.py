@@ -19,7 +19,7 @@
   5) 7:3 비율(최근 10건 일상 7 : 광고 3) 유지 — 광고 초안은 최근 10건 광고가 3건 미만일 때만 1건.
   6) P2 승인 후 [홍보 후속] task(모아)가 생기면 초안·링크 점검·로그를 붙여 준다(process_promo_followups).
 
-안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 하지 않는다(계정 세션 없음).
+안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 mw_sns_post (AI 1차 검수 → 대표 #mp4 결재 승인 → 게시) 로만 한다(직접 게시 없음).
 게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
 
 공개 시간표 연동(2026-12-19 대표 확정 · worker/mw_publish.py)

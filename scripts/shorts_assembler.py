@@ -61,10 +61,10 @@ VOICE_FEMALE = "ko-KR-SunHiNeural"
 VOICE_MALE = "ko-KR-InJoonNeural"
 
 # 자막 안전영역(1080x1920 기준). 숏츠 UI(오른쪽 버튼·아래 설명)를 피한다.
-SAFE_TOP = 260
-SAFE_BOTTOM = 1650
-SAFE_LEFT = 84
-SAFE_RIGHT = 84
+SAFE_TOP = 340
+SAFE_BOTTOM = 1560
+SAFE_LEFT = 120
+SAFE_RIGHT = 120
 
 HANGUL_FONTS = [
     r"C:\Windows\Fonts\malgunbd.ttf",
@@ -471,11 +471,11 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
         d = ImageDraw.Draw(img)
         if channel:
             f = ImageFont.truetype(font_path, 40)
-            d.text((SAFE_LEFT, 120), channel, font=f, fill=(255, 255, 255, 210))
+            d.text((SAFE_LEFT, SAFE_TOP - 100), channel, font=f, fill=(255, 255, 255, 210))
         # 진행 표시(장면 번호)
         if len(scenes) > 1:
             seg = (width - SAFE_LEFT * 2) / len(scenes)
-            y0 = 190
+            y0 = SAFE_TOP - 110
             d.rectangle([SAFE_LEFT, y0, width - SAFE_RIGHT, y0 + 6], fill=(255, 255, 255, 60))
             d.rectangle([SAFE_LEFT, y0, SAFE_LEFT + seg * (i + 1), y0 + 6], fill=accent + (235,))
 
