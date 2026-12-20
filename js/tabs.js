@@ -2,7 +2,7 @@
    tabs.js — 탭 전환(setTab) · 오늘 현황 KPI 클릭 목록(openKpi)
    연결: auth.js(setSignedIn→setTab) · gems.js · index.html 탭 버튼
    ===================================================================== */
-import { $, state, kstDayStartIso, statusLabels, easyTitle } from './core.js';
+import { $, state, kstDayStartIso, statusLabels, easyTitle, supabase } from './core.js';
 import { selectThread } from './chat.js';
 import { renderIot } from './iot-board.js';
 import { loadIotCommands } from './iot-controls.js';
@@ -92,9 +92,29 @@ export function setTab(name, { updateHash = true } = {}) {
   }
   if (state.tab === "mp4") renderMp4Review();
   if (state.tab === "dev") renderDev();
+  if (state.tab === "settings") renderSettings();
 }
 
 
 for (const btn of document.querySelectorAll(".tab")) {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
+}
+
+/* ⚙️ 설정 화면 (tabs.js 인라인, 2026-12-21) */
+const SET_CH = [['lighthouse', '등대지기'], ['vector', '벡터 라이더 랩'], ['comma', '쉼표의자리'], ['commafinds', '쉼표 직구템'], ['nyunkkambbak', '눈깜빡'], ['gakkeum', '가끔,상추']];
+const escS = (s) => String(s == null ? '' : s).replace(/[&<>\u0022']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\u0022': '&quot;', '\'': '&#39;' }[c]));
+const csvS = (v) => Array.isArray(v) ? v.join(', ') : '';
+const listS = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+const bac = (id, label, on) => '<label class="set-chk"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
+const inpS = (id, label, val, attr) => '<label class="set-lb" for="' + id + '">' + label + '</label><input class="set-in" id="' + id + '"' + (attr || '') + ' value="' + escS(val) + '">';
+const cardS = (t, h, body, key) => '<div class="set-card"><h3>' + t + '</h3><p class="set-hint">' + h + '</p>' + body + '<div class="set-row"><button type="button" class="btn primary small" data-save="' + key + '">저장</button><span class="set-note" data-note="' + key + '"></span></div></div>';
+const numS = (v, d) => v != null ? v : d;
+async function saveS(key, val) {
+  try {
+    const { error } = await supabase.rpc('lab_setting_save', { p_key: key, p_value: val });
+    if (error) throw error;
+    return '저장했습니다 · 1분 안에 반영';
+  } catch (err) {
+    return '저장하지 못했습니다: ' + String(err && err.message ? err.message : err);
+  }
 }
