@@ -347,15 +347,14 @@ def purge_old_rows(db: DB, state: dict) -> dict:
     try:
         # 단일 트랜잭션으로 3개 테이블 정리 (합계 5,000행 이내)
         sql = f"""
-        WITH 
-        -- 메시지 정리 (남은 한도 내에서)
+        WITH
         deleted_messages AS (
-            DELETE FROM public.messages 
+            DELETE FROM public.messages
             WHERE ctid IN (
-                SELECT ctid FROM public.messages 
-                WHERE created_at < now() - interval '30 days' 
+                SELECT ctid FROM public.messages
+                WHERE created_at < now() - interval '30 days'
                   AND (task_id IS NULL OR task_id NOT IN (
-                      SELECT id FROM public.tasks 
+                      SELECT id FROM public.tasks
                       WHERE status IN ('pending','in_progress','on_hold')
                   ))
                 LIMIT {PURGE_ROW_LIMIT}
@@ -363,35 +362,33 @@ def purge_old_rows(db: DB, state: dict) -> dict:
             RETURNING 1
         ),
         message_count AS (SELECT COUNT(*) AS n FROM deleted_messages),
-        
-        -- 태스크 정리 (남은 한도 내에서)
         deleted_tasks AS (
-            DELETE FROM public.tasks 
+            DELETE FROM public.tasks
             WHERE id IN (
-                SELECT id FROM public.tasks 
-                WHERE status IN ('completed','rejected','cancelled') 
-                  AND updated_at < now() - interval '30 days' 
-                LIMIT {PURGE_ROW_LIMIT} - COALESCE((SELECT n FROM message_count), 0)
+                SELECT id FROM public.tasks
+                WHERE status IN ('completed','rejected','cancelled')
+                  AND updated_at < now() - interval '30 days'
+                LIMIT ({PURGE_ROW_LIMIT} - COALESCE((SELECT n FROM message_count), 0))
             )
             RETURNING id::text
         ),
         task_ids AS (SELECT array_agg(id) AS ids FROM deleted_tasks),
-        
-        -- 태스크 이벤트 정리 (남은 한도 내에서)
         deleted_events AS (
-            DELETE FROM public.task_events 
-            WHERE task_id = ANY(SELECT ids FROM task_ids)
-               OR (task_id IN (
-                   SELECT id FROM public.tasks 
-                   WHERE status IN ('completed','rejected','cancelled') 
-                     AND updated_at < now() - interval '30 days'
-               ))
-            LIMIT {PURGE_ROW_LIMIT} - COALESCE((SELECT n FROM message_count), 0) 
-                - COALESCE((SELECT array_length(ids, 1) FROM task_ids), 0)
+            DELETE FROM public.task_events
+            WHERE ctid IN (
+                SELECT ctid FROM public.task_events
+                WHERE task_id::text IN (SELECT unnest(ids) FROM task_ids)
+                   OR task_id IN (
+                       SELECT id FROM public.tasks
+                       WHERE status IN ('completed','rejected','cancelled')
+                         AND updated_at < now() - interval '30 days'
+                   )
+                LIMIT ({PURGE_ROW_LIMIT} - COALESCE((SELECT n FROM message_count), 0)
+                       - COALESCE((SELECT array_length(ids, 1) FROM task_ids), 0))
+            )
             RETURNING 1
         )
-        
-        SELECT 
+        SELECT
             (SELECT n FROM message_count) AS messages,
             (SELECT array_length(ids, 1) FROM task_ids) AS tasks,
             (SELECT COUNT(*) FROM deleted_events) AS task_events

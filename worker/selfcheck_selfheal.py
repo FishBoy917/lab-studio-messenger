@@ -116,6 +116,11 @@ def test_purge_sql_safety():
     for table in S.PROTECTED_TABLES:
         assert table not in purge_func
     
+    # Check for proper DELETE syntax (no direct LIMIT on DELETE)
+    assert "task_events" in purge_func and "unnest(ids)" in purge_func
+    assert "ctid IN" in purge_func
+    assert "= ANY(SELECT ids" not in purge_func
+    
     print("✅ 30일 정리 SQL 안전성 검증 통과")
 
 if __name__ == "__main__":
