@@ -3,7 +3,7 @@
    연결: data.js(refreshAll→isGemMessage 필터) · tabs.js(setTab('gems'))
    ===================================================================== */
 import { $, supabase } from './core.js';
-import { setTab } from './tabs.js?v=5';
+import { setTab } from './tabs.js?v=6';
 
 const GEMS = ["👦 아들 상담", "✉️ 이메일", "🏠 가전·집안", "🎣 낚시", "🗓️ 데이 매니저", "🎬 유튜브", "🛒 커머스", "⚖️ 법률·행정"];
 let activeGem = "";
