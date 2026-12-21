@@ -284,6 +284,67 @@ def fetch_page(ctx, params, deadline):
             pass
 
 
+def temu_search(ctx, params, deadline):
+    """테무 검색 결과 파싱 (temu.com/kr/search_result.html?search_key=<키워드>)."""
+    kw = str((params or {}).get("keyword") or "").strip()
+    limit = int((params or {}).get("limit") or 12)
+    if not kw:
+        return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
+    url = "https://www.temu.com/kr/search_result.html?search_key=" + urllib.parse.quote(kw)
+    bad = check_url(url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(4500)
+        raw = page.evaluate("""(limit) => {
+            const as = [...document.querySelectorAll('a')].filter(a => /-g-\\d+\\.html/.test(a.href || ''));
+            const seen = new Set(); const out = [];
+            for (const a of as) {
+                const m = a.href.match(/-g-(\\d+)\\.html/);
+                const id = m ? m[1] : '';
+                if (!id || seen.has(id)) continue;
+                const t = (a.innerText || '').replace(/\\s+/g, ' ').trim();
+                if (t.length < 8) continue;
+                const img = a.querySelector('img');
+                seen.add(id);
+                out.push({ id: id, text: t.slice(0, 220), url: a.href,
+                           image_url: (img && (img.currentSrc || img.src)) || '' });
+                if (out.length >= limit) break;
+            }
+            return out;
+        }""", limit)
+        parsed = []
+        for it in raw or []:
+            t = str(it.get("text") or "")
+            m_price = re.search(r"([0-9][0-9,]*)\s*원", t)
+            m_sales = re.search(r"([0-9][0-9,.]*\s*[KkMm만]?\+?)\s*(?:개\s*)?(?:판매|sold)", t)
+            parsed.append({
+                "title": t[:200],
+                "price": int(m_price.group(1).replace(",", "")) if m_price else None,
+                "sales_text": m_sales.group(0)[:24] if m_sales else None,
+                "sales_count": _to_int(m_sales.group(1)) if m_sales else None,
+                "rating": None, "review_count": None,
+                "url": it.get("url"), "image_url": it.get("image_url") or "",
+            })
+        return {"ok": True, "data": {"keyword": kw, "items": parsed,
+                "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                "error": None, "needs_login": False, "_n": len(parsed)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
 def naver_trending(ctx, params, deadline):
     """네이버 쇼핑 트렌딩 상품 추출"""
     url = os.environ.get("LAB_NAVER_TREND_URL") or "https://shopping.naver.com/"
@@ -760,7 +821,7 @@ def aliexpress_product(ctx, params, deadline):
             shipping = 0.0
             shipping_text = m_free.group(1)
         else:
-            for m_ship in re.finditer(r"(?:배송비|배송|Shipping)[^\n]{0,30}?([₩$¥￥]\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?(?:원|USD|KRW))", body_text, re.IGNORECASE):
+            for m_ship in re.finditer(r"(?:배송비|배송|Shipping)[^\n]{0,30}?([₩$¥￥]\s?[0-9][0-9.,]*|[0-9][0-9.,]*\s?(?:원|USD|KRW))", body_text, re.IGNORECASE):
                 tail = body_text[m_ship.end():m_ship.end() + 2]
                 if re.match(r"\s*(월|일|시간|%)", tail):
                     continue
@@ -821,7 +882,7 @@ def aliexpress_product(ctx, params, deadline):
 
 TOOLS = {
     "fetch_page": fetch_page,
-    "naver_trending": naver_trending,
+    "temu_search": temu_search,
     "itemscout_keyword": itemscout_keyword,
     "wholesale_1688": wholesale_1688,
     "domeggook_search": domeggook_search,
