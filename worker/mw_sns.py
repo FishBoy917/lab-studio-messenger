@@ -37,7 +37,6 @@ from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log
 from mw_gemini import call_gemini, call_groq
-from mw_publish import promo_channel_for_slot
 from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPING_CHANNELS
 
 # ---------------------------------------------------------------- 상수
@@ -416,7 +415,7 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
     2026-12-19 확정 공개 시간표 연동: promo-1000 → comma(쉼표의자리 10:00 공개),
     promo-1600 → commafinds(쉼표 직구템 16:00 공개). channel 인자는 명시할 때만 우선한다.
     """
-    ch = (channel or promo_channel_for_slot(slot_key) or DEFAULT_CHANNEL).strip()
+    ch = (channel or DEFAULT_CHANNEL).strip()
     hub = hub_link(ch)
     hub_check = check_links([hub])[0]
     hub_ok = bool(hub_check.get("ok")) and int(hub_check.get("status") or 0) == 200
@@ -555,4 +554,42 @@ def process_promo_followups(db, limit: int = 3) -> int:
         if isinstance(claimed, list) and claimed:
             done += 1
             log("INFO", f"[홍보 후속] {tid[:8]} → mw_sns 초안·링크점검·sns_logs #{log_id[:8]} 연결")
+    return done
+
+
+# ---------------------------------------------------------------- 일상 SNS 7:3 백그라운드 루틴 (2026-12-21)
+BG_PROMO_SLOTS = (("promo-bg-1000", "comma", 600), ("promo-bg-1600", "commafinds", 960))
+
+
+def run_background_promo(db, now: datetime | None = None) -> int:
+    """일상 SNS 7:3 백그라운드 루틴 — 시간표 슬롯·schedule_runs 없이 10:00·16:00 이후 3시간 창에서 1회 조용히 실행."""
+    now = now or datetime.now(KST)
+    now = now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)
+    minute = now.hour * 60 + now.minute
+    run_date = now.date().isoformat()
+    done = 0
+    for slot_key, ch, due in BG_PROMO_SLOTS:
+        if minute < due or minute > due + 180:
+            continue
+        try:
+            prev = db.q("select 1 from public.sns_logs where source='routine' and slot_key=" + lit(slot_key)
+                        + " and evidence->>'run_date'=" + lit(run_date) + " limit 1")
+            if isinstance(prev, list) and prev:
+                continue
+            res = run_promo(db, slot_key, run_date, channel=ch)
+            ev = res.get("evidence") or {}
+            try:
+                from mw_youtube import channel_unanswered_counts
+                ev["unanswered_comments"] = channel_unanswered_counts(db)
+            except Exception:  # noqa: BLE001
+                pass
+            ids = [str(i) for i in (ev.get("sns_log_ids") or []) if str(i).strip()]
+            if ids and ev.get("unanswered_comments") is not None:
+                db.q("update public.sns_logs set evidence = coalesce(evidence, '{}'::jsonb) || "
+                     + _jsonb({"unanswered_comments": ev["unanswered_comments"]})
+                     + " where id::text in (" + ", ".join(lit(i) for i in ids) + ")")
+            done += 1
+            log("INFO", f"[백그라운드 홍보] {slot_key} — " + str(res.get("note") or "")[:120])
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"[백그라운드 홍보] {slot_key} 실패: {str(error)[:160]}")
     return done

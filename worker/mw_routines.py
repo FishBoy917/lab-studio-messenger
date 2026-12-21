@@ -614,6 +614,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[홍보 후속] mw_sns 처리 오류: {str(error)[:200]}")
 
+    # 2026-12-21: 일상 SNS 7:3 백그라운드 루틴 — 시간표 슬롯 없이 10:00·16:00 이후 3시간 창에서 1회 실행
+    try:
+        from mw_sns import run_background_promo
+        run_background_promo(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[백그라운드 홍보] 실행 오류: {str(error)[:200]}")
+
     # 2026-12-20: SNS 자동 게시 서버 이관 (#9db7cc80)
     try:
         from mw_sns_post import post_pending_sns
