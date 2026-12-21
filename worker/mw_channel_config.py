@@ -408,9 +408,9 @@ def channel_audit_template(key_or_name: str = "") -> str:
     for name, default in (("item9", QM_ITEM9), ("item9b", QM_ITEM9B),
                           ("item10", QM_ITEM10), ("item11", QM_ITEM11)):
         parts.append(str(items.get(name) or default) + "\n")
-        notes = [str(x).strip() for x in ((cfg.get("qm") or {}).get("notes") or []) if str(x).strip()]
-        if notes:
-            parts.append("\n[채널 전용 판정 기준]\n" + "\n".join(notes) + "\n")
+    notes = [str(x).strip() for x in ((cfg.get("qm") or {}).get("notes") or []) if str(x).strip()]
+    if notes:
+        parts.append("\n[채널 전용 판정 기준]\n" + "\n".join(notes) + "\n")
     parts.append(QM_TAIL)
     return "".join(parts)
 
