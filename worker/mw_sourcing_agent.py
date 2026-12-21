@@ -590,7 +590,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 if not pick:
                     blocked.append({"keyword": kw, "reason": "no_naver_product"})
                     continue
-                cost_info = _domeggook_cost(kw, counts)
+                cost_info = _domeggook_cost(kw, counts, pick.get("title") or "", pick.get("price") or 0)
                 cost = int(cost_info["price_krw"]) if cost_info else 0
                 if not cost:
                     blocked.append({"keyword": kw, "title": pick.get("title"), "reason": "no_cost"})
