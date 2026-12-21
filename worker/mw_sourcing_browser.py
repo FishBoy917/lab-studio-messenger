@@ -69,10 +69,15 @@ def available_mb():
 
 def _route_handler(route, request):
     try:
-        if request.method != "GET":
-            route.abort()
-        else:
+        if request.method == "GET":
             route.continue_()
+            return
+        # itemscout.io(api 포함) 로그인 확인·키워드 조회용 읽기 POST만 허용, 광고·트래킹·쓰기는 차단
+        host = (urllib.parse.urlparse(request.url).hostname or "").lower()
+        if host == "itemscout.io" or host.endswith(".itemscout.io"):
+            route.continue_()
+        else:
+            route.abort()
     except Exception:
         try:
             route.continue_()
