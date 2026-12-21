@@ -18,7 +18,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from mw_core import KST, REPO_ROOT, WORKSPACE_DIR, log
+from mw_core import KST, REPO_ROOT, WORKSPACE_DIR, lit, log
 
 ROUTINE_DIR = WORKSPACE_DIR / "routines"
 from mw_gemini import call_gemini
@@ -39,6 +39,45 @@ def _gemini(persona: str, prompt: str) -> dict | None:
         return json.loads(text[start:end+1])
     except Exception:  # noqa: BLE001
         return None
+
+# ---------------------------------------------------------------- 2026-12-21 v2: 원론 금지·영상별 진단·신규 액션
+BANNED_ACTIONS = (
+    "초반 3초 훅", "3초 훅", "후킹 문구", "첫 3초", "초반 3초", "첫 2~3초", "호기심 훅", "정답 직전 컷",
+    "롱테일 키워드", "태그 및 제목", "태그·제목", "제목 재설정", "키워드 재정렬", "대중성 높은", "생활 밀착형 키워드",
+    "범용성 높은", "타겟 관심사 제품군", "관심사에 맞는 제품군", "F6", "레고훅", "BGM 톤", "구체 수치", "실물 이미지", "원가", "QM 톤",
+)
+
+
+def _banned_hit(agent_out) -> list:
+    """에이전트 출력(new_actions·improvements)에 금지 목록 키워드가 하나라도 겹치면 그 목록(단순 in 검사)."""
+    if not isinstance(agent_out, dict):
+        return []
+    txt = json.dumps(agent_out.get("new_actions") or agent_out.get("improvements") or [], ensure_ascii=False)
+    return [w for w in BANNED_ACTIONS if w in txt]
+
+
+def _join_assets(db, evict: list) -> dict:
+    """퇴출 영상별 업로드 기록 조인 — mp4_reviews(업로드 ID 매칭). 없으면 None('자료 없음')."""
+    joined = {}
+    for v in evict[:20]:
+        vid = str(v.get("id") or "")
+        got = None
+        try:
+            rows = db.q("select meta::text as meta from public.mp4_reviews where upload_video_id = " + lit(vid) + " limit 1")
+            if isinstance(rows, list) and rows:
+                m = json.loads(rows[0].get("meta") or "{}")
+                m = m if isinstance(m, dict) else {}
+                got = {k: m.get(k) for k in ("topic", "memo", "link", "format_version", "mark_summary", "script") if m.get(k)}
+                imgs = [str((i or {}).get("credit") or (i or {}).get("source") or "")[:60]
+                        for i in (m.get("images") or [])[:4] if isinstance(i, dict)]
+                if imgs:
+                    got["images"] = imgs
+                got = got or None
+        except Exception:  # noqa: BLE001
+            got = None
+        joined[vid] = got
+    return joined
+
 
 def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: list, 
                     evicted: list, total: int, survive: int, watch: int) -> dict:
