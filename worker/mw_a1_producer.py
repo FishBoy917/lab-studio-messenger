@@ -548,10 +548,13 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         log("WARN", f"A1 장면 이미지 준비 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
         images = []
     scenes_out = []
+    _hold = ({"nyunkkambbak": {0: 3.2, 1: 15.0, 2: 7.2}}).get(str(conf.get("key") or ""), {})
     for idx, sc in enumerate(script.get("scenes") or []):
         item = dict(sc)
         if idx < len(images) and images[idx].get("path"):
             item["image"] = images[idx]["path"]
+        if idx in _hold:            # 2026-12-21: 눈깜빡 3컷 최소 길이(1컷 3.2 · 2컷 15초 응시 · 3컷 7.2초)
+            item["min_duration"] = _hold[idx]
         scenes_out.append(item)
     product_imgs = [str(p) for p in (script.get("product_images") or []) if str(p) and Path(str(p)).exists()]
     if product_imgs and scenes_out:
@@ -713,8 +716,8 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         chart_note = ""
         if chart:
             cparams = chart.get("parameters") or {}
-            keys = ("center_radius", "shaft_length", "fin_length", "fin_angle_deg", "bar_length", "bar_y_top", "bar_y_bottom",
-                    "ring_count", "max_radius", "ring_gap", "square_px", "grid", "edge", "zoom", "cut")
+            keys = ("fix_x", "fix_y", "fix_r", "heart_size", "inner_size", "turns", "band", "gap_per_turn", "r_start",
+                    "rows", "pitch", "brick_h", "brick_w", "mortar", "zoom", "cut", "stage")
             pv = ", ".join(f"{k}={cparams.get(k)}" for k in keys if k in cparams)
             chart_note = f" | 생성기록: {chart.get('type') or ''} ({pv}) · 정답: {str(chart.get('answer') or '')[:80]}"
         scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
@@ -959,6 +962,14 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         log("INFO", f"제작회의 통과 · {conf['name']} · {topic[:50]} ({meeting.get('model')})")
 
     video_id = str(uuid.uuid4())
+    if conf["key"] == "nyunkkambbak" and not job.get("chart_type"):
+        try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
+            from mw_pillow_chart import pick_chart
+            _bs = hashlib.sha1(f"{job.get('slot_key')}-{job.get('run_date')}-{video_id}".encode("utf-8")).hexdigest()[:8]
+            job["chart_type"] = pick_chart(topic, str(job.get("memo") or ""), seed=int(_bs, 16) % 1_000_000)
+            log("INFO", f"A1 착시 종류 {job['chart_type']} · {video_id[:8]}")
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"A1 착시 종류 선정 실패 {video_id[:8]}: {str(error)[:120]}")
     log("INFO", f"A1 제작 시작 {video_id[:8]} · {conf['name']} · {topic[:50]} (수정 {revision_round}차)")
 
     # 2026-12-19: 대표님 제공/편집 실사 컷(custom_sources)이 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.
@@ -978,6 +989,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     script = _apply_mandatory_line(script, mandatory_line)
+    if conf["key"] == "nyunkkambbak" and job.get("chart_type"):
+        script["chart_type"] = job["chart_type"]
     if job.get("news_infographic"):
         script["news_source"] = {"name": str(job.get("news_source_name") or ""), "date": str(job.get("news_source_date") or ""),
                                   "url": str(job.get("article_url") or "")}
@@ -1099,6 +1112,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 f"장면 수는 그대로 두고 문장만 조정하라.")
         script, script_src = compose_script(job, conf, extra_hint=hint)
         script = _apply_mandatory_line(script, mandatory_line)
+        if conf["key"] == "nyunkkambbak" and job.get("chart_type"):
+            script["chart_type"] = job["chart_type"]
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
         mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
                                                                       pre_images=custom_pre or None)
