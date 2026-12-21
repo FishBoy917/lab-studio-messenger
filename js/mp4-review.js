@@ -285,7 +285,7 @@ export async function loadMp4(silent = false) {
   }
 }
 
-/* ---------- SNS 게시 승인 대기 (임시 안정화) ---------- */
+/* ---------- SNS 게시 승인 대기 ---------- */
 const SNS_STATUS = {
   pending:  { icon: '⏳', label: '승인 대기', cls: 'pending' },
   approved: { icon: '✅', label: '승인됨·게시 대기', cls: 'approved' },
@@ -309,7 +309,7 @@ function snsCardHtml(r) {
   const review = rev
     ? '<div class="mp4-mark ' + (rev.pass ? 'pass' : 'fail') + '">'
       + '<div class="mp4-mark-head"><span class="mp4-mark-badge">AI 1차 검수 ' + (rev.pass ? '✅ 통과' : '❌ 반려') + '</span>'
-      + '<span class="mp4-mark-model">' + esc(rev.model || '') + '</span></div>'
+      + '</div>'
       + (rev.summary ? '<div class="mp4-mark-sum">' + esc(rev.summary) + '</div>' : '')
       + '</div>'
     : '';
@@ -469,12 +469,13 @@ function markBlock(r) {
   if (!r.mark_overall) return '';
   const ok = r.mark_overall === 'pass';
   const badge = ok ? '✅ 통과' : '❌ 불합격';
-  const detail = r.mark_result && Object.keys(r.mark_result || {}).length
-    ? '<details class="mp4-mark-detail"><summary>마크 1차 검수 항목 자세히</summary><pre>' + esc(JSON.stringify(r.mark_result, null, 1).slice(0, 4000)) + '</pre></details>'
+  const shown = Object.assign({}, r.mark_result || {}); delete shown.model;
+  const detail = Object.keys(shown).length
+    ? '<details class="mp4-mark-detail"><summary>마크 1차 검수 항목 자세히</summary><pre>' + esc(JSON.stringify(shown, null, 1).slice(0, 4000)) + '</pre></details>'
     : '';
   return '<div class="mp4-mark ' + (ok ? 'pass' : 'fail') + '">'
     + '<div class="mp4-mark-head"><span class="mp4-mark-badge">마크 1차 시청각 검수 ' + badge + '</span>'
-    + '<span class="mp4-mark-model">' + esc(r.mark_model || '') + '</span></div>'
+    + '</div>'
     + (r.mark_summary ? '<div class="mp4-mark-sum">' + esc(r.mark_summary) + '</div>' : '')
     + detail + '</div>';
 }
