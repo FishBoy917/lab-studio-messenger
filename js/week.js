@@ -359,9 +359,12 @@ function renderHeader() {
   }
   const rate = (done + missed) > 0 ? Math.round((done / (done + missed)) * 100) + '%' : '-';
   const rateEl = $('week-rate');
-  if (rateEl) rateEl.textContent = '🟢 완료 ' + done + ' · 🔴 누락 ' + missed + ' · 완료율 ' + rate;
+  if (rateEl) rateEl.textContent = '🟢 ' + done + ' · 🔴 ' + missed + ' · 완료율 ' + rate;
   const scopeEl = $('week-scope');
-  if (scopeEl) scopeEl.textContent = '🎬 영상제작 전용' + (state.hiddenCount > 0 ? ' · 개인 일정·인프라 ' + state.hiddenCount + '건 숨김' : '');
+  if (scopeEl) {
+    scopeEl.textContent = '🎬 영상제작 전용';
+    scopeEl.title = state.hiddenCount > 0 ? '개인 일정·상시 감시·인프라 ' + state.hiddenCount + '건 숨김' : '';
+  }
 }
 
 async function cellInner(items) {
@@ -639,7 +642,7 @@ function ensureMoveModal() {
     + '    <button type="button" id="wk-move-close" class="drawer-close" aria-label="닫기">×</button></div>'
     + '  <div class="wk-move-body">'
     + '    <div class="wk-move-target" id="wk-move-target"></div>'
-    + '    <p class="wk-move-hint">그 날 다른 영상제작·공개 일정과 겹치지 않는 시작 시각만 보여 줍니다. 소요 시간은 그대로 유지됩니다.</p>'
+    + '    <p class="wk-move-hint">그 날 겹치지 않는 시작 시각만 표시합니다.</p>'
     + '    <div class="wk-times" id="wk-move-times" role="group" aria-label="가능한 시작 시각"></div>'
     + '    <p class="emg-error" id="wk-move-error" role="alert"></p>'
     + '    <div class="emg-actions">'
@@ -761,7 +764,7 @@ function ensureModal() {
     + '    <button type="button" id="emg-close" class="drawer-close" aria-label="닫기">×</button></div>'
     + '  <form id="emg-form" class="emg-form">'
     + '    <p class="emg-when" id="emg-when"></p>'
-    + '    <label class="emg-label">시작 시각 <span class="emg-req">(가능한 시각만 표시)</span></label>'
+    + '    <label class="emg-label">시작 시각</label>'
     + '    <div class="wk-times" id="emg-times" role="group" aria-label="가능한 시작 시각"></div>'
     + '    <label class="emg-label" for="emg-channel">채널</label>'
     + '    <select id="emg-channel">' + CHANNELS.map((c) => '<option value="' + c.key + '">' + esc(c.name) + '</option>').join('') + '</select>'
@@ -803,11 +806,11 @@ function syncEmergencyChannel() {
   const key = ($('emg-channel') || {}).value || CHANNELS[0].key;
   const req = channelTopicRequired(key);
   const reqEl = $('emg-topic-req');
-  if (reqEl) reqEl.textContent = req ? '(필수)' : '(선택 — 비우면 자동 주제·자동 소싱)';
+  if (reqEl) reqEl.textContent = req ? '(필수)' : '(선택)';
   const topicEl = $('emg-topic');
   if (topicEl) {
     topicEl.required = req;
-    topicEl.placeholder = req ? '예) 기초연금 감액 기준 뉴스 링크 또는 주제' : '비워 두면 자동 주제·자동 소싱으로 처리됩니다';
+    topicEl.placeholder = req ? '예) 기초연금 감액 기준 뉴스 링크 또는 주제' : '비우면 자동 주제·자동 소싱';
   }
   const errEl = $('emg-error');
   if (errEl) errEl.textContent = '';
@@ -822,8 +825,7 @@ function updateEmgWhen() {
     return;
   }
   const s = Number(state.emg.startMin);
-  when.textContent = dateLabel(d) + ' ' + fmtHM(s) + ' ~ ' + fmtHM(Math.min(s + 60, 1439))
-    + ' · 빈 슬롯에 긴급 영상제작을 편성합니다';
+  when.textContent = dateLabel(d) + ' ' + fmtHM(s) + ' ~ ' + fmtHM(Math.min(s + 60, 1439));
 }
 
 function renderEmgTimes(dateStr, hour) {
