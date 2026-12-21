@@ -28,6 +28,132 @@ NAVER_PRICE_REGEX = r"[0-9,]+"
 ITEMSCOUT_PRODUCT_REGEX = r"상품\s*수[^0-9]{0,20}([0-9,]+)" 
 ITEMSCOUT_SEARCH_REGEX = r"검색\s*수[^0-9]{0,20}([0-9,]+)"
 ITEMSCOUT_LOGIN_PHRASES = ("로그인이 필요", "로그인 후")
+
+NAVER_SHOPPING_URL = "https://search.naver.com/search.naver?where=shopping&query={kw}"
+NAVER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def _http_get(url, timeout=25):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": NAVER_UA, "Accept-Language": "ko-KR,ko;q=0.9"})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return res.status, res.read().decode("utf-8", "replace")
+
+
+def _to_int(text):
+    """1,234 / 2.1만 / 1천+ / 5K+ → 정수 (해석 불가면 None)."""
+    s = str(text or "").strip().replace(",", "").replace("+", "")
+    if not s:
+        return None
+    m = re.match(r"([0-9]+(?:\.[0-9]+)?)\s*(만|천|K|k|M|m)?", s)
+    if not m:
+        return None
+    num = float(m.group(1))
+    unit = m.group(2)
+    if unit == "만":
+        num *= 10000
+    elif unit == "천":
+        num *= 1000
+    elif unit in ("K", "k"):
+        num *= 1000
+    elif unit in ("M", "m"):
+        num *= 1000000
+    return int(num)
+
+
+def naver_datalab_keywords(ctx, params, deadline):
+    """네이버 데이터랩 쇼핑인사이트 — 분야별 인기검색어 상위 20 (일반 HTTP POST)."""
+    import datetime as _dt
+    import urllib.request
+    cid = str((params or {}).get("cid") or "").strip()
+    if not cid:
+        return {"ok": False, "data": None, "error": "missing_cid", "needs_login": False, "_n": 0}
+    end = _dt.date.today()
+    start = end - _dt.timedelta(days=29)
+    body = urllib.parse.urlencode({
+        "cid": cid, "startDate": start.isoformat(), "endDate": end.isoformat(),
+        "timeUnit": "date", "gender": "", "device": "", "age": "",
+    }).encode()
+    req = urllib.request.Request(
+        "https://datalab.naver.com/shoppingInsight/getCategoryKeywordRank.naver",
+        data=body, method="POST",
+        headers={"User-Agent": NAVER_UA,
+                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                 "Referer": "https://datalab.naver.com/shoppingInsight/sCategory.naver"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            obj = json.loads(res.read().decode("utf-8", "replace"))
+        ranks = obj.get("ranks") or []
+        kws = []
+        for i, item in enumerate(ranks[:20]):
+            kw = str(item.get("keyword") or "").strip()
+            if kw:
+                kws.append({"rank": i + 1, "keyword": kw})
+        return {"ok": True, "data": {"cid": cid, "keywords": kws,
+                "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                "error": None, "needs_login": False, "_n": len(kws)}
+    except Exception as e:
+        return {"ok": False, "data": None, "error": ("datalab_error: " + str(e)[:200]),
+                "needs_login": False, "_n": 0}
+
+
+def naver_shopping_search(ctx, params, deadline):
+    """네이버 검색 쇼핑탭 HTML 파싱 — 상품명·가격·배송비·평점·리뷰수·구매수·링크 (일반 HTTP GET)."""
+    import html as _html
+    kw = str((params or {}).get("keyword") or "").strip()
+    limit = int((params or {}).get("limit") or 20)
+    if not kw:
+        return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
+    url = NAVER_SHOPPING_URL.replace("{kw}", urllib.parse.quote(kw))
+    try:
+        st, page_html = _http_get(url)
+    except Exception as e:
+        return {"ok": False, "data": None, "error": ("naver_shopping_error: " + str(e)[:200]),
+                "needs_login": False, "_n": 0}
+    items = []
+    for block in page_html.split('data-slog-content="')[1:]:
+        seg = block[:12000]
+        m_alt = re.search(r'<img[^>]+alt="([^"]+)"', seg)
+        if not m_alt:
+            continue
+        title = _html.unescape(re.sub(r"<[^>]+>", "", m_alt.group(1))).strip()
+        txt = _html.unescape(re.sub(r"<[^>]+>", " ", seg))
+        txt = re.sub(r"\s+", " ", txt)
+        core = txt.split("포인트 적립")[0]
+        prices = [int(x.replace(",", "")) for x in re.findall(r"([0-9][0-9,]{2,8})\s?원", core)]
+        if len(title) < 6 or not prices:
+            continue
+        price = prices[0]
+        m_disc = re.search(r"할인\s+([0-9][0-9,]*)\s?원", txt)
+        if m_disc:
+            price = int(m_disc.group(1).replace(",", ""))
+        shipping_fee = None
+        m_ship = re.search(r"배송비\s*(무료|[0-9][0-9,]*)\s?원?", txt)
+        if m_ship:
+            shipping_fee = 0 if m_ship.group(1) == "무료" else int(m_ship.group(1).replace(",", ""))
+        rating = None
+        review_count = None
+        m_rate = re.search(r"([0-9]\.[0-9]{1,2})\s*(?:\(\s*([0-9][0-9,.]*[만천]?)\s*\)|([0-9][0-9,]*[만천]?))", txt)
+        if m_rate:
+            rating = float(m_rate.group(1))
+            review_count = _to_int(m_rate.group(2) or m_rate.group(3))
+        purchase_count = None
+        m_buy = re.search(r"구매\s*([0-9][0-9,]*[만천]?\+?)", txt)
+        if m_buy:
+            purchase_count = _to_int(m_buy.group(1))
+        m_link = re.search(r'<a[^>]+href="(https?://[^"]+)"', seg)
+        link = _html.unescape(m_link.group(1)) if m_link else ""
+        m_img = re.search(r'<img[^>]+src="(https?://[^"]+)"', seg)
+        image_url = _html.unescape(m_img.group(1)) if m_img else ""
+        items.append({"title": title[:200], "price": price, "prices": prices[:6],
+                      "shipping_fee": shipping_fee, "rating": rating, "review_count": review_count,
+                      "purchase_count": purchase_count, "link": link, "image_url": image_url})
+        if len(items) >= limit:
+            break
+    return {"ok": True, "data": {"keyword": kw, "items": items,
+            "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+            "error": None, "needs_login": False, "_n": len(items)}
 PAGE_TIMEOUT_MS = 20000
 TOTAL_DEADLINE_S = 60
 LOGIN_PATH_PARTS = ("/login", "/signin")
@@ -542,7 +668,9 @@ TOOLS = {
     "itemscout_keyword": itemscout_keyword,
     "wholesale_1688": wholesale_1688,
     "domeggook_search": domeggook_search,
-    "aliexpress_product": aliexpress_product
+    "aliexpress_product": aliexpress_product,
+    "naver_datalab_keywords": naver_datalab_keywords,
+    "naver_shopping_search": naver_shopping_search
 }
 
 
