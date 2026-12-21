@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 
 from mw_core import KST, lit, log
 from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_extra_schedule, is_shop23, next_extra_publish_at,
-                        next_publish_at, next_shop23_publish_at, promo_slot_for_channel, to_publish_at_utc)
+                        next_publish_at, next_shop23_publish_at, to_publish_at_utc)
 
 # 채널별 업로드 메타 (하위 호환 이름 유지)
 CHANNEL_UPLOAD_META = CHANNEL_CONFIG
@@ -433,6 +433,8 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
           if upload.get("pinned_pending") else "")),
         f"- mp4_review_id: {review_id}",
         f"- W1 슬롯: {row.get('slot_key') or '-'} · {row.get('run_date') or '-'}",
+        (f"- SNS 배정 시각: 업로드 완료 {datetime.now(KST):%m-%d %H:%M} KST (유튜브 ID 확보 시점 동적 배정)"
+         f" · 고정댓글 예정 {upload.get('pinned_due_at') or '게시 시각 +1분'}"),
         "",
         rules.strip(),
         "",
@@ -448,33 +450,12 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     )
     task_id = str(data[0]["id"]) if isinstance(data, list) and data else ""
 
-    # W1 schedule_runs done 체크인 — 2026-12-19 확정 시간표 연동:
-    # 쇼핑 채널은 공개 시각과 짝인 홍보 슬롯(comma→promo-1000, commafinds→promo-1600),
-    # 비쇼핑 채널은 기존 시각 규칙(10시 전 → promo-1000, 그 뒤 → promo-1600).
+    # 2026-12-21(대표님): 홍보 고정 슬롯(promo-1000·1600) 제거 — 정적 promo 슬롯 체크인 없음.
+    # 기록은 [홍보 후속] task · sns_logs(source='followup') · 공개 슬롯(publish-*) evidence 에 남긴다.
     now = datetime.now(KST)
     run_date = now.date().isoformat()
-    if is_shop23(row):
-        slot_key = SHOP23_PUBLISH_SLOT      # 23:00 하루 1편 공개 체크인
-    else:
-        slot_key = promo_slot_for_channel(row.get("channel")) or ("promo-1000" if now.hour < 10 else "promo-1600")
-    note = (f"[홍보 후속 체크인] {meta['name']} · {title[:70]} → task #"
-            + (task_id[:8] if task_id else "?"))
-    ev = {"mp4_review_id": review_id, "promo_task_id": task_id, "upload_video_id": video_id,
-          "channel": row.get("channel") or "", "upload_mode": upload.get("mode") or "",
-          "publish_at": upload.get("publish_at") or "", "publish_at_utc": upload.get("publish_at_utc") or "",
-          "publish_track": SHOP23_TRACK if is_shop23(row) else ""}
-    db.q(
-        "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
-        "note, link_url, evidence, source, tries, updated_at) values ("
-        + lit(slot_key) + ", " + lit(run_date) + "::date, 1, 'done', now(), now(), " + lit(note)
-        + ", " + lit(str(upload.get("url") or "")) + ", " + _jsonb(ev) + ", 'cron', 1, now()) "
-        "on conflict (slot_key, run_date, attempt) do update set "
-        "status = 'done', finished_at = now(), updated_at = now(), "
-        "note = case when public.schedule_runs.note = '' then excluded.note "
-        "            else public.schedule_runs.note || ' | ' || excluded.note end, "
-        "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence"
-    )
-    # 2026-12-20(대표님): 공개 슬롯(publish-*) 상세에도 MP4 ID·유튜브 ID를 보이도록 공개 슬롯 행 upsert
+    slot_key = ""
+    # 공개 슬롯(publish-*) 상세에 MP4 ID·유튜브 ID·홍보 후속 task 를 보이도록 공개 슬롯 행 upsert
     try:
         ch_key = str(row.get("channel") or "")
         pub_slot = SHOP23_PUBLISH_SLOT if is_shop23(row) else str(((CHANNEL_CONFIG.get(ch_key) or {}).get("publish") or {}).get("slot_key") or "")
@@ -484,7 +465,7 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
             except Exception:  # noqa: BLE001
                 _pa = None
             pub_date = (_pa.astimezone(KST).date().isoformat() if _pa else run_date)
-            ev_p = {"mp4_review_id": review_id, "upload_video_id": video_id, "youtube_id": video_id,
+            ev_p = {"mp4_review_id": review_id, "promo_task_id": task_id, "upload_video_id": video_id, "youtube_id": video_id,
                     "upload_url": upload.get("url") or "", "publish_at": upload.get("publish_at") or "", "channel": ch_key}
             db.q(
                 "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
@@ -498,5 +479,5 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
             )
     except Exception as error:  # noqa: BLE001
         log("WARN", f"공개 슬롯 체크인 실패: {str(error)[:140]}")
-    log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} + W1 {slot_key} done 체크인 ({run_date})")
+    log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} — 공개 슬롯 evidence 체크인 ({run_date})")
     return {"task_id": task_id, "slot_key": slot_key, "run_date": run_date}
