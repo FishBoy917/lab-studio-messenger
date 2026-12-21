@@ -222,9 +222,9 @@ def itemscout_keyword(ctx, params, deadline):
     if not kw:
         return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
 
+    base_url = os.environ.get("LAB_ITEMSCOUT_URL") or "https://itemscout.io/keyword"
     url_tmpl = os.environ.get("LAB_ITEMSCOUT_URL_TMPL") or "https://itemscout.io/keyword?keyword={kw}"
-    url = url_tmpl.replace("{kw}", urllib.parse.quote(kw))
-    bad = check_url(url)
+    bad = check_url(base_url)
     if bad:
         return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
 
@@ -235,8 +235,22 @@ def itemscout_keyword(ctx, params, deadline):
 
     page = ctx.new_page()
     try:
-        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
-        page.wait_for_timeout(2000)
+        page.goto(base_url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(1500)
+        # 실제 화면은 /keyword 검색창에 키워드를 넣고 Enter → /keyword/<번호> 결과 페이지로 이동한다
+        searched = False
+        try:
+            box = page.locator("input[placeholder*='검색']").first
+            box.fill(kw, timeout=5000)
+            box.press("Enter")
+            page.wait_for_timeout(3000)
+            searched = ("/keyword/" in (page.url or "")) or (kw in page.inner_text("body"))
+        except Exception:
+            searched = False
+        if not searched:
+            url = url_tmpl.replace("{kw}", urllib.parse.quote(kw))
+            page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+            page.wait_for_timeout(2000)
 
         # Check if login required
         if "/login" in page.url or "/signin" in page.url:
