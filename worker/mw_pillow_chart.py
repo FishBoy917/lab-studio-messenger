@@ -418,26 +418,17 @@ def pick_chart(topic: str = "", memo: str = "", seed: int = 0) -> str:
     return "afterimage"
 
 
-CHART_Y_SHIFT = -130   # 2026-12-20(대표님): 도표를 위로 올려 하단 자막·그라데이션에서 벗어나게(안전 여백)
-
-
-def _shift_up(img):
-    if not CHART_Y_SHIFT:
-        return img
-    src = img.convert("RGB")
-    fill = src.getpixel((0, src.size[1] - 1))
-    out = Image.new("RGB", (W, H), fill)
-    out.paste(src, (0, CHART_Y_SHIFT))
-    return out
+# 2026-12-21: 체감형 도표는 화면 정중앙(응시점 540,960) 좌표로 직접 그린다 — 상단 이동(_shift_up) 제거
 
 
 def _render(chart_type: str, seed: int = 0):
-    key = chart_type if chart_type in ACTIVE_CHARTS else "ebbinghaus"
+    key = chart_type if chart_type in ACTIVE_CHARTS else "afterimage"
     params = dict(CHARTS[key]["defaults"])
     params["seed"] = int(seed or 0)
+    params["fix_x"] = FIX_X
+    params["fix_y"] = FIX_Y
     rng = random.Random(int(seed or 0) + sum(ord(c) for c in key))
-    img = _shift_up(CHARTS[key]["draw"](rng, params).convert("RGB"))
-    params["y_shift"] = CHART_Y_SHIFT
+    img = CHARTS[key]["draw"](rng, params).convert("RGB")
     return key, params, img
 
 
@@ -453,7 +444,7 @@ def _evidence(key, params, answer_hint, img_path, extra=None):
 
 
 def generate_chart(chart_type: str, out_path, seed: int = 0) -> dict:
-    """전체 1컷(1080×1920 JPEG) 생성 → evidence dict 반환."""
+    """2컷 응시 도표(전체·응시점 포함, 1080×1920 JPEG) 생성 → evidence dict 반환."""
     key, params, img = _render(chart_type, seed)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -462,16 +453,20 @@ def generate_chart(chart_type: str, out_path, seed: int = 0) -> dict:
 
 
 def generate_chart_zoom(chart_type: str, out_path, seed: int = 0, cut: int = 1) -> dict:
-    """2·3컷 — 확대/크롭 금지(대표님 2026-12-20): 전체 도표를 여백과 함께 축소 배치해 착시 구조를 그대로 유지한다.
-    cut 1=0.94배, 2=0.88배(같은 배경 위 중앙 정렬, 잘림 없음)."""
+    """1·3컷 — cut=1: 1컷 훅 도표(같은 응시 도표를 0.94배 축소해 배경색 여백 위 중앙 배치, 잘림 없음)
+    cut=2: 3컷 결과 확인 화면(템플릿별 흰 화면·회색 화면·정렬 확인선)
+    cut=3: 0.82배(레거시)."""
     key, params, img = _render(chart_type, seed)
-    scale = 0.94 if int(cut) == 1 else (0.88 if int(cut) == 2 else 0.82)
-    nw, nh = int(round(W * scale)), int(round(H * scale))
-    small = img.resize((nw, nh), Image.LANCZOS)
-    canvas = Image.new("RGB", (W, H), BG)
-    canvas.paste(small, ((W - nw) // 2, (H - nh) // 2))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+    if int(cut) == 2:
+        CHARTS[key]["result"](params).save(out, "JPEG", quality=95)
+        return _evidence(key, params, CHART_HINTS, out, extra={"cut": 2, "stage": "result"})
+    scale = 0.94 if int(cut) == 1 else 0.82
+    nw, nh = int(round(W * scale)), int(round(H * scale))
+    small = img.resize((nw, nh), Image.LANCZOS)
+    canvas = Image.new("RGB", (W, H), img.getpixel((0, 0)))
+    canvas.paste(small, ((W - nw) // 2, (H - nh) // 2))
     canvas.save(out, "JPEG", quality=95)
     return _evidence(key, params, CHART_HINTS, out, extra={"zoom": scale, "cut": int(cut), "fit": "full", "scale": scale})
 
