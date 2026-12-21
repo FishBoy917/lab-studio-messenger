@@ -684,14 +684,21 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         else:
             outdir.mkdir(parents=True, exist_ok=True)
             seed = int(hashlib.sha1(f"{video_id}-chart".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
-            chart_type = _pc.pick_chart(str(topic or ""), str(script.get("title") or ""), seed=seed)
+            chart_type = str(script.get("chart_type") or "").strip()
+            if chart_type not in _pc.chart_types():   # 2026-12-21: 대본 단계에서 확정한 착시 종류를 그대로 쓴다
+                chart_type = _pc.pick_chart(str(topic or ""), str(script.get("title") or ""), seed=seed)
             results: list[dict] = []
             for i, sc in enumerate(scenes):
                 out = outdir / f"scene_{i + 1:02d}.jpg"
                 prompt = build_prompt(sc, conf, str(topic or ""), i)
                 rec = {"scene": i + 1, "path": "", "source": "chart", "prompt": prompt[:240], "credit": "", "match": ""}
                 try:
-                    ev = _pc.generate_chart(chart_type, out, seed=seed) if i == 0 else _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=i)
+                    if i == 0:
+                        ev = _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=1)      # 1컷 훅 도표(0.94배)
+                    elif i == 1:
+                        ev = _pc.generate_chart(chart_type, out, seed=seed)                  # 2컷 응시 도표(중앙 응시점)
+                    else:
+                        ev = _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=2)      # 3컷 결과 확인 화면
                     problems = _pc.validate_evidence(ev, str(out))
                     rec.update({"path": str(out) if out.exists() else "",
                                 "credit": "AI 도표(" + str(ev.get("type") or "") + ")",
