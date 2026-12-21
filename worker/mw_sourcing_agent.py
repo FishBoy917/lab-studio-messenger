@@ -733,6 +733,11 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 shipping_fee = int(fee) if fee not in (None, "") else int(product.get("shipping_fee") or 0)
             except (TypeError, ValueError):
                 shipping_fee = int(product.get("shipping_fee") or 0)
+            a_url = str(draft.get("affiliate_url") or "").strip()
+            if (not a_url.startswith("http") or len(a_url) < 14 or a_url.rstrip(".") in ("https://", "http://")
+                    or a_url in ("https://…", "https://...")):
+                a_url = str(product.get("link") or (product.get("wholesale") or {}).get("url") or "")
+
             payload = {
                 "channel": ch, "category": category, "slug": slug,
                 "emoji": "", "badge": "",
@@ -746,8 +751,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 "selling_points": draft.get("selling_points") or [],
                 "cautions": draft.get("cautions") or [],
                 "images": saved_images,
-                "affiliate_url": str(draft.get("affiliate_url") or product.get("link")
-                                     or (product.get("wholesale") or {}).get("url") or ""),
+                "affiliate_url": a_url,
                 "affiliate_platform": (draft.get("affiliate_platform")
                                        if draft.get("affiliate_platform") in ("coupang", "aliexpress", "other")
                                        else ("aliexpress" if ch == "commafinds" else "other")),
