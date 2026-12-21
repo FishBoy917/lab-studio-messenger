@@ -275,6 +275,11 @@ const SNS_STATUS = {
   hold:     { icon: '⏸', label: '보류', cls: 'hold' }
 };
 function snsKindLabel(k) { return k === 'ad' ? '광고' : '일상'; }
+function snsSourceBadge(r) {
+  const ev = snsEvidence(r);
+  const linked = r.source === 'followup' || !!(ev && ev.video_id);
+  return '<span class="mp4-src ' + (linked ? 'src-video' : 'src-daily') + '">' + (linked ? '🎬 영상 연동' : '📝 일상 게시물') + '</span>';
+}
 function snsEvidence(r) {
   const ev = r && r.evidence;
   if (ev && typeof ev === 'object') return ev;
@@ -304,6 +309,7 @@ function snsCardHtml(r) {
   return '<article class="mp4-card st-' + esc(st.cls) + '" data-sns-id="' + esc(r.id) + '">'
     + '<div class="mp4-body">'
     +   '<div class="mp4-head">'
+    +     snsSourceBadge(r)
     +     '<span class="mp4-ch">' + esc(snsKindLabel(r.kind)) + ' · ' + esc(channelName(r)) + '</span>'
     +     '<span class="mp4-st st-' + esc(st.cls) + '">' + st.icon + ' ' + esc(st.label) + '</span>'
     +   '</div>'
@@ -333,7 +339,7 @@ export async function loadSnsReview(silent = false) {
   try {
     const { data, error } = await supabase
       .from('sns_logs')
-      .select('id,created_at,platform,kind,channel,topic,body,link_url,status,evidence')
+      .select('id,created_at,platform,kind,channel,topic,body,link_url,status,source,evidence')
       .in('status', ['pending', 'approved', 'hold'])
       .order('created_at', { ascending: false })
       .limit(20);
