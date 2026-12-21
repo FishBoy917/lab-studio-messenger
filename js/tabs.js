@@ -103,10 +103,21 @@ for (const btn of document.querySelectorAll(".tab")) {
 /* ⚙️ 설정 화면 (tabs.js 인라인, 2026-12-21) */
 const SET_CH = [['lighthouse', '등대지기'], ['vector', '벡터 라이더 랩'], ['comma', '쉼표의자리'], ['commafinds', '쉼표 직구템'], ['nyunkkambbak', '눈깜빡'], ['gakkeum', '가끔,상추']];
 const escS = (s) => String(s == null ? '' : s).replace(/[&<>\u0022']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\u0022': '&quot;', '\'': '&#39;' }[c]));
-const csvS = (v) => Array.isArray(v) ? v.join(', ') : '';
+const SET_CATS = ['올리브영 뷰티', '반려견/반려동물', '캠핑/아웃도어', '차량/바이크', '데스크/가젯', '패션/잡화', '육아'];
+const SET_CAT_DEF = { comma: ['올리브영 뷰티', '반려견/반려동물'], commafinds: ['캠핑/아웃도어', '차량/바이크'] };
 const listS = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 const bac = (id, label, on) => '<label class="set-chk"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> ' + label + '</label>';
-const inpS = (id, label, val, attr) => '<label class="set-lb" for="' + id + '">' + label + '</label><input class="set-in" id="' + id + '"' + (attr || '') + ' value="' + escS(val) + '">';
+const catOptsS = () => SET_CATS.map((x) => ({ v: x, l: x }));
+const chipGroupS = (grp, opts, sel) => {
+  const cur = (Array.isArray(sel) ? sel : []).map((x) => String(x));
+  const all = opts.concat(cur.filter((x) => !opts.some((o) => String(o.v) === x)).map((x) => ({ v: x, l: x })));
+  return '<div class="set-chips" role="group" data-grp="' + grp + '" data-multi="1">' + all.map((o) => { const on = cur.indexOf(String(o.v)) >= 0; return '<button type="button" class="set-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-val="' + escS(o.v) + '">' + escS(o.l) + '</button>'; }).join('') + '</div>';
+};
+const numChipsS = (grp, vals, cur, unit) => {
+  const c = Number(cur), all = vals.map(Number).filter((n) => isFinite(n));
+  if (isFinite(c) && all.indexOf(c) < 0) all.unshift(c);
+  return '<div class="set-chips" role="group" data-grp="' + grp + '" data-multi="0">' + all.map((n) => '<button type="button" class="set-chip' + (n === c ? ' on' : '') + '" aria-pressed="' + (n === c) + '" data-val="' + n + '">' + n.toLocaleString('ko-KR') + unit + '</button>').join('') + '</div>';
+};
 const cardS = (t, h, body, key) => '<div class="set-card"><h3>' + t + '</h3><p class="set-hint">' + h + '</p>' + body + '<div class="set-row"><button type="button" class="btn primary small" data-save="' + key + '">저장</button><span class="set-note" data-note="' + key + '"></span></div></div>';
 const numS = (v, d) => v != null ? v : d;
 async function saveS(key, val) {
