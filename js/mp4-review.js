@@ -401,8 +401,8 @@ async function decideSns(id, decision) {
 
 /* ---------- 그리기 ---------- */
 function counts() {
-  const visible = state.rows.filter((r) => r.status !== 'discarded' && !isUploaded(r));
-  const c = { all: visible.length, pending: 0, approved: 0, hold: 0, revision: 0, uploaded: state.rows.filter(isUploaded).length };
+  const visible = state.rows.filter((r) => r.status !== 'discarded' && !isUploadedAny(r));
+  const c = { all: visible.length, pending: 0, approved: 0, hold: 0, revision: 0, uploaded: state.rows.filter(isUploadedToday).length };
   for (const r of visible) if (c[r.status] != null) c[r.status] += 1;
   return c;
 }
@@ -428,14 +428,14 @@ function paint() {
     '<button type="button" class="mp4-sum-chip mp4-sum-sns" data-mp4-goto="sns" title="누르면 SNS 게시물 승인 대기 목록으로 이동합니다">📣 SNS 승인 대기 <b>' + sp + '</b></button>';
   }
   const meta = $('mp4-meta');
-  const visibleCount = state.rows.filter((r) => r.status !== 'discarded' && !isUploaded(r)).length;
+  const visibleCount = state.rows.filter((r) => r.status !== 'discarded' && !isUploadedAny(r)).length;
   if (meta) meta.textContent = (visibleCount || sp) ? ('영상 ' + visibleCount + '건 · SNS 승인 대기 ' + sp + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '승인 대기 중인 영상·SNS 게시물이 없습니다';
   updateMp4Badge();
 
   const box = $('mp4-list');
   if (!box) return;
   const rows = state.rows.filter((r) =>
-    r.status !== 'discarded' && (state.filter === 'uploaded' ? isUploaded(r) : (!isUploaded(r) && (state.filter === 'all' || r.status === state.filter)))
+    r.status !== 'discarded' && (state.filter === 'uploaded' ? isUploadedToday(r) : (!isUploadedAny(r) && (state.filter === 'all' || r.status === state.filter)))
   );
   if (!rows.length) {
     const empty = state.filter === 'pending'
