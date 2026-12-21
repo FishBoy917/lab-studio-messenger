@@ -155,7 +155,7 @@ export function renderIotAutomation(auto) {
     meta.textContent = "";
     const empty = document.createElement("div");
     empty.className = "iot-empty";
-    empty.textContent = "자동화 상태를 아직 받지 못했습니다. VM이 3분마다 상태를 밀어 넣으면 여기에 9종이 나옵니다.";
+    empty.textContent = "자동화 상태를 받지 못했습니다.";
     list.append(empty);
     return;
   }
@@ -185,7 +185,6 @@ export function renderIotAutomation(auto) {
   const parts = [];
   if (auto.essentials_last_on) parts.push(`필수 전원 마지막 ON ${auto.essentials_last_on}`);
   if (auto.manual_timers_active) parts.push(`수동 자동 OFF 타이머 ${auto.manual_timers_active}건 진행`);
-  parts.push("주기는 VM iot-automation.service 기준");
   for (const p of parts) {
     const span = document.createElement("span");
     span.textContent = p;
@@ -212,18 +211,18 @@ export function renderIotSeasonals() {
   const vm = state.iot?.payload?.seasonal_switches || null;
 
   if (!rows.length) {
-    meta.textContent = "켜 둔 가전만 온습도 조건에 따라 자동 제어합니다";
+    meta.textContent = "켜 둔 가전만 자동 제어";
     const empty = document.createElement("div");
     empty.className = "iot-empty";
     empty.textContent = state.seasonals === null
       ? "계절 스위치를 읽지 못했습니다. 대표 계정으로 로그인했는지 확인해 주세요."
-      : "계절 스위치가 아직 없습니다. 011_seasonal_switches.sql 을 적용해 주세요.";
+      : "계절 스위치가 없습니다.";
     list.append(empty);
     return;
   }
 
   const onN = rows.filter((r) => r.enabled).length;
-  meta.textContent = `켜짐 ${onN} · 꺼 둠 ${rows.length - onN} — 끈 가전은 온습도 조건 판단에서 빠집니다`;
+  meta.textContent = `켜짐 ${onN} · 꺼 둠 ${rows.length - onN}`;
 
   for (const row of rows) {
     const btn = document.createElement("button");
@@ -265,8 +264,6 @@ export function renderIotSeasonals() {
     parts.push(`VM 확인 ${when || "-"}${vm.source ? ` (${vm.source === "supabase" ? "표 값" : vm.source})` : ""}`);
     if (diff.length) parts.push(`VM 반영 대기: ${diff.map((r) => r.label).join(", ")} — 60초 안에 따라갑니다`);
     if (vm.error) parts.push(`VM 읽기 경고: ${vm.error}`);
-  } else {
-    parts.push("VM 적용 상태는 다음 상태 푸시(3분)에 표시됩니다");
   }
   for (const p of parts) {
     const span = document.createElement("span");
