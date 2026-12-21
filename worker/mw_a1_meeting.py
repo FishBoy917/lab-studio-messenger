@@ -244,8 +244,13 @@ _INFO_TEXT_RE = {
 
 def _info_value(info: dict, key: str):
     for name in _INFO_KEYS[key]:
-        if name in info and info[name] not in (None, "", [], {}, 0):
-            return info[name]
+        if name in info:
+            v = info[name]
+            if v is None or v == "" or v == [] or v == {}:
+                continue
+            if v == 0 and key != "shipping_fee":
+                continue
+            return v
     return None
 
 
