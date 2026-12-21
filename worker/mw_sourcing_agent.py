@@ -501,7 +501,7 @@ def _call(tool: str, params: dict, counts: dict) -> dict:
         "aliexpress_product": "aliexpress",
         "temu_search": "temu",
     }
-    site_caps = {"naver": 14, "itemscout": 18, "1688": 2, "domeggook": 8, "aliexpress": 12, "temu": 6}
+    site_caps = {"naver": 16, "itemscout": 32, "1688": 2, "domeggook": 14, "aliexpress": 12, "temu": 6}
     site = site_map.get(tool)  # None for tools not in site_map
     
     if counts["total"] >= 55 or (site and counts.get(site, 0) >= site_caps.get(site, 0)):
@@ -533,7 +533,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
         keywords = _build_detail_keywords(ch, cats, collected)
         passed = []
         for kw in keywords:
-            if len(passed) >= need + 9 or counts.get("itemscout", 0) >= 16:
+            if len(passed) >= need + 15 or counts.get("itemscout", 0) >= 30:
                 break
             isc = _call("itemscout_keyword", {"keyword": kw}, counts)
             if isc.get("needs_login"):
@@ -670,9 +670,14 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 "}\n"
                 "상품명: " + str(product.get("title") or "") + "\n키워드: " + kw + "\n근거: " + str(product.get("detail_text") or "")[:1800]
             )
-            try:
-                draft = _draft_from_text("너는 Lab Studio 쇼핑 소싱 담당 모아다. 적힌 사실만 쓰고 추정·지어내기를 금지한다.", prompt)
-            except Exception:
+            draft = None
+            for _try in range(2):
+                try:
+                    draft = _draft_from_text("너는 Lab Studio 쇼핑 소싱 담당 모아다. 적힌 사실만 쓰고 추정·지어내기를 금지한다.", prompt)
+                    break
+                except Exception:
+                    draft = None
+            if draft is None:
                 blocked.append({"keyword": kw, "title": product.get("title"), "reason": "draft_failed"})
                 continue
             if not isinstance(draft, dict):
