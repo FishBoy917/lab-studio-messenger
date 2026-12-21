@@ -174,7 +174,7 @@ def stop_watchdog_loop(db) -> None:
             rogi_runner.watchdog_tick(db)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"로기 중단 감시 오류: {str(error)[:160]}")
-        time.sleep(5)
+        time.sleep(float(os.environ.get("ROGI_WATCHDOG_S", "5") or 5))
 
 
 def start_stop_watchdog(db):
@@ -269,7 +269,7 @@ def main() -> None:
             log("WARN", f"로기 자동개발 실행기를 붙이지 못했습니다(답장은 계속): {error}")
         try:  # 🛑 로기 중단 감시 — 5초 주기
             start_stop_watchdog(db)
-            log("INFO", "로기 중단 감시 스레드 연결 — 5s 간격")
+            log("INFO", f"로기 중단 감시 스레드 연결 — {os.environ.get('ROGI_WATCHDOG_S', '5')}s 간격")
         except Exception as error:
             log("WARN", f"로기 중단 감시 스레드를 붙이지 못했습니다(답장은 계속): {error}")
     try:  # 🔊 구글 미니 스피커 로컬 볼륨 — 이 서버(집과 같은 Wi-Fi)가 pychromecast 로 실행한다(#829772e2 Step C)
