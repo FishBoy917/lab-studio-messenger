@@ -171,10 +171,22 @@ function settingsSaveJobs(w, v, c, S) {
 }
 function settingsBindSave(root, S) {
   root.onclick = async (e) => {
+    const chip = e.target.closest('.set-chip');
+    if (chip) {
+      const box = chip.closest('.set-chips');
+      if (box && box.dataset.multi === '1') {
+        const on = !chip.classList.contains('on');
+        chip.classList.toggle('on', on); chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+      } else if (box) {
+        for (const b of box.querySelectorAll('.set-chip.on')) { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); }
+        chip.classList.add('on'); chip.setAttribute('aria-pressed', 'true');
+      }
+      return;
+    }
     const btn = e.target.closest('button[data-save]');
     if (!btn || btn.disabled) return;
     const w = btn.dataset.save, note = root.querySelector('[data-note="' + w + '"]');
-    const v = (id) => { const el = $(id); return el ? el.value : ''; }, c = (id) => { const el = $(id); return !!(el && el.checked); };
+    const v = (id) => { const box = root.querySelector('.set-chips[data-grp="' + id + '"]'); return box ? Array.from(box.querySelectorAll('.set-chip.on')).map((b) => b.dataset.val).join(',') : ''; }, c = (id) => { const el = $(id); return !!(el && el.checked); };
     const jobs = settingsSaveJobs(w, v, c, S);
     btn.disabled = true;
     let msg = '저장했습니다 · 1분 안에 반영';
