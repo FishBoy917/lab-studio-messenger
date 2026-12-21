@@ -109,6 +109,7 @@ try:
     check("is_duplicate_topic false", S.is_duplicate_topic(db, "중복", datetime.now()) is False)
 
     # 상수 검증
+    check("threads_handle comma", S._threads_handle("comma") == "comma.seat")
     check("MIN_GAP_MIN", S.MIN_GAP_MIN == 5)
     check("MAX_TRIES", S.MAX_TRIES == 3)
     check("PROFILE_DIR", S.PROFILE_DIR == r"D:\LabStudio\chrome-sns-profile")
@@ -177,7 +178,7 @@ try:
         S.APPROVAL_GATE = True
         S.ai_review_draft = lambda row: review_ok()
         S.insert_reply = lambda db, who, text, tid=None: replies.append(text)
-        S.post_to_threads = lambda body: (posted_calls.append(body) or {"ok": True, "url": "https://threads.com/p/1"})
+        S.post_to_threads = lambda body, channel="comma": (posted_calls.append(body) or {"ok": True, "url": "https://threads.com/p/1"})
 
         db = FakeDB(candidate=draft_row())
         n = S.post_pending_sns(db, "2026-12-20", datetime.now())
