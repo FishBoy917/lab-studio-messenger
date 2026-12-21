@@ -41,8 +41,8 @@ CHANNEL_CONFIG = {
     "comma": {
         "key": "comma", "name": "쉼표의자리", "name_en": "쉼표의자리", "label": "쉼표의자리",
         "language": "ko", "english": False, "shopping": True, "category_id": "26",
-        "target": "올리브영 뷰티·반려견 용품을 직접 사는 20~40대 여성",
-        "tone": "20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.",
+        "target": "요즘 검색·판매가 많은 인기 상품을 찾는 20~40대 — 품목 카테고리 제한 없음",
+        "tone": "품목 카테고리 제한 없음 — 검색량·판매·리뷰 등 트래픽이 많이 검증된 인기 상품이고 실물 이미지로 상품이 확인되면 pass.",
         "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
         "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
         "hashtags": ["#쉼표의자리", "#생활꿀템", "#자취꿀템", "#원룸살림"], "tags": [],
@@ -59,7 +59,7 @@ CHANNEL_CONFIG = {
     "commafinds": {
         "key": "commafinds", "name": "쉼표 직구템", "name_en": "쉼표 직구템", "label": "쉼표 직구템",
         "language": "ko", "english": False, "shopping": True, "category_id": "26",
-        "target": "캠핑·차량·바이크 실용템을 찾는 20~40대",
+        "target": "가성비 좋은 직구 실용템을 찾는 20~40대 — 품목 카테고리 제한 없음",
         "tone": "20~40대 여성의 생활에 쓸모 있고 실물 이미지로 상품이 확인돼야 pass.",
         "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
         "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
