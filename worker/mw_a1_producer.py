@@ -1338,6 +1338,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
             verdict = result.get("verdict") or {}
             fclass = result.get("failure_class") or "deterministic"
             cause = result.get("fail_cause") or result.get("reason") or "unknown"
+            purge_failed_rendered(result)
             item = {"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
                     "reason": f"마크 1차 검수 불합격({verdict.get('overall') or 'fail'})",
                     "cause": cause, "failure_class": fclass,
@@ -1479,11 +1480,12 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                              "slot_key": slot_key, "rendered": False, "task_id": task_id, "publish_track": "shop23"}}
     verdict = result.get("verdict") or {}
     gate = (result.get("job") or {}).get("meeting") or {}
+    purged = purge_failed_rendered(result)
     return {"status": "partial",
             "note": (f"마크 1차 검수 불합격({verdict.get('overall')}) — {str(verdict.get('summary') or '')[:200]} · "
                      "승인 대기로 올리지 않음"),
             "link": result.get("video_url") or "",
-            "evidence": {"mp4_review_id": "", "mark_overall": verdict.get("overall") or "fail",
+            "evidence": {"mp4_review_id": "", "purged": purged, "mark_overall": verdict.get("overall") or "fail",
                          "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
                          "duration_sec": round(result.get("duration") or 0, 2), "channel": conf["key"],
                          "slot_key": slot_key, "mark_failed": True, "publish_track": "shop23",
@@ -1493,6 +1495,33 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
 
 
 # ====================================================================== 핸들러 진입점
+def purge_failed_rendered(result: dict) -> list:
+    """검수 탈락·폐기 MP4 정리(2026-12-21 대표님 지시) — Storage 객체(mp4·썸네일)와 로컬 파일을 남기지 않는다."""
+    deleted = []
+    res = result or {}
+    for url_key in ("video_url", "thumb_url"):
+        url = str(res.get(url_key) or "")
+        if url and "storage/v1/object/" in url:
+            key = url.split("storage/v1/object/", 1)[1].split("?", 1)[0]
+            try:
+                delete_from_storage(key)
+                deleted.append("storage:" + key[:60])
+            except Exception as error:  # noqa: BLE001
+                log("WARN", "탈락 MP4 Storage 삭제 실패: " + str(error)[:160])
+    mp4 = str(res.get("mp4") or res.get("file_path") or "")
+    if mp4:
+        try:
+            p = Path(mp4)
+            for q in (p, p.with_suffix(".jpg"), p.with_suffix(".png"), p.with_suffix(".srt"),
+                      p.with_name(p.stem + "-thumb.jpg")):
+                if q.is_file():
+                    q.unlink()
+                    deleted.append(q.name)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", "탈락 MP4 로컬 삭제 실패: " + str(error)[:160])
+    return deleted
+
+
 def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     """mw_routine_handlers.handle_produce → W1 슬롯 1건을 영상 1편으로."""
     detail = slot.get("detail") or {}
@@ -1566,9 +1595,10 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         reason_text = str(verdict.get("summary") or result.get("reason"))[:300]
         ch_name = job.get("channel_name") or _channel(job.get("channel") or "vector")["name"]
         topic = str(job.get("topic") or job.get("slot_title") or "").strip()
+        purged = purge_failed_rendered(result)
         _meeting_alert(db, f"🚫 [품질 폐기] {ch_name} · {topic[:60]} — {reason_text[:200]}")
         return {"status": "skipped", "note": f"🚫 품질 폐기({result.get('reason')}) — {reason_text[:400]}", "link": "",
-                "evidence": {"disposed": True, "dispose_reason": result.get("reason"),
+                "evidence": {"disposed": True, "purged": purged, "dispose_reason": result.get("reason"),
                              "channel": job.get("channel") or "", "channel_name": ch_name, "slot_key": slot_key,
                              "topic": topic[:150], "failure_class": "deterministic",
                              "fail_cause": result.get("reason"), "rendered": True}}
@@ -1576,10 +1606,11 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     if not result.get("ok"):
         verdict = result.get("verdict") or {}
         gate = (result.get("job") or {}).get("meeting") or {}
+        purged = purge_failed_rendered(result)
         return {"status": "partial",
                 "note": f"마크 1차 검수 불합격({verdict.get('overall')}) — {str(verdict.get('summary') or '')[:200]} · 승인 대기로 올리지 않음",
                 "link": result.get("video_url") or "",
-                "evidence": {"mp4_review_id": "", "mark_overall": verdict.get("overall") or "fail",
+                "evidence": {"mp4_review_id": "", "purged": purged, "mark_overall": verdict.get("overall") or "fail",
                              "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
                              "duration_sec": round(result.get("duration") or 0, 2), "channel": job.get("channel") or "",
                              "slot_key": slot_key, "mark_failed": True,
