@@ -757,6 +757,10 @@
 .mp4-card.is-focus { box-shadow: 0 0 0 3px var(--brand-line), var(--sh-2); }
 .mp4-media { min-width: 0; }
 .mp4-video { width: 100%; max-width: 190px; aspect-ratio: 9 / 16; background: #000; border-radius: 10px; display: block; margin: 0 auto; object-fit: contain; }
+/* 2026-12-21 — 16:9 롱폼(가로) 영상은 카드 전체를 넓은 미디어 영역으로 (최대 1100px, 가운데) */
+.mp4-card.wide { grid-template-columns: minmax(0, 1fr); }
+.mp4-card.wide .mp4-media { width: 100%; }
+.mp4-card.wide .mp4-video { max-width: 1100px; width: 100%; aspect-ratio: 16 / 9; margin: 0 auto; }
 .mp4-vlinks { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
 .mp4-vlink { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--brand-ink); font-size: 12px; font-weight: 700; text-decoration: none; }
 .mp4-vlink:hover { border-color: var(--brand-line); background: var(--brand-soft); }
