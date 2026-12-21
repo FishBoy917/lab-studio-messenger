@@ -79,6 +79,42 @@ def _join_assets(db, evict: list) -> dict:
     return joined
 
 
+def _ask_evict(db, evict: list, joined: dict, role: str) -> dict:
+    """영상별 실측 수치 + 조인 자료로 모아·마크 각각 호출. 금지 목록 겹치면 1회 재생성."""
+    lines = []
+    for v in evict[:20]:
+        lines.append(f"- [{v.get('channel')}] {v.get('title')} ({v.get('id')}) · {v.get('views')}회 · {v.get('duration_sec')}초 · 게시 {v.get('published')} · D+3 {v.get('d3')}")
+        ex = joined.get(str(v.get("id") or ""))
+        lines.append("  조인 자료: " + (json.dumps(ex, ensure_ascii=False)[:420] if ex else "자료 없음(업로드 기록 미매칭 — 추정 금지)"))
+    who = "모아(운영·기획·소싱 관점)" if role == "moa" else "마크(검수·분석·편집 관점)"
+    persona = f"당신은 Lab Studio의 퇴출 영상 분석 담당 '{who}'다. 실측 수치와 조인 자료만 근거로 진단과 새 액션만 낸다. 추측하지 않는다."
+    prompt = ("퇴출 영상 실측:\n" + "\n".join(lines) + "\n\n"
+              "이미 제작·소싱 파이프라인에 반영된 항목(금지 목록 — 개선안에 쓰지 말 것): " + ", ".join(BANNED_ACTIONS[:15]) + " 등\n"
+              "요구: 1) per_video: 영상마다 id, title, views, duration_sec, diagnosis(왜 클릭·시청이 안 나왔는지 1~2줄; 조인 자료 없으면 정확히 '자료 없음', 추정 금지)\n"
+              "2) new_actions: 금지 목록에 없는 실행 가능한 새 개선 액션 1~2개만 [{channel_or_scope, action, why_new, evidence}]. 없으면 [] (억지로 만들지 않음)\n"
+              "3) already_applied_skipped: 금지 목록 때문에 제외한 개선안 이름 배열\n"
+              "JSON 하나만 출력: {\"per_video\":[{\"id\":\"\",\"title\":\"\",\"views\":0,\"duration_sec\":0,\"diagnosis\":\"\"}],\"new_actions\":[{\"channel_or_scope\":\"\",\"action\":\"\",\"why_new\":\"\",\"evidence\":\"\"}],\"already_applied_skipped\":[\"\"]}")
+    out = _gemini(persona, prompt) or {"error": role + " 분석 실패"}
+    hit = _banned_hit(out)
+    if hit:
+        again = _gemini(persona, prompt + "\n이전 출력에 금지 목록(" + ", ".join(hit[:5]) + ")이 겹쳤다. 금지 목록에 없는 새 액션만 다시 JSON 하나로.")
+        if isinstance(again, dict):
+            out = again
+            out["already_applied_skipped"] = list(dict.fromkeys(list(out.get("already_applied_skipped") or []) + hit))
+    return out
+
+
+def _merge_new_actions(moa: dict, mark: dict) -> list:
+    """두 사람의 new_actions 를 공통 개선 목록(문자열)으로 합친다(중복 제거, 최대 3)."""
+    merged = []
+    for a in (moa or {}, mark or {}):
+        for item in (a.get("new_actions") or []):
+            text = str((item or {}).get("action") if isinstance(item, dict) else item or "").strip()
+            if text and text not in merged and not any(w in text for w in BANNED_ACTIONS):
+                merged.append(text)
+    return merged[:3]
+
+
 def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: list, 
                     evicted: list, total: int, survive: int, watch: int) -> dict:
     """퇴출 영상 원인 분석 및 내부 전략 회의 실행 + 보고서 생성.
