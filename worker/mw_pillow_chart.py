@@ -250,6 +250,75 @@ def _draw_afterimage(rng, p):
     return img
 
 
+def _spiral_band(d, cx, cy, r_start, r_plus, thickness, start_turn, end_turn, color, steps_per_turn=72):
+    pts_in, pts_out = [], []
+    steps = max(8, int((end_turn - start_turn) * steps_per_turn))
+    for i in range(steps + 1):
+        frac = start_turn + (end_turn - start_turn) * i / steps
+        th = 2 * math.pi * frac
+        r = r_start + r_plus * frac
+        pts_in.append((cx + r * math.cos(th), cy + r * math.sin(th)))
+        ro = r + thickness
+        pts_out.append((cx + ro * math.cos(th), cy + ro * math.sin(th)))
+    d.polygon(pts_in + pts_out[::-1], fill=color)
+
+
+def _draw_motion_aftereffect(rng, p):
+    """움직임 잔상 — 검은·흰 고대비 소용돌이 + 중앙 응시점. 15초 응시 뒤 정지 화면이 계속 움직여 보인다."""
+    img, d = _new_canvas((236, 236, 236))
+    cx, cy = FIX_X, FIX_Y
+    turns = int(p["turns"])
+    gap = p["gap_per_turn"]
+    band = p["band"]
+    for k in range(turns):
+        _spiral_band(d, cx, cy, p["r_start"] + k * gap, gap, band, 0.0, float(turns - k), (16, 16, 20))
+    _fixation(d, r=p["fix_r"])
+    return img
+
+
+def _draw_cafe_wall(rng, p):
+    """카페 월 착시 — 검은·흰 벽돌이 반 칸씩 어긋난 8줄 + 회색 줄눈(가로줄이 기울어 보인다)."""
+    img, d = _new_canvas((128, 128, 128))
+    rows = int(p["rows"])
+    pitch = p["pitch"]
+    bh = p["brick_h"]
+    bw = p["brick_w"]
+    g = p["mortar"]
+    y0 = FIX_Y - (rows // 2) * pitch - bh - (pitch - bh) // 2
+    for r in range(rows):
+        top = y0 + r * pitch
+        off = (bw // 2) if r % 2 else 0
+        for c in range(-1, (W // bw) + 2):
+            bx = off + c * bw
+            fill = (250, 250, 250) if (c + r) % 2 == 0 else (18, 18, 22)
+            d.rectangle((bx, top, bx + bw - g, top + bh), fill=fill)
+    _fixation(d, r=p["fix_r"])
+    return img
+
+
+def _draw_result_afterimage(params):
+    """3컷 결과 화면(보색 잔상) — 완전 흰 화면 + 가운데 작은 십자·점."""
+    img, d = _new_canvas((255, 255, 255))
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_result_motion(params):
+    """3컷 결과 화면(움직임 잔상) — 정지한 회색 화면 + 가운데 십자·점."""
+    img, d = _new_canvas((128, 128, 128))
+    _cross(d, arm=58, width=9, color=(250, 250, 250), dot=(255, 255, 255))
+    return img
+
+
+def _draw_result_cafe_wall(params):
+    """3컷 결과 화면(카페 월) — 정렬 확인용 곧은 평행선 두 줄 + 가운데 십자·점."""
+    img, d = _new_canvas(BG)
+    for yy in (FIX_Y - 170, FIX_Y + 170):
+        d.line((120, yy, W - 120, yy), fill=(120, 120, 128), width=12)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
 CHARTS = {
     "ebbinghaus": {
         "defaults": {"center_radius": 90, "left_surround_radius": 100, "left_surround_count": 6,
