@@ -428,12 +428,12 @@ def _review_failure(db, row: dict, now: datetime) -> int:
 
 
 def _finish_post(db, row: dict, now: datetime) -> int:
-    result = post_to_threads(row["body"])
+    result = post_to_threads(row["body"], row.get("channel") or "comma")
     tries = int((row.get("evidence") or {}).get("post_tries") or 0) + 1
 
     if result.get("ok"):
         db.q(f"update public.sns_logs set status='posted', posted_url={lit(result['url'])}, "
-             f"evidence=evidence || {_jsonb({'post': {'at': now.isoformat(), 'url': result['url'], 'method': 'playwright'}})} "
+             f"evidence=evidence || {_jsonb({'post': {'at': now.isoformat(), 'url': result['url'], 'method': 'playwright', 'verified': result.get('verified', '')}})} "
              f"where id={lit(row['id'])}")
     elif result.get("blocked"):
         # 동일 사유 24시간 내 알림 여부 확인
@@ -559,11 +559,11 @@ def main(argv=None):
         return 0
     
     if args.post:
-        row = db.q(f"select id::text, body from public.sns_logs where id = {lit(args.post)} limit 1")
+        row = db.q(f"select id::text, body, channel from public.sns_logs where id = {lit(args.post)} limit 1")
         if not row:
             print(json.dumps({"ok": False, "error": "not_found"}, ensure_ascii=False))
             return 1
-        result = post_to_threads(row[0]["body"])
+        result = post_to_threads(row[0]["body"], row[0].get("channel") or "comma")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result.get("ok") else 1
     
