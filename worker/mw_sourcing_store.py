@@ -51,11 +51,19 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("channel")
     norm["channel"] = payload.get("channel")
     
-    # 카테고리 검증
+    # 카테고리 검증 (2026-12-21 완화: SOURCING_CATEGORY_FREE 이면 품목 카테고리 자유 — 비면 '기타')
     channel = payload.get("channel")
     if channel in SOURCING_CHANNELS:
         raw_category = (payload.get("category") or "").strip()
-        if not raw_category:
+        free_mode = False
+        try:
+            from mw_channel_config import SOURCING_CATEGORY_FREE
+            free_mode = bool(SOURCING_CATEGORY_FREE)
+        except Exception:
+            free_mode = False
+        if free_mode:
+            norm["category"] = (raw_category or "기타")[:40]
+        elif not raw_category:
             errors.append("category")
         else:
             category = normalize_sourcing_category(channel, raw_category)
