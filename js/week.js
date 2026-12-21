@@ -31,12 +31,12 @@ const STATE_META = {
   failed:  { icon: '🔴', label: '실패', cls: 'failed' },
   rest:    { icon: '⚪', label: '건너뜀', cls: 'rest' }
 };
-const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개', always: '상시' };
+const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개·홍보', always: '상시' };
 
 /* ---------- 영상제작 전용 필터 (2026-12-19 · 대표 지시 #56635 · 모아 #6af0edbd · 마크 #28fa703f 합의) ----------
    이 탭은 '영상제작 스케줄 관리 전용'이다. schedule_plan/schedule_runs 행은 서버 worker/mw_routines.py 가
    그대로 읽어 실행하므로 DB 는 한 줄도 건드리지 않고, 화면 표시만 아래 카테고리(화이트리스트)로 거른다.
-   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개(publish-*) · 홍보 · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
+   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개·홍보(dyn-pub-* · dyn-promo-* 동적 슬롯) · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
    - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽·제휴 등 비제작 루틴 */
 const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '뉴스']);
 function isZeroPublish(r) { return !!r && r.kind === 'publish' && Number(r.end_min != null ? r.end_min : r.start_min) === Number(r.start_min); }
@@ -969,12 +969,6 @@ if (mp4) out.push('<div class=\u0022wk-d-row\u0022><span>MP4 ID</span><b>#' + es
 const yt = ev.upload_video_id || ev.youtube_id || '';
 if (yt) out.push('<div class=\u0022wk-d-row\u0022><span>유튜브 ID</span><b><a class=\u0022drawer-link\u0022 href=\u0022' + esc(ev.upload_url || ('https://youtu.be/' + yt)) + '\u0022 target=\u0022_blank\u0022 rel=\u0022noopener\u0022>' + esc(yt) + '</a></b></div>');
 if (ev.report_md || ev.evict_meeting) out.push(evictEvalHtml(ev, esc));
-if (ev.rounds != null || ev.approved || ev.queued_tasks || ev.sourcing_task_id) {
-const ap = ev.approved || {}; const cnt = Object.keys(ap).map((k) => k + ' ' + ((ap[k] || []).length) + '건').join(' · ') || '0건';
-const rj = Array.isArray(ev.rejected_today) ? ev.rejected_today.length : 0;
-const qn = Array.isArray(ev.queued_tasks) ? ev.queued_tasks.length : 0;
-out.push('<div class=\u0022wk-d-row\u0022><span>사전 소싱</span><b>' + esc((ev.rounds != null ? ev.rounds : '-') + 'R · 채택 ' + cnt + ' · 제외 ' + rj + '건 · 대기열 ' + qn + '건') + '</b></div>');
-}
 if (Array.isArray(ev.drafts)) out.push('<div class=\u0022wk-d-row\u0022><span>홍보 초안</span><b>' + esc(ev.drafts.length) + '건</b></div>');
 if (Array.isArray(ev.items) && ev.items.length) out.push('<div class=\u0022wk-d-row\u0022><span>뉴스 이슈</span><b>신규 ' + esc(ev.new != null ? ev.new : ev.items.length) + '건 · 긴급 ' + esc(ev.urgent != null ? ev.urgent : 0) + '건</b></div>');
 if (ev.alerted === true && !out.length) out.push('<div class=\u0022wk-d-row\u0022><span>결과</span><b>알림만 발송(새 초안 없음)</b></div>');
