@@ -39,7 +39,7 @@ from mw_core import KST, REPO_ROOT, STATE_DIR, UA, lit, log, proc_flags
 from mw_gemini import call_gemini, call_groq
 from mw_messages import insert_reply
 from mw_channel_config import (CHANNEL_NAMES, CHANNEL_ORDER, FALLBACK_TOPICS, NEWS_TARGET_FILTER,
-                               QUALITY_META_KEYWORDS, TOPIC_TRAFFIC, get_channel)
+                               QUALITY_META_KEYWORDS, NEWS_OFFICIAL_ONLY_KEYWORDS, TOPIC_TRAFFIC, get_channel)
 
 WORKSPACE = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace")
 ROUTINE_DIR = WORKSPACE / "routines"
@@ -889,6 +889,79 @@ def _yt_quota(now: datetime, units: int = 0, kind: str = "") -> dict:
         _save_json(path, data)
     data["remaining"] = max(0, YT_DAILY_UNIT_CAP - int(data.get("units") or 0))
     return data
+
+
+# 2026-12-21: 등대지기 뉴스 공식 출처 확보 — Google 뉴스 링크 → 원문 기사 URL(batchexecute Fbv4je) → 공식 링크(go.kr/or.kr) 추출
+GNEWS_RPC = ('[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+             '"X","X",1,[1,1,1],1,1,null,0,0,null,0]')
+GNEWS_HOST_BAD = ("mozilla.or.kr",)
+
+
+def _official_link_in(text: str) -> str:
+    """텍스트에서 정부·공공 공식 링크(go.kr·or.kr·gov.kr) 하나 추출(모질라 등 제외)."""
+    for m in _OFFICIAL_LINK_RE.finditer(str(text or "")):
+        url = m.group(0)
+        if not any(bad in url for bad in GNEWS_HOST_BAD):
+            return url
+    return ""
+
+
+def _decode_gnews_url(link: str, timeout: int = 15) -> str:
+    """Google 뉴스 RSS 링크(news.google.com/rss/articles/…) → 실제 언론사 원문 URL. 실패 시 ''."""
+    link = str(link or "")
+    m = re.search(r"/articles/([^?#]+)", link)
+    if not m or "news.google.com" not in link:
+        return link if link.startswith("http") and "news.google.com" not in link else ""
+    token = m.group(1)
+    try:
+        page = _http_get("https://news.google.com/rss/articles/" + token + "?hl=ko&gl=KR&ceid=KR:ko", timeout=timeout).decode("utf-8", "replace")
+        elem = ""
+        for tag in re.findall(r'<[^>]*data-n-a-sg="[^"]+"[^>]*>', page):
+            if "data-n-a-ts=" in tag:
+                elem = tag
+                break
+        sg = re.search(r'data-n-a-sg="([^"]+)"', elem)
+        ts = re.search(r'data-n-a-ts="([^"]+)"', elem)
+        if not (sg and ts):
+            return ""
+        inner = '["garturlreq",' + GNEWS_RPC + ',"' + token + '",' + ts.group(1) + ',"' + sg.group(1) + '"]'
+        body = ("f.req=" + urllib.parse.quote(json.dumps([[["Fbv4je", inner]]]))).encode("utf-8")
+        req = urllib.request.Request("https://news.google.com/_/DotsSplashUi/data/batchexecute", data=body,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        for line in raw.splitlines():
+            if line.startswith('[["wrb.fr"'):
+                frame = json.loads(line)[0]
+                if frame and len(frame) > 2 and frame[2]:
+                    url = json.loads(frame[2])[1]
+                    if isinstance(url, str) and url.startswith("http"):
+                        return url
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"Google 뉴스 링크 해제 실패: {str(error)[:100]}")
+    return ""
+
+
+def _resolve_lighthouse_source(cand: dict) -> dict:
+    """등대지기 후보 공식 출처 — 후보 링크에서 찾고, 없으면 구글 뉴스 링크를 풀어 원문 기사에서 공식 링크 추출."""
+    blob = " ".join(str(cand.get(k) or "") for k in ("source_url", "link", "official_link"))
+    official = _official_link_in(blob)
+    article_url = ""
+    if not official:
+        article_url = _decode_gnews_url(str(cand.get("link") or ""))
+        if article_url:
+            try:
+                html_text = _http_get(article_url, timeout=15).decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                html_text = ""
+            official = _official_link_in(html_text) if html_text else ""
+    return {"official_source": official, "article_url": article_url}
+
+
+def _news_publisher(title: str) -> str:
+    """'제목 - 언론사' 꼬리에서 언론사명 추출(없으면 '')."""
+    parts = re.split(r"\s[-–—|]\s", str(title or "").strip())
+    return parts[-1].strip()[:40] if len(parts) > 1 else ""
 
 
 def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) -> dict:
