@@ -365,13 +365,13 @@ def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
         {"text": "핵심만 짚어 드렸어요", "tts": "핵심만 빠르게 짚어 드렸어요. 직접 확인해 보시면 좋습니다."},
         {"text": "궁금하셨나요? 구독해 주세요", "tts": "여러분은 어떻게 생각하세요? 궁금하셨다면 구독하고 다음 편도 봐 주세요."},
     ]
-    if _english_channel(conf):                       # 영어 채널 템플릿 폴백
+    if _english_channel(conf):                       # 영어 채널 템플릿 폴백 — 15초 응시 체감형 3컷
         titles = conf.get("fallback_titles") or []
         title = (titles[sum(ord(c) for c in (topic or "")) % len(titles)] if titles else topic[:70])
         return {"title": title, "scenes": [
-            {"text": f"{number} — look closely", "tts": f"{number}. {title}. Look closely."},
-            {"text": "Did you see it?", "tts": "Did you see it? Look again."},
-            {"text": "Did you see it? Subscribe!", "tts": "Did you see it? Subscribe for more!"},
+            {"text": "Stare for 15 seconds!", "tts": "15-second eye test! Stare at the center dot."},
+            {"text": "Stare at the center dot", "tts": "Stare at the center dot. Don't blink."},
+            {"text": "Did you see it? Subscribe!", "tts": "Did you see it? Tell me in the comments! Subscribe for more!"},
         ]}
     if target_sec >= 40:
         scenes = scenes[:1] + [
@@ -454,7 +454,8 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                 raw = call_gemini(model, persona, prompt)
                 m = re.search(r"\{.*\}", raw, re.S)
                 data = json.loads(m.group(0)) if m else None
-                if _validate_script(data, english=english, conf=conf):
+                if _validate_script(data, english=english, conf=conf) and not (
+                        conf.get("key") == "nyunkkambbak" and len(data.get("scenes") or []) != 3):
                     data = {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}
                     if not english and not _has_hangul(data["title"]):
                         log("WARN", f"A1 대본 제목이 한국어가 아님 → {model} 재시도: {data['title'][:40]!r}")
@@ -466,7 +467,8 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         if raw:
             m = re.search(r"\{.*\}", raw, re.S)
             data = json.loads(m.group(0)) if m else None
-            if _validate_script(data, english=english, conf=conf):
+            if _validate_script(data, english=english, conf=conf) and not (
+                    conf.get("key") == "nyunkkambbak" and len(data.get("scenes") or []) != 3):
                 title_val = str(data.get("title") or topic)[:90]
                 if not english and not _has_hangul(title_val):
                     log("WARN", f"A1 대본 제목이 한국어가 아님 → groq 반려: {title_val[:40]!r}")
