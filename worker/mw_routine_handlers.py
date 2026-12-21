@@ -1456,7 +1456,12 @@ def _pre_source_candidates(db, ch: str, rejected: set, need: int) -> list:
     from mw_sourcing_agent import categories_from_settings
     cats = list((categories_from_settings(db).get(ch) or []))
     excl = ", ".join(lit(x) for x in sorted(rejected)) or "''"
-    cat_filter = (" and cp.category in (" + ", ".join(lit(c) for c in cats) + ")") if cats else ""
+    try:
+        from mw_channel_config import SOURCING_CATEGORY_FREE
+        _free = bool(SOURCING_CATEGORY_FREE)
+    except Exception:
+        _free = False
+    cat_filter = "" if (_free or not cats) else (" and cp.category in (" + ", ".join(lit(c) for c in cats) + ")")
     rows = db.q(
         "select * from (select cp.*, row_number() over (partition by cp.category order by cp.updated_at desc nulls last, cp.slug) rn "
         "from public.commerce_products cp where cp.channel = " + lit(ch) +
