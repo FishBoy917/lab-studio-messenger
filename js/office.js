@@ -221,5 +221,5 @@ export function renderOffice() {
     const name = rows.find((r) => r.agent_key === state.agentFilter)?.display_name || state.agentFilter;
     bits.push(`${name} 지시 ${visibleTasks().length}건만 보는 중`);
   }
-  $("office-meta").textContent = bits.join(" · ") || "새 메시지는 새로고침 없이 갱신";
+  $("office-meta").textContent = bits.join(" · ");
 }
