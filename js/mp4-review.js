@@ -409,11 +409,13 @@ function paint() {
       '<button type="button" class="mp4-sum-chip mp4-sum-' + f.key + (state.filter === f.key ? ' on' : '') +
       '" data-mp4-filter="' + f.key + '" aria-pressed="' + (state.filter === f.key) + '">' +
       esc(f.label) + ' <b>' + c[f.key] + '</b></button>'
-    )).join('');
+    )).join('') +
+    '<button type="button" class="mp4-sum-chip mp4-sum-sns" data-mp4-goto="sns" title="누르면 SNS 게시물 승인 대기 목록으로 이동합니다">📣 SNS 승인 대기 <b>' + sp + '</b></button>';
   }
   const meta = $('mp4-meta');
   const visibleCount = state.rows.filter((r) => r.status !== 'discarded' && !isUploaded(r)).length;
-  if (meta) meta.textContent = visibleCount ? ('최근 ' + visibleCount + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '아직 검수 대기 MP4가 없습니다';
+  if (meta) meta.textContent = (visibleCount || sp) ? ('영상 ' + visibleCount + '건 · SNS 승인 대기 ' + sp + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '승인 대기 중인 영상·SNS 게시물이 없습니다';
+  updateMp4Badge();
 
   const box = $('mp4-list');
   if (!box) return;
