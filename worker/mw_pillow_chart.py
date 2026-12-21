@@ -368,3 +368,57 @@ def validate_evidence(ev: dict, path: str = "") -> list:
     if not p.is_file() or p.stat().st_size < 4000:
         problems.append("file")
     return problems
+
+
+# ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
+NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
+NEWS_TEMPLATE_VERSION = "2026-12-21.v1"
+
+
+def generate_news_infographic(title: str, facts: list, source_name: str, source_date: str, out_path,
+                              index: int = 1, total: int = 1, tag: str = "등대지기 뉴스") -> dict:
+    """기사 사실 기반 1080×1920 인포그래픽 카드 — 하단에 출처(언론사명·기사일자) 필수 표기."""
+    from PIL import Image, ImageDraw, ImageFont
+    font_path = next((fp for fp in NEWS_FONT_PATHS if Path(fp).is_file()), "")
+    F = lambda sz: ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
+
+    def wrap(d, text, f, max_w):
+        out, cur = [], ""
+        for ch in str(text or ""):
+            if d.textlength(cur + ch, font=f) > max_w and cur:
+                out.append(cur); cur = ch
+            else:
+                cur += ch
+        return out + ([cur] if cur else [])
+
+    img = Image.new("RGB", (W, H), (250, 246, 238))
+    d = ImageDraw.Draw(img)
+    acc, ink = (150, 72, 50), (33, 37, 45)
+    d.rectangle([0, 0, W, 190], fill=acc)
+    d.text((70, 62), str(tag or "등대지기 뉴스"), font=F(58), fill=(255, 255, 255))
+    y = 250
+    for ln in wrap(d, str(title or "")[:60], F(78), W - 140)[:4]:
+        d.text((70, y), ln, font=F(78), fill=ink); y += 100
+    d.rectangle([70, y + 10, 220, y + 22], fill=acc); y += 70
+    items = [str(x).strip() for x in (facts or []) if str(x or "").strip()][:3] or [str(title or "")]
+    for i, fact in enumerate(items, 1):
+        d.ellipse([70, y + 16, 118, y + 64], fill=acc)
+        d.text((106, y + 14), str(i), font=F(40), fill=(255, 255, 255))
+        for ln in wrap(d, fact[:90], F(60), W - 220)[:3]:
+            d.text((140, y), ln, font=F(60), fill=ink); y += 84
+        y += 40
+        if y > H - 330:
+            break
+    d.rectangle([0, H - 190, W, H], fill=(238, 232, 220))
+    src = "출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상")
+    d.text((70, H - 140), src[:52], font=F(40), fill=ink)
+    d.text((70, H - 84), f"자체 인포그래픽 · 등대지기 {index}/{total}", font=F(40), fill=(110, 104, 96))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out, "JPEG", quality=95)
+    raw = out.read_bytes()
+    return {"type": "news_infographic", "parameters": {"seed": 0, "index": int(index), "total": int(total),
+            "source_name": str(source_name or ""), "source_date": str(source_date or "")},
+            "answer": str(title or "")[:100], "prompt_hint": "article facts infographic with source footer",
+            "width": W, "height": H, "template_version": NEWS_TEMPLATE_VERSION, "seed": 0,
+            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(out)}
