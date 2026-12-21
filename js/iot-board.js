@@ -37,7 +37,7 @@ export function renderIot() {
     $("iot-strips").replaceChildren();
     const empty = document.createElement("div");
     empty.className = "iot-empty";
-    empty.textContent = "VM에서 상태를 밀어 넣으면 여기에 표시됩니다.";
+    empty.textContent = "아직 받은 상태가 없습니다.";
     $("iot-strips").append(empty);
     $("note-hydro").replaceChildren();
     $("note-plugs").replaceChildren();
@@ -243,8 +243,6 @@ export function renderIot() {
   const onlineCount = devs.filter((x) => x.online === true).length;
   addKv(sec, "핵심 기기 응답", devs.length ? `${onlineCount}/${devs.length}` : "확인 전");
   addKv(sec, "응답 없음", offline.length ? offline.map((x) => x.name).join(", ") : "없음", offline.length ? "bad" : "");
-
-  $("iot-foot").textContent = "생활모드·구별 전원·빅스비 볼륨을 여기서 바로 제어합니다. 명령은 집 VM이 3초 안에 실행하고 끝나면 상태를 즉시 한 번 더 밀어 넣습니다.";
 }
 
 function addKv(root, label, value, cls = "") {
