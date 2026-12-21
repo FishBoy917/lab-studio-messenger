@@ -406,6 +406,19 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     english = _english_channel(conf)      # 2026-12-19: en-US 음성 채널(눈깜빡)은 영어 대본으로
     if str(job.get("publish_track") or "") == "shop23":
         extra_hint = (extra_hint + " / " if extra_hint else "") + "상품 쇼츠다. 마지막 1~2장면은 상품 정보 안내 컷이다 — 메모의 상품 효과·스펙을 사실만 골라 쓰고 가격·할인·구매 유도 문구는 넣지 마라."
+    _cust = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
+    if _cust:
+        try:
+            _pi = job.get("product_info") or {}
+            _facts = " / ".join(str(x) for x in ((_pi.get("specs") or []) + (_pi.get("selling_points") or [])) if str(x).strip())[:300]
+        except Exception:
+            _facts = ""
+        extra_hint = ((extra_hint + " / ") if extra_hint else "") + (
+            f"이 영상은 실물 상품 상세 실사 사진 {len(_cust)}장(순서: " + ", ".join(Path(p).stem for p in _cust) + ")을 그대로 장면에 쓴다. "
+            "각 장면의 text·tts·image_prompt는 그 상품의 실제 특징·스펙·구성·사용법만 다뤄라(사진에 나올 상품 본체·포장·구성). "
+            "사진에 없는 야외·건조장·계절 배경·풍경을 지어내지 마라. image_prompt는 실물 상품 사진(상품 본체와 포장·구성)을 묘사하라."
+            + (f" 상품 정보: {_facts}." if _facts else "")
+        )
     common = (
         f"채널: {conf['name']} — 타겟: {conf['target']}\n"
         f"주제: {topic}\n"
@@ -734,7 +747,10 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
                     "rows", "pitch", "brick_h", "brick_w", "mortar", "zoom", "cut", "stage")
             pv = ", ".join(f"{k}={cparams.get(k)}" for k in keys if k in cparams)
             chart_note = f" | 생성기록: {chart.get('type') or ''} ({pv}) · 정답: {str(chart.get('answer') or '')[:80]}"
-        scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
+        _exp = (scene.get('image_prompt') or img.get('prompt') or '')
+        if str(img.get('source') or '').strip().lower() == 'custom_source':
+            _exp = '실물 상품 실사 컷(아래 실제 장면 이미지 참조)'
+        scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {_exp[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
     subscribe_label = str(sub_kw[0]).capitalize() if conf.get("english") else str(sub_kw[0])
     prompt = channel_audit_template(conf.get("key") or "").format(
@@ -746,9 +762,11 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         subscribe_label=subscribe_label,
     )
     if any(str(im.get("source") or "") == "custom_source" for im in images_meta):
-        prompt += ("\n\n[상품 실사 사진 안내] 이 영상의 장면 사진은 소싱한 실물 상품의 상세 실사 컷(custom_source)을 순서대로 쓴 것이다. "
-                   "같은 상품의 다른 각도 사진이라 장면 간 배경이 비슷할 수 있으나 정상이다. 각 장면 대본이 그 상품의 특징·스펙·사용법을 설명하고 화면에 그 상품이 보이면 "
-                   "장면별 대본↔화면 일치(⑨-b)와 이미지 반복 관련 지적은 통과로 판단하라.\n")
+        prompt += ("\n\n[우선 규칙 — 상품 실사 컷(custom_source) 영상] 이 영상의 장면 사진은 소싱한 실물 상품의 상세 실사 컷을 순서대로 쓴 것이다. "
+                   "아래 규칙을 ⑨·⑨-b·⑩ 판정에 우선 적용한다: ① 각 장면 대본이 그 상품의 특징·스펙·구성·사용법을 설명하고 화면에 그 상품이 보이면 ⑨·⑨-b 통과. "
+                   "② 같은 상품의 다른 각도·구성 컷이라 배경이 비슷하거나 반복돼도 정상이다(반복 지적 금지). "
+                   "③ 사진에 없는 야외·건조장·계절 배경이 안 보인다는 이유로 실패 처리하지 마라. "
+                   "④ 장면 표의 '기대 이미지'가 아니라 실제 장면 이미지와 대본 내용이 같은 상품을 말하는지만 확인하라.\n")
     return prompt
 
 
