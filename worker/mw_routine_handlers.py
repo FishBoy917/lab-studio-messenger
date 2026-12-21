@@ -1386,7 +1386,7 @@ def handle_shop23(ctx: dict) -> dict:
 
 # ================================================================ ⑨ 사전 소싱 루프
 def _ensure_top5_shortage_task(db, now) -> dict:
-    """카테고리별 합격 상품이 SOURCING_TOP_N(5)개 미만이면 모아 보충 태스크 1건(채널별) 등록 — 같은 제목 pending 있으면 건너뜀."""
+    """채널별 합격 상품이 SOURCING_TOP_N(5)개 미만이면 모아 보충 태스크 1건(채널별) 등록 — 2026-12-21 채널 합계 기준."""
     from mw_channel_config import SOURCING_TOP_N
     from mw_sourcing_agent import categories_from_settings, top5_pool
     out = {}
@@ -1395,29 +1395,30 @@ def _ensure_top5_shortage_task(db, now) -> dict:
     who = ", (select representative_user_id from app_private.settings where singleton))"
     marker = "[SOURCING_" + "TASK] "
     prefix = "[" + "소싱 보완] "
+    top_n = int(SOURCING_TOP_N)
     for ch in ("comma", "commafinds"):
         cats = list(cats_map.get(ch) or [])
         if not cats:
             continue
         pool = top5_pool(db, ch, limit=200) or []
-        counts = {c: sum(1 for r in pool if str(r.get("category") or "") == c) for c in cats}
-        out[ch] = counts
-        short = [c for c in cats if counts.get(c, 0) < int(SOURCING_TOP_N)]
-        if not short:
+        total = len(pool)
+        out[ch] = {"total": total, "need": max(0, top_n - total)}
+        if total >= top_n:
             continue
-        title = (prefix + CHANNEL_NAMES.get(ch, ch) + " TOP5 부족 — " + ", ".join(short))[:180]
+        need = top_n - total
+        title = (prefix + CHANNEL_NAMES.get(ch, ch) + " TOP" + str(top_n) + " 부족 — 합격 " + str(total) + "/" + str(top_n) + "건")[:180]
         exists = db.q("select 1 from public.tasks where status in ('pending','in_progress') and title = " + lit(title))
         if isinstance(exists, list) and exists:
             continue
-        desc = ("21:00 사전 소싱 전 카테고리별 TOP" + str(int(SOURCING_TOP_N)) + " 풀 보충: "
-                + ", ".join(f"{c} {counts.get(c, 0)}/{int(SOURCING_TOP_N)}" for c in short)
-                + " · 합격 기준: validate_product 통과(full)·active·category 일치·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지.\n"
-                + marker + json.dumps({"channel": ch, "need": int(SOURCING_TOP_N) * len(short), "categories": short,
+        desc = ("채널 합격 상품 풀 보충: " + CHANNEL_NAMES.get(ch, ch) + " " + str(total) + "/" + str(top_n)
+                + " (" + ", ".join(cats) + ")\n"
+                + "합격 기준: validate_product 통과(full)·active·category 일치·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지·아이템스카우트 등급 보통 이상.\n"
+                + marker + json.dumps({"channel": ch, "need": need, "categories": cats,
                                        "plan_b_allowed": True, "source": "top5-shortage", "date": today}, ensure_ascii=False))
         try:
             db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
                  + lit(title) + ", " + lit(desc) + ", 'pending', '모아'" + who)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             log("WARN", "TOP5 보충 태스크 등록 실패: " + str(error)[:120])
     return out
 
