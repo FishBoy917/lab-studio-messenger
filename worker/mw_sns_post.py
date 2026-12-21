@@ -252,7 +252,31 @@ def _profile_post_url(ctx, channel: str, text: str) -> str:
     return ""
 
 
-def post_to_threads(text: str) -> dict:
+def _confirm_post_result(page, ctx, channel: str, text: str) -> dict:
+    """게시 클릭 뒤 판정 — /post/<id> 이동·홈(threads.com) 이동 모두 정상 진행으로 본다."""
+    deadline = time.monotonic() + 30
+    home_seen = False
+    while time.monotonic() < deadline:
+        cur = page.url or ""
+        if re.search(r"/post/[A-Za-z0-9_-]+", cur):
+            return {"ok": True, "url": cur.split("?")[0], "verified": "post_url"}
+        if re.match(r"^https://(www\.)?threads\.com/?$", cur):
+            home_seen = True
+            break
+        try:
+            page.wait_for_timeout(500)
+        except Exception:
+            break
+    if home_seen:
+        found = _profile_post_url(ctx, channel, text)
+        if found:
+            return {"ok": True, "url": found, "verified": "profile"}
+        handle = _threads_handle(channel) or "comma.seat"
+        return {"ok": True, "url": "https://www.threads.com/@" + handle, "verified": "home_redirect"}
+    return {"ok": False, "error": "post_confirm_timeout"}
+
+
+def post_to_threads(text: str, channel: str = "comma") -> dict:
     """Playwright로 Threads에 게시 시도 — 결과 dict."""
     if not os.path.isdir(PROFILE_DIR):
         return {"ok": False, "blocked": "needs_login"}
