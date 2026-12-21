@@ -38,7 +38,9 @@ const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개', always: 
    그대로 읽어 실행하므로 DB 는 한 줄도 건드리지 않고, 화면 표시만 아래 카테고리(화이트리스트)로 거른다.
    - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개(publish-*) · 홍보 · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
    - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽·제휴 등 비제작 루틴 */
-const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '뉴스']);
+const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '뉴스']);
+function isZeroPublish(r) { return !!r && r.kind === 'publish' && Number(r.end_min != null ? r.end_min : r.start_min) === Number(r.start_min); }
+function isOpenForEmergency(items) { return items.length > 0 && items.every(function (it) { return isZeroPublish(it.row); }); }
 function isVideoRow(r) {
   if (!r) return false;
   if (r.kind === 'rest' || r.category === '여유') return false;   // 여유 더미 슬롯은 화면에서 숨긴다(DB 행은 유지)
@@ -105,6 +107,7 @@ function moveBlockingSpans(dateStr, excludeSlotKey) {
   for (const r of (state.rpcByDate.get(ds) || [])) {
     if (!r || r.start_min == null) continue;
     if (excludeSlotKey && r.slot_key === excludeSlotKey) continue;
+    if (isZeroPublish(r)) continue;   // 길이 0 공개 표시는 시간을 점유하지 않는다
     if (!(r.kind === 'publish' || VIDEO_CATEGORIES.has(r.category))) continue;
     const s = Number(r.start_min);
     const e = r.end_min != null ? Number(r.end_min) : s;
@@ -422,6 +425,9 @@ async function renderGrid() {
           (past ? ' aria-disabled="true" aria-label="지난 빈 슬롯"' : ' role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 빈 슬롯 — 긴급 편성"') + '>'
           + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '"' + 
           (past ? ' disabled title="이미 지난 시간입니다"' : '') + '>➕ 빈 슬롯</button></div>';
+      } else if (isOpenForEmergency(items)) {
+        html += '<div class="' + cls + ' week-cell-open' + (past ? ' is-past' : '') + '" data-date="' + d + '" data-hour="' + h + '"' + (past ? ' aria-disabled="true"' : ' role="button" tabindex="0"') + '>' + (await cellInner(items))
+          + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '"' + (past ? ' disabled title="이미 지난 시간입니다"' : '') + '>➕ 빈 슬롯</button></div>';
       } else {
         html += '<div class="' + cls + '" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 계획 상세">' + (await cellInner(items)) + '</div>';
       }
@@ -464,6 +470,9 @@ async function renderMobile() {
       html += '<div class="week-slot-card is-empty' + (past ? ' is-past' : '') + '" data-date="' + date + '" data-hour="' + h + '"'
         + (past ? ' aria-disabled="true"' : ' role="button" tabindex="0"') + '>'
         + '<div class="week-slot-time">' + hourLabel + '</div>'
+        + '<button type="button" class="week-empty-slot" data-date="' + date + '" data-hour="' + h + '"' + (past ? ' disabled title="이미 지난 시간입니다"' : '') + '>➕ 빈 슬롯</button></div>';
+    } else if (isOpenForEmergency(items)) {
+      html += '<div class="week-slot-card week-slot-open' + (past ? ' is-past' : '') + '" data-date="' + date + '" data-hour="' + h + '"' + (past ? ' aria-disabled="true"' : ' role="button" tabindex="0"') + '>' + '<div class="week-slot-time">' + hourLabel + '</div>' + (await cellInner(items))
         + '<button type="button" class="week-empty-slot" data-date="' + date + '" data-hour="' + h + '"' + (past ? ' disabled title="이미 지난 시간입니다"' : '') + '>➕ 빈 슬롯</button></div>';
     } else {
       html += '<div class="week-slot-card" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
