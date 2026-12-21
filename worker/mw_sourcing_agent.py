@@ -499,346 +499,253 @@ def _call(tool: str, params: dict, counts: dict) -> dict:
         counts[site] = counts.get(site, 0) + 1
     return browser_tool(tool, params)
 
-def run_sourcing_task(db, task, agent_key="moa") -> dict:
-    """소싱 태스크 실행 파이프라인 (1~3단계) - 키워드·네이버·아이템스카우트·원가."""
+def run_sourcing_task(db, task, agent_key="moa"):
+    """소싱 태스크 실행 파이프라인 (2026-12-21 개편: 실측 경로 수집 → 세부 키워드 역산 → 아이템스카우트 등급 검증 → 지표·원가·이미지 → 저장)."""
     task_id = str(task.get("id") or "")
     title = (task.get("title") or "").strip()
     req = parse_request(task)
-    channels = [c for c in (req.get("channel") or []) if c in ("comma","commafinds")] or ["comma"]
-    need = max(1, int(req.get("need") or 2))
-    
-    counts = {"total": 0, "naver": 0, "itemscout": 0, "1688": 0, "domeggook": 0, "aliexpress": 0}
-    blocked = []
-    needs_login = []
-    notes = []
-    candidates = []
-    saved = []
-    
-    # 1) 키워드 생성
-    keywords = {}
-    for ch in channels:
-        ch_keywords = [kw for kw in generate_keywords(ch, categories_from_settings(db).get(ch)) if category_ok(ch, kw)]
-        keywords[ch] = ch_keywords[:8] or DEFAULT_KEYWORDS.get(ch, [])
-    
-    # 2) 네이버 트렌딩 (채널당 1회 호출)
-    for ch in channels:
-        nav = _call("naver_trending", {"limit": 30}, counts)
-        nav_data = nav.get("data") if isinstance(nav.get("data"), list) else []
-        
-        for kw in keywords[ch]:
-            # 카드 필터링 - 제목에 키워드 포함(2자 이상)
-            matched_cards = [
-                card for card in nav_data
-                if len(kw) >= 2 and kw in card.get("title", "")
-            ][:8]
-            
-            if matched_cards:
-                candidates.extend({
-                    "channel": ch,
-                    "keyword": kw,
-                    "title": card.get("title"),
-                    "url": card.get("url"),
-                    "image_url": card.get("image_url"),
-                    "price": card.get("price"),
-                    "naver": {
-                        "rank": card.get("rank"),
-                        "url": card.get("url"),
-                        "title": card.get("title"),
-                        "price": card.get("price")
-                    }
-                } for card in matched_cards)
-                continue
-        
-            # 네이버 데이터 없거나 매칭 카드 0건
-            notes.append("naver_text")
-            candidates.append({
-                "channel": ch,
-                "keyword": kw,
-                "title": kw,
-                "url": "",
-                "image_url": None
-            })
-    
-    # 3) 아이템스카우트 경쟁 강도 체크
-    remaining_candidates = []
-    for cand in candidates:
-        isc = _call("itemscout_keyword", {"keyword": cand["keyword"]}, counts)
-        if isc.get("needs_login"):
-            needs_login.append("itemscout.io")
-            remaining_candidates.append(cand)
-            continue
-            
-        comp = (isc.get("data") or {}).get("competition")
-        if comp is not None and comp >= 1.0:
-            blocked.append({
-                "title": cand["title"],
-                "reason": "competition_high"
-            })
-            continue
-            
-        cand["itemscout"] = {
-            "keyword": cand["keyword"],
-            "product_count": isc.get("data", {}).get("product_count"),
-            "search_count": isc.get("data", {}).get("search_count"),
-            "competition": comp
-        }
-        remaining_candidates.append(cand)
-    
-    candidates = remaining_candidates
-    
-    # 4) 원가 조사
-    remaining_candidates = []
-    for cand in candidates:
-        cost = None
-        wholesale = None
-        
-        # 1688 이미지 검색 시도
-        if cand.get("image_url"):
-            w = _call("wholesale_1688", {"image_url": cand["image_url"]}, counts)
-            if isinstance(w.get("data"), list) and w["data"]:
-                price_cny = w["data"][0].get("price_cny_min")
-                if isinstance(price_cny, (int, float)):
-                    cost = math.ceil(price_cny * 300)  # 1위안=300원 고정
-                    wholesale = {
-                        "source": "1688",
-                        "price_cny": price_cny,
-                        "price_krw": cost,
-                        "rate": 300,
-                        "url": w["data"][0].get("url", "")
-                    }
-        
-        # 도매꾹 검색 시도
-        if not cost and cand["title"]:
-            d = _call("domeggook_search", {"keyword": cand["title"]}, counts)
-            if isinstance(d.get("data"), list) and d["data"]:
-                # 제목 토큰 겹치는 첫 항목
-                title_tokens = set(cand["title"].lower().split())
-                for item in d["data"]:
-                    item_title = item.get("title", "").lower()
-                    item_tokens = set(item_title.split())
-                    if title_tokens & item_tokens and isinstance(item.get("price_krw"), (int, float)):
-                        cost = item["price_krw"]
-                        wholesale = {
-                            "source": "domeggook",
-                            "price_krw": cost,
-                            "url": item.get("url", "")
-                        }
-                        break
-        
-        # Plan B — 알리익스프레스 직구(국내 1688·도매꾹 원가 미확보 후보만)
-        fx_info = None
-        if not cost and req.get("plan_b_allowed") and cand.get("url"):
-            al = _call("aliexpress_product", {"url": cand["url"]}, counts)
-            if al.get("needs_login"):
-                needs_login.append("aliexpress.com")
-            elif al.get("ok") and isinstance(al.get("data"), dict):
-                ad = al["data"]
-                p_num = ad.get("price")
-                if isinstance(p_num, (int, float)) and p_num > 0:
-                    cur = str(ad.get("currency") or "USD").upper()
-                    ship = ad.get("shipping") if isinstance(ad.get("shipping"), (int, float)) else 0
-                    if cur == "KRW":
-                        cost = int(math.ceil(p_num + ship))
-                    else:
-                        fx = fx_rate("USD") or {}
-                        usd_krw = float(fx.get("USD_KRW") or 0) or 1380.0
-                        rate = float(fx.get("CNY_KRW") or 0) if cur == "CNY" else usd_krw
-                        if not rate:
-                            rate = usd_krw
-                        cost = int(math.ceil((p_num + ship) * rate))
-                        fx_info = {"USD_KRW": usd_krw, "currency": cur, "rate": rate,
-                                   "fetched_at": fx.get("fetched_at")}
-                    cand["wholesale"] = {"source": "aliexpress", "price": p_num, "currency": cur,
-                                         "shipping": ship, "price_krw": cost,
-                                         "url": ad.get("url") or cand.get("url") or ""}
-                    if isinstance(ad.get("images"), list) and ad["images"]:
-                        cand["aliexpress_images"] = list(ad["images"])[:5]
-                        if not cand.get("image_url"):
-                            cand["image_url"] = ad["images"][0]
+    channels = [c for c in (req.get("channel") or []) if c in ("comma", "commafinds")] or ["comma"]
+    need = min(SOURCING_NEED_MAX, max(1, int(req.get("need") or SOURCING_NEED_MAX)))
+    grades_pass = tuple(_cfg("SOURCING_GRADES_PASS", ("최상", "좋음", "보통")))
+    min_search = int(_cfg("SOURCING_MIN_SEARCH", 300))
 
-        if not cost:
-            blocked.append({
-                "title": cand["title"],
-                "reason": "no_cost"
-            })
-            continue
-            
-        cand["cost"] = cost
-        cand["wholesale"] = wholesale
-        remaining_candidates.append(cand)
-    
-    candidates = remaining_candidates
-    
-    # ④~⑧ 단계 실행
-    saved = []
+    counts = {"total": 0, "naver": 0, "itemscout": 0, "1688": 0, "domeggook": 0, "aliexpress": 0, "temu": 0}
+    blocked, needs_login, notes, saved = [], [], [], []
     pre_source_rerun = None
-    
-    for cand in candidates:
-        if len(saved) >= need:
-            break
-        # ④ 상세 초안
-        detail_url = cand.get("url") or ""
-        text = ""
-        page_images = []
-        if detail_url:
-            pg = _call("fetch_page", {"url": detail_url}, counts)
-            if pg.get("ok") and pg.get("data"):
-                text = (pg["data"].get("text") or "")[:3000]
-                page_images = pg["data"].get("images") or []
-        
-        prompt = f"""상품 페이지에서 다음 형식으로 JSON 객체 하나를 작성하라. 페이지에 없는 값은 빈 문자열, 지어내지 말 것.
-{{
-  "title": "제품명",
-  "subtitle": "한 줄 설명",
-  "specs": ["스펙1", "스펙2", "스펙3"],  // 최소 3개
-  "selling_points": ["장점1", "장점2", ...],    // 최소 3개
-  "cautions": ["주의1", "주의2", ...],          // 최소 2개
-  "origin": "원산지",
-  "shipping_days": "배송기간",
-  "shipping_fee": 0,                           // 숫자
-  "affiliate_url": "제휴URL",                  // 쿠팡 URL 금지
-  "affiliate_platform": "coupang|aliexpress|other"
-}}
 
-상품: {cand["title"]}
-키워드: {cand["keyword"]}
-URL: {detail_url}
-페이지 내용: {text}"""
-        
-        try:
-            draft_text = call_gemini(SOURCING_MODEL, 
-                "너는 Lab Studio 쇼핑 소싱 담당 모아다. 페이지에 적힌 사실만 쓴다. 추정·지어내기 금지.", 
-                prompt)
-            draft = json.loads(draft_text[draft_text.find("{"):draft_text.rfind("}")+1])
-        except Exception:
-            blocked.append({"title": cand["title"], "reason": "draft_failed"})
-            continue
-            
-        # 필수값 검사
-        if (not isinstance(draft.get("specs"), list) or len(draft.get("specs") or []) < 3 or 
-            len(draft.get("selling_points") or []) < 3 or 
-            len(draft.get("cautions") or []) < 2 or 
-            not draft.get("origin") or 
-            not draft.get("shipping_days")):
-            blocked.append({"title": cand["title"], "reason": "incomplete_draft"})
-            continue
-            
-        # ⑤ 이미지 다운로드
-        img_urls = list({u for u in (page_images + ([cand["image_url"]] if cand.get("image_url") else [])
-                                     + list(cand.get("aliexpress_images") or [])) if u})
-        saved_images = []
-        ch = cand["channel"]
-        
-        # 슬러그 생성
-        title_slug = re.sub(r"[^a-z0-9]+", "-", cand["title"].lower()).strip("-")
-        if len(title_slug) >= 3:
-            slug = ("comma-" if ch == "comma" else "commafinds-") + title_slug[:40]
-        else:
-            slug = "item-" + time.strftime("%H%M%S") + "-" + str(len(saved))
-            
-        # 이미지 다운로드
-        img_dir = os.path.join(ROOT, "hub-img")
-        os.makedirs(img_dir, exist_ok=True)
-        
-        for i, url in enumerate(img_urls[:5]):
-            try:
-                img_req = urllib.request.Request(url, headers={"User-Agent": "lab-studio-sourcing/1.0"})
-                with urllib.request.urlopen(img_req, timeout=8) as res:
-                    img_data = res.read()
-                    if not (4000 <= len(img_data) <= 1500000):
-                        continue
-                        
-                    # 매직 바이트 확인
-                    magic = img_data[:4]
-                    if (magic.startswith(b"\xff\xd8") or  # jpg
-                        magic.startswith(b"\x89PNG") or   # png
-                        magic.startswith(b"RIFF")):       # webp
-                        img_path = os.path.join(img_dir, f"{slug}-{i+1}.jpg")
-                        with open(img_path, "wb") as f:
-                            f.write(img_data)
-                        saved_images.append(f"hub-img/{slug}-{i+1}.jpg")
-            except Exception:
+    for ch in channels:
+        cats = list(categories_from_settings(db).get(ch) or [])
+        collected = _collect_candidates(ch, cats, counts)
+        notes.extend("%s:%s" % (ch, x) for x in collected.get("log") or [])
+        keywords = _build_detail_keywords(ch, cats, collected)
+        passed = []
+        for kw in keywords:
+            if len(passed) >= need + 2 or counts.get("itemscout", 0) >= 16:
+                break
+            isc = _call("itemscout_keyword", {"keyword": kw}, counts)
+            if isc.get("needs_login"):
+                needs_login.append("itemscout.io")
+                break
+            if not isc.get("ok"):
+                blocked.append({"keyword": kw, "reason": "itemscout_fail:" + str(isc.get("error"))[:60]})
                 continue
-                
-        if len(saved_images) < 2:
-            blocked.append({"title": cand["title"], "reason": "images_insufficient"})
-            continue
-            
-        # 카테고리 판별
-        cat_text = " ".join(str(x) for x in ([cand.get("title") or "", draft.get("title") or ""] + list(cand.get("keywords") or [])))
-        category = normalize_sourcing_category(ch, str(draft.get("category") or "")) or classify_category(ch, cat_text)
-        if not category:
-            blocked.append({
-                "title": cand["title"], 
-                "reason": "category_missing"
-            })
-            continue
-            
-        # ⑥ upsert
-        cost = cand["cost"]
-        is_affiliate = (cand.get("wholesale") or {}).get("source") == "aliexpress"
-        if is_affiliate:
-            price = cost                      # 직구(제휴)는 원가=판매가 허용 — margin_mode='affiliate'
-        else:
-            price = max(cost + 100, int(math.ceil(cost * 1.5 / 100.0)) * 100)
-        payload = {
-            "channel": ch,
-            "category": category,
-            "slug": slug,
-            "emoji": "",
-            "badge": "",
-            "title": str(draft.get("title") or cand["title"])[:240],
-            "subtitle": str(draft.get("subtitle") or ""),
-            "price": price,
-            "original_price": price,
-            "cost": cost,
-            "shipping_fee": int(draft.get("shipping_fee") or 0),
-            "shipping_days": str(draft.get("shipping_days") or ""),
-            "origin": str(draft.get("origin") or ""),
-            "specs": draft.get("specs") if isinstance(draft.get("specs"), list) else [],
-            "selling_points": draft.get("selling_points") or [],
-            "cautions": draft.get("cautions") or [],
-            "images": saved_images,
-            "affiliate_url": str(draft.get("affiliate_url") or detail_url),
-            "affiliate_platform": draft.get("affiliate_platform") 
-                if draft.get("affiliate_platform") in ("coupang","aliexpress","other") 
-                else "other",
-            "sort_order": 0,
-            "margin_mode": ("affiliate" if is_affiliate else "resale"),
-            "source": "moa",
-            "sourcing_evidence": {
-                "steps": {
-                    "naver": cand.get("naver"),
-                    "itemscout": cand.get("itemscout"),
-                    "wholesale": cand.get("wholesale")
+            kd = isc.get("data") or {}
+            grade = kd.get("grade")
+            sc = kd.get("search_count")
+            comp = kd.get("competition")
+            grade_fallback = not bool(grade)
+            ok_grade = (grade in grades_pass) if grade else (comp is not None and comp <= SOURCING_GRADE_FALLBACK_COMP)
+            ok_search = (sc is not None and sc >= min_search)
+            metrics = {"keyword": kw, "grade": grade, "search_count": sc, "product_count": kd.get("product_count"),
+                       "competition": comp, "grade_fallback": grade_fallback}
+            if not ok_grade:
+                blocked.append(dict(metrics, reason="competition_high"))
+                continue
+            if not ok_search:
+                blocked.append(dict(metrics, reason="search_too_low"))
+                continue
+            passed.append(metrics)
+
+        for m in passed:
+            if len([x for x in saved if x.get("channel") == ch]) >= need:
+                break
+            kw = m["keyword"]
+            kw_cat = _match_cat(ch, kw) or (cats[0] if cats else "")
+            product = None
+            if ch == "comma":
+                ns = _call("naver_shopping_search", {"keyword": kw, "limit": 10}, counts)
+                items = ((ns.get("data") or {}).get("items") or []) if ns.get("ok") else []
+                pick = _naver_product_match(ch, kw, items)
+                if not pick:
+                    blocked.append({"keyword": kw, "reason": "no_naver_product"})
+                    continue
+                cost_info = _domeggook_cost(kw, counts)
+                cost = int(cost_info["price_krw"]) if cost_info else 0
+                if not cost:
+                    blocked.append({"keyword": kw, "title": pick.get("title"), "reason": "no_cost"})
+                    continue
+                product = {
+                    "source": "naver", "keyword": kw, "title": _norm_ws(pick.get("title")),
+                    "link": pick.get("link") or "", "shipping_fee": pick.get("shipping_fee") or 0,
+                    "cost": int(cost), "wholesale": cost_info,
+                    "image_urls": _naver_image_variants(pick.get("image_url")),
+                    "detail_text": ("상품명: %s\n가격: %s원\n배송비: %s\n평점: %s (리뷰 %s) · 구매 %s\n도매꾹: %s (%s원)" % (
+                        pick.get("title"), pick.get("price"), pick.get("shipping_fee"), pick.get("rating"),
+                        pick.get("review_count"), pick.get("purchase_count"),
+                        (cost_info or {}).get("title"), cost)),
+                    "naver_evidence": {"price": pick.get("price"), "rating": pick.get("rating"),
+                                       "review_count": pick.get("review_count"),
+                                       "purchase_count": pick.get("purchase_count"), "link": pick.get("link")},
+                    "aliexpress_evidence": None, "temu_evidence": None,
+                    "margin_mode": "resale",
+                }
+            else:
+                asr = _call("aliexpress_search", {"keyword": kw, "limit": 8}, counts)
+                aitems = ((asr.get("data") or {}).get("items") or []) if asr.get("ok") else []
+                ai = None
+                for cand_it in aitems:
+                    if cand_it.get("price") and cand_it.get("url"):
+                        ai = cand_it
+                        break
+                if not ai:
+                    blocked.append({"keyword": kw, "reason": "no_aliexpress_product"})
+                    continue
+                ap = _call("aliexpress_product", {"url": ai.get("url")}, counts)
+                if ap.get("needs_login"):
+                    needs_login.append("aliexpress.com")
+                    blocked.append({"keyword": kw, "reason": "aliexpress_login"})
+                    continue
+                ad = (ap.get("data") or {}) if ap.get("ok") else {}
+                ap_price = ad.get("price")
+                if not isinstance(ap_price, (int, float)) or ap_price <= 0:
+                    blocked.append({"keyword": kw, "reason": "no_cost"})
+                    continue
+                ship = ad.get("shipping") if isinstance(ad.get("shipping"), (int, float)) else 0
+                cost = int(math.ceil(ap_price + (ship if ship and ship < 200000 else 0)))
+                tm = _call("temu_search", {"keyword": kw, "limit": 5}, counts)
+                titems = ((tm.get("data") or {}).get("items") or []) if tm.get("ok") else []
+                temu_ev = None
+                if titems:
+                    t0 = titems[0]
+                    temu_ev = {"price": t0.get("price"), "sales_text": t0.get("sales_text"),
+                               "rating": t0.get("rating"), "title": str(t0.get("title") or "")[:80]}
+                a_title = re.sub(r"\s*[-|]\s*AliExpress.*$", "", str(ad.get("title") or ai.get("title") or "")).strip()
+                product = {
+                    "source": "aliexpress", "keyword": kw, "title": _norm_ws(a_title),
+                    "cost": cost, "margin_mode": "affiliate",
+                    "wholesale": {"source": "aliexpress", "price": ap_price, "currency": ad.get("currency") or "KRW",
+                                  "shipping": ship, "shipping_text": ad.get("shipping_text") or "",
+                                  "price_krw": cost, "url": ai.get("url")},
+                    "image_urls": list(ad.get("images") or [])[:10],
+                    "detail_text": (str(ad.get("specs_text") or "")[:1800] + "\n상품명: " + a_title),
+                    "naver_evidence": None,
+                    "aliexpress_evidence": {"sales_text": ai.get("sales_text"), "sales_count": ai.get("sales_count"),
+                                            "rating": ai.get("rating"), "review_count": ai.get("review_count"),
+                                            "price": ai.get("price"), "url": ai.get("url")},
+                    "temu_evidence": temu_ev,
+                }
+                if not ad.get("images"):
+                    blocked.append({"keyword": kw, "title": product["title"], "reason": "images_insufficient"})
+                    continue
+
+            title_slug = re.sub(r"[^a-z0-9]+", "-", (product.get("title") or "").lower()).strip("-")
+            if len(title_slug) >= 3:
+                slug = ("comma-" if ch == "comma" else "commafinds-") + title_slug[:40]
+            else:
+                slug = "item-" + time.strftime("%m%d-%H%M%S") + "-" + str(len(saved))
+            slug = slug[:60].rstrip("-")
+            saved_images = _download_images(slug, product.get("image_urls") or [])
+            if len(saved_images) < 2:
+                blocked.append({"keyword": kw, "title": product.get("title"), "reason": "images_insufficient"})
+                continue
+
+            prompt = (
+                "상품 정보에서 아래 JSON 객체 하나만 작성하라. 적힌 사실만 쓰고, 확인할 수 없는 값은 '확인 필요'로 써라.\n"
+                "{\n"
+                '  "title": "제품명(60자 이내)",\n'
+                '  "subtitle": "한 줄 설명",\n'
+                '  "category": "품목 카테고리 한 단어(뷰티, 반려동물, 캠핑, 차량, 주방, 생활, 패션, 식품 등)",\n'
+                '  "specs": ["스펙1", "스펙2", "스펙3"],\n'
+                '  "selling_points": ["장점1", "장점2", "장점3"],\n'
+                '  "cautions": ["주의1", "주의2"],\n'
+                '  "origin": "원산지",\n'
+                '  "shipping_days": "배송기간",\n'
+                '  "shipping_fee": 0,\n'
+                '  "affiliate_url": "https://...",\n'
+                '  "affiliate_platform": "aliexpress 또는 other"\n'
+                "}\n"
+                "상품명: " + str(product.get("title") or "") + "\n키워드: " + kw + "\n근거: " + str(product.get("detail_text") or "")[:1800]
+            )
+            try:
+                draft = _draft_from_text("너는 Lab Studio 쇼핑 소싱 담당 모아다. 적힌 사실만 쓰고 추정·지어내기를 금지한다.", prompt)
+            except Exception:
+                blocked.append({"keyword": kw, "title": product.get("title"), "reason": "draft_failed"})
+                continue
+            if not isinstance(draft, dict):
+                blocked.append({"keyword": kw, "title": product.get("title"), "reason": "draft_failed"})
+                continue
+            if not draft.get("origin"):
+                draft["origin"] = "중국" if product.get("source") == "aliexpress" else "확인 필요"
+            if not draft.get("shipping_days"):
+                draft["shipping_days"] = "확인 필요"
+            if (not isinstance(draft.get("specs"), list) or len([x for x in draft.get("specs") if str(x).strip()]) < 3 or
+                    len([x for x in (draft.get("selling_points") or []) if str(x).strip()]) < 3 or
+                    len([x for x in (draft.get("cautions") or []) if str(x).strip()]) < 2):
+                blocked.append({"keyword": kw, "title": product.get("title"), "reason": "incomplete_draft"})
+                continue
+
+            cat_text = " ".join([str(product.get("title") or ""), str(draft.get("title") or ""), kw,
+                                 " ".join(str(x) for x in (draft.get("specs") or []))])
+            if bool(_cfg("SOURCING_CATEGORY_FREE", False)):
+                category = (str(draft.get("category") or "").strip() or classify_category(ch, cat_text)
+                            or kw_cat or "기타")[:40]
+            else:
+                category = (normalize_sourcing_category(ch, str(draft.get("category") or ""))
+                            or classify_category(ch, cat_text) or normalize_sourcing_category(ch, kw_cat))
+            if not category:
+                blocked.append({"keyword": kw, "title": product.get("title"), "reason": "category_missing"})
+                continue
+
+            cost = int(product.get("cost") or 0)
+            is_affiliate = product.get("margin_mode") == "affiliate"
+            if is_affiliate:
+                price = cost
+            else:
+                price = max(cost + 100, int(math.ceil(cost * 1.5 / 100.0)) * 100)
+            fee = draft.get("shipping_fee")
+            try:
+                shipping_fee = int(fee) if fee not in (None, "") else int(product.get("shipping_fee") or 0)
+            except (TypeError, ValueError):
+                shipping_fee = int(product.get("shipping_fee") or 0)
+            payload = {
+                "channel": ch, "category": category, "slug": slug,
+                "emoji": "", "badge": "",
+                "title": str(draft.get("title") or product.get("title") or "")[:240],
+                "subtitle": str(draft.get("subtitle") or ""),
+                "price": price, "original_price": price, "cost": cost,
+                "shipping_fee": shipping_fee,
+                "shipping_days": str(draft.get("shipping_days") or "확인 필요"),
+                "origin": str(draft.get("origin") or "확인 필요"),
+                "specs": draft.get("specs") or [],
+                "selling_points": draft.get("selling_points") or [],
+                "cautions": draft.get("cautions") or [],
+                "images": saved_images,
+                "affiliate_url": str(draft.get("affiliate_url") or product.get("link")
+                                     or (product.get("wholesale") or {}).get("url") or ""),
+                "affiliate_platform": (draft.get("affiliate_platform")
+                                       if draft.get("affiliate_platform") in ("coupang", "aliexpress", "other")
+                                       else ("aliexpress" if ch == "commafinds" else "other")),
+                "sort_order": 0,
+                "margin_mode": ("affiliate" if is_affiliate else "resale"),
+                "source": "moa",
+                "sourcing_evidence": {
+                    "detail_keyword": kw,
+                    "source_category": kw_cat,
+                    "itemscout": {"keyword": kw, "grade": m.get("grade"), "search_count": m.get("search_count"),
+                                  "product_count": m.get("product_count"), "competition": m.get("competition"),
+                                  "grade_fallback": m.get("grade_fallback")},
+                    "naver": product.get("naver_evidence"),
+                    "aliexpress": product.get("aliexpress_evidence"),
+                    "temu": product.get("temu_evidence"),
+                    "trend": next(({"period": t.get("period"), "basis_at": t.get("basis_at"), "rank": t.get("rank")}
+                                   for t in (collected.get("trend") or []) if t.get("keyword") == kw), None),
+                    "wholesale": product.get("wholesale"),
+                    "checked_at": datetime.now(KST).isoformat(),
+                    "task_id": task_id, "model": SOURCING_MODEL,
                 },
-                "checked_at": datetime.now(KST).isoformat(),
-                "task_id": task_id,
-                "model": SOURCING_MODEL,
-                "fx": fx_info
             }
-        }
-        
-        from mw_sourcing_store import upsert_commerce_product
-        r = upsert_commerce_product(db, payload, repo_root=ROOT)
-        if r.get("ok"):
-            saved.append({
-                "slug": slug,
-                "title": payload["title"],
-                "cost": cost,
-                "price": price,
-                "images": len(saved_images),
-                "category": category
-            })
-        else:
-            blocked.append({
-                "title": cand["title"], 
-                "reason": "upsert_failed: " + ",".join(r.get("missing") or [])
-            })
-    
-    # ⑦ 후속 처리
-    if (saved and 
-        (req.get("source") == "pre-source-2100" or "[소싱 보완]" in title)):
+            from mw_sourcing_store import upsert_commerce_product
+            r = upsert_commerce_product(db, payload, repo_root=ROOT)
+            if r.get("ok"):
+                saved.append({"channel": ch, "slug": slug, "title": payload["title"], "cost": cost, "price": price,
+                              "images": len(saved_images), "category": category, "keyword": kw,
+                              "grade": m.get("grade"), "search_count": m.get("search_count"),
+                              "competition": m.get("competition"), "source": product.get("source")})
+            else:
+                blocked.append({"keyword": kw, "title": product.get("title"),
+                                "reason": "upsert_failed: " + ",".join(r.get("missing") or [])})
+
+    if (saved and (req.get("source") == "pre-source-2100" or "[소싱 보완]" in title)):
         try:
             from mw_routine_handlers import handle_pre_source
             now = datetime.now(KST)
@@ -846,34 +753,33 @@ URL: {detail_url}
             pre_source_rerun = {"status": rr.get("status"), "note": rr.get("note")}
         except Exception as e:
             pre_source_rerun = {"error": str(e)[:200]}
-    
-    # ⑧ 보고·상태
+
     from mw_messages import insert_reply, touch_agent
     from mw_task_report import set_task_status_event
-    
+
     body = (
         f"[모아 소싱 보고] #{task_id[:8]} {title}\n\n"
-        f"■ 저장 {len(saved)}건 — " + 
+        f"■ 저장 {len(saved)}건 — " +
         (" / ".join(
-            f"{s['slug']} · {s['title'][:40]} · {s['cost']}/{s['price']} · {s['images']}컷" 
-            for s in saved) or "없음") + 
-        "\n■ 기각/막힘: " + json.dumps(blocked[:6], ensure_ascii=False) + 
-        ("\n■ 로그인 필요: " + ", ".join(sorted(set(needs_login))) if needs_login else "") + 
+            f"{s['channel']}·{s['slug']} · {s['title'][:40]} · 원가 {s['cost']} / 판매 {s['price']} · {s['images']}컷 · {s.get('keyword')} ({s.get('grade') or '등급?'} {s.get('search_count')})"
+            for s in saved) or "없음") +
+        "\n■ 기각/막힘: " + json.dumps(blocked[:8], ensure_ascii=False) +
+        ("\n■ 로그인 필요: " + ", ".join(sorted(set(needs_login))) if needs_login else "") +
+        "\n■ 수집: " + " | ".join(notes[:6]) +
         "\n```json\n" + json.dumps(saved, ensure_ascii=False) + "\n```"
     )
     insert_reply(db, "moa", body, task_id)
-    
+
     details = {
         "mode": "sourcing_agent",
         "saved": saved,
         "blocked": blocked,
         "needs_login": sorted(set(needs_login)),
-        "pre_source_rerun": pre_source_rerun
+        "pre_source_rerun": pre_source_rerun,
     }
     status = "completed" if saved else "on_hold"
     set_task_status_event(db, task_id, status, details, "moa")
     touch_agent(db, "moa", "idle", f"소싱 완료 — 저장 {len(saved)}건")
-    
     return None
 
 def generate_keywords(channel: str, categories: list | tuple | None = None) -> list[str]:
