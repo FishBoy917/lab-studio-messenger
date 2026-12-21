@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""mw_pillow_chart.py — 눈깜빡 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-20)
+"""mw_pillow_chart.py — 눈깜빡 체감형 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-21 v2)
 
-· 템플릿 8종: ebbinghaus(기본 폴백) · muller_lyer · hering · ponzo · frazer_spiral ·
-  checker_shadow · necker_cube · penrose_triangle
-· 1080×1920 세로 JPEG. 3컷 구성은 같은 도표를 '전체 → 확대 → 더 확대' 로 크롭해 만든다
-  (generate_chart = 전체 1컷, generate_chart_zoom(cut=1|2) = 확대 컷).
-· 생성 수치(템플릿 · 파라미터 · 정답 · prompt_hint · seed · sha256)를 evidence 로 남긴다 →
-  마크 Vision 검수(QM)가 화면과 이 기록을 대조한다.
+· 체감형 템플릿 3종(15초 응시 → 잔상/착시 체험): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) · cafe_wall(카페 월)
+  (기존 ebbinghaus·penrose_triangle 등 약한 도형은 CHARTS 레거시로만 남기고 활성 풀에서 제외)
+· 3컷 구성: generate_chart = 2컷 응시 도표(전체·정중앙 응시점) · generate_chart_zoom(cut=1) = 1컷 훅 도표(0.94배)
+  · generate_chart_zoom(cut=2) = 3컷 결과 확인 화면(흰/회색 화면 십자·곧은 평행선) · cut=3 = 0.82배(레거시)
+· 1080×1920 세로 JPEG. 응시점은 화면 정중앙(x=540, y=960) 고정.
+· 생성 수치(템플릿 · 파라미터 · 정답 · prompt_hint · seed · sha256)를 evidence 로 남긴다 → 마크 Vision 검수(QM)가 화면과 이 기록을 대조한다.
 · 도표 안에는 정답 문구를 그리지 않는다(글자 자체를 넣지 않음). 정답은 대본·자막·evidence 로만.
 · 같은 seed → 같은 그림(재현 가능).
 """
@@ -24,7 +24,7 @@ INK = (28, 30, 36)
 ACCENT = (226, 120, 40)
 ACCENT2 = (58, 116, 196)
 LIGHT = (248, 248, 248)
-TEMPLATE_VERSION = "2026-12-20.v1"
+TEMPLATE_VERSION = "2026-12-21.v2"
 
 
 def _lum(rgb, alpha):
@@ -200,6 +200,53 @@ def _draw_penrose_triangle(rng, p):
     hole = [(cx, cy - p["hole_radius"]), (cx - p["hole_radius"] * 0.9, cy + p["hole_radius"] * 0.65),
             (cx + p["hole_radius"] * 0.9, cy + p["hole_radius"] * 0.65)]
     d.polygon(hole, fill=BG)
+    return img
+
+
+# ============================================================ 체감형 착시 3종 (2026-12-21 v2 · 15초 응시 → 잔상/착시 체험)
+FIX_X, FIX_Y = W // 2, H // 2
+
+
+def _fixation(d, r=22, ring=56):
+    """화면 정중앙 응시점 — 흰 원 + 빨간 점. 어두운/밝은 배경 모두에서 또렷하다."""
+    x, y = FIX_X, FIX_Y
+    d.ellipse((x - ring - 6, y - ring - 6, x + ring + 6, y + ring + 6), fill=(0, 0, 0))
+    d.ellipse((x - ring, y - ring, x + ring, y + ring), fill=(255, 255, 255))
+    d.ellipse((x - r, y - r, x + r, y + r), fill=(232, 28, 28))
+
+
+def _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24), dot_r=11):
+    """결과 화면용 작은 십자 + 가운데 점 — 잔상이 보이는 동안 시선을 잡아 준다."""
+    x, y = FIX_X, FIX_Y
+    d.line((x - arm, y, x + arm, y), fill=color, width=width)
+    d.line((x, y - arm, x, y + arm), fill=color, width=width)
+    d.ellipse((x - dot_r, y - dot_r, x + dot_r, y + dot_r), fill=dot)
+
+
+def _heart_points(cx, cy, size, n=240):
+    """하트 곡선(x=16sin^3 t, y=13cos t-5cos2t-2cos3t-cos4t) → 중심(cx,cy)·너비 size 픽셀 꼭짓점."""
+    raw = []
+    for i in range(n):
+        t = 2 * math.pi * i / n
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        raw.append((x, -y))
+    xs = [p[0] for p in raw]
+    ys = [p[1] for p in raw]
+    mx = (min(xs) + max(xs)) / 2
+    my = (min(ys) + max(ys)) / 2
+    sc = size / (max(xs) - min(xs))
+    return [(cx + (px - mx) * sc, cy + (py - my) * sc) for px, py in raw]
+
+
+def _draw_afterimage(rng, p):
+    """보색 잔상 — 까만 배경 위 고대비 보색 하트(청록+마젠타) 가운데 빨간 응시점.
+    15초 응시 뒤 흰 화면을 보면 반대색(빨강·초록) 잔상이 떠오른다."""
+    img, d = _new_canvas((10, 11, 16))
+    cx, cy = FIX_X, FIX_Y
+    d.polygon(_heart_points(cx, cy, p["heart_size"]), fill=(0, 228, 190))
+    d.polygon(_heart_points(cx, cy, p["inner_size"]), fill=(255, 40, 150))
+    _fixation(d, r=p["fix_r"])
     return img
 
 
