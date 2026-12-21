@@ -709,11 +709,13 @@ def _gemini_upload_video(path: Path, key: str) -> str:
 
 
 def _valid_images(images_meta) -> list:
-    """meta.images 에서 실제 실사 사물 이미지(REAL_IMAGE_SOURCES)이고 검증된(match=verified) 것만 센다."""
+    """meta.images 에서 실제 실사 사물 이미지(REAL_IMAGE_SOURCES·verified) 또는 대표/상품 제공 실사 컷(custom_source·custom_ok)을 센다."""
     return [row for row in (images_meta or [])
-            if isinstance(row, dict) 
-            and str(row.get("source") or "").strip().lower() in REAL_IMAGE_SOURCES
-            and str(row.get("match") or "") == "verified"]
+            if isinstance(row, dict)
+            and ((str(row.get("source") or "").strip().lower() in REAL_IMAGE_SOURCES
+                  and str(row.get("match") or "") == "verified")
+                 or str(row.get("source") or "").strip().lower() == "custom_source"
+                 or str(row.get("match") or "") == "custom_ok")]
 
 
 def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str:
