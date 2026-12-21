@@ -190,6 +190,18 @@ def is_duplicate_topic(db, topic: str, now: datetime) -> bool:
     return bool(rows and rows[0].get("rows"))
 
 # ---------------------------------------------------------------- Threads 게시
+def _threads_handle(channel: str = "comma") -> str:
+    """채널별 Threads 핸들(@ 제외) — mw_channel_config.CHANNEL_SNS 우선."""
+    try:
+        from mw_channel_config import CHANNEL_SNS
+        handle = str((CHANNEL_SNS.get(channel) or {}).get("handle") or "")
+    except Exception:
+        handle = ""
+    if not handle and str(channel or "") == "comma":
+        handle = "@comma.seat"
+    return handle.strip().lstrip("@")
+
+
 def post_to_threads(text: str) -> dict:
     """Playwright로 Threads에 게시 시도 — 결과 dict."""
     if not os.path.isdir(PROFILE_DIR):
