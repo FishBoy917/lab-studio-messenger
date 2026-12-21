@@ -1064,7 +1064,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     try:
         from mw_a1_images import check_scene_duplicates
-        dups = check_scene_duplicates(pre_images, reuse_zoom_ok=bool((conf.get("image_policy") or {}).get("reuse_zoom_ok")))
+        dups = [] if custom_pre else check_scene_duplicates(pre_images, reuse_zoom_ok=bool((conf.get("image_policy") or {}).get("reuse_zoom_ok")))
         if dups:
             cause = "duplicate_scene_images"
             verdict = {"overall": "fail",
