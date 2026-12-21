@@ -45,6 +45,7 @@ const state = {
   drafts: {},      // 입력 중인 코멘트 보존(15초 자동 새로고침에 덮이지 않게)
   snsRows: [],
   snsBusy: false,
+  wideIds: new Set(),   // 16:9 가로 영상으로 확인된 카드 — 새로고침 때도 넓은 배치 유지
   timer: null
 };
 
@@ -203,6 +204,16 @@ export function initMp4Review() {
       if (!v) return;
       const hint = v.parentElement ? v.parentElement.querySelector('[data-mp4-hint]') : null;
       if (hint) hint.hidden = true;
+    }, true);
+    // 16:9 롱폼(가로 영상)은 카드 전체를 넓은 미디어 영역으로 자동 배치한다
+    list.addEventListener('loadedmetadata', (e) => {
+      const v = e.target && e.target.closest ? e.target.closest('.mp4-video') : null;
+      if (!v) return;
+      const card = v.closest('[data-mp4-id]');
+      if (!card) return;
+      const wide = v.videoWidth > 0 && v.videoHeight > 0 && v.videoWidth > v.videoHeight;
+      if (wide) state.wideIds.add(card.dataset.mp4Id); else state.wideIds.delete(card.dataset.mp4Id);
+      card.classList.toggle('wide', wide);
     }, true);
   }
   const filters = $('mp4-summary');
@@ -482,7 +493,7 @@ function cardHtml(r) {
   const note = r.revision_note
     ? '<div class="mp4-revnote">✏️ 수정 요청: ' + esc(r.revision_note) + '</div>'
     : '';
-  return '<article class="mp4-card st-' + esc(st.cls) + '" id="mp4-card-' + esc(r.id) + '" data-mp4-id="' + esc(r.id) + '">'
+  return '<article class="mp4-card' + (state.wideIds.has(r.id) ? ' wide' : '') + ' st-' + esc(st.cls) + '" id="mp4-card-' + esc(r.id) + '" data-mp4-id="' + esc(r.id) + '">'
     + '<div class="mp4-media">' + video + '</div>'
     + '<div class="mp4-body">'
     +   '<div class="mp4-head">'
