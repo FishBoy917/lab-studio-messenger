@@ -23,7 +23,7 @@ import re
 from datetime import date, datetime
 
 from mw_core import KST, log
-from mw_channel_config import PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping
+from mw_channel_config import NEWS_OFFICIAL_ONLY_KEYWORDS, PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping
 
 MEETING_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
@@ -192,15 +192,23 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
         hit = valid
     auto_scene = required == "scene" and _auto_scene_available(conf)
     news_official = ""
+    news_infographic = ""
     if required == "official" and job.get("news_issue"):
         m = OFFICIAL_LINK_RE.search(" ".join(str(job.get(k) or "") for k in ("link", "memo", "source_url", "official_link")))
         news_official = m.group(0) if m else ""
-    passed = bool(hit) or auto_scene or bool(news_official)
+        # 2026-12-21: 공식 포스터가 없어도 기사 출처(언론사명·기사일자)가 있으면 자체 Pillow 인포그래픽으로 통과
+        # 단, 복지금·보조금 신청 안내 등 공고문 원본 필수 주제는 제외한다.
+        official_only = any(w in str(job.get("topic") or "") for w in NEWS_OFFICIAL_ONLY_KEYWORDS)
+        if not news_official and not official_only and job.get("news_infographic") and str(job.get("news_source_name") or "").strip():
+            news_infographic = (str(job.get("news_source_name") or "").strip() + " · " + str(job.get("news_source_date") or "").strip())
+    passed = bool(hit) or auto_scene or bool(news_official) or bool(news_infographic)
     if passed:
         if hit:
             reason = "확보 이미지 " + str(len(hit)) + "장 — " + ", ".join(sorted({i["kind"] for i in hit}) or ["auto_scene"])
         elif news_official:
             reason = "공식 출처 링크 확인(뉴스 이슈) — " + news_official[:120]
+        elif news_infographic:
+            reason = "기사 출처 기반 자체 인포그래픽(뉴스 이슈) — " + news_infographic[:100]
         else:
             reason = "A1 장면 이미지 자동 실사 소싱 가능"
     else:

@@ -978,6 +978,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     script = _apply_mandatory_line(script, mandatory_line)
+    if job.get("news_infographic"):
+        script["news_source"] = {"name": str(job.get("news_source_name") or ""), "date": str(job.get("news_source_date") or ""),
+                                  "url": str(job.get("article_url") or "")}
     # 2026-12-20 품질 규칙 — 등대지기 구체 수치 명시(하드): 숫자+단위가 없으면 힌트 1회 재생성 → 그래도 없으면 차단
     if conf["key"] in QUALITY_CONCRETE_NUMBER_CHANNELS and not _has_concrete_number(script):
         script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
