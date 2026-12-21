@@ -5,7 +5,7 @@
    - approved 만 업로드 가능(그 외엔 "업로드 불가" 표시). 승인 후 워커가 업로드(dry-run 검증)·홍보 후속을 집는다.
    연결: js/tabs.js(setTab('mp4')→renderMp4Review) · index.html(#tab-mp4) · js/week.js(드로어 → window.mp4Review.focus)
    ===================================================================== */
-import { supabase } from './core.js';
+import { supabase, kstDayStartIso } from './core.js';
 
 const CHANNEL_NAMES = {
   gakkeum: '가끔,상추', vector: '벡터 라이더 랩', lighthouse: '등대지기',
@@ -26,7 +26,12 @@ const FILTERS = [
   { key: 'revision', label: '✏️ 수정' },
   { key: 'uploaded', label: '📤 업로드 완료' }
 ];
-function isUploaded(r) { return !!(r && r.status === 'approved' && r.uploaded_at); }
+function isUploadedToday(r) {
+  if (!(r && r.status === 'approved' && r.uploaded_at)) return false;
+  const t = Date.parse(r.uploaded_at), start = Date.parse(kstDayStartIso());
+  return !isNaN(t) && !isNaN(start) && t >= start;
+}
+function isUploadedAny(r) { return !!(r && r.status === 'approved' && r.uploaded_at); }
 
 const REV_REASONS = [
   { code: 'cut', label: '화면 잘림·구도' }, { code: 'dup', label: '장면 중복' },
