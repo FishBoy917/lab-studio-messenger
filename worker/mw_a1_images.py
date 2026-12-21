@@ -646,6 +646,35 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         except OSError:
             pass
         return results
+    # ---- 2026-12-21: 등대지기 뉴스 — 공식 포스터 대신 기사 사실 + 출처 표기 Pillow 인포그래픽 ----
+    news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else None
+    if str((conf or {}).get("key") or "") == "lighthouse" and news_src and scenes:
+        try:
+            import mw_pillow_chart as _pc2
+        except Exception as error:  # noqa: BLE001
+            _log(log_fn, "WARN", f"mw_pillow_chart 불러오기 실패: {str(error)[:120]}")
+        else:
+            outdir.mkdir(parents=True, exist_ok=True)
+            facts = [str(sc.get("text") or sc.get("tts") or "") for sc in scenes] or [str(topic or "")]
+            res = []
+            for i, sc in enumerate(scenes):
+                out = outdir / f"scene_{i + 1:02d}.jpg"
+                rec = {"scene": i + 1, "path": "", "source": "chart", "prompt": build_prompt(sc, conf, str(topic or ""), i)[:240], "credit": "", "match": ""}
+                try:
+                    ev = _pc2.generate_news_infographic(str(script.get("title") or topic or ""), [facts[i] if i < len(facts) else facts[-1]] + facts[:2],
+                                                         str(news_src.get("name") or ""), str(news_src.get("date") or ""), out, index=i + 1, total=len(scenes))
+                    ok = out.exists() and out.stat().st_size >= 4000
+                    rec.update({"path": str(out) if ok else "", "match": "verified" if ok else "mismatch",
+                                "credit": "자체 인포그래픽 — 출처 " + str(news_src.get("name") or "") + " · " + str(news_src.get("date") or ""),
+                                "chart": {k: ev.get(k) for k in ("type", "parameters", "answer", "prompt_hint", "template_version", "seed", "sha256")}})
+                except Exception as error:  # noqa: BLE001
+                    _log(log_fn, "WARN", f"A1 인포그래픽 생성 실패 {video_id[:8]} #{i + 1}: {str(error)[:140]}")
+                res.append(rec)
+            try:
+                manifest_path.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+            return res
     # ---- 2026-12-20 모듈 3: 눈깜빡(nyunkkambbak) — Pillow 착시 도표 직접 생성(실사 소싱 대신) ----
     if str((conf or {}).get("key") or "") == "nyunkkambbak" and scenes:
         try:
