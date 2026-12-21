@@ -1043,6 +1043,31 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     # 2026-12-19: 대표님 제공/편집 실사 컷(custom_sources)이 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.
     custom_pre = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
     custom_pre = [p for p in custom_pre if Path(p).is_file()]
+    if len(custom_pre) > 1:
+        try:
+            from PIL import Image
+
+            def _pre_hash(path):
+                with Image.open(path) as _im:
+                    _px = list(_im.convert("L").resize((16, 16)).getdata())
+                _avg = sum(_px) / max(1, len(_px))
+                return [1 if v > _avg else 0 for v in _px]
+
+            _kept, _hashes = [], []
+            for _p in custom_pre:
+                try:
+                    _h = _pre_hash(_p)
+                except Exception:
+                    continue
+                if any(sum(1 for _a, _b in zip(_h, _x) if _a != _b) < 20 for _x in _hashes):
+                    continue
+                _kept.append(_p)
+                _hashes.append(_h)
+            if _kept:
+                custom_pre = _kept
+                job["pre_images"] = _kept
+        except Exception as _err:  # noqa: BLE001
+            log("WARN", f"A1 실사 컷 중복 제거 건너뜀: {str(_err)[:120]}")
     mandatory_line = str(job.get("mandatory_line") or "").strip()
     if str(job.get("extra_hint") or "").strip():
         extra_hint = (extra_hint + " / " if extra_hint else "") + str(job.get("extra_hint")).strip()
