@@ -58,7 +58,12 @@ def top5_pool(db, ch: str, exclude_ids=None, limit: int = None) -> list[dict]:
     limit = int(limit or SOURCING_TOP_N)
     cats = list((categories_from_settings(db).get(ch) or []))
     excl = ", ".join(lit(x) for x in (exclude_ids or [])) or "''"
-    cat_filter = (" and cp.category in (" + ", ".join(lit(c) for c in cats) + ")") if cats else ""
+    try:
+        from mw_channel_config import SOURCING_CATEGORY_FREE
+        _free = bool(SOURCING_CATEGORY_FREE)
+    except Exception:
+        _free = False
+    cat_filter = "" if (_free or not cats) else (" and cp.category in (" + ", ".join(lit(c) for c in cats) + ")")
     rows = db.q(
         "select * from (select cp.*, row_number() over (partition by cp.category order by cp.updated_at desc nulls last, cp.slug) rn "
         "from public.commerce_products cp where cp.channel = " + lit(ch) +
