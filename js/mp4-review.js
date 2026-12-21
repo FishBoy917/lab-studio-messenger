@@ -391,9 +391,18 @@ function counts() {
   for (const r of visible) if (c[r.status] != null) c[r.status] += 1;
   return c;
 }
+function snsPendingCount() { return (Array.isArray(state.snsRows) ? state.snsRows : []).filter((r) => r.status === 'pending').length; }
+function updateMp4Badge() {
+  const vp = counts().pending, sp = snsPendingCount(), total = vp + sp;
+  const el = $('tab-mp4-badge');
+  if (!el) return;
+  el.textContent = total ? ' ⏳' + total : '';
+  el.title = '승인 대기: 영상 ' + vp + '건 · SNS 게시물 ' + sp + '건';
+}
 
 function paint() {
   const c = counts();
+  const sp = snsPendingCount();
   const sum = $('mp4-summary');
   if (sum) {
     sum.innerHTML = FILTERS.map((f) => (
