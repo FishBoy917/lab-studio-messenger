@@ -387,6 +387,13 @@ def _fallback_script(job: dict, conf: dict, target_sec: int) -> dict:
     return {"title": topic[:70], "scenes": scenes}
 
 
+BLINK_CHART_BRIEFS = {
+    "afterimage": "보색 잔상(Complementary Afterimage): 2컷 = 고대비 보색 하트의 정중앙 빨간 점을 15초 응시. 3컷 = 완전 흰 화면(작은 십자) — 'Look at the white screen!' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "motion_aftereffect": "움직임 잔상(Motion Aftereffect): 2컷 = 검은·흰 소용돌이의 정중앙 점을 15초 응시. 3컷 = 정지한 회색 화면(작은 십자) — 'Look at the still gray screen — does it seem to move?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "cafe_wall": "카페 월(Cafe Wall) 기하 착시: 2컷 = 검은·흰 벽돌 사이 회색 가로줄눈의 정중앙 점을 15초 응시. 3컷 = 곧은 평행선 두 줄 확인 화면 — 'Are those lines really straight?' 처럼 결과를 확인시키고 질문·Subscribe.",
+}
+
+
 def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_hint: str = "") -> tuple[dict, str]:
     """LLM(Gemini 무료 텍스트)로 대본 JSON 을 만들고, 검증 실패 시 템플릿으로 폴백한다."""
     if target_sec is None:
@@ -415,13 +422,16 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_query\": \"...\", \"image_prompt\": \"...\"}]}"
     )
     if english:
+        blink_brief = BLINK_CHART_BRIEFS.get(str(job.get("chart_type") or ""), BLINK_CHART_BRIEFS["afterimage"])
         prompt = (
             common + "\n조건:\n"
             "- 이 채널은 영어(en-US) 음성 채널이다. 화면 자막(text)과 낭독(tts)을 모두 아주 쉬운 영어 짧은 문장으로 써라.\n"
-            "- 장면 3개(전체 도표 → 가까이 → 정답 직전). 각 장면은 {\"text\": 화면 자막(영어, 24자 이내), \"tts\": 낭독 문장(영어, 55~80자 이내)}\n"
-            f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라. "
-            f"영어 TTS 는 1초에 약 2.2단어 → 전체 tts 분량을 약 {int(round(target_sec * 2.2))}단어로 맞춰라.\n"
-            "- 첫 장면 text·tts 에는 내용상 실제 숫자(개수·금액·기간 등, 예: 2, 3,500원)만 쓴다. EP 번호 같은 회차 숫자는 쓰지 마라. 내용에 숫자가 없으면 억지로 지어내지 말고 숫자 없이 쓴다.\n"
+            "- 체험형 착시 25~30초 영상 — 장면은 정확히 3개다.\n"
+            "  1컷(훅+응시 안내, 3~4초): text 는 영어 24자 이내에 숫자 15 포함(예: Stare for 15 seconds!), tts 는 영어 7~10단어.\n"
+            "  2컷(15초 응시): 가운데 점만 보라는 안내만. text 24자 이내(예: Stare at the center dot!), tts 는 영어 8~12단어로 4~5초 안에 끝내라(15초 내내 말하지 않는다 — 정적 응시). 결과·정답 스포일러 금지.\n"
+            "  3컷(결과 확인, 7~10초): 결과 확인 질문 + 시청자 질문 + 'Subscribe'. text 에 Subscribe 포함, tts 는 영어 16~22단어.\n"
+            f"- 이 영상의 착시: {blink_brief}\n"
+            "- 첫 장면 text·tts 에는 실제 숫자 15만 쓴다(EP 번호 금지).\n"
             "- 마지막 장면에는 시청자 질문과 'Subscribe' 안내(영어)를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
             "- 제목(\"title\")도 반드시 영어로 쓴다. 한글·한국어 단어를 절대 쓰지 마라.\n"
             + image_rule
