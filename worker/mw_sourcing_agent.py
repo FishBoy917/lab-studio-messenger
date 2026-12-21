@@ -399,30 +399,47 @@ def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
 
 
 def _download_images(slug, urls):
-    """이미지 내려받기 — 4KB~1.5MB, jpg/png/webp 매직 통과분만 hub-img/에 저장(최대 4장)."""
+    """이미지 내려받기 — 알리 썸네일 주소(_220x220…·.avif)는 원본(/kf/<id>.png|jpg)으로 바꿔 받고, 4KB~3MB·jpg/png/RIFF 매직 통과분만 hub-img/에 저장(최대 4장)."""
     saved_images = []
     img_dir = os.path.join(ROOT, "hub-img")
     os.makedirs(img_dir, exist_ok=True)
+    cands = []
+    for url in urls or []:
+        u = str(url or "").strip()
+        if not u.startswith("http"):
+            continue
+        cands.append(u)
+        m = re.match(r"^(https?://[^/]+/kf/[^_]+(?:\.(?:jpg|jpeg|png|webp))?)_", u)
+        if m:
+            cands.append(m.group(1))
+        if ".avif" in u and u.split("?")[0].endswith(".avif"):
+            cands.append(u.split("?")[0][:-5])
     seen = set()
-    for url in urls:
+    for u in cands:
         if len(saved_images) >= 4:
             break
-        u = str(url or "").strip()
-        if not u.startswith("http") or u in seen:
+        if u in seen:
             continue
         seen.add(u)
         try:
             img_req = urllib.request.Request(u, headers={"User-Agent": "lab-studio-sourcing/1.0"})
-            with urllib.request.urlopen(img_req, timeout=8) as res:
+            with urllib.request.urlopen(img_req, timeout=10) as res:
                 img_data = res.read()
-            if not (4000 <= len(img_data) <= 1500000):
+            if not (4000 <= len(img_data) <= 3200000):
                 continue
             magic = img_data[:4]
-            if magic.startswith(b"\xff\xd8") or magic.startswith(b"\x89PNG") or magic.startswith(b"RIFF"):
-                rel = "hub-img/%s-%d.jpg" % (slug, len(saved_images) + 1)
-                with open(os.path.join(ROOT, rel), "wb") as f:
-                    f.write(img_data)
-                saved_images.append(rel)
+            if magic.startswith(b"\xff\xd8"):
+                ext = ".jpg"
+            elif magic.startswith(b"\x89PNG"):
+                ext = ".png"
+            elif magic.startswith(b"RIFF"):
+                ext = ".webp"
+            else:
+                continue
+            rel = "hub-img/%s-%d%s" % (slug, len(saved_images) + 1, ext)
+            with open(os.path.join(ROOT, rel), "wb") as f:
+                f.write(img_data)
+            saved_images.append(rel)
         except Exception:
             continue
     return saved_images
