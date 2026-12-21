@@ -13,7 +13,7 @@ import './traffic.js';
 import './iot.js?v=3';
 import './iot-controls.js?v=3';
 import './iot-board.js?v=3';
-import './schedule-bridge.js?v=7';
+import './schedule-bridge.js?v=8';
 import { renderOffice } from './office.js';
 import { $, state, minutesSince, shortWhen } from './core.js';
 import './auth.js';

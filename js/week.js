@@ -940,13 +940,35 @@ function toast(msg, bad) {
   toastTimer = setTimeout(() => { el.classList.remove('show'); }, 3600);
 }
 
+function evictEvalHtml(ev, esc) {
+  const em = ev.evict_meeting || null, md = String(ev.report_md || '');
+  if (!em && !md) return '';
+  const e = (x) => esc(x == null ? '' : x);
+  const who = (n, a) => {
+    if (!a) return '';
+    let s = '';
+    if (a.main_cause) s += `<div class="wk-d-row"><span>${e(n)} 원인</span><b>${e(a.main_cause)}${(a.causes || []).length ? ' (' + a.causes.map((c) => `${e(c.type)} ${e(c.pct)}%`).join(' · ') + ')' : ''}</b></div>`;
+    if ((a.per_video || []).length) s += `<div class="wk-d-row"><span>${e(n)} 영상별 진단</span><ul class="wk-eval-list">${a.per_video.map((v) => `<li>${e(v.title || v.id)} (${e(v.views)}회·${e(v.duration_sec)}초) — ${e(v.diagnosis || '자료 없음')}</li>`).join('')}</ul></div>`;
+    if (a.new_actions) s += `<div class="wk-d-row"><span>${e(n)} 신규 개선안</span>${a.new_actions.length ? `<ul class="wk-eval-list">${a.new_actions.map((x) => `<li>${e(x.channel_or_scope || '')}: ${e(x.action || '')}${x.evidence ? ` <span class="week-muted">(${e(x.evidence)})</span>` : ''}</li>`).join('')}</ul>` : '<b>신규 개선안 없음</b>'}</div>`;
+    return s;
+  };
+  const out = ['<div class="wk-eval"><div class="wk-d-row"><b>📋 모아·마크 퇴출 평가서</b></div>'];
+  if (em) out.push(who('모아', em.moa), who('마크', em.mark));
+  if (em && (em.merged || []).length) out.push(`<div class="wk-d-row"><span>공통 개선</span><ol class="wk-eval-list">${em.merged.map((x) => `<li>${e(typeof x === 'string' ? x : x.action)}</li>`).join('')}</ol></div>`);
+  const list = ev.evict || [], evd = ev.evicted || [];
+  if (list.length) out.push(`<div class="wk-d-row"><span>비공개 전환</span><ul class="wk-eval-list">${list.map((v) => { const h = evd.find((x) => x && x.id === v.id) || {}; return `<li>${e(v.channel)} · ${e(String(v.title || '').slice(0, 40))} (${e(v.id)}) · ${e(v.views)}회 · ${h.ok ? '✅ 비공개' : (h.error ? '⚠ ' + e(String(h.error).slice(0, 30)) : '–')}</li>`; }).join('')}</ul></div>`);
+  if (md) out.push(`<div class="wk-d-row"><span>보고서 전문</span></div><pre style="white-space:pre-wrap;max-height:360px;overflow:auto">${e(md.slice(0, 8000))}</pre>`);
+  out.push('</div>');
+  return out.join('');
+}
+
 function resultBitsHtml(ev, esc) {
 ev = ev || {}; const out = []; let mp4 = ev.mp4_review_id || '';
 if (!mp4 && Array.isArray(ev.reviews) && ev.reviews[0]) mp4 = ev.reviews[0].mp4_review_id || '';
 if (mp4) out.push('<div class=\u0022wk-d-row\u0022><span>MP4 ID</span><b>#' + esc(String(mp4).slice(0, 8)) + ' <button type=\u0022button\u0022 class=\u0022btn small primary\u0022 data-act=\u0022mp4\u0022 data-review=\u0022' + esc(mp4) + '\u0022>🎬 MP4 결재 보기</button></b></div>');
 const yt = ev.upload_video_id || ev.youtube_id || '';
 if (yt) out.push('<div class=\u0022wk-d-row\u0022><span>유튜브 ID</span><b><a class=\u0022drawer-link\u0022 href=\u0022' + esc(ev.upload_url || ('https://youtu.be/' + yt)) + '\u0022 target=\u0022_blank\u0022 rel=\u0022noopener\u0022>' + esc(yt) + '</a></b></div>');
-if (ev.report_md) out.push('<details class=\u0022wk-evidence\u0022><summary>📋 모아·마크 퇴출 평가서</summary><pre>' + esc(String(ev.report_md).slice(0, 6000)) + '</pre></details>');
+if (ev.report_md || ev.evict_meeting) out.push(evictEvalHtml(ev, esc));
 if (ev.rounds != null || ev.approved || ev.queued_tasks || ev.sourcing_task_id) {
 const ap = ev.approved || {}; const cnt = Object.keys(ap).map((k) => k + ' ' + ((ap[k] || []).length) + '건').join(' · ') || '0건';
 const rj = Array.isArray(ev.rejected_today) ? ev.rejected_today.length : 0;
