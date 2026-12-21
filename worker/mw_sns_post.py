@@ -202,6 +202,56 @@ def _threads_handle(channel: str = "comma") -> str:
     return handle.strip().lstrip("@")
 
 
+def _profile_post_url(ctx, channel: str, text: str) -> str:
+    """프로필 페이지에서 방금 올린 본문 앞부분과 매칭되는 최신 글 /post/ 링크 찾기."""
+    handle = _threads_handle(channel)
+    needle = re.sub(r"\s+", " ", str(text or "")).strip()[:30]
+    if not handle or len(needle) < 8:
+        return ""
+    page = None
+    try:
+        page = ctx.new_page()
+        for _ in range(3):
+            try:
+                page.goto("https://www.threads.com/@" + handle, timeout=45000, wait_until="domcontentloaded")
+                page.wait_for_timeout(2500)
+            except Exception:
+                page.wait_for_timeout(2000)
+                continue
+            found = page.evaluate(
+                """([h, n]) => {
+                  const seen = new Set();
+                  for (const a of document.querySelectorAll("a[href*='/post/']")) {
+                    const m = (a.href || "").match(/\\/post\\/([A-Za-z0-9_-]+)/);
+                    if (!m || seen.has(m[1])) continue;
+                    seen.add(m[1]);
+                    let el = a, t = "";
+                    for (let i = 0; i < 12 && el; i++) {
+                      el = el.parentElement;
+                      if (!el) break;
+                      t = (el.innerText || "").replace(/\\s+/g, " ").trim();
+                      if (t.length >= 40) break;
+                    }
+                    if (t.includes(n)) return "https://www.threads.com/@" + h + "/post/" + m[1];
+                  }
+                  return "";
+                }""",
+                [handle, needle],
+            )
+            if found:
+                return str(found)
+            page.wait_for_timeout(2000)
+    except Exception:
+        return ""
+    finally:
+        if page is not None:
+            try:
+                page.close()
+            except Exception:
+                pass
+    return ""
+
+
 def post_to_threads(text: str) -> dict:
     """Playwright로 Threads에 게시 시도 — 결과 dict."""
     if not os.path.isdir(PROFILE_DIR):
