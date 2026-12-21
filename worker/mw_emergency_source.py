@@ -306,6 +306,7 @@ def _assign_pool_product(db, slot_key: str, plan: dict, ch: str) -> dict:
         "memo": str(row.get("subtitle") or row.get("title") or "")[:400],
         "link": str(row.get("affiliate_url") or ""),
         "images": imgs, "image_kind": "product",
+        "pre_images": [str(x.get("src")) for x in imgs if x.get("src")],
         "product_info": {"specs": row.get("specs"), "selling_points": row.get("selling_points"),
                          "cautions": row.get("cautions"), "shipping_fee": row.get("shipping_fee"),
                          "delivery_days": row.get("shipping_days"), "origin": row.get("origin"),
