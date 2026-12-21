@@ -602,7 +602,7 @@ def wholesale_1688(ctx, params, deadline):
                 
                 // Extract price range
                 let price_cny_min = null, price_cny_max = null;
-                const priceMatch = text.match(/¥\s*([0-9.]+)(?:\s*-\s*([0-9.]+))?/);  # noqa: W605
+                const priceMatch = text.match(/¥\\s*([0-9.]+)(?:\\s*-\\s*([0-9.]+))?/);  # noqa: W605
                 if (priceMatch) {
                     price_cny_min = parseFloat(priceMatch[1]);
                     price_cny_max = priceMatch[2] ? parseFloat(priceMatch[2]) : price_cny_min;
