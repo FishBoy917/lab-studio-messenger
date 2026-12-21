@@ -137,7 +137,7 @@ CHANNEL_CONFIG = {
         "target": "심심한 사람 누구나(글로벌 착시·시각 실험)",
         "tone": "착시·시각 실험 등 심심한 사람 누구나 볼 소재여야 pass.",
         "voice": "en-US-AriaNeural", "rate": "+10%", "accent": "#F5B400",
-        "bgm": "blinking", "min_s": 15, "max_s": 20, "lufs": -16,
+        "bgm": "blinking", "min_s": 25, "max_s": 30, "lufs": -16,
         "hashtags": ["#opticalillusion", "#illusion", "#eyetest", "#visualtest", "#shorts"],
         "tags": ["optical illusion", "optical illusions", "eye test", "brain teaser", "visual test",
                  "mind trick", "color illusion", "checker shadow illusion", "shorts"],
@@ -158,13 +158,13 @@ CHANNEL_CONFIG = {
         "publish": {"times": ("12:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "publish-1200", "slot_title": "눈깜빡 공개"},
         "sns": {"handle": "@눈깜빡", "label": "눈깜빡", "audience": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
-        "fallback_titles": ["Can Your Eyes Be Tricked? Look Twice",
-                            "Stare For 5 Seconds — Did It Move?",
+        "fallback_titles": ["Stare at the Center Dot for 15 Seconds",
+                            "15-Second Eye Test — Did It Move?",
                             "This Picture Is Not What You Think"],
         "followup_body": ("{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n"
                           "👉 https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"),
         "followup_url": "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ",
-        "qm_tone": "영어 15~20초 착시 실험. 첫 2~3초에 강한 호기심 훅 → 직접 체험(시선 고정·비교할 시간 충분) → 정답 직전 컷(댓글 유도) 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
+        "qm_tone": "영어 25~30초 체감형 착시 실험. 1컷(3~4초) 강한 호기심 훅+응시 안내 → 2컷(최소 15초) 가운데 응시점을 뚫어지게 보는 정적 응시(낭독 후 BGM만 흐르는 것은 의도된 연출) → 3컷(7~10초) 결과 확인·질문·Subscribe 유도 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
     },
 }
 
@@ -408,6 +408,9 @@ def channel_audit_template(key_or_name: str = "") -> str:
     for name, default in (("item9", QM_ITEM9), ("item9b", QM_ITEM9B),
                           ("item10", QM_ITEM10), ("item11", QM_ITEM11)):
         parts.append(str(items.get(name) or default) + "\n")
+        notes = [str(x).strip() for x in ((cfg.get("qm") or {}).get("notes") or []) if str(x).strip()]
+        if notes:
+            parts.append("\n[채널 전용 판정 기준]\n" + "\n".join(notes) + "\n")
     parts.append(QM_TAIL)
     return "".join(parts)
 
@@ -429,6 +432,11 @@ for _k in CHANNEL_ORDER:
 
 # 2026-12-20 모듈 3: 눈깜빡은 실사 사진 대신 Pillow 생성 착시 도표를 쓴다 — QM ⑨·⑨-b 문구를 생성 도표 기준으로 바꾼다.
 CHANNEL_CONFIG["nyunkkambbak"]["qm"]["items"].update({
-    "item9": "⑨ 생성 착시 도표: 장면마다 주제에 맞는 착시 도표(Pillow 로 생성한 기하 도표)가 실제로 보이는가? 배경 그라데이션·단색 바탕에 자막만 있고 도표가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다. 실사 사진일 필요는 없고, 장면표의 '생성기록(종류·수치·정답)'과 실제 화면의 도형·배치가 맞아야 한다.",
-    "item9b": "⑨-b 장면별 대본↔화면 내용 일치: 각 장면의 화면 도표가 그 장면의 대본·내레이션 내용을 실제로 설명하는가? 장면 표의 '기대 이미지'와 '생성기록(종류·핵심 수치·정답)'이 실제 화면과 하나라도 어긋나면 **무조건 fail**. 같은 도표를 확대 컷(2·3컷)으로 보여 주는 구성은 정상이며, 각 컷이 대본(전체→확대→정답 직전)대로 보여야 한다. 서로 다른 장면인데 같은 화면이 반복되면 fail.",
+    "item9": "⑨ 생성 착시 도표: 1·2컷에 주제에 맞는 체감형 착시 도표(Pillow 로 생성한 도표)가 실제로 보이는가? 3컷은 결과 확인 화면(흰 화면+십자·회색 화면+십자·곧은 평행선 확인 등)으로 정상이다. 1·2컷의 장면표 '생성기록(종류·수치·응시점·정답)'과 실제 화면의 도형·응시점이 맞아야 하며, 자막만 있고 도표가 보이지 않으면 **무조건 fail**이다.",
+    "item9b": "⑨-b 장면별 대본↔화면 내용 일치: 1컷(훅 도표)→2컷(응시 도표·정중앙 응시점)→3컷(결과 확인 화면) 흐름이 대본과 맞는가? 장면 표의 '기대 이미지'와 '생성기록(종류·핵심 수치·정답)'이 실제 화면과 하나라도 어긋나면 **무조건 fail**. 1컷과 2컷은 같은 착시 도표의 다른 배율(훅 0.94배→응시 전체)로 보여 주는 정상 구성이며, 3컷은 결과 확인 화면으로 정상이다. 서로 다른 장면인데 똑같은 화면이 반복되면 fail.",
 })
+CHANNEL_CONFIG["nyunkkambbak"]["qm"]["notes"] = [
+    "④ 음성: 2컷 응시 구간(최소 15초)에서 낭독이 끝난 뒤 배경음악만 흐르는 정적 구간은 시선 고정을 위한 의도된 연출이므로 무음·깨짐으로 fail 하지 않는다(1컷·3컷 낭독은 또렷해야 한다).",
+    "② 길이: 25~30초가 정상이며 2컷은 최소 15초 고정이다.",
+    "⑨-b: 3컷 결과 확인 화면(흰 화면·회색 화면·정렬 확인선)은 정상 구성이다.",
+]
