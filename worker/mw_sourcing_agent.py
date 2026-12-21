@@ -380,11 +380,14 @@ def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
     raw = [t.get("keyword") for t in (collected.get("trend") or [])]
     raw.extend(_derive_keywords(ch, cats, collected.get("titles") or [],
                                 [t.get("keyword") for t in (collected.get("trend") or [])], 8))
+    blocked_words = sorted({b for c in SOURCING_CATEGORY_BLOCK for b in SOURCING_CATEGORY_BLOCK.get(c, ())})
     for kw in raw:
         k = _norm_ws(kw)
         if not k or k in out or "/" in k or k in cat_names:
             continue
-        if len(k.split()) < 2:
+        if len(k) < 2:
+            continue
+        if any(b in k.lower() for b in blocked_words):
             continue
         if not free_mode and not category_ok(ch, k):
             continue
@@ -539,7 +542,8 @@ def run_sourcing_task(db, task, agent_key="moa"):
             sc = kd.get("search_count")
             comp = kd.get("competition")
             grade_fallback = not bool(grade)
-            ok_grade = (grade in grades_pass) if grade else (comp is not None and comp <= SOURCING_GRADE_FALLBACK_COMP)
+            # 2026-12-21 대표님 완화(23:00): 트래픽 위주 — 등급이 '나쁨/아주나쁨'만 아니고 월 검색수 ≥ 하한이면 통과
+            ok_grade = (grade not in ("나쁨", "아주나쁨"))
             ok_search = (sc is not None and sc >= min_search)
             metrics = {"keyword": kw, "grade": grade, "search_count": sc, "product_count": kd.get("product_count"),
                        "competition": comp, "grade_fallback": grade_fallback}
