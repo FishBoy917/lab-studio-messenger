@@ -894,7 +894,7 @@ def _yt_quota(now: datetime, units: int = 0, kind: str = "") -> dict:
 # 2026-12-21: 등대지기 뉴스 공식 출처 확보 — Google 뉴스 링크 → 원문 기사 URL(batchexecute Fbv4je) → 공식 링크(go.kr/or.kr) 추출
 GNEWS_RPC = ('[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
              '"X","X",1,[1,1,1],1,1,null,0,0,null,0]')
-GNEWS_HOST_BAD = ("mozilla.or.kr",)
+GNEWS_HOST_BAD = ("mozilla.or.kr", "weather.go.kr")
 
 
 def _official_link_in(text: str) -> str:
@@ -972,11 +972,23 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
     rule = TOPIC_TRAFFIC.get(ch) or {}
     out = {"channel": ch, "source_url": cand.get("source_url") or "", "link": cand.get("link") or ""}
     if ch == "lighthouse" or rule.get("official_required"):
-        blob = " ".join([str(cand.get("source_url") or ""), str(cand.get("link") or "")])
-        m = _OFFICIAL_LINK_RE.search(blob)
-        official = bool(m)
-        out.update({"official_source": m.group(0) if m else "", "passed": official or not rule.get("official_required"),
-                    "reason": "official_source_ok" if official else "official_source_missing"})
+        src = _resolve_lighthouse_source(cand)
+        official = src.get("official_source") or ""
+        article_url = src.get("article_url") or ""
+        title = str(cand.get("topic") or "")
+        official_only = any(w in title for w in NEWS_OFFICIAL_ONLY_KEYWORDS)
+        publisher = str(cand.get("source_name") or "").strip()
+        pub_date = str(cand.get("published") or "")[:10] or now.date().isoformat()
+        out.update({"official_source": official, "article_url": article_url})
+        if official:
+            out.update({"passed": True, "reason": "official_source_ok"})
+        elif official_only:
+            out.update({"passed": False, "reason": "official_source_missing"})
+        elif article_url and publisher:
+            out.update({"passed": True, "reason": "infographic_source_ok", "needs_infographic": True,
+                        "source_name": publisher, "source_date": pub_date})
+        else:
+            out.update({"passed": False, "reason": "official_source_missing"})
         return out
     q = " ".join(_norm_news_title(cand.get("topic") or "").split()[:4]) or str(cand.get("topic") or "")[:30]
     cache_path = STATE_DIR / "yt_search_cache.json"
@@ -1054,6 +1066,7 @@ def handle_news(ctx: dict) -> dict:
                 continue
             fresh[key] = {"key": key, "group": group, "title": title, "link": item["link"],
                           "source_url": item.get("source_url") or "",
+                          "source_name": _news_publisher(title),
                           "published": published.isoformat() if published else ""}
     items = list(fresh.values())[:20]
 
@@ -1150,8 +1163,12 @@ def handle_news(ctx: dict) -> dict:
             _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
             continue
         job = {"channel": ch, "channel_name": conf["name"], "topic": cand["topic"], "memo": cand["reason"],
-               "link": traffic.get("source_url") or traffic.get("link") or "",
-               "news_issue": True, "source": "news"}
+               "link": traffic.get("official_source") or traffic.get("article_url") or cand.get("source_url") or cand.get("link") or "",
+               "news_issue": True, "source": "news",
+               "news_infographic": bool(traffic.get("needs_infographic")),
+               "news_source_name": traffic.get("source_name") or "",
+               "news_source_date": traffic.get("source_date") or "",
+               "article_url": traffic.get("article_url") or ""}
         try:
             res = run_production_meeting(db, job, conf, now.date())
         except Exception as error:  # noqa: BLE001
