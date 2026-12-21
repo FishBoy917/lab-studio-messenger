@@ -460,6 +460,37 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             "- 제목(\"title\")은 자연스러운 한국어 한 문장으로 쓴다.\n"
             + image_rule
         )
+    _cust_v = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
+    _cust_v = [p for p in _cust_v if Path(p).is_file()]
+    if _cust_v and not english:
+        vprompt = (
+            common + "\n조건:\n"
+            + f"- 첨부한 실물 상품 실사 사진 {len(_cust_v)}장을 순서대로 1장씩 장면으로 쓴다(사진 {len(_cust_v)}장 ↔ 장면 {len(_cust_v)}개).\n"
+            "- 각 장면의 text(24자 이내)·tts(40자 이내)는 그 순번 사진에 실제로 보이는 상품 모습·구성 + 상품 정보의 스펙만으로 써라. 사진에 없는 부품·배경·계절을 지어내지 마라.\n"
+            "- 각 장면의 image_prompt는 그 순번 사진에 보이는 것을 영어 실사 사진 묘사로 적어라(세로 9:16, 글자·로고·워터마크 없음, 160자 이내).\n"
+            + f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라.\n"
+            "- 첫 장면 text·tts 에는 내용상 실제 숫자만 쓰고 회차 번호는 쓰지 마라.\n"
+            "- 마지막 장면에는 시청자 질문과 '구독' 안내를 화면 자막(text)과 음성(tts) 모두에 넣어라.\n"
+            "- 제목(\"title\")은 자연스러운 한국어 한 문장으로 써라.\n"
+            "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_query\": \"...\", \"image_prompt\": \"...\"}]}"
+        )
+        try:
+            from mw_gemini import call_gemini_images
+            for vmodel in GEMINI_TEXT_MODELS:
+                try:
+                    raw_v = call_gemini_images(vmodel, persona, vprompt, _cust_v)
+                    mv = re.search(r"\{.*\}", raw_v, re.S)
+                    dv = json.loads(mv.group(0)) if mv else None
+                    if (isinstance(dv, dict) and _validate_script(dv, english=english, conf=conf)
+                            and len(dv.get("scenes") or []) == len(_cust_v)):
+                        dv = {"title": str(dv.get("title") or topic)[:90], "scenes": dv["scenes"]}
+                        if _has_hangul(dv["title"]):
+                            return dv, f"gemini-vision:{vmodel}"
+                except Exception as verror:  # noqa: BLE001
+                    log("WARN", f"A1 사진 대본 {vmodel} 실패: {str(verror)[:140]}")
+        except Exception as verror:  # noqa: BLE001
+            log("WARN", f"A1 사진 대본 건너뜀 → 텍스트 대본: {str(verror)[:120]}")
+
     try:
         from mw_gemini import call_gemini
         for model in GEMINI_TEXT_MODELS:
