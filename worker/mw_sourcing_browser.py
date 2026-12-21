@@ -409,24 +409,27 @@ def domeggook_search(ctx, params, deadline):
         if "mem_loginform" in final_url.lower() or "/login" in final_url.lower():
             return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
 
-        # Extract product cards
+        # Extract product cards — 비로그인 검색결과 목록(li[id] a.title) 우선
         cards = page.eval_on_selector_all(
-            'a[href*="domeggook.com"]',
-            """els => els
-                .filter(el => {
-                    const t = (el.textContent || '').trim();
-                    return t.length >= 5 && t.length <= 150;
-                })
-                .slice(0, 10)
-                .map(el => {
-                    const text = (el.textContent || '').trim();
-                    const priceMatch = text.match(/[0-9,]+/);
-                    return {
-                        title: text,
-                        price_krw: priceMatch ? parseInt(priceMatch[0].replace(',', '')) : null,
-                        url: el.href
-                    };
-                })"""
+            "li[id] a.title, li a.title, a.title",
+            """els => {
+                const pref = [...document.querySelectorAll("li[id] a.title")];
+                const use = pref.length ? pref : els;
+                const seen = new Set(); const out = [];
+                for (const a of use) {
+                    const txt = (a.textContent || "").replace(/\\s+/g, " ").trim();
+                    const m = (a.href || "").match(/domeggook\\.com\\/(\\d+)/);
+                    if (!m || seen.has(m[1]) || txt.length < 4) continue;
+                    seen.add(m[1]);
+                    const li = a.closest("li");
+                    const amt = li ? li.querySelector(".amt b") : null;
+                    const pt = amt ? (amt.textContent || "").replace(/[^0-9]/g, "") : "";
+                    out.push({ title: txt.slice(0, 150), price_krw: pt ? parseInt(pt, 10) : null,
+                               url: "https://www.domeggook.com/" + m[1] });
+                    if (out.length >= 10) break;
+                }
+                return out;
+            }"""
         )
         
         if not cards:
