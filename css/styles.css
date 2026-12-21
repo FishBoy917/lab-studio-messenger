@@ -746,6 +746,8 @@
 .mp4-sum-revision.on { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad); }
 .mp4-list { display: grid; gap: 12px; }
 .mp4-empty { background: var(--panel); border: 1px dashed var(--line); border-radius: var(--r-lg); padding: 26px 16px; text-align: center; color: var(--muted); font-size: 13px; }
+#sns-review-list { display: grid; gap: 12px; }
+#sns-review-list .mp4-card { grid-template-columns: minmax(0, 1fr); }
 .mp4-card { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 12px; align-items: start; }
 .mp4-card.st-pending { border-left-color: var(--warn); }
 .mp4-card.st-approved { border-left-color: var(--ok); }
