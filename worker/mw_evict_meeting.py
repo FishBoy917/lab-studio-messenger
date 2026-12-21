@@ -163,17 +163,21 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
             improve_label = str(merged[0] if merged else "신규 개선안 없음").replace("|", "/")[:80]
             f.write(f"| {v['channel']} | {v['title'][:40].replace('|', '/')} | {v['id']} | {v['published']} | {v['views']} | {status} | {main_label} | {improve_label} |\n")
         
-        f.write("\n## ② 원인 — 퇴출 영상 원인 분석 및 내부 전략 회의\n")
-        if moa.get("main_cause"):
-            f.write(f"- 모아(소싱·기획): {moa['main_cause']} / {' '.join(moa.get('improvements', [])[:2])}\n")
-        if mark.get("main_cause"):
-            f.write(f"- 마크(QM·영상분석): {mark['main_cause']} / {' '.join(mark.get('improvements', [])[:2])}\n")
-        f.write("- 공통 개선점 3줄:\n")
-        for i, item in enumerate(merged[:3], 1):
-            f.write(f"  {i}. {item}\n")
-        
-        f.write("\n## ③ 다음 액션\n")
-        f.write("- " + "\n- ".join(merged[:3]) + "\n")
+        f.write("\n## ② 영상별 진단 (모아·마크)\n")
+        for who_label, a in (("모아(운영·기획)", moa), ("마크(검수·분석)", mark)):
+            f.write(f"### {who_label}\n")
+            for pv in (a.get("per_video") or []):
+                if isinstance(pv, dict):
+                    f.write(f"- {str(pv.get('title') or pv.get('id') or '')[:60]} ({pv.get('views')}회·{pv.get('duration_sec')}초): {pv.get('diagnosis') or '자료 없음'}\n")
+            acts = [x for x in (a.get("new_actions") or []) if isinstance(x, dict)]
+            for na in acts:
+                f.write(f"- 신규 개선안 [{na.get('channel_or_scope') or ''}] {na.get('action') or ''} — {na.get('why_new') or ''} (근거: {na.get('evidence') or ''})\n")
+            if not acts:
+                f.write("- 신규 개선안 없음\n")
+            if a.get("already_applied_skipped"):
+                f.write("- 제외(이미 반영): " + " / ".join(str(x) for x in (a.get("already_applied_skipped") or []))[:200] + "\n")
+        f.write("\n## ③ 공통 신규 액션\n")
+        f.write(("- " + "\n- ".join(merged[:3]) + "\n") if merged else "- 신규 개선안 없음\n")
 
     # 4. 회의 결과 저장
     meeting_path = ROUTINE_DIR / f"ledger-meeting-{run_date}.json"
@@ -187,15 +191,19 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
     with open(meeting_path, "w", encoding="utf-8") as f:
         json.dump(meeting_data, f, ensure_ascii=False, indent=2)
 
-    # 5. 요약 생성
-    summary = f"퇴출 분석: 모아-{moa.get('main_cause', '?')}, 마크-{mark.get('main_cause', '?')} → {' '.join(merged[:2])}"
-    
+    # 5. 요약 생성 — 영상별 진단 + 신규 액션
+    per_video = [x for x in ((moa.get("per_video") or []) + (mark.get("per_video") or [])) if isinstance(x, dict)][:20]
+    new_actions = [x for x in ((moa.get("new_actions") or []) + (mark.get("new_actions") or [])) if isinstance(x, dict)][:4]
+    summary = ("퇴출 진단: " + " / ".join(f"{str(x.get('title') or x.get('id') or '')[:30]}: {str(x.get('diagnosis') or '')[:40]}" for x in per_video[:4])
+               + (" → 신규 액션: " + "; ".join(str(a.get("action") or "")[:50] for a in new_actions[:2]) if new_actions else " → 신규 개선안 없음"))
     return {
         "ok": True,
         "report_path": str(report_path),
-        "summary": summary,
+        "summary": summary[:400],
         "meeting_path": str(meeting_path),
         "moa": moa,
         "mark": mark,
-        "merged": merged
+        "merged": merged,
+        "per_video": per_video,
+        "new_actions": new_actions
     }
