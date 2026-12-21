@@ -644,6 +644,72 @@ def domeggook_search(ctx, params, deadline):
         except Exception:
             pass
 
+def aliexpress_search(ctx, params, deadline):
+    """알리익스프레스 검색 결과 파싱 (ko.aliexpress.com/w/wholesale-<키워드>.html)."""
+    kw = str((params or {}).get("keyword") or "").strip()
+    limit = int((params or {}).get("limit") or 12)
+    if not kw:
+        return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
+    url = "https://ko.aliexpress.com/w/wholesale-" + urllib.parse.quote(kw) + ".html"
+    bad = check_url(url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+    page = ctx.new_page()
+    try:
+        page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(4000)
+        raw = page.evaluate("""(limit) => {
+            const as = [...document.querySelectorAll('a')].filter(a => /\\/item\\/\\d+/.test(a.href || ''));
+            const seen = new Set(); const out = [];
+            for (const a of as) {
+                const m = a.href.match(/\\/item\\/(\\d+)/);
+                const id = m ? m[1] : '';
+                if (!id || seen.has(id)) continue;
+                const t = (a.innerText || '').replace(/\\s+/g, ' ').trim();
+                if (t.length < 10) continue;
+                const img = a.querySelector('img');
+                seen.add(id);
+                out.push({ id: id, text: t.slice(0, 220), url: 'https://ko.aliexpress.com/item/' + id + '.html',
+                           image_url: (img && (img.currentSrc || img.src)) || '' });
+                if (out.length >= limit) break;
+            }
+            return out;
+        }""", limit)
+        parsed = []
+        for it in raw or []:
+            t = str(it.get("text") or "")
+            m_price = re.search(r"₩\s?([0-9][0-9,.]*)", t)
+            m_sales = re.search(r"([0-9]+(?:\.[0-9]+)?\s*[KkMm]?\+?)\s*판매", t)
+            m_rate = re.search(r"([0-9]\.[0-9])\s*\(\s*([0-9][0-9,.]*)\s*\)", t)
+            cut_candidates = [m.start() for m in (m_price, m_sales, m_rate) if m]
+            cut = min(cut_candidates) if cut_candidates else len(t)
+            parsed.append({
+                "title": t[:cut].strip()[:200],
+                "price": int(float(m_price.group(1).replace(",", ""))) if m_price else None,
+                "sales_text": (m_sales.group(1) + " 판매") if m_sales else None,
+                "sales_count": _to_int(m_sales.group(1)) if m_sales else None,
+                "rating": float(m_rate.group(1)) if m_rate else None,
+                "review_count": _to_int(m_rate.group(2)) if m_rate else None,
+                "url": it.get("url"), "image_url": it.get("image_url") or "",
+            })
+        return {"ok": True, "data": {"keyword": kw, "items": parsed,
+                "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                "error": None, "needs_login": False, "_n": len(parsed)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+
 def aliexpress_product(ctx, params, deadline):
     """AliExpress 상품 상세 페이지 파싱"""
     url = (params or {}).get("url", "") or ""
@@ -686,13 +752,31 @@ def aliexpress_product(ctx, params, deadline):
             except ValueError:
                 price = None
 
+        # 2026-12-21: '배송: 12월' 같은 날짜 문구를 배송비로 오인하지 않게 — 무료배송(0) 또는 통화기호·원 표기 금액만 인정
         shipping = None
-        m_ship = re.search(r"(?:배송|Shipping)[^0-9]{0,40}([0-9][0-9.,]*)", body_text, re.IGNORECASE)
-        if m_ship:
-            try:
-                shipping = float(m_ship.group(1).replace(",", "").strip(".,"))
-            except ValueError:
-                shipping = None
+        shipping_text = ""
+        m_free = re.search(r"(무료\s*배송|배송비\s*무료|무료배송)", body_text)
+        if m_free:
+            shipping = 0.0
+            shipping_text = m_free.group(1)
+        else:
+            for m_ship in re.finditer(r"(?:배송비|배송|Shipping)[^\n]{0,30}?([₩$¥￥]\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?(?:원|USD|KRW))", body_text, re.IGNORECASE):
+                tail = body_text[m_ship.end():m_ship.end() + 2]
+                if re.match(r"\s*(월|일|시간|%)", tail):
+                    continue
+                num = re.sub(r"[^0-9.,]", "", m_ship.group(1))
+                try:
+                    val = float(num.replace(",", "").strip(".,"))
+                except ValueError:
+                    continue
+                if val <= 0 or val > 200000:
+                    continue
+                shipping = val
+                shipping_text = m_ship.group(0)[:40]
+                break
+        if shipping is None:
+            m_txt = re.search(r"배송[^\n]{0,30}", body_text)
+            shipping_text = (m_txt.group(0) if m_txt else "")[:40]
 
         price_krw = price if currency == "KRW" else None
 
@@ -718,6 +802,7 @@ def aliexpress_product(ctx, params, deadline):
             "price": price,
             "currency": currency,
             "shipping": shipping,
+            "shipping_text": shipping_text,
             "price_krw": price_krw,
             "images": images,
             "specs_text": specs_text,
@@ -741,6 +826,7 @@ TOOLS = {
     "wholesale_1688": wholesale_1688,
     "domeggook_search": domeggook_search,
     "aliexpress_product": aliexpress_product,
+    "aliexpress_search": aliexpress_search,
     "naver_datalab_keywords": naver_datalab_keywords,
     "naver_shopping_search": naver_shopping_search,
     "itemscout_trend": itemscout_trend
