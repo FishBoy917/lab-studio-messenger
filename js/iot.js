@@ -4,7 +4,7 @@
    ===================================================================== */
 import { $, state, supabase, sleep } from './core.js';
 import { refreshAll, scheduleRefresh } from './data.js';
-import { loadIotCommands, renderIotCommandLog } from './iot-controls.js?v=2';
+import { loadIotCommands, renderIotCommandLog } from './iot-controls.js?v=3';
 
 /* ---------- IoT 현황 ---------- */
 export function fmtNum(v, unit = "") {

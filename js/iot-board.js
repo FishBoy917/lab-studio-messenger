@@ -3,8 +3,8 @@
    연결: data.js(refreshAll→renderIot) · tabs.js(setTab('iot')) · iot.js / iot-controls.js
    ===================================================================== */
 import { $, state, shortWhen, minutesSince } from './core.js';
-import { fmtNum, presenceLabel, IOT_LOCKED_SEATS, toggleIotOutlet, renderIotControls } from './iot.js?v=2';
-import { renderIotSeasonals, renderIotAutomation } from './iot-controls.js?v=2';
+import { fmtNum, presenceLabel, IOT_LOCKED_SEATS, toggleIotOutlet, renderIotControls } from './iot.js?v=3';
+import { renderIotSeasonals, renderIotAutomation } from './iot-controls.js?v=3';
 
 export function renderIot() {
   const snap = state.iot;
