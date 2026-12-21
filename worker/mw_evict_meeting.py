@@ -134,53 +134,13 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
         {"ok": bool, "report_path": str, "summary": str, "meeting_path": str,
          "moa": dict, "mark": dict, "merged": list}
     """
-    # 1. 모아(소싱·기획)와 마크(QM·영상분석)에게 독립적으로 LLM 호출
-    evict_list = "\n".join(
-        f"- [{v['channel']}] {v['title']} ({v['id']}) · {v['views']}회"
-        for v in evict[:20]  # 최대 20건
-    )
-    
-    moa_prompt = f"""퇴출된 영상 목록:
-{evict_list}
+    # 1. 업로드 기록 조인 → 모아·마크 독립 호출(금지 목록 겹침 시 1회 재생성)
+    joined = _join_assets(db, evict)
+    moa = _ask_evict(db, evict, joined, "moa")
+    mark = _ask_evict(db, evict, joined, "mark")
 
-원인 분류 체계: [소싱 문제 / 훅·대본 문제 / 영상 퀄리티·편집 문제 / 타겟·키워드 미스]
-주 원인 1개와 비중(%), 개선 방향 3줄을 JSON으로 출력:
-{{
-  "causes": [{{"type": "...", "pct": n}}],
-  "main_cause": "...",
-  "improvements": ["...", "...", "..."]
-}}"""
-    moa = _gemini(
-        "당신은 Lab Studio 쇼핑 소싱·기획 담당 모아다. 퇴출된 영상 목록만 보고 소싱·기획 관점의 원인과 다음 제작 개선 방향을 정한다.",
-        moa_prompt
-    ) or {"error": "모아 분석 실패"}
-
-    mark_prompt = f"""퇴출된 영상 목록:
-{evict_list}
-
-원인 분류 체계: [소싱 문제 / 훅·대본 문제 / 영상 퀄리티·편집 문제 / 타겟·키워드 미스]
-주 원인 1개와 비중(%), 개선 방향 3줄을 JSON으로 출력:
-{{
-  "causes": [{{"type": "...", "pct": n}}],
-  "main_cause": "...",
-  "improvements": ["...", "...", "..."]
-}}"""
-    mark = _gemini(
-        "당신은 Lab Studio QM·영상분석 담당 마크다. 퇴출된 영상 목록만 보고 훅·대본·영상 퀄리티·편집 관점의 원인과 개선 방향을 정한다.",
-        mark_prompt
-    ) or {"error": "마크 분석 실패"}
-
-    # 2. 공통 개선점 3줄 생성 (간단히 합침)
-    merged = []
-    if moa.get("improvements"):
-        merged.append(moa["improvements"][0])
-    if mark.get("improvements"):    
-        merged.append(mark["improvements"][0])
-    if len(merged) < 3 and moa.get("improvements") and len(moa["improvements"]) > 1:
-        merged.append(moa["improvements"][1])
-    if len(merged) < 3 and mark.get("improvements") and len(mark["improvements"]) > 1:
-        merged.append(mark["improvements"][1])
-    merged = merged[:3]
+    # 2. 공통 신규 액션 합치기(중복 제거·최대 3)
+    merged = _merge_new_actions(moa, mark)
 
     # 3. 고정 보고서 생성
     report_path = ROUTINE_DIR / f"ledger-report-{run_date}.md"
@@ -197,8 +157,10 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
             e = next((x for x in evicted if x.get("id") == v["id"]), {})
             status = "✅ 비공개" if e.get("ok") else ("⚠ 실패(" + (e.get("error") or "?") + ")" if not str(e.get("error") or "").startswith("skip_") else "– 제외(" + (e.get("error") or "?") + ")")
             # 기본값 설정 (파이프 문자 이스케이프 처리)
-            main_label = str(moa.get("main_cause") or mark.get("main_cause") or "미상").replace("|", "/")[:60]
-            improve_label = str((merged[0] if merged else (moa.get("improvements") or mark.get("improvements") or ["미상"])[0])).replace("|", "/")[:80]
+            pv = next((x for x in (moa.get("per_video") or []) if isinstance(x, dict) and x.get("id") == v.get("id")), None) \
+                or next((x for x in (mark.get("per_video") or []) if isinstance(x, dict) and x.get("id") == v.get("id")), {}) or {}
+            main_label = str(pv.get("diagnosis") or "자료 없음").replace("|", "/")[:60]
+            improve_label = str(merged[0] if merged else "신규 개선안 없음").replace("|", "/")[:80]
             f.write(f"| {v['channel']} | {v['title'][:40].replace('|', '/')} | {v['id']} | {v['published']} | {v['views']} | {status} | {main_label} | {improve_label} |\n")
         
         f.write("\n## ② 원인 — 퇴출 영상 원인 분석 및 내부 전략 회의\n")
