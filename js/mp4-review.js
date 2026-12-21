@@ -396,8 +396,8 @@ function paint() {
   );
   if (!rows.length) {
     const empty = state.filter === 'pending'
-      ? '승인 대기 중인 영상이 없습니다 — 지금 확인하실 건이 없습니다.'
-      : (visibleCount ? '이 상태의 MP4가 없습니다.' : '아직 등록된 MP4가 없습니다. W1 긴급 편성이나 사전제작 슬롯이 영상을 만들고 마크 1차 검수를 통과하면 여기에 승인 대기로 올라옵니다.');
+      ? '승인 대기 중인 영상이 없습니다.'
+      : (visibleCount ? '이 상태의 영상이 없습니다.' : '아직 등록된 영상이 없습니다.');
     box.innerHTML = '<div class="mp4-empty">' + empty + '</div>';
     return;
   }
@@ -443,13 +443,13 @@ function markBlock(r) {
 
 function uploadBlock(r) {
   if (r.status !== 'approved') {
-    return '<div class="mp4-gate off">🔒 승인 확정 건만 업로드할 수 있습니다 (현재 ' + esc((STATUS_META[r.status] || {}).label || r.status) + ')</div>';
+    return '<div class="mp4-gate off">🔒 승인 후 업로드 가능</div>';
   }
   let bits = [];
   if (r.upload_status === 'uploaded') bits.push('📤 업로드 완료 · ' + (r.upload_video_id ? '<code>' + esc(r.upload_video_id) + '</code>' : ''));
   else if (r.upload_status === 'dry_run') bits.push('🧪 업로드 검증(dry-run) 완료 · <code>' + esc(r.upload_video_id || '') + '</code>');
   else if (r.upload_status === 'failed') bits.push('⚠️ 업로드 실패 · ' + esc((r.meta && r.meta.upload_error) || ''));
-  else bits.push('⏳ 승인됨 — 업로드 게이트 대기중 (워커가 20초 안에 집습니다)');
+  else bits.push('⏳ 업로드 대기');
   if (r.upload_url) bits.push('<a class="drawer-link" href="' + esc(r.upload_url) + '" target="_blank" rel="noopener">유튜브 링크</a>');
   if (r.promo_task_id) bits.push('📣 홍보 후속 task <code>#' + esc(String(r.promo_task_id).slice(0, 8)) + '</code>');
   return '<div class="mp4-gate on">🔓 업로드 가능 — ' + bits.join(' · ') + '</div>';
@@ -497,9 +497,9 @@ function cardHtml(r) {
     +   note
     +   markBlock(r)
     +   uploadBlock(r)
-    +   '<div class="mp4-clabel">✏️ 수정 요청 사유 <em>(해당하는 항목을 모두 선택)</em></div>'
+    +   '<div class="mp4-clabel">✏️ 수정 요청 사유</div>'
     +   '<div class="mp4-reasons" data-mid="' + esc(r.id) + '">' + REV_REASONS.map((x) => '<button type="button" class="mp4-sum-chip mp4-rchip" data-rev-code="' + x.code + '" aria-pressed="false">' + esc(x.label) + '</button>').join('') + '</div>'
-    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '" hidden>기타 내용 <em>(기타 선택 시 필수)</em></label>'
+    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '" hidden>기타 내용</label>'
     +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="직접 적어 주세요" hidden>' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : '') + '</textarea>'
     +   '<div class="mp4-actions">'
     +     '<button type="button" class="btn ghost small" data-mp4-act="mic">🎤 말로 입력</button>'
