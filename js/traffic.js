@@ -64,7 +64,7 @@ export function renderTraffic() {
   // 비교 기준은 카드마다 반복하지 않고 상단 바에 한 번만 적는다(카드 안엔 ▲/▼/신규만).
   const baseChipEl = $("tr-baseline");
   if (baseChipEl) {
-    baseChipEl.textContent = base ? `vs ${baseLabel}` : "vs 비교 스냅샷 없음";
+    baseChipEl.textContent = base ? `vs ${baseLabel}` : "비교 없음";
     baseChipEl.classList.toggle("off", !base);
     baseChipEl.classList.remove("hidden");
   }
@@ -138,9 +138,6 @@ export function renderTraffic() {
     noteEl.classList.toggle("hidden", !noteText);
     noteEl.open = false;
   }
-  $("tr-foot").textContent = noteText
-    ? "실측 스냅샷 — 집계 기준·비고는 위에서 펼쳐 볼 수 있습니다."
-    : "유튜브 스튜디오·인포크·쿠팡·알리 실측값을 스냅샷으로 쌓아 보여 줍니다.";
   $("tab-traffic-badge").textContent = "";
 
   root.replaceChildren();
@@ -191,7 +188,7 @@ export function renderTraffic() {
         k.className = `vkind ${v.kind}`;
         k.textContent = v.kind === "shorts" ? "쇼츠" : "롱폼";
         k.title = v.fallback
-          ? "D+7·D+15 안에 영상이 없어 가장 최근 1편을 표시합니다"
+          ? "최근 영상 1편 표시"
           : `${v.duration_sec || 0}초 영상`;
         row.append(k);
       }
