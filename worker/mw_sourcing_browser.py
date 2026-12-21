@@ -385,8 +385,12 @@ def domeggook_search(ctx, params, deadline):
     if not kw:
         return {"ok": False, "data": None, "error": "missing_keyword", "needs_login": False, "_n": 0}
     
-    url = (os.environ.get("LAB_DOMEGGOOK_SEARCH_URL") or 
-           "https://domeggook.com/main/item/itemList.php?keyword={kw}").replace("{kw}", urllib.parse.quote(kw))
+    try:
+        kw_q = urllib.parse.quote(kw.encode("euc-kr"))
+    except Exception:
+        kw_q = urllib.parse.quote(kw)
+    url = (os.environ.get("LAB_DOMEGGOOK_SEARCH_URL") or
+           "https://www.domeggook.com/main/item/itemList.php?sw={kw}&sf=ttl").replace("{kw}", kw_q)
 
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -401,8 +405,8 @@ def domeggook_search(ctx, params, deadline):
         final_url = page.url or url
         body_text = page.inner_text("body")
         
-        # Check for login wall
-        if "/login" in final_url or ("아이디" in body_text and "비밀번호" in body_text):
+        # 도매꾹은 비로그인 검색·상세 조회가 가능 — 실제 로그인 폼으로 리다이렉트될 때만 막는다
+        if "mem_loginform" in final_url.lower() or "/login" in final_url.lower():
             return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
 
         # Extract product cards
