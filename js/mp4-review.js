@@ -219,6 +219,12 @@ export function initMp4Review() {
   const filters = $('mp4-summary');
   if (filters) {
     filters.addEventListener('click', (e) => {
+      const go = e.target.closest('[data-mp4-goto]');
+      if (go) {
+        const sec = $('sns-review-section');
+        if (sec && !sec.hidden) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
       const btn = e.target.closest('[data-mp4-filter]');
       if (!btn) return;
       state.filter = btn.dataset.mp4Filter || 'all';
@@ -341,10 +347,14 @@ function paintSnsReview() {
   if (!rows.length) {
     sec.hidden = true;
     box.innerHTML = '';
-    return;
+  } else {
+    sec.hidden = false;
+    box.innerHTML = rows.map(snsCardHtml).join('');
+    const sp = snsPendingCount();
+    const h = sec.querySelector('h3');
+    if (h) h.textContent = '📣 SNS 게시 승인 대기' + (sp ? ' ' + sp + '건' : '');
   }
-  sec.hidden = false;
-  box.innerHTML = rows.map(snsCardHtml).join('');
+  paint();
 }
 export async function loadSnsReview(silent = false) {
   try {
