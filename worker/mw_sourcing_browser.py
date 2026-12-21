@@ -342,6 +342,67 @@ def naver_trending(ctx, params, deadline):
         except Exception:
             pass
 
+def itemscout_trend(ctx, params, deadline):
+    """아이템스카우트 키워드분석 홈 — 일간·주간 트렌드 키워드 표 파싱 (프로필 Playwright)."""
+    base_url = "https://itemscout.io/keyword"
+    bad = check_url(base_url)
+    if bad:
+        return {"ok": False, "data": None, "error": bad, "needs_login": False, "_n": 0}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"ok": False, "data": None, "error": "deadline_exceeded", "needs_login": False, "_n": 0}
+    timeout_ms = max(1000, min(PAGE_TIMEOUT_MS, int(remaining * 1000)))
+    page = ctx.new_page()
+    try:
+        page.goto(base_url, timeout=timeout_ms, wait_until="domcontentloaded")
+        page.wait_for_timeout(2500)
+        body = page.inner_text("body") or ""
+        if any(p in body for p in ITEMSCOUT_LOGIN_PHRASES) or "/login" in (page.url or ""):
+            return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
+        rows = []
+        period = None
+        basis = ""
+        counts_by_period = {"daily": 0, "weekly": 0}
+        for raw in body.splitlines():
+            s = raw.strip()
+            if not s:
+                continue
+            if "일간 트렌드 키워드" in s:
+                period, basis = "daily", ""
+                continue
+            if "주간 트렌드 키워드" in s:
+                period, basis = "weekly", ""
+                continue
+            if period and "기준" in s and re.search(r"\d{4}-\d{2}-\d{2}", s):
+                basis = s.replace("기준", "").strip()
+                continue
+            if not period or counts_by_period[period] >= 10:
+                continue
+            parts = [x.strip() for x in raw.split("\t") if x.strip() != ""]
+            if parts and not re.search(r"[0-9]", parts[0]):
+                parts = parts[1:]
+            if len(parts) >= 6 and parts[0].isdigit():
+                try:
+                    rows.append({"period": period, "basis_at": basis, "rank": int(parts[0]),
+                                 "keyword": parts[1], "category": parts[2],
+                                 "search_count": int(parts[3].replace(",", "")) if parts[3].replace(",", "").isdigit() else None,
+                                 "product_count": int(parts[4].replace(",", "")) if parts[4].replace(",", "").isdigit() else None,
+                                 "competition": float(parts[5].replace(",", "")) if re.match(r"^[0-9.]+$", parts[5]) else None})
+                    counts_by_period[period] += 1
+                except ValueError:
+                    continue
+        return {"ok": True, "data": {"checked_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "rows": rows},
+                "error": None, "needs_login": False, "_n": len(rows)}
+    except Exception as e:
+        msg = (str(e) or type(e).__name__).strip().replace("\n", " ")
+        error = "timeout" if "Timeout" in type(e).__name__ else msg[:300]
+        return {"ok": False, "data": None, "error": error, "needs_login": False, "_n": 0}
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
 def itemscout_keyword(ctx, params, deadline):
     """ItemScout 키워드 분석 데이터 추출"""
     kw = params.get("keyword", "")
@@ -391,19 +452,29 @@ def itemscout_keyword(ctx, params, deadline):
             return {"ok": False, "data": None, "error": "needs_login", "needs_login": True, "_n": 0}
 
         # Extract product and search counts
-        product_match = re.search(ITEMSCOUT_PRODUCT_REGEX, body_text)
-        search_match = re.search(ITEMSCOUT_SEARCH_REGEX, body_text)
-        
-        product_count = int(product_match.group(1).replace(",", "")) if product_match else None
-        search_count = int(search_match.group(1).replace(",", "")) if search_match else None
-        
-        # Skip if counts are too low (likely header mis-match)
-        if (product_count or 0) <= 1 and (search_count or 0) <= 1:
-            product_count = None
-            search_count = None
-            
+        # 2026-12-21: '-' 미표시·교차매칭 수정 + 등급 라벨 파싱
+        body_flat = re.sub(r"\s+", " ", body_text)
+        product_match = re.search(
+            r"상품\s*수\s*(?:-\s*개?|([0-9][0-9,]*)\s*개)\s*(?:\d{1,2}/\d{1,2}\s*기준)?\s*한\s*달\s*검색\s*수\s*(?:-\s*회?|([0-9][0-9,]*)\s*회)",
+            body_flat)
+        search_match = re.search(r"한\s*달\s*검색\s*수\s*(?:-\s*회?|([0-9][0-9,]*)\s*회)", body_flat)
+        grade_match = re.search(r"경쟁강도\s*([0-9][0-9.,]*)\s*(최상|좋음|보통|나쁨|아주나쁨)?", body_flat)
+
+        product_count = int(product_match.group(1).replace(",", "")) if (product_match and product_match.group(1)) else None
+        search_count = int(search_match.group(1).replace(",", "")) if (search_match and search_match.group(1)) else None
+        grade = None
+        grade_comp = None
+        if grade_match:
+            try:
+                grade_comp = float(grade_match.group(1).replace(",", ""))
+            except ValueError:
+                grade_comp = None
+            grade = grade_match.group(2) or None
+
         competition = None
-        if product_count and search_count and search_count > 0:
+        if grade_comp is not None:
+            competition = round(grade_comp, 2)
+        elif product_count and search_count and search_count > 0:
             competition = round(product_count / search_count, 2)
 
         return {
@@ -413,6 +484,7 @@ def itemscout_keyword(ctx, params, deadline):
                 "product_count": product_count,
                 "search_count": search_count,
                 "competition": competition,
+                "grade": grade,
                 "url": page.url,
                 "excerpt": body_text[:500]
             },
@@ -670,7 +742,8 @@ TOOLS = {
     "domeggook_search": domeggook_search,
     "aliexpress_product": aliexpress_product,
     "naver_datalab_keywords": naver_datalab_keywords,
-    "naver_shopping_search": naver_shopping_search
+    "naver_shopping_search": naver_shopping_search,
+    "itemscout_trend": itemscout_trend
 }
 
 
