@@ -700,8 +700,9 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
                     else:
                         ev = _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=2)      # 3컷 결과 확인 화면
                     problems = _pc.validate_evidence(ev, str(out))
+                    _chart_credit = (("AI chart (" if bool((conf or {}).get("english")) else "AI 도표(") + str(ev.get("type") or "") + ")")
                     rec.update({"path": str(out) if out.exists() else "",
-                                "credit": "AI 도표(" + str(ev.get("type") or "") + ")",
+                                "credit": _chart_credit,
                                 "match": "verified" if not problems else "mismatch",
                                 "chart": {"type": ev.get("type"), "parameters": ev.get("parameters"),
                                           "answer": ev.get("answer"), "prompt_hint": ev.get("prompt_hint"),
