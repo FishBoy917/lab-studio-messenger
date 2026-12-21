@@ -326,6 +326,7 @@ def post_to_threads(text: str, channel: str = "comma") -> dict:
                     return {"ok": False, "blocked": status}
                 
                 # 게시 버튼 클릭
+                clicked = False
                 for btn in [
                     "div[role='button']:has-text('게시')",
                     "button:has-text('게시')", 
@@ -333,13 +334,15 @@ def post_to_threads(text: str, channel: str = "comma") -> dict:
                 ]:
                     try:
                         page.locator(btn).first.click(timeout=15000)
+                        clicked = True
                         break
                     except Exception:
                         continue
+                if not clicked:
+                    return {"ok": False, "error": "post_button_not_found"}
                 
-                # 게시 완료 확인
-                page.wait_for_url("**/post/**", timeout=30000)
-                return {"ok": True, "url": page.url}
+                # 게시 완료 확인 — /post/ 이동·홈(threads.com) 이동 모두 정상 진행으로 본다
+                return _confirm_post_result(page, ctx, channel, text)
                 
             finally:
                 try:
