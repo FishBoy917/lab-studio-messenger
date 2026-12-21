@@ -139,6 +139,45 @@ def call_gemini_video(model: str, persona: str, user_text: str, video_url: str,
     return text.strip()
 
 
+def call_gemini_images(model: str, persona: str, user_text: str, image_paths, timeout: int = 60) -> str:
+    """상품 실사 사진(로컬 경로)을 inline_data 로 함께 보여 주고 Gemini 텍스트 응답을 받는다."""
+    import base64
+    import io
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY 없음")
+    parts = []
+    for p in (image_paths or []):
+        try:
+            from PIL import Image
+            with Image.open(p) as im:
+                im = im.convert("RGB")
+                im.thumbnail((640, 640), Image.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=72)
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode("ascii")}})
+        except Exception:
+            continue
+    if not parts:
+        raise RuntimeError("사진 없음")
+    parts.append({"text": user_text})
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    payload = {
+        "system_instruction": {"parts": [{"text": persona}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"temperature": 0.5, "maxOutputTokens": 1600},
+    }
+    data = http_json(url, payload, {}, timeout=timeout, retries=2, retry_429=False, retry_delay=0.8)
+    try:
+        ps = data["candidates"][0]["content"]["parts"]
+        text = "".join(part.get("text", "") for part in ps if not part.get("thought"))
+    except (KeyError, IndexError):
+        raise RuntimeError(f"gemini(사진) 응답 형식 이상: {str(data)[:200]}")
+    if not text.strip():
+        raise RuntimeError("gemini(사진) 빈 응답")
+    return text.strip()
+
+
 def call_gemini_report(model: str, persona: str, user_text: str,
                        search: bool = False) -> tuple[str, list[str]]:
     """조사 보고용 Gemini 호출 — 보고서 분량(maxOutputTokens 2600), 선택적으로 Google Search 그라운딩."""
