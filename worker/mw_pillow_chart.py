@@ -373,18 +373,33 @@ CHARTS = {
     },
 }
 
-# 2026-12-20(대표님): 한눈에 착시가 느껴지는 대표 4종만 선택 풀에 둔다
-ACTIVE_CHARTS = ("ebbinghaus", "frazer_spiral", "checker_shadow", "penrose_triangle")
+# 2026-12-21(대표님): 불가능 도형 같은 약한 착시는 빼고, 15초 응시로 실제 체감하는 착시 3종만 쓴다
+CHARTS.update({
+    "afterimage": {
+        "defaults": {"fix_r": 22, "heart_size": 560, "inner_size": 300},
+        "draw": _draw_afterimage, "result": _draw_result_afterimage,
+        "answer": "흰 화면에 보색(반대색) 잔상이 떠오릅니다 — 빨간 응시점 15초 응시 뒤 확인.",
+        "prompt_hint": "complementary color afterimage, bright cyan and magenta heart on black with red center fixation dot, eye test",
+    },
+    "motion_aftereffect": {
+        "defaults": {"fix_r": 22, "turns": 5, "band": 30, "gap_per_turn": 56, "r_start": 24},
+        "draw": _draw_motion_aftereffect, "result": _draw_result_motion,
+        "answer": "정지한 회색 화면(또는 손등)이 계속 움직이는 것처럼 보입니다(움직임 잔상).",
+        "prompt_hint": "black and white hypnotic spiral motion aftereffect with center fixation dot, optical illusion",
+    },
+    "cafe_wall": {
+        "defaults": {"fix_r": 22, "rows": 8, "pitch": 84, "brick_h": 74, "brick_w": 216, "mortar": 10},
+        "draw": _draw_cafe_wall, "result": _draw_result_cafe_wall,
+        "answer": "회색 가로줄눈은 모두 곧은 평행선입니다 — 기울어 보이는 것은 착시.",
+        "prompt_hint": "cafe wall illusion, offset rows of black and white bricks with gray mortar lines that look slanted",
+    },
+})
+ACTIVE_CHARTS = ("afterimage", "motion_aftereffect", "cafe_wall")
 
 CHART_HINTS = (
-    ("ebbinghaus", ("ebbinghaus", "에빙하우스", "원 크기", "circle size")),
-    ("muller_lyer", ("muller", "뮐러", "라이어", "선분", "화살", "line length")),
-    ("hering", ("hering", "헤링", "방사선", "parallel")),
-    ("ponzo", ("ponzo", "폰조", "기찻길", "막대", "railway")),
-    ("frazer_spiral", ("frazer", "프레이저", "나선", "spiral", "동심원")),
-    ("checker_shadow", ("checker", "체커", "그림자", "same gray", "회색")),
-    ("necker_cube", ("necker", "네커", "정육면체", "cube")),
-    ("penrose_triangle", ("penrose", "펜로즈", "불가능", "impossible", "triangle")),
+    ("afterimage", ("afterimage", "after-image", "after image", "잔상", "보색", "flag", "heart", "깃발", "하트")),
+    ("motion_aftereffect", ("motion aftereffect", "motion", "spiral", "rotat", "snake", "움직임", "회전", "소용돌이", "나선")),
+    ("cafe_wall", ("cafe wall", "café wall", "cafe", "카페", "벽돌", "줄눈", "기울", "parallel", "hermann", "헤링")),
 )
 
 
@@ -393,14 +408,14 @@ def chart_types() -> list:
 
 
 def pick_chart(topic: str = "", memo: str = "", seed: int = 0) -> str:
-    """주제·메모에서 도표 종류를 고른다 — 활성 4종만. 힌트→seed→ebbinghaus 폴백."""
+    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 3종만. 힌트→seed→afterimage 폴백."""
     text = (str(topic or "") + " " + str(memo or "")).lower()
     for key, words in CHART_HINTS:
         if key in ACTIVE_CHARTS and any(w in text for w in words):
             return key
     if seed:
         return ACTIVE_CHARTS[int(seed) % len(ACTIVE_CHARTS)]
-    return "ebbinghaus"
+    return "afterimage"
 
 
 CHART_Y_SHIFT = -130   # 2026-12-20(대표님): 도표를 위로 올려 하단 자막·그라데이션에서 벗어나게(안전 여백)
