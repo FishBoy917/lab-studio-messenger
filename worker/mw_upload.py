@@ -74,11 +74,7 @@ def publish_target_at(db, row: dict, now=None):
     추가·긴급 편성(emg-*·meta.emergency)과 정규 시간표 없는 수시 채널(gakkeum·미지)은 지금부터 30분 뒤."""
     if is_shop23(row):
         return next_shop23_publish_at(now=now, reserved=_shop23_reserved_publish(db, str(row.get("id") or "")))
-    if is_extra_schedule(row):
-        return next_extra_publish_at(now=now)
-    nxt = next_publish_at(str(row.get("channel") or ""), now=now)
-    if nxt:
-        return nxt
+    # 2026-12-22 SC-AB: 전 채널 업로드 완료 시점 기준 +30분 예약공개(shop23 23:00 예외는 위에서 먼저 처리)
     return next_extra_publish_at(now=now)
 
 
@@ -450,34 +446,57 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     )
     task_id = str(data[0]["id"]) if isinstance(data, list) and data else ""
 
-    # 2026-12-21(대표님): 홍보 고정 슬롯(promo-1000·1600) 제거 — 정적 promo 슬롯 체크인 없음.
-    # 기록은 [홍보 후속] task · sns_logs(source='followup') · 공개 슬롯(publish-*) evidence 에 남긴다.
+    # 2026-12-22 SC-AB: 업로드 완료 +30분 예약공개 · +31분 홍보(고정댓글+SNS) 동적 슬롯 행 + 제작 슬롯 evidence 연결
     now = datetime.now(KST)
     run_date = now.date().isoformat()
-    slot_key = ""
-    # 공개 슬롯(publish-*) 상세에 MP4 ID·유튜브 ID·홍보 후속 task 를 보이도록 공개 슬롯 행 upsert
+    ch_key = str(row.get("channel") or "")
     try:
-        ch_key = str(row.get("channel") or "")
-        pub_slot = SHOP23_PUBLISH_SLOT if is_shop23(row) else str(((CHANNEL_CONFIG.get(ch_key) or {}).get("publish") or {}).get("slot_key") or "")
-        if pub_slot:
-            try:
-                _pa = datetime.fromisoformat(str(upload.get("publish_at") or "").replace("Z", "+00:00")) if upload.get("publish_at") else None
-            except Exception:  # noqa: BLE001
-                _pa = None
-            pub_date = (_pa.astimezone(KST).date().isoformat() if _pa else run_date)
-            ev_p = {"mp4_review_id": review_id, "promo_task_id": task_id, "upload_video_id": video_id, "youtube_id": video_id,
-                    "upload_url": upload.get("url") or "", "publish_at": upload.get("publish_at") or "", "channel": ch_key}
-            db.q(
-                "insert into public.schedule_runs (slot_key, run_date, attempt, status, started_at, finished_at, "
-                "note, link_url, evidence, source, tries, updated_at) values ("
-                + lit(pub_slot) + ", " + lit(pub_date) + "::date, 1, 'done', now(), now(), "
-                + lit(f"[공개 체크인] {meta['name']} · {title[:70]} · 유튜브 {video_id}")
-                + ", " + lit(str(upload.get("url") or "")) + ", " + _jsonb(ev_p) + ", 'cron', 1, now()) "
-                "on conflict (slot_key, run_date, attempt) do update set status = 'done', finished_at = now(), "
-                "updated_at = now(), note = excluded.note, link_url = excluded.link_url, "
-                "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence"
-            )
+        _pa = datetime.fromisoformat(str(upload.get("publish_at") or "").replace("Z", "+00:00")) if upload.get("publish_at") else None
+    except Exception:  # noqa: BLE001
+        _pa = None
+    pub_dt = _pa.astimezone(KST) if _pa else None
+    promo_dt = (pub_dt + timedelta(minutes=1)) if pub_dt else None
+    slot_key = ""
+    try:
+        if pub_dt:
+            rid8 = review_id[:8]
+
+            def _dyn_row(key, dt, cat, row_title, extra):
+                mins = dt.hour * 60 + dt.minute
+                d = {"dynamic": True, "mp4_review_id": review_id, "promo_task_id": task_id,
+                     "upload_video_id": video_id, "youtube_id": video_id, "upload_url": upload.get("url") or "",
+                     "publish_at": upload.get("publish_at") or "",
+                     "promo_at": promo_dt.isoformat() if promo_dt else "", "channel": ch_key,
+                     "source_slot_key": str(row.get("slot_key") or ""), "source_run_date": str(row.get("run_date") or "")}
+                d.update(extra)
+                db.q(
+                    "insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
+                    "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
+                    + lit(key) + ", 'slot', 'work', '{" + str(dt.isoweekday()) + "}', " + str(mins) + ", " + str(mins) + ", "
+                    + lit(row_title[:150]) + ", " + _jsonb(d) + ", " + lit(cat) + ", '—', '', 0, false, 52, true, "
+                    + lit(dt.date().isoformat()) + "::date, '{}') "
+                    "on conflict (slot_key) do update set start_min = excluded.start_min, end_min = excluded.end_min, "
+                    "weekdays = excluded.weekdays, once_date = excluded.once_date, title = excluded.title, "
+                    "detail = excluded.detail, category = excluded.category, enabled = true, updated_at = now()"
+                )
+
+            _dyn_row("dyn-pub-" + rid8, pub_dt, "공개", f"[공개] {meta['name']} · {title[:60]}", {"role": "publish"})
+            if promo_dt:
+                _dyn_row("dyn-promo-" + rid8, promo_dt, "홍보", f"[홍보] {meta['name']} · 고정댓글+SNS · {title[:50]}", {"role": "promo"})
+            slot_key = "dyn-pub-" + rid8
+            src_slot = str(row.get("slot_key") or "")
+            src_date = str(row.get("run_date") or run_date)
+            if src_slot and src_date and src_date != "None":
+                db.q(
+                    "update public.schedule_runs set evidence = coalesce(evidence, '{}'::jsonb) || "
+                    + _jsonb({"mp4_review_id": review_id, "upload_video_id": video_id, "youtube_id": video_id,
+                              "upload_url": upload.get("url") or "", "publish_at": upload.get("publish_at") or "",
+                              "dyn_publish_slot": slot_key,
+                              "dyn_promo_slot": ("dyn-promo-" + rid8) if promo_dt else ""})
+                    + ", updated_at = now() where slot_key = " + lit(src_slot) + " and run_date = " + lit(src_date)
+                    + "::date and attempt = 1"
+                )
     except Exception as error:  # noqa: BLE001
-        log("WARN", f"공개 슬롯 체크인 실패: {str(error)[:140]}")
-    log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} — 공개 슬롯 evidence 체크인 ({run_date})")
+        log("WARN", f"동적 공개·홍보 슬롯 배정 실패: {str(error)[:140]}")
+    log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} — 동적 슬롯 {slot_key or '-'} ({run_date})")
     return {"task_id": task_id, "slot_key": slot_key, "run_date": run_date}
