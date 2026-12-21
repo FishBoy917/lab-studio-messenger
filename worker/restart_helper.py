@@ -43,3 +43,4 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 # lab_deploy sync marker 2026-12-21: lab_ops thread recovery restart
+# lab_deploy sync marker 2026-12-21 b: worker restart 2 (rogi loop check)
