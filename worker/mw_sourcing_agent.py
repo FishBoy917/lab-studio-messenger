@@ -254,20 +254,246 @@ def fx_rate(currency: str) -> dict | None:
                 pass
         return None
 
+SOURCING_NEED_MAX = 5
+SOURCING_KEYWORD_MAX = 14
+SOURCING_GRADE_FALLBACK_COMP = 20.0
+
+
+def _cfg(name, default):
+    try:
+        import mw_channel_config as _cc
+        return getattr(_cc, name, default)
+    except Exception:
+        return default
+
+
+def _norm_ws(s):
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def _match_cat(ch, text):
+    try:
+        return classify_category(ch, text) or ""
+    except Exception:
+        return ""
+
+
+def _derive_keywords(ch, cats, titles, trend_keywords, limit=8):
+    """수집한 실제 상품명·트렌드 키워드에서 '특징+품목' 세부 키워드를 뽑는다(무료 Gemini 1회 → 규칙 폴백)."""
+    blocked = sorted({b for c in cats for b in SOURCING_CATEGORY_BLOCK.get(c, ())})[:15]
+    sample_titles = [str(t)[:80] for t in titles[:30] if str(t).strip()]
+    sample_trend = list(dict.fromkeys([str(k) for k in trend_keywords if str(k).strip()]))[:20]
+    prompt = (
+        "아래는 오늘 네이버 쇼핑 인기 상품명과 트렌드 검색어다. 이 안에 실제로 나오는 '특징+품목' 형태의 한국어 세부 검색어를 "
+        + str(limit) + "개 뽑아 JSON 배열로만 답하라.\n"
+        "규칙: ① 2단어 이상(가능하면 3어절), ② 대분류 이름(" + ", ".join(cats) + ") 그대로 금지, "
+        "③ 브랜드명 단독 금지, ④ 상품명에 없는 단어 창작 금지"
+        + (" ⑤ 제외 단어: " + ", ".join(blocked) if blocked else "") + ".\n"
+        "상품명:\n- " + "\n- ".join(sample_titles) + "\n트렌드 검색어: " + ", ".join(sample_trend)
+    )
+    try:
+        text = call_gemini(SOURCING_MODEL, "너는 Lab Studio 쇼핑 소싱 담당 모아다.", prompt)
+        m = re.search(r"\[.*?\]", text or "", re.S)
+        if m:
+            arr = json.loads(m.group())
+            if isinstance(arr, list):
+                kws = [_norm_ws(x) for x in arr if isinstance(x, str) and _norm_ws(x)]
+                kws = [k for k in kws if len(k.split()) >= 2]
+                if kws:
+                    return kws[:12]
+    except Exception as e:
+        log("warn", "세부 키워드 생성 실패(규칙 폴백): " + str(e)[:160])
+    out = []
+    for t in sample_titles + sample_trend:
+        toks = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", str(t)) if len(w) >= 2 and not w.isdigit()]
+        if len(toks) >= 3:
+            for n in (3, 2):
+                cand = " ".join(toks[-n:])
+                if len(cand) >= 4 and cand not in out:
+                    out.append(cand)
+                    break
+        if len(out) >= 12:
+            break
+    return out[:12]
+
+
+def _collect_candidates(ch, cats, counts):
+    """아이템스카우트 트렌드 표·데이터랩 인기검색어·네이버 쇼핑 검색으로 채널 카테고리 후보를 모은다."""
+    titles, trend_kws, log_bits = [], [], []
+    datalab_map = _cfg("SOURCING_CATEGORY_DATALAB", {}) or {}
+    seeds_map = _cfg("SOURCING_CATEGORY_SEEDS", {}) or {}
+    free_mode = bool(_cfg("SOURCING_CATEGORY_FREE", False))
+    tr = _call("itemscout_trend", {}, counts)
+    rows = ((tr.get("data") or {}).get("rows") or []) if tr.get("ok") else []
+    for row in rows:
+        kw = _norm_ws(row.get("keyword"))
+        if not kw:
+            continue
+        if free_mode or _match_cat(ch, str(row.get("category") or "") + " " + kw):
+            trend_kws.append({"keyword": kw, "period": row.get("period"), "basis_at": row.get("basis_at"),
+                              "rank": row.get("rank"), "search_count": row.get("search_count"),
+                              "product_count": row.get("product_count"), "competition": row.get("competition"),
+                              "category": row.get("category")})
+    log_bits.append("trend=%d" % len(trend_kws))
+    for cat in cats:
+        cid = str(datalab_map.get(cat) or "").strip()
+        if not cid:
+            continue
+        dl = _call("naver_datalab_keywords", {"cid": cid}, counts)
+        if not dl.get("ok"):
+            log_bits.append("datalab_fail:" + str(dl.get("error"))[:40])
+            continue
+        for k in ((dl.get("data") or {}).get("keywords") or [])[:20]:
+            kw = _norm_ws(k.get("keyword"))
+            if kw:
+                trend_kws.append({"keyword": kw, "period": "datalab", "basis_at": "", "rank": k.get("rank"),
+                                  "search_count": None, "product_count": None, "competition": None, "category": cat})
+    seeds = []
+    for cat in cats:
+        for s in (seeds_map.get(cat) or ()):
+            if s not in seeds:
+                seeds.append(s)
+    for s in seeds[:4]:
+        ns = _call("naver_shopping_search", {"keyword": s, "limit": 20}, counts)
+        items = ((ns.get("data") or {}).get("items") or []) if ns.get("ok") else []
+        for it in items:
+            t = _norm_ws(it.get("title"))
+            if len(t) >= 6:
+                titles.append(t)
+    log_bits.append("titles=%d" % len(titles))
+    return {"titles": titles, "trend": trend_kws, "log": log_bits}
+
+
+def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
+    """대분류 문자열을 제외한 2단어 이상 세부 키워드 후보 목록(중복 제거)."""
+    out = []
+    free_mode = bool(_cfg("SOURCING_CATEGORY_FREE", False))
+    cat_names = set()
+    for c in cats:
+        c0 = _norm_ws(c)
+        cat_names.update({c0, c0.replace("/", " "), c0.replace("/", "")})
+    raw = [t.get("keyword") for t in (collected.get("trend") or [])]
+    raw.extend(_derive_keywords(ch, cats, collected.get("titles") or [],
+                                [t.get("keyword") for t in (collected.get("trend") or [])], 8))
+    for kw in raw:
+        k = _norm_ws(kw)
+        if not k or k in out or "/" in k or k in cat_names:
+            continue
+        if len(k.split()) < 2:
+            continue
+        if not free_mode and not category_ok(ch, k):
+            continue
+        out.append(k)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _download_images(slug, urls):
+    """이미지 내려받기 — 4KB~1.5MB, jpg/png/webp 매직 통과분만 hub-img/에 저장(최대 4장)."""
+    saved_images = []
+    img_dir = os.path.join(ROOT, "hub-img")
+    os.makedirs(img_dir, exist_ok=True)
+    seen = set()
+    for url in urls:
+        if len(saved_images) >= 4:
+            break
+        u = str(url or "").strip()
+        if not u.startswith("http") or u in seen:
+            continue
+        seen.add(u)
+        try:
+            img_req = urllib.request.Request(u, headers={"User-Agent": "lab-studio-sourcing/1.0"})
+            with urllib.request.urlopen(img_req, timeout=8) as res:
+                img_data = res.read()
+            if not (4000 <= len(img_data) <= 1500000):
+                continue
+            magic = img_data[:4]
+            if magic.startswith(b"\xff\xd8") or magic.startswith(b"\x89PNG") or magic.startswith(b"RIFF"):
+                rel = "hub-img/%s-%d.jpg" % (slug, len(saved_images) + 1)
+                with open(os.path.join(ROOT, rel), "wb") as f:
+                    f.write(img_data)
+                saved_images.append(rel)
+        except Exception:
+            continue
+    return saved_images
+
+
+def _naver_image_variants(image_url):
+    """네이버 쇼핑 이미지 URL(main_<그룹>/<상품>.N.jpg)에서 다컷 이미지 후보(원본 + 1~5번)를 만든다."""
+    urls = []
+    u = str(image_url or "").strip()
+    if u:
+        urls.append(u)
+    m = re.search(r"(https://shopping-phinf\.pstatic\.net/main_\d+/\d+)(?:\.\d+)?\.jpg", u)
+    if m:
+        base = m.group(1)
+        for n in range(1, 6):
+            urls.append(base + ".%d.jpg?type=f300" % n)
+    return urls
+
+
+def _naver_product_match(ch, kw, items):
+    """네이버 쇼핑 검색 결과에서 카테고리 일치 상품 1개 선택(구매·리뷰 많은 순)."""
+    best, best_score = None, -1
+    free_mode = bool(_cfg("SOURCING_CATEGORY_FREE", False))
+    for it in items or []:
+        title = str(it.get("title") or "")
+        if not free_mode and not _match_cat(ch, title + " " + kw):
+            continue
+        score = (it.get("purchase_count") or 0) + (it.get("review_count") or 0) * 10
+        if score > best_score:
+            best, best_score = it, score
+    return best
+
+
+def _domeggook_cost(kw, counts):
+    """도매꾹 비로그인 검색으로 세부 키워드와 제목이 겹치는 최저 도매가(원가)를 찾는다."""
+    dg = _call("domeggook_search", {"keyword": kw}, counts)
+    rows = dg.get("data") if isinstance(dg.get("data"), list) else []
+    ktoks = {w for w in re.findall(r"[가-힣A-Za-z0-9]+", kw) if len(w) >= 2}
+    best = None
+    for item in rows:
+        title = str(item.get("title") or "")
+        price = item.get("price_krw")
+        if not isinstance(price, (int, float)) or price <= 0:
+            continue
+        itoks = {w for w in re.findall(r"[가-힣A-Za-z0-9]+", title) if len(w) >= 2}
+        overlap = len(ktoks & itoks)
+        if overlap <= 0:
+            continue
+        key = (overlap, -price)
+        if best is None or key > best[0]:
+            best = (key, {"source": "domeggook", "price_krw": int(price), "url": item.get("url") or "",
+                          "title": title[:120]})
+    return best[1] if best else None
+
+
+def _draft_from_text(system, prompt):
+    draft_text = call_gemini(SOURCING_MODEL, system, prompt)
+    return json.loads(draft_text[draft_text.find("{"):draft_text.rfind("}") + 1])
+
+
 def _call(tool: str, params: dict, counts: dict) -> dict:
-    """도구 호출 상한 헬퍼 - counts["total"] >= 30 이거나 사이트별 카운트 >= 6 이면 차단."""
+    """도구 호출 상한 헬퍼 — counts["total"] >= 55 이거나 사이트별 카운트가 상한 이상이면 차단."""
     site_map = {
+        "naver_datalab_keywords": "naver",
+        "naver_shopping_search": "naver",
         "naver_trending": "naver",
-        "itemscout_keyword": "itemscout", 
+        "itemscout_trend": "itemscout",
+        "itemscout_keyword": "itemscout",
         "wholesale_1688": "1688",
         "domeggook_search": "domeggook",
-        "aliexpress_product": "aliexpress"
+        "aliexpress_search": "aliexpress",
+        "aliexpress_product": "aliexpress",
+        "temu_search": "temu",
     }
+    site_caps = {"naver": 14, "itemscout": 18, "1688": 2, "domeggook": 8, "aliexpress": 12, "temu": 6}
     site = site_map.get(tool)  # None for tools not in site_map
     
-    if counts["total"] >= 30 or (site and counts.get(site, 0) >= 6):
+    if counts["total"] >= 55 or (site and counts.get(site, 0) >= site_caps.get(site, 0)):
         return {"ok": False, "error": "tool_cap"}
-    
+
     counts["total"] += 1
     if site:
         counts[site] = counts.get(site, 0) + 1
