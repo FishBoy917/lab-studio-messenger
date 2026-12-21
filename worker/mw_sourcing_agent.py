@@ -392,9 +392,10 @@ def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
         if not free_mode and not category_ok(ch, k):
             continue
         out.append(k)
-        if len(out) >= limit:
+        if len(out) >= 30:
             break
-    return out
+    out.sort(key=lambda k: (len(k.split()), len(k)))
+    return out[:limit]
 
 
 def _download_images(slug, urls):
@@ -450,6 +451,8 @@ def _naver_product_match(ch, kw, items):
         if not free_mode and not _match_cat(ch, title + " " + kw):
             continue
         score = (it.get("purchase_count") or 0) + (it.get("review_count") or 0) * 10
+        if re.search(r"\.\d{1,2}\.jpg", str(it.get("image_url") or "")):
+            score += 1000000
         if score > best_score:
             best, best_score = it, score
     return best
@@ -465,6 +468,8 @@ def _domeggook_cost(kw, counts):
         title = str(item.get("title") or "")
         price = item.get("price_krw")
         if not isinstance(price, (int, float)) or price <= 0:
+            continue
+        if any(b in title.lower() for b in ("충전", "배터리", "무선", "usb", "led", "전기", "콘센트", "플러グ")):
             continue
         itoks = {w for w in re.findall(r"[가-힣A-Za-z0-9]+", title) if len(w) >= 2}
         overlap = len(ktoks & itoks)
@@ -528,7 +533,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
         keywords = _build_detail_keywords(ch, cats, collected)
         passed = []
         for kw in keywords:
-            if len(passed) >= need + 2 or counts.get("itemscout", 0) >= 16:
+            if len(passed) >= need + 9 or counts.get("itemscout", 0) >= 16:
                 break
             isc = _call("itemscout_keyword", {"keyword": kw}, counts)
             if isc.get("needs_login"):
@@ -649,7 +654,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 continue
 
             prompt = (
-                "상품 정보에서 아래 JSON 객체 하나만 작성하라. 적힌 사실만 쓰고, 확인할 수 없는 값은 '확인 필요'로 써라.\n"
+                "상품 정보에서 아래 JSON 객체 하나만 작성하라. 적힌 사실만 쓰고, 확인할 수 없는 값은 '확인 필요'로 써라. specs 3개·selling_points 3개·cautions 2개를 반드시 채워라(상품명·가격·배송 등 주어진 사실과 일반 상식으로 구성).\n"
                 "{\n"
                 '  "title": "제품명(60자 이내)",\n'
                 '  "subtitle": "한 줄 설명",\n'
