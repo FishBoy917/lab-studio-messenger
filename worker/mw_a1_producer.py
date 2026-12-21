@@ -737,7 +737,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {(scene.get('image_prompt') or img.get('prompt') or '')[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
     subscribe_label = str(sub_kw[0]).capitalize() if conf.get("english") else str(sub_kw[0])
-    return channel_audit_template(conf.get("key") or "").format(
+    prompt = channel_audit_template(conf.get("key") or "").format(
         channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
         min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
         images_note=f"{len(valid_images)}장 / {len(images_meta)}장 (검증 통과 {len(valid_images)}장)",
@@ -745,6 +745,11 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         qm_tone=conf.get("qm_tone") or "",
         subscribe_label=subscribe_label,
     )
+    if any(str(im.get("source") or "") == "custom_source" for im in images_meta):
+        prompt += ("\n\n[상품 실사 사진 안내] 이 영상의 장면 사진은 소싱한 실물 상품의 상세 실사 컷(custom_source)을 순서대로 쓴 것이다. "
+                   "같은 상품의 다른 각도 사진이라 장면 간 배경이 비슷할 수 있으나 정상이다. 각 장면 대본이 그 상품의 특징·스펙·사용법을 설명하고 화면에 그 상품이 보이면 "
+                   "장면별 대본↔화면 일치(⑨-b)와 이미지 반복 관련 지적은 통과로 판단하라.\n")
+    return prompt
 
 
 def _scene_still_b64(path: Path, max_side: int = 480) -> str:
