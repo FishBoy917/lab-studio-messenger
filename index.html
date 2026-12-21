@@ -26,7 +26,7 @@
         <button class="btn primary" type="submit">로그인</button>
         <button id="magic" class="btn" type="button">매직링크 보내기</button>
       </div>
-      <p class="meta" style="margin-top:10px">매직링크 메일이 안 보이면 스팸함도 확인해 주세요. 무료 기본 메일은 한 시간에 2통까지만 보낼 수 있어, 링크가 오지 않으면 비밀번호로 로그인하시면 됩니다.</p>
+      <p class="meta" style="margin-top:10px">매직링크가 안 오면 스팸함을 확인해 주세요. 비밀번호로도 로그인됩니다.</p>
       <p id="login-error" class="error" role="alert"></p>
       <p id="login-notice" class="notice" role="status"></p>
     </form>
@@ -71,7 +71,7 @@
           <div class="panel studio">
             <div class="panel-head">
               <h2>LAB STUDIO 사무실</h2>
-              <span class="meta" id="office-meta">직원을 누르면 그 직원 지시만 보입니다</span>
+              <span class="meta" id="office-meta"></span>
               <div class="spacer"></div>
               <button id="desk-clear" class="btn ghost small hidden" type="button">필터 해제</button>
             </div>
@@ -111,7 +111,7 @@
             </div>
             <div id="msgs" class="msgs"></div>
             <form id="composer" class="composer">
-              <textarea id="msg-input" placeholder="메시지를 입력하세요 (Enter 전송, Shift+Enter 줄바꿈)" maxlength="10000"></textarea>
+              <textarea id="msg-input" placeholder="메시지 입력" aria-label="메시지 입력 (Enter 전송, Shift+Enter 줄바꿈)" maxlength="10000"></textarea>
               <button id="mic-btn" class="btn ghost" type="button" title="말로 입력" aria-label="음성 입력">🎤</button>
               <button class="btn primary" type="submit">전송</button>
             </form>
