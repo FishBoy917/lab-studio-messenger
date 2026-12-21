@@ -32,6 +32,7 @@ from mw_core import DB, KST, lit, log
 from mw_messages import insert_reply
 
 POLL_SECONDS = max(5, int(os.environ.get("ROUTINE_POLL", "20") or 20))
+ROUTINE_PAUSED = os.environ.get("ROUTINE_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")  # 2026-12-21 개발 중 운영 루틴·긴급 소싱 일시 중단 스위치
 RETRY_MINUTES = max(1, int(os.environ.get("ROUTINE_RETRY_MIN", "5") or 5))
 MAX_TRIES = max(1, int(os.environ.get("ROUTINE_MAX_TRIES", "3") or 3))
 DEADLINE_MIN = int(os.environ.get("ROUTINE_DEADLINE_MIN", str(22 * 60 + 30)) or (22 * 60 + 30))
@@ -678,24 +679,26 @@ def _deadline_sweep(db: DB, plans: list, runs: dict, now: datetime, minute: int,
 def _loop(db: DB) -> None:
     log("INFO", f"공통 루틴 러너 시작 — {POLL_SECONDS}s 간격 · 재시도 {RETRY_MINUTES}분/{MAX_TRIES}회 · 마감 {_hhmm(DEADLINE_MIN)}")
     while True:
-        try:
-            tick(db)
-        except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
-            log("ERROR", f"루틴 러너 오류: {str(error)[:200]}")
+        if not ROUTINE_PAUSED:
+            try:
+                tick(db)
+            except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
+                log("ERROR", f"루틴 러너 오류: {str(error)[:200]}")
         time.sleep(POLL_SECONDS)
 
 
-EMERGENCY_SOURCE_POLL_SECONDS = 30   # 긴급·추가 편성 슬롯 자동 1차 소싱 감지 주기(초)
+EMERGENCY_SOURCE_POLL_SECONDS = max(5, int(os.environ.get("EMERGENCY_SOURCE_POLL", "30") or 30))   # 긴급·추가 편성 슬롯 자동 1차 소싱 감지 주기(초)
 
 
 def _emergency_loop(db: DB) -> None:
     """긴급·추가 편성(detail.emergency) 슬롯이 등록되면 start_min 을 기다리지 않고 즉시 1차 소싱한다."""
     from mw_emergency_source import source_pending_emergency
     while True:
-        try:
-            source_pending_emergency(db)
-        except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
-            log("WARN", f"긴급 편성 소싱 루프 오류: {str(error)[:160]}")
+        if not ROUTINE_PAUSED:
+            try:
+                source_pending_emergency(db)
+            except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
+                log("WARN", f"긴급 편성 소싱 루프 오류: {str(error)[:160]}")
         time.sleep(EMERGENCY_SOURCE_POLL_SECONDS)
 
 
