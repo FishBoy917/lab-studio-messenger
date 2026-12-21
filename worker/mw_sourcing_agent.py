@@ -475,22 +475,35 @@ def _naver_product_match(ch, kw, items):
     return best
 
 
-def _domeggook_cost(kw, counts):
-    """도매꾹 비로그인 검색으로 세부 키워드와 제목이 겹치는 최저 도매가(원가)를 찾는다."""
+def _domeggook_cost(kw, counts, naver_title="", naver_price=0):
+    """도매꾹 비로그인 검색으로 네이버 상품과 같은 품목·용량인 최저 도매가(원가)를 찾는다(2026-12-22 SC-R2: 키워드 전원 포함·용량 일치·부자재 제외)."""
     dg = _call("domeggook_search", {"keyword": kw}, counts)
     rows = dg.get("data") if isinstance(dg.get("data"), list) else []
     ktoks = {w for w in re.findall(r"[가-힣A-Za-z0-9]+", kw) if len(w) >= 2}
+    ntoks = {w for w in re.findall(r"[가-힣A-Za-z0-9]+", str(naver_title or "")) if len(w) >= 2}
+    size_re = r"\d+(?:\.\d+)?(?:ml|g|kg|매|개|쪽|입|회분)"
+    nsizes = set(re.findall(size_re, str(naver_title or "").lower().replace(" ", "")))
+    bad = ("재료", "부자재", "공병", "용기", "키링", "만들기", "diy", "샘플", "증정", "스티커", "데코", "홀더", "파우치")
     best = None
     for item in rows:
         title = str(item.get("title") or "")
         price = item.get("price_krw")
         if not isinstance(price, (int, float)) or price <= 0:
             continue
-        if any(b in title.lower() for b in ("충전", "배터리", "무선", "usb", "led", "전기", "콘센트", "플러グ")):
+        low = title.lower()
+        if any(b in low for b in ("충전", "배터리", "무선", "usb", "led", "전기", "콘센트", "플러그")):
+            continue
+        if any(b in low for b in bad):
             continue
         itoks = {w for w in re.findall(r"[가-힣A-Za-z0-9]+", title) if len(w) >= 2}
-        overlap = len(ktoks & itoks)
-        if overlap <= 0:
+        if not ktoks.issubset(itoks):
+            continue
+        if nsizes and not (nsizes & set(re.findall(size_re, low.replace(" ", "")))):
+            continue
+        overlap = len(ntoks & itoks)
+        if overlap < 2:
+            continue
+        if naver_price and price < naver_price * 0.1:
             continue
         key = (overlap, -price)
         if best is None or key > best[0]:
