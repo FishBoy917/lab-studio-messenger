@@ -28,7 +28,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from mw_core import KST
-from mw_channel_config import PUBLISH_SCHEDULE, PUBLISH_SLOTS, PROMO_SLOT_CHANNEL, SHOP23_CHANNELS
+from mw_channel_config import PUBLISH_SCHEDULE, PUBLISH_SLOTS, SHOP23_CHANNELS
 
 # 2026-12-19 확정 전 21·23시 포함 구 공개 슬롯 (schedule_plan 에서 삭제)
 OLD_PUBLISH_SLOTS = ("publish-0830", "publish-0930", "publish-1200", "publish-1500", "publish-2130", "publish-2330")
@@ -106,14 +106,7 @@ def publish_at_utc(channel: str, now: datetime | None = None, lead_min: int = PU
     return to_publish_at_utc(dt)
 
 
-def promo_slot_for_channel(channel: str) -> str:
-    """채널 공개와 짝인 홍보 루틴 슬롯(쇼핑 2채널만). 비쇼핑은 ''."""
-    return str((PUBLISH_SCHEDULE.get(str(channel or "").strip()) or {}).get("promo_slot") or "")
-
-
-def promo_channel_for_slot(slot_key: str, default: str = "comma") -> str:
-    """홍보 루틴 슬롯(10:00/16:00)이 담당하는 채널 — promo-1000 → comma, promo-1600 → commafinds."""
-    return PROMO_SLOT_CHANNEL.get(str(slot_key or "").strip(), default)
+# 2026-12-21: 홍보 고정 슬롯(promo-1000·1600) 제거 — promo_slot_for_channel / promo_channel_for_slot 삭제.
 
 
 # ---------------------------------------------------------------- 등대지기·벡터 쇼핑 쇼츠 23:00 트랙 (2026-12-19)

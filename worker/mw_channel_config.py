@@ -50,7 +50,7 @@ CHANNEL_CONFIG = {
         "image": {"theme": "clean minimalist beauty products and cozy pet lifestyle, bright realistic photo",
                   "queries": ["olive young beauty product flatlay", "k-beauty skincare texture", "pet supplies product shot", "happy dog toy lifestyle"]},
         "account": "fishboy917", "shop23": False,
-        "publish": {"times": ("10:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1000",
+        "publish": {"times": ("10:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7),
                     "slot_key": "publish-1000", "slot_title": "쉼표의자리 공개"},
         "sns": {"handle": "@comma.seat", "label": "쉼표의자리", "audience": "20~40대 여성, 원룸·자취 살림"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
@@ -68,7 +68,7 @@ CHANNEL_CONFIG = {
         "image": {"theme": "rugged outdoor camping gear and modern car bike accessories, bright realistic photo",
                   "queries": ["ultralight camping gear setup", "portable outdoor stove equipment", "motorcycle phone mount waterproof", "car interior accessory"]},
         "account": "lighthouse", "shop23": False,
-        "publish": {"times": ("16:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "promo-1600",
+        "publish": {"times": ("16:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7),
                     "slot_key": "publish-1600", "slot_title": "쉼표 직구템 공개"},
         "sns": {"handle": "@alzzajikgu", "label": "쉼표 직구템", "audience": "가성비 직구 꿀템을 찾는 3050 직장인·자취"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
@@ -243,6 +243,10 @@ TOPIC_TRAFFIC = {
     "lighthouse": {"days_within": 7, "official_required": True},
 }
 
+# 2026-12-21: 등대지기 뉴스 — 정부·지자체 공고문 원본이 반드시 필요한 주제(공식 링크 없이는 차단 유지)
+NEWS_OFFICIAL_ONLY_KEYWORDS = ("복지금", "보조금", "지원금 신청", "신청 접수", "신청 안내", "신청서", "접수 안내",
+                               "공모", "공고문", "지급 신청", "신청 기간")
+
 # 후보 0건일 때 상시 주제 풀(앞에서부터 1건, 최근 7일 중복은 제외)
 FALLBACK_TOPICS = {
     "vector": ["배달 수수료·단가 정산 구조", "이륜차 산재보험 적용", "배달 라이더 안전·법규 변화"],
@@ -306,8 +310,7 @@ PUBLISH_SLOTS = tuple(
      "title": CHANNEL_CONFIG[k]["publish"]["slot_title"]}
     for k in PUBLISH_SLOT_ORDER if CHANNEL_CONFIG[k]["publish"].get("slot_key")
 )
-PROMO_SLOT_CHANNEL = {CHANNEL_CONFIG[k]["publish"]["promo_slot"]: k
-                      for k in CHANNEL_ORDER if CHANNEL_CONFIG[k]["publish"].get("promo_slot")}
+# 2026-12-21: 홍보 고정 슬롯(promo-1000·1600) 제거 — PROMO_SLOT_CHANNEL 삭제
 
 CHANNEL_ACCOUNT = {k: CHANNEL_CONFIG[k]["account"] for k in CHANNEL_ORDER}
 EXPECTED_CHANNEL = {k: CHANNEL_CONFIG[k]["name"] for k in CHANNEL_ORDER}
