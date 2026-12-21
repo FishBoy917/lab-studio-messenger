@@ -329,7 +329,7 @@ def wholesale_1688(ctx, params, deadline):
                 
                 // Extract price range
                 let price_cny_min = null, price_cny_max = null;
-                const priceMatch = text.match(/¥\s*([0-9.]+)(?:\s*-\s*([0-9.]+))?/);  # noqa: W605
+                const priceMatch = text.match(/¥\\s*([0-9.]+)(?:\\s*-\\s*([0-9.]+))?/);  # noqa: W605
                 if (priceMatch) {
                     price_cny_min = parseFloat(priceMatch[1]);
                     price_cny_max = priceMatch[2] ? parseFloat(priceMatch[2]) : price_cny_min;
@@ -337,7 +337,7 @@ def wholesale_1688(ctx, params, deadline):
                 
                 // Extract MOQ
                 let moq = null;
-                const moqMatch = text.match(/([0-9,]+)\s*起批/);
+                const moqMatch = text.match(/([0-9,]+)\\s*起批/);
                 if (moqMatch) moq = parseInt(moqMatch[1].replace(',', ''));
                 
                 return {
@@ -535,7 +535,7 @@ CHECK_PROFILE_SITES = (
 
 def check_profile():
     cookies_path = os.path.join(PROFILE_DIR, "Default", "Network", "Cookies")
-    sites = {name: {"logged_in": False} for name, _ in CHECK_PROFILE_SITES}
+    sites = {name: {"logged_in": False, "usable": False, "login_required": name != "domeggook.com"} for name, _ in CHECK_PROFILE_SITES}
     
     # 프로필 디렉토리가 없으면 무조건 로그인 안 된 상태
     if not os.path.isdir(PROFILE_DIR):
@@ -582,9 +582,14 @@ def check_profile():
                             login_phrase = ("sign in" in body_lower or "로그인" in body_lower)
                         
                         is_login = ("/login" in final_url or "/signin" in final_url or has_pw or login_phrase)
-                        sites[name] = {"logged_in": not is_login}
+                        # 도매꾹은 비로그인 검색·상세 조회가 가능해 미로그인을 치명적 실패로 보지 않는다
+                        optional = (name == "domeggook.com")
+                        sites[name] = {"logged_in": not is_login, "usable": (not is_login) or optional,
+                                       "login_required": not optional}
+                        if optional and is_login:
+                            sites[name]["note"] = "비로그인 검색 가능"
                     except Exception:
-                        sites[name] = {"logged_in": False}
+                        sites[name] = {"logged_in": False, "usable": False, "login_required": name != "domeggook.com"}
                     finally:
                         if page is not None:
                             try:
