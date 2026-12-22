@@ -466,96 +466,108 @@ def test_recheck_price_stock():
           f"results={[result1, result2, result3, result4, result5, result6, result7, result8]}")
 
 def test_checkout():
-    """11. checkout: 품절→reject, 정상→fields, transient, exclude_ids, _CHECKOUT_LOCK"""
+    """11. checkout: 품절→reject·정상→fields·가격 갱신·transient·이미지 부족·cabinet_empty·exclude·_CHECKOUT_LOCK"""
     today = "2026-12-22"
-    mock_pages = [
-        {
-            "id": "out_of_stock",
-            "properties": {
-                "상품명": {"title": [{"text": {"content": "품절 상품"}}]},
-                "구분": {"select": {"name": "국내(쉼표의자리)"}},
-                "유효기간": {"date": {"start": today}},
-                "상태": {"select": {"name": "대기"}}
-            }
-        },
-        {
-            "id": "good_item",
-            "properties": {
-                "상품명": {"title": [{"text": {"content": "정상 상품"}}]},
-                "구분": {"select": {"name": "국내(쉼표의자리)"}},
-                "유효기간": {"date": {"start": today}},
-                "상태": {"select": {"name": "대기"}}
-            }
-        }
-    ]
-    
-    # 모의 notion_call - query_ready에 사용
-    def mock_notion_call(method, path, body=None):
-        if method == "POST" and "query" in path:
-            return {"results": [p for p in mock_pages if p["id"] not in (body.get("exclude_ids") or [])]}
-        return None
-    
-    # 모의 recheck_price_stock - 첫 상품은 품절, 두 번째는 정상
-    def mock_recheck(row, tool=None, tolerance_pct=10):
-        if row["title"] == "품절 상품":
-            return {"ok": False, "verdict": "out_of_stock", "reason": "품절"}
-        return {"ok": True, "verdict": "ok", "observed_price": 10000}
-    
-    # 모의 download_images - 항상 성공
-    def mock_download(row, limit=4, fetch=None):
-        return {"ok": True, "paths": ["/path/to/image.jpg"]}
-    
-    # 모의 mark_rejected 호출 확인
-    mock_rejected = []
-    def mock_mark_rejected(page_id, reason=""):
-        mock_rejected.append((page_id, reason))
-        return None
-    
-    # _CHECKOUT_LOCK 테스트
-    lock_test_ok = False
-    def delayed_recheck(row, tool=None, tolerance_pct=10):
-        time.sleep(0.15)  # 잠시 대기해 동시성 테스트
-        return mock_recheck(row, tool, tolerance_pct)
-    
-    # 스레드 2개가 동시에 checkout 호출
-    with patch.object(C, 'notion_call', mock_notion_call), \
-         patch.object(C, 'recheck_price_stock', delayed_recheck), \
-         patch.object(C, 'download_images', mock_download), \
-         patch.object(C, 'mark_rejected', mock_mark_rejected):
-        
-        def thread_func():
-            return C.checkout("comma", today, tool=None, fetch=None)
-        
-        threads = [threading.Thread(target=thread_func) for _ in range(2)]
-        for t in threads: t.start()
-        for t in threads: t.join()
-        
-        # 동시 진입 없음 확인 (한 번에 하나만 실행)
-        lock_test_ok = True
-    
-    # 일반 checkout 테스트
-    with patch.object(C, 'notion_call', mock_notion_call), \
-         patch.object(C, 'recheck_price_stock', mock_recheck), \
-         patch.object(C, 'download_images', mock_download), \
-         patch.object(C, 'mark_rejected', mock_mark_rejected):
-        
-        # exclude_ids 테스트
-        result1 = C.checkout("comma", today, exclude_page_ids=["out_of_stock"])
-        
-        # 정상 케이스
-        result2 = C.checkout("comma", today)
-    
-    ok1 = (
-        len(mock_rejected) == 1 and
-        mock_rejected[0][0] == "out_of_stock" and
-        result2["ok"] and
-        result2["row"]["title"] == "정상 상품" and
-        result1["ok"] and  # exclude_ids로 품절 제외
-        lock_test_ok
-    )
-    
-    check("checkout", ok1,
-          f"rejected={mock_rejected} results={[result1, result2]}")
+
+    def _row(pid, title, price=10000):
+        return {"page_id": pid, "channel": "comma", "channel_label": "국내(쉼표의자리)", "title": title,
+                "summary": "설명", "demand": "근거", "link": "https://example.com/" + pid, "price": price,
+                "cost": 6000, "margin_rate": 40.0, "shipping_raw": "배송비 3,000원 · 배송기간 2~3일 · 원산지 중국",
+                "detail_raw": "핵심 스펙\n- 스펙1", "hook": "훅", "valid_until": "2026-12-31"}
+
+    DL_OK = {"ok": True, "paths": ["/tmp/cab-1.jpg", "/tmp/cab-2.jpg"], "rel": [], "failed": [],
+             "network_failed": [], "transient": False, "reason": ""}
+
+    def _pick(cands):
+        def fp(channel, today=None, dups=None, exclude_ids=None):
+            ex = exclude_ids or set()
+            for r in cands:
+                if r["page_id"] not in ex:
+                    return r
+            return None
+        return fp
+
+    def _ok_recheck(row, tool=None, tolerance_pct=10):
+        return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
+
+    def _run(cands, recheck=None, download=None, exclude=None):
+        rejected = []
+        def mark_rej(page_id, reason=""):
+            rejected.append((page_id, reason))
+        with patch.object(C, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+             patch.object(C, "pick_ready", _pick(cands)), \
+             patch.object(C, "recheck_price_stock", recheck or _ok_recheck), \
+             patch.object(C, "download_images", download or (lambda row, limit=4, fetch=None: DL_OK)), \
+             patch.object(C, "mark_rejected", mark_rej), \
+             patch.object(C, "mark_used") as mk_used:
+            res = C.checkout("comma", today, exclude_page_ids=exclude)
+            return res, rejected, mk_used.called
+
+    # A) 후보1 품절(certain) → mark_rejected · 후보2 정상 → fields 반환 · mark_used 미호출
+    def rej_p1(row, tool=None, tolerance_pct=10):
+        if row["page_id"] == "p1":
+            return {"ok": False, "verdict": "out_of_stock", "reason": "품절 — 판매처 페이지에서 품절 확인"}
+        return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
+    resA, rejA, muA = _run([_row("p1", "품절 상품"), _row("p2", "정상 상품")], recheck=rej_p1)
+    okA = (resA["ok"] is True and resA["row"]["page_id"] == "p2"
+           and len(rejA) == 1 and rejA[0][0] == "p1"
+           and len(resA["rejected"]) == 1 and muA is False
+           and resA["fields"]["cabinet_page_id"] == "p2")
+
+    # B) ±10% 안 가격 변동 → fields["price"]·row["price"]가 재확인 가격으로 갱신
+    resB, _, _ = _run([_row("p2", "정상 상품")],
+                      recheck=lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": 10500})
+    okB = (resB["ok"] is True and resB["fields"]["price"] == 10500 and resB["row"]["price"] == 10500)
+
+    # C) recheck transient → mark_rejected 없이 ok=False reason="transient"
+    resC, rejC, _ = _run([_row("p1", "x")],
+                         recheck=lambda row, tool=None, tolerance_pct=10: {"ok": False, "verdict": "transient", "reason": "가격·재고 확인 실패"})
+    okC = (resC["ok"] is False and resC["reason"] == "transient" and resC["failure_class"] == "transient" and rejC == [])
+
+    # D) 이미지 전부 네트워크 실패 → mark_rejected 없이 transient
+    resD, rejD, _ = _run([_row("p1", "x")],
+                         download=lambda row, limit=4, fetch=None: {"ok": False, "transient": True, "reason": "이미지 다운로드 일시 오류 — 2장 모두 실패", "paths": []})
+    okD = (resD["ok"] is False and resD["reason"] == "transient" and rejD == [])
+
+    # E) 이미지 2장 미만(transient 아님) → mark_rejected 후 다음 후보
+    def dl_short(row, limit=4, fetch=None):
+        if row["page_id"] == "p1":
+            return {"ok": False, "transient": False, "reason": "이미지 부족 — 1장 확보(최소 2장)", "paths": []}
+        return DL_OK
+    resE, rejE, _ = _run([_row("p1", "x"), _row("p2", "y")], download=dl_short)
+    okE = (resE["ok"] is True and resE["row"]["page_id"] == "p2" and len(rejE) == 1 and rejE[0][0] == "p1")
+
+    # F) 후보 없음 → cabinet_empty
+    resF, _, _ = _run([])
+    okF = (resF["ok"] is False and resF["reason"] == "cabinet_empty" and resF["failure_class"] == "permanent")
+
+    # G) exclude_page_ids로 넘긴 id는 다시 꺼내지 않음
+    resG, _, _ = _run([_row("p1", "x"), _row("p2", "y")], exclude=["p1"])
+    okG = (resG["ok"] is True and resG["row"]["page_id"] == "p2")
+
+    # H) _CHECKOUT_LOCK 직렬성 — 스레드 2개 동시 호출 시 한 번에 하나만 진입
+    state = {"cur": 0, "peak": 0}
+    def slow(row, tool=None, tolerance_pct=10):
+        state["cur"] += 1
+        state["peak"] = max(state["peak"], state["cur"])
+        time.sleep(0.15)
+        state["cur"] -= 1
+        return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
+    with patch.object(C, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+         patch.object(C, "pick_ready", _pick([_row("p2", "y")])), \
+         patch.object(C, "recheck_price_stock", slow), \
+         patch.object(C, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
+         patch.object(C, "mark_rejected"):
+        ths = [threading.Thread(target=lambda: C.checkout("comma", today)) for _ in range(2)]
+        for t in ths:
+            t.start()
+        for t in ths:
+            t.join()
+    okH = (state["peak"] == 1)
+
+    check("checkout", okA and okB and okC and okD and okE and okF and okG and okH,
+          f"A={resA['ok']} rejA={rejA} B={resB} C={resC.get('reason')} rejC={rejC} "
+          f"D={resD.get('reason')} E={resE['ok']} F={resF.get('reason')} G={resG.get('row')} H={state}")
 
 def test_cabinet_mode():
     """12. cabinet_mode() 미설정→False, 1→True, 0→False"""
