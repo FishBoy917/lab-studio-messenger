@@ -223,6 +223,18 @@ def process_claimed_task(db: DB, task: dict, agent_key: str) -> None:
     if agent_key == "moa":
         from mw_sourcing_agent import is_sourcing_task, run_sourcing_task
         if is_sourcing_task(task):
+            from mw_cabinet import cabinet_mode
+            if cabinet_mode():
+                # 자체 소싱 비활성 — 태스크를 on_hold 로 남기고 조사 보고로 넘기지 않는다
+                task_id = str(task.get("id") or "")
+                try:
+                    set_task_status_event(db, task_id, "on_hold", {
+                        "source": "messenger_worker", "mode": "task_poll", "agent_key": agent_key,
+                        "reason": "cabinet_mode — 자체 소싱 비활성(캐비넷 출고 사용)"}, agent_key)
+                    touch_agent(db, agent_key, "idle", "자체 소싱 비활성(캐비넷 모드)")
+                except Exception as error:  # noqa: BLE001
+                    log("WARN", f"자체 소싱 비활성 처리 실패 {task_id[:8]}: {str(error)[:140]}")
+                return
             return run_sourcing_task(db, task, agent_key)
     task_id = str(task.get("id") or "")
     agent_name = AGENTS[agent_key]["name"]
