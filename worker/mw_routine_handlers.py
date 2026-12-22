@@ -1073,14 +1073,50 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
     return out
 
 
+NEWS_GROUP_CHANNEL = {"등대지기": "lighthouse", "벡터": "vector"}
+NEWS_MAX_PER_CHANNEL = 5   # 2026-12-22 대표 지시 — "10건도 많아요 5건 씩"
+NEWS_CUTOFF_MAX_HOURS = 12  # 2026-12-22 대표 지시 — 직전 회차 성공 이후 새 기사만(첫 실행·장시간 공백 시 기본 창 12시간)
+
+
+def _news_last_run() -> datetime | None:
+    """news_last_run.json 의 last_run_at(직전 회차 성공 시각) — 없거나 깨졌으면 None."""
+    data = _load_json(ROUTINE_DIR / "news_last_run.json", {})
+    raw = str(data.get("last_run_at") or "").strip() if isinstance(data, dict) else ""
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=KST)
+    return dt.astimezone(KST)
+
+
+def _pick_news_balanced(candidates) -> list:
+    """채널별 균형 선별 — 등대지기 최대 5건 + 벡터 최대 5건(총 최대 10건).
+    2026-12-22: NEWS_QUERIES 순서 때문에 등대지기가 앞자리를 독식해 벡터가 0건 되던 문제 해결."""
+    picked, counts = [], {}
+    for it in candidates:
+        ch = NEWS_GROUP_CHANNEL.get(it.get("group") or "", "")
+        if not ch or counts.get(ch, 0) >= NEWS_MAX_PER_CHANNEL:
+            continue
+        picked.append(it)
+        counts[ch] = counts.get(ch, 0) + 1
+    return picked
+
+
 def handle_news(ctx: dict) -> dict:
     """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈 수집 → [2026-12-20 모듈 1]
     타겟·메타·7일 중복 필터 → 판독(블랙리스트 30개·최근 7일 주제 주입) → 트래픽 확인 → 제작회의 → 1건 대기열 등록."""
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
     seen_path = ROUTINE_DIR / "news_seen.json"
+    last_run_path = ROUTINE_DIR / "news_last_run.json"
     seen = _load_json(seen_path, {}) or {}
     topic_state = _load_news_topics(now)
-    cutoff = now - timedelta(hours=36)
+    base_cut = now - timedelta(hours=NEWS_CUTOFF_MAX_HOURS)
+    last_run_at = _news_last_run()
+    cutoff = max(base_cut, last_run_at) if last_run_at else base_cut
     fresh = {}
     for group, query in NEWS_QUERIES:
         url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(query)
@@ -1101,22 +1137,17 @@ def handle_news(ctx: dict) -> dict:
                           "source_url": item.get("source_url") or "",
                           "source_name": _news_publisher(title),
                           "published": published.isoformat() if published else ""}
-    items = list(fresh.values())[:20]
+    items = _pick_news_balanced(fresh.values())
 
     stamp = run_date
-    for key in fresh:
-        seen[key] = stamp
-    old_cut = (now - timedelta(days=30)).date().isoformat()
-    seen = {k: v for k, v in seen.items() if str(v) >= old_cut}
-    _save_json(seen_path, seen)
 
     if not items:
         return {"status": "done", "note": "새 뉴스 이슈 없음(중복 제외)", "link": "",
                 "evidence": {"new": 0}}
 
     # ① 프로그램 1차 필터 — 타겟 제외어 · 메타 주제 · 최근 7일 중복
-    group_channel = {"등대지기": "lighthouse", "벡터": "vector"}
-    filtered, dropped = [], []
+    group_channel = NEWS_GROUP_CHANNEL
+    filtered, dropped, dropped_keys = [], [], []
     for it in items:
         ch = group_channel.get(it["group"], "")
         if not ch:
@@ -1125,16 +1156,31 @@ def handle_news(ctx: dict) -> dict:
         ex = next((w for w in (NEWS_TARGET_FILTER.get(ch, {}).get("exclude") or []) if w.lower() in title_l), "")
         if ex:
             dropped.append({"title": it["title"][:80], "channel": ch, "reason": "target_exclude:" + ex})
+            dropped_keys.append(it["key"])
             continue
         meta = next((w for w in QUALITY_META_KEYWORDS if w.lower() in title_l), "")
         if meta:
             dropped.append({"title": it["title"][:80], "channel": ch, "reason": "meta_topic:" + meta})
+            dropped_keys.append(it["key"])
             continue
         if _news_duplicate(topic_state, it["title"], ch):
             dropped.append({"title": it["title"][:80], "channel": ch, "reason": "duplicate_7d"})
+            dropped_keys.append(it["key"])
             continue
         filtered.append(it)
-    items = filtered[:20]
+    items = _pick_news_balanced(filtered)
+
+    # news_seen — 실제 판독에 올라간(items) 건 + 필터 제외(dropped) 건만 기록한다.
+    # 컷에 걸려 이번 회차에 못 본 나머지 fresh 는 seen 에 남기지 않는다(수집 창이 겹치면 다시 후보).
+    for key in [it["key"] for it in items] + dropped_keys:
+        seen[key] = stamp
+    old_cut = (now - timedelta(days=30)).date().isoformat()
+    seen = {k: v for k, v in seen.items() if str(v) >= old_cut}
+    _save_json(seen_path, seen)
+    if fresh:
+        # 다음 회차 수집 하한 — 이번 회차 성공 시각 이후 새로 올라온 기사만 가져온다.
+        _save_json(last_run_path, {"last_run_at": now.isoformat()})
+
     if not items:
         _save_news_topics(topic_state)
         return {"status": "done", "note": f"새 뉴스 이슈 없음(필터 뒤 0건 · 제외 {len(dropped)}건)", "link": "",
