@@ -1520,8 +1520,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                    "items": {}, "fatal_defects": ["empty_cut"], "model": "precheck:empty_cut",
                    "duration_probe": round(duration or 0, 2)}
         log("WARN", f"A1 빈 컷 폐기 {video_id[:8]} · {conf['name']} · {topic[:40]} — {empty_cut}")
+        _retry = _cabinet_edit_retry_or_reject(job, "empty_cut — " + empty_cut)
         return {"ok": False, "video_id": video_id, "reason": "empty_cut", "verdict": verdict,
-                "failure_class": "deterministic", "fail_cause": "empty_cut",
+                "failure_class": "deterministic", "fail_cause": "edit_issue" if _retry else "empty_cut",
+                "cabinet_edit_retry": bool(_retry),
                 "mp4": str(mp4), "video_url": "", "thumb_url": "", "duration": duration,
                 "job": job, "title": (script.get("title") or topic)[:120], "script": script}
 
@@ -1559,8 +1561,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     title = (script.get("title") or topic)[:120]
     if verdict.get("overall") != "pass":
+        _retry = _cabinet_edit_retry_or_reject(job, "mark_fail — 마크 검수 " + str(verdict.get("overall") or "fail"))
         return {"ok": False, "video_id": video_id, "reason": "mark_fail", "verdict": verdict,
-                "failure_class": "deterministic", "fail_cause": "mark_fail",
+                "failure_class": "deterministic", "fail_cause": "edit_issue" if _retry else "mark_fail",
+                "cabinet_edit_retry": bool(_retry),
                 "mp4": str(mp4), "video_url": video_url, "thumb_url": thumb_url, "duration": duration,
                 "job": job, "title": title, "script": script}
 
