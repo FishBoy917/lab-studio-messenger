@@ -282,6 +282,7 @@ export function initMp4Review() {
     const pane = $('tab-mp4');
     if (!pane || pane.classList.contains('hidden')) return;
     if (state.busy) return;
+    if (isEditing()) return;   // 사유 체크·기타 입력·녹음 중에는 15초 자동 새로고침을 건너뛴다
     loadMp4(true);
     loadSnsReview(true);
   }, 15000);
@@ -294,8 +295,8 @@ export function renderMp4Review() {
 }
 
 export async function loadMp4(silent = false) {
-  // 입력 중인 코멘트(초안)가 있으면 자동 새로고침은 건넌다 — 타이핑이 지워지지 않게
-  if (silent && Object.keys(state.drafts).length) return;
+  // 입력 중인 코멘트(초안)나 체크한 사유가 있으면 자동 새로고침은 건넌다 — 타이핑이 지워지지 않게
+  if (silent && isEditing()) return;
   const seq = ++state.loadSeq;
   try {
     const { data, error } = await supabase
@@ -470,7 +471,17 @@ function paint() {
     box.innerHTML = '<div class="mp4-empty">' + empty + '</div>';
     return;
   }
+  // 다시 그리기 전에 포커스된 입력칸과 커서 위치를 기억했다가 그린 뒤 되돌린다
+  const ae = document.activeElement;
+  const foc = (ae && ae.classList && ae.classList.contains('mp4-comment') && box.contains(ae))
+    ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd, top: ae.scrollTop } : null;
   box.innerHTML = rows.map(cardHtml).join('');
+  if (foc) {
+    const el = document.getElementById(foc.id);
+    if (el && !el.hidden) {
+      try { el.focus({ preventScroll: true }); el.setSelectionRange(foc.s, foc.e); el.scrollTop = foc.top; } catch (_) {}
+    }
+  }
 
   // W1 드로어에서 넘어온 카드 강조
   if (state.focusId) {
