@@ -760,6 +760,64 @@ def test_p3_cabinet_production_meta():
     check("P3 _reserve_cabinet_edit_retry P5전 WARN·예외없음", okI, str(rv)[:160])
 
 
+def test_p4_meeting_cabinet_and_fit():
+    """P4-8a. 캐비넷 제작회의 라이트 게이트(소싱검사 생략·만료/사진실패 탈락) + shop_script_fit_check 판정"""
+    import mw_a1_meeting as MT
+    import mw_gemini as G
+    from mw_channel_config import get_channel
+    from datetime import date
+
+    conf = get_channel("comma")
+    img_url = "https://example.com/p1.jpg"
+    job = {"channel": "comma", "channel_name": conf["name"], "topic": "무선 청소기", "cabinet_page_id": "pid-1",
+           "valid_until": "2099-12-31", "images": [{"src": img_url, "kind": "product"}], "image_kind": "product"}
+
+    # ① 캐비넷 job → check_product_info 미호출·sourcing skipped·LLM 시의성 생략(cabinet_rules/rules)
+    called = []
+    orig = MT.check_product_info
+    MT.check_product_info = lambda *a, **k: (called.append(1) or {"required": True, "pass": False, "reason": "x"})
+    try:
+        r = MT.run_production_meeting(None, dict(job), conf, date(2026, 12, 23))
+    finally:
+        MT.check_product_info = orig
+    okA = (r.get("result") == "pass" and r.get("model") == "cabinet_rules" and r.get("stage") == "rules"
+           and (r.get("checks", {}).get("sourcing") or {}).get("skipped") == "cabinet" and not called)
+    check("P4 캐비넷 라이트 게이트(소싱검사 생략)", okA, f"r={str(r)[:200]} called={called}")
+
+    # ② 유효기간 만료·실물 사진 확보 실패 → blocked + _reject_cabinet_job(mark_rejected)
+    rej = []
+    with patch.object(C, "mark_rejected", side_effect=lambda pid, reason="": rej.append((pid, reason))):
+        rx = MT.run_production_meeting(None, {**job, "valid_until": "2020-01-01"}, conf, date(2026, 12, 23))
+        rv = MT.run_production_meeting(None, {**job, "images": []}, conf, date(2026, 12, 23))
+    okB = (rx.get("result") == "blocked" and rv.get("result") == "blocked"
+           and any(p == "pid-1" and rs == "유효기간 만료" for p, rs in rej)
+           and any(p == "pid-1" and rs == "실물 사진 확보 실패" for p, rs in rej))
+    check("P4 캐비넷 만료·사진실패 → 탈락(mark_rejected)", okB, f"rej={rej}")
+
+    # ③ shop_script_fit_check — pass / blocked / unavailable(모델 실패)
+    fit_ok = {"result": "pass", "checks": {"script_flow": {"pass": True, "reason": "ok"},
+                                           "hook3s": {"pass": True, "reason": "ok"},
+                                           "photo_layout": {"pass": True, "reason": "ok"}}, "reasons": []}
+    fit_blk = {"result": "blocked", "checks": {"script_flow": {"pass": False, "reason": "흐름 어긋남"},
+                                               "hook3s": {"pass": True, "reason": ""},
+                                               "photo_layout": {"pass": True, "reason": ""}}, "reasons": []}
+    script = {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}]}
+    with patch.object(G, "call_gemini", return_value="```json\n" + json.dumps(fit_ok, ensure_ascii=False) + "\n```"):
+        f1 = MT.shop_script_fit_check(job, conf, script, [img_url], "첫 훅")
+    with patch.object(G, "call_gemini", return_value=json.dumps(fit_blk, ensure_ascii=False)):
+        f2 = MT.shop_script_fit_check(job, conf, script, image_paths=[img_url], hook="")
+    with patch.object(G, "call_gemini", side_effect=RuntimeError("no key")), \
+         patch.object(G, "call_groq", side_effect=RuntimeError("no key")):
+        f3 = MT.shop_script_fit_check(job, conf, script)
+    okC = (f1.get("result") == "pass" and str(f1.get("model") or "").startswith("gemini:")
+           and f1.get("stage") == "shop_script"
+           and set((f1.get("checks") or {}).keys()) == {"script_flow", "hook3s", "photo_layout"}
+           and f2.get("result") == "blocked" and bool(f2.get("reasons")) and "script_flow" in (f2.get("checks") or {})
+           and f3.get("result") == "blocked" and f3.get("model") == "unavailable")
+    check("P4 shop_script_fit_check pass/blocked/unavailable", okC,
+          f"f1={str(f1)[:120]} f2={str(f2)[:120]} f3={str(f3)[:120]}")
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -776,6 +834,7 @@ def main():
         test_cabinet_mode,
         test_p3_cabinet_production,
         test_p3_cabinet_production_meta,
+        test_p4_meeting_cabinet_and_fit,
     ]
 
     for test in tests:
