@@ -29,6 +29,7 @@ from mw_messages import claim_and_touch, fetch_history, insert_reply_and_touch, 
 from mw_prompts import build_prompt, generate, generate_mark
 from mw_relay import launch_relay
 from mw_youtube import extract_youtube_urls, find_previous_analysis, format_prev_reply
+from mw_websearch import format_search_context, needs_web_lookup, query_from_text, search_and_fetch
 from mw_gdrive import list_files, DriveError
 
 
@@ -100,8 +101,24 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     video_urls = extract_youtube_urls(body) if agent_key == "mark" else []
     # 이미 분석·정리한 영상이면 Gemini 영상 입력을 또 쓰지 않는다(중복 호출 방지)
     prev_analysis = find_previous_analysis(db, video_urls) if video_urls else None
-    # 드라이브 파일 목록이 있으면 프롬프트에 추가
-    extra = {"drive_files": drive_files} if drive_files else None
+    # 2026-12-22 G-6: 사실·조사 질문이면 실제 웹 검색 결과를 프롬프트에 붙인다(추측 차단)
+    web_ctx = ""
+    if (not gem and agent_key in ("moa", "mark", "grok") and not video_urls and not prev_analysis
+            and needs_web_lookup(body)):
+        try:
+            wq = query_from_text(body)
+            wres, wpages = search_and_fetch(wq, max_results=5, fetch_top=1, max_chars=1500)
+            web_ctx = format_search_context(wq, wres, wpages)
+            log("INFO", f"메신저 웹 검색 {agent_key}: {wq!r} → {len(wres)}건")
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"메신저 웹 검색 실패 {agent_key}: {str(error)[:120]}")
+    # 드라이브 파일 목록·웹 검색 결과가 있으면 프롬프트에 추가
+    extra = {}
+    if drive_files:
+        extra["drive_files"] = drive_files
+    if web_ctx:
+        extra["web_search"] = web_ctx
+    extra = extra or None
     try:
         prompt = build_prompt(agent_key, message, history, live, video_urls or None, extra)
         if prev_analysis:
