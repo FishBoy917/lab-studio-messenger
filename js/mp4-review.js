@@ -123,23 +123,25 @@ export function initMp4Review() {
       const ta = e.target.closest('.mp4-comment');
       if (ta && ta.dataset.mid) state.drafts[ta.dataset.mid] = ta.value;
     });
+    // 수정 요청 사유 체크박스(여러 개 동시 체크) — 선택 상태는 state.revs 에 보관해 재렌더에도 유지한다
+    list.addEventListener('change', (e) => {
+      const cb = e.target.closest('.mp4-rbox');
+      if (!cb) return;
+      const card0 = cb.closest('[data-mp4-id]');
+      if (!card0) return;
+      const id = card0.dataset.mp4Id;
+      const picked = Array.from(card0.querySelectorAll('.mp4-rbox')).filter((b) => b.checked).map((b) => b.dataset.revCode);
+      state.revs[id] = picked;
+      const wrap = cb.closest('.mp4-rcheck');
+      if (wrap) wrap.classList.toggle('on', cb.checked);
+      const etcOn = picked.includes('etc');
+      const ta0 = card0.querySelector('.mp4-comment');
+      const lb0 = card0.querySelector('label.mp4-clabel');
+      if (ta0) ta0.hidden = !etcOn;
+      if (lb0) lb0.hidden = !etcOn;
+      if (cb.dataset.revCode === 'etc' && cb.checked && ta0) ta0.focus();
+    });
     list.addEventListener('click', (e) => {
-      const rchip = e.target.closest('.mp4-rchip');
-      if (rchip) {
-        const on = !rchip.classList.contains('on');
-        rchip.classList.toggle('on', on);
-        rchip.setAttribute('aria-pressed', on ? 'true' : 'false');
-        const card0 = rchip.closest('[data-mp4-id]');
-        if (card0) {
-          const etcOn = !!card0.querySelector('.mp4-rchip[data-rev-code="etc"].on');
-          const ta0 = card0.querySelector('.mp4-comment');
-          const lb0 = card0.querySelector('label.mp4-clabel');
-          if (ta0) ta0.hidden = !etcOn;
-          if (lb0) lb0.hidden = !etcOn;
-          if (etcOn && ta0) ta0.focus();
-        }
-        return;
-      }
       const btn = e.target.closest('[data-mp4-act]');
       if (!btn) return;
       const card = btn.closest('[data-mp4-id]');
