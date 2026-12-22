@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_news_balance.py — 뉴스 판독 채널별 균형 리미트(등대 5 · 벡터 5) + news_seen 보완 + last_run_at 시간 컷 자체 점검 (DB·네트워크 없음).
+"""selfcheck_news_balance.py — 뉴스 판독 채널별 균형 리미트(등대 5 · 벡터 5) + news_seen 보완 + last_run_at 시간 컷 + 회차별 고정 시간 창 자체 점검 (DB·네트워크 없음).
 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 """
 import json
@@ -37,8 +37,12 @@ class FakeDB:
         return []
 
 
-def _ctx(now):
-    return {"db": FakeDB(), "slot_key": "news-1300", "slot": {}, "run_date": now.date().isoformat(), "now": now}
+def _ctx(now, slot_key=None):
+    """slot_key 미지정 → 고정 창 슬롯이 아닌 테스트·수동 호출(12h/last_run_at 폴백 경로)."""
+    ctx = {"db": FakeDB(), "slot": {}, "run_date": now.date().isoformat(), "now": now}
+    if slot_key:
+        ctx["slot_key"] = slot_key
+    return ctx
 
 
 def _ent(title, pub, idx):
@@ -292,6 +296,104 @@ items_e = re_.get("evidence", {}).get("items", [])
 check("E: last_run_at 20h 전 → 12h 기본 창 폴백(11h 전만 통과)",
       re_.get("evidence", {}).get("new") == 1 and len(items_e) == 1 and "E1" in items_e[0]["title"],
       f"new={re_.get('evidence', {}).get('new')} items={[it['title'] for it in items_e]}")
+
+# ================================================================ 8) 시나리오 F — 회차별 고정 시간 창(KST, 당일)
+# F0) 고정 창 정의
+check("F0: NEWS_SLOT_WINDOWS 3개 창", set(H.NEWS_SLOT_WINDOWS) == {"news-0915", "news-1300", "news-2015"}
+      and H._news_slot_window("news-0915", "2026-12-22") == (datetime(2026, 12, 22, 1, 0, 0, tzinfo=KST),
+                                                             datetime(2026, 12, 22, 8, 59, 59, tzinfo=KST))
+      and H._news_slot_window("news-1300", "2026-12-22") == (datetime(2026, 12, 22, 9, 0, 0, tzinfo=KST),
+                                                             datetime(2026, 12, 22, 12, 59, 59, tzinfo=KST))
+      and H._news_slot_window("news-2015", "2026-12-22") == (datetime(2026, 12, 22, 13, 0, 0, tzinfo=KST),
+                                                             datetime(2026, 12, 22, 19, 59, 59, tzinfo=KST))
+      and H._news_slot_window("partner-2045", "2026-12-22") is None
+      and H._news_slot_window("", "2026-12-22") is None, str(H._news_slot_window("news-1300", "2026-12-22")))
+
+
+def _kt(h, m, s=0, day=22):
+    return datetime(2026, 12, day, h, m, s, tzinfo=KST)
+
+# F1) news-0915 — 18:46 밀려 실행돼도 당일 01:00:00~08:59:59 만(이전 회차 last_run_at 무시)
+TMP_F1 = Path(tempfile.mkdtemp(prefix="news_balance_f1_"))
+_use_dir(TMP_F1)
+(TMP_F1 / "news_last_run.json").write_text(json.dumps({"last_run_at": _kt(12, 30).isoformat()}), encoding="utf-8")
+lh_f1 = [
+    _ent("기초연금 인상 논의 F1-0059 복지 정책 변경 안내", _kt(0, 59), 401),            # 00:59 → 제외
+    _ent("기초연금 인상 논의 F1-0100 복지 정책 변경 안내", _kt(1, 0), 402),             # 01:00 → 포함
+    _ent("기초연금 인상 논의 F1-085959 복지 정책 변경 안내", _kt(8, 59, 59), 403),      # 08:59:59 → 포함
+    _ent("기초연금 인상 논의 F1-0900 복지 정책 변경 안내", _kt(9, 0), 404),             # 09:00 → 13시 차(제외)
+    _ent("기초연금 인상 논의 F1-125959 복지 정책 변경 안내", _kt(12, 59, 59), 405),     # 제외
+    _ent("기초연금 인상 논의 F1-1300 복지 정책 변경 안내", _kt(13, 0), 406),            # 20시 차(제외)
+    _ent("기초연금 인상 논의 F1-195959 복지 정책 변경 안내", _kt(19, 59, 59), 407),     # 제외
+    _ent("기초연금 인상 논의 F1-2000 복지 정책 변경 안내", _kt(20, 0), 408),            # 20:00 → 제외
+    _ent("기초연금 인상 논의 F1-PREV 복지 정책 변경 안내", _kt(23, 0, day=21), 409),    # 전날 → 제외
+]
+_install_mocks(_build_query_map(lh_f1, []))
+rf1 = H.handle_news(_ctx(_kt(18, 46), "news-0915"))
+items_f1 = rf1.get("evidence", {}).get("items", [])
+joined_f1 = "\n".join(it["title"] for it in items_f1)
+check("F1 news-0915: 18:46 늦게 실행돼도 01:00:00·08:59:59 2건만 통과(00:59·09:00·전날 등 제외)",
+      rf1.get("evidence", {}).get("new") == 2 and len(items_f1) == 2
+      and "F1-0100" in joined_f1 and "F1-085959" in joined_f1
+      and all(tag not in joined_f1 for tag in ("F1-0059", "F1-0900", "F1-125959", "F1-1300", "F1-195959", "F1-2000", "F1-PREV")),
+      f"new={rf1.get('evidence', {}).get('new')} items={[it['title'] for it in items_f1]}")
+
+# F2) news-1300 — 09:00:00~12:59:59 (09:00 경계 포함, 13:00 제외)
+TMP_F2 = Path(tempfile.mkdtemp(prefix="news_balance_f2_"))
+_use_dir(TMP_F2)
+lh_f2 = [
+    _ent("기초연금 인상 논의 F2-0059 복지 정책 변경 안내", _kt(0, 59), 411),            # 제외
+    _ent("기초연금 인상 논의 F2-0100 복지 정책 변경 안내", _kt(1, 0), 412),             # 제외
+    _ent("기초연금 인상 논의 F2-085959 복지 정책 변경 안내", _kt(8, 59, 59), 413),      # 제외
+    _ent("기초연금 인상 논의 F2-0900 복지 정책 변경 안내", _kt(9, 0), 414),             # 09:00 → 13시 차 포함
+    _ent("기초연금 인상 논의 F2-125959 복지 정책 변경 안내", _kt(12, 59, 59), 415),     # 12:59:59 → 포함
+    _ent("기초연금 인상 논의 F2-1300 복지 정책 변경 안내", _kt(13, 0), 416),            # 13:00 → 20시 차(제외)
+    _ent("기초연금 인상 논의 F2-2000 복지 정책 변경 안내", _kt(20, 0), 417),            # 제외
+]
+_install_mocks(_build_query_map(lh_f2, []))
+rf2 = H.handle_news(_ctx(_kt(12, 30), "news-1300"))
+items_f2 = rf2.get("evidence", {}).get("items", [])
+joined_f2 = "\n".join(it["title"] for it in items_f2)
+check("F2 news-1300: 09:00:00·12:59:59 2건만 통과(08:59:59·13:00·00:59 제외)",
+      rf2.get("evidence", {}).get("new") == 2 and len(items_f2) == 2
+      and "F2-0900" in joined_f2 and "F2-125959" in joined_f2
+      and all(tag not in joined_f2 for tag in ("F2-0059", "F2-0100", "F2-085959", "F2-1300", "F2-2000")),
+      f"new={rf2.get('evidence', {}).get('new')} items={[it['title'] for it in items_f2]}")
+
+# F3) news-2015 — 13:00:00~19:59:59 (20:00 제외, 전날 제외)
+TMP_F3 = Path(tempfile.mkdtemp(prefix="news_balance_f3_"))
+_use_dir(TMP_F3)
+lh_f3 = [
+    _ent("기초연금 인상 논의 F3-125959 복지 정책 변경 안내", _kt(12, 59, 59), 421),     # 제외
+    _ent("기초연금 인상 논의 F3-1300 복지 정책 변경 안내", _kt(13, 0), 422),            # 13:00 → 20시 차 포함
+    _ent("기초연금 인상 논의 F3-195959 복지 정책 변경 안내", _kt(19, 59, 59), 423),     # 19:59:59 → 포함
+    _ent("기초연금 인상 논의 F3-2000 복지 정책 변경 안내", _kt(20, 0), 424),            # 20:00 → 제외
+    _ent("기초연금 인상 논의 F3-PREV 복지 정책 변경 안내", _kt(23, 0, day=21), 425),    # 전날 → 제외
+]
+_install_mocks(_build_query_map(lh_f3, []))
+rf3 = H.handle_news(_ctx(_kt(20, 15), "news-2015"))
+items_f3 = rf3.get("evidence", {}).get("items", [])
+joined_f3 = "\n".join(it["title"] for it in items_f3)
+check("F3 news-2015: 13:00:00·19:59:59 2건만 통과(12:59:59·20:00·전날 제외)",
+      rf3.get("evidence", {}).get("new") == 2 and len(items_f3) == 2
+      and "F3-1300" in joined_f3 and "F3-195959" in joined_f3
+      and all(tag not in joined_f3 for tag in ("F3-125959", "F3-2000", "F3-PREV")),
+      f"new={rf3.get('evidence', {}).get('new')} items={[it['title'] for it in items_f3]}")
+
+# F4) 고정 창 슬롯은 last_run_at 유무와 무관하게 자기 창만 읽는다(같은 run_date 의 창끼리 겹침 0)
+TMP_F4 = Path(tempfile.mkdtemp(prefix="news_balance_f4_"))
+_use_dir(TMP_F4)
+(TMP_F4 / "news_last_run.json").write_text(json.dumps({"last_run_at": _kt(19, 0).isoformat()}), encoding="utf-8")
+lh_f4 = [
+    _ent("기초연금 인상 논의 F4-1500 복지 정책 변경 안내", _kt(15, 0), 431),            # 15:00 → 포함
+    _ent("기초연금 인상 논의 F4-125959 복지 정책 변경 안내", _kt(12, 59, 59), 432),     # 이전 창 → 제외
+]
+_install_mocks(_build_query_map(lh_f4, []))
+rf4 = H.handle_news(_ctx(_kt(20, 15), "news-2015"))
+items_f4 = rf4.get("evidence", {}).get("items", [])
+check("F4 news-2015: last_run_at(19:00) 있어도 고정 창 13:00~19:59:59 기준으로 15:00 기사 포함",
+      rf4.get("evidence", {}).get("new") == 1 and len(items_f4) == 1 and "F4-1500" in items_f4[0]["title"],
+      f"new={rf4.get('evidence', {}).get('new')} items={[it['title'] for it in items_f4]}")
 
 if fails:
     print("FAIL")

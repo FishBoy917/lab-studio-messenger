@@ -1076,6 +1076,28 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
 NEWS_GROUP_CHANNEL = {"등대지기": "lighthouse", "벡터": "vector"}
 NEWS_MAX_PER_CHANNEL = 5   # 2026-12-22 대표 지시 — "10건도 많아요 5건 씩"
 NEWS_CUTOFF_MAX_HOURS = 12  # 2026-12-22 대표 지시 — 직전 회차 성공 이후 새 기사만(첫 실행·장시간 공백 시 기본 창 12시간)
+# 2026-12-22 대표 확정 — 회차별 고정 시간 창(KST, 당일). 밀려 실행돼도 창이 겹치지 않아 중복 수집 0%.
+#   news-0915: 01:00:00~08:59:59 / news-1300: 09:00:00~12:59:59 / news-2015: 13:00:00~19:59:59
+NEWS_SLOT_WINDOWS = {
+    "news-0915": ((1, 0, 0), (8, 59, 59)),
+    "news-1300": ((9, 0, 0), (12, 59, 59)),
+    "news-2015": ((13, 0, 0), (19, 59, 59)),
+}
+
+
+def _news_slot_window(slot_key: str, run_date: str) -> tuple[datetime, datetime] | None:
+    """slot_key 가 고정 창 슬롯이면 run_date 당일(KST)의 (start_dt, end_dt) — 아니면 None."""
+    spec = NEWS_SLOT_WINDOWS.get(str(slot_key or "").strip())
+    if not spec:
+        return None
+    try:
+        day = datetime.strptime(str(run_date or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        return None
+    (sh, sm, ss), (eh, em, es) = spec
+    start_dt = day.replace(hour=sh, minute=sm, second=ss, microsecond=0, tzinfo=KST)
+    end_dt = day.replace(hour=eh, minute=em, second=es, microsecond=0, tzinfo=KST)
+    return start_dt, end_dt
 
 
 def _news_last_run() -> datetime | None:
@@ -1108,12 +1130,15 @@ def _pick_news_balanced(candidates) -> list:
 
 def handle_news(ctx: dict) -> dict:
     """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈 수집 → [2026-12-20 모듈 1]
-    타겟·메타·7일 중복 필터 → 판독(블랙리스트 30개·최근 7일 주제 주입) → 트래픽 확인 → 제작회의 → 1건 대기열 등록."""
+    타겟·메타·7일 중복 필터 → 판독(블랙리스트 30개·최근 7일 주제 주입) → 트래픽 확인 → 제작회의 → 1건 대기열 등록.
+    2026-12-22: 고정 창 슬롯(news-0915/1300/2015)은 회차별 당일 KST 고정 시간 창의 기사만 수집.
+    slot_key 가 없는 테스트·수동 호출만 max(now - 12h, last_run_at) 폴백."""
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
     seen_path = ROUTINE_DIR / "news_seen.json"
     last_run_path = ROUTINE_DIR / "news_last_run.json"
     seen = _load_json(seen_path, {}) or {}
     topic_state = _load_news_topics(now)
+    slot_window = _news_slot_window(ctx.get("slot_key") or "", run_date)
     base_cut = now - timedelta(hours=NEWS_CUTOFF_MAX_HOURS)
     last_run_at = _news_last_run()
     cutoff = max(base_cut, last_run_at) if last_run_at else base_cut
@@ -1126,7 +1151,12 @@ def handle_news(ctx: dict) -> dict:
             if len(title) < 12 or not item.get("link"):
                 continue
             published = item.get("published")
-            if published and published < cutoff:
+            if slot_window:
+                start_dt, end_dt = slot_window
+                # 고정 창 슬롯: 해당 run_date 의 [start_dt, end_dt] 안의 기사만 통과(발행 시각 미상은 확인 불가로 제외)
+                if published is None or published < start_dt or published > end_dt:
+                    continue
+            elif published and published < cutoff:
                 continue
             if not any(kw in title for kw in NEWS_KEYWORDS):
                 continue
