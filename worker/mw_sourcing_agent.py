@@ -546,6 +546,10 @@ def _call(tool: str, params: dict, counts: dict) -> dict:
 
 def run_sourcing_task(db, task, agent_key="moa"):
     """소싱 태스크 실행 파이프라인 (2026-12-21 개편: 실측 경로 수집 → 세부 키워드 역산 → 아이템스카우트 등급 검증 → 지표·원가·이미지 → 저장)."""
+    from mw_cabinet import cabinet_mode
+    if cabinet_mode():
+        log("INFO", "자체 소싱 비활성(캐비넷 모드) — run_sourcing_task 건너뜀")
+        return None
     task_id = str(task.get("id") or "")
     title = (task.get("title") or "").strip()
     req = parse_request(task)
