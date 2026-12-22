@@ -407,15 +407,16 @@ def chart_types() -> list:
     return list(ACTIVE_CHARTS)
 
 
-def pick_chart(topic: str = "", memo: str = "", seed: int = 0) -> str:
-    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 3종만. 힌트→seed→afterimage 폴백."""
+def pick_chart(topic: str = "", memo: str = "", seed: int = 0, exclude=()) -> str:
+    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 3종만. 힌트→seed→afterimage 폴백.
+    2026-12-22: exclude — 최근 편에서 이미 쓴 종류(교차 편 중복 금지)는 빼고 고른다."""
+    skip = {str(x) for x in (exclude or ()) if str(x) in ACTIVE_CHARTS}
     text = (str(topic or "") + " " + str(memo or "")).lower()
     for key, words in CHART_HINTS:
-        if key in ACTIVE_CHARTS and any(w in text for w in words):
+        if key in ACTIVE_CHARTS and key not in skip and any(w in text for w in words):
             return key
-    if seed:
-        return ACTIVE_CHARTS[int(seed) % len(ACTIVE_CHARTS)]
-    return "afterimage"
+    pool = [k for k in ACTIVE_CHARTS if k not in skip] or list(ACTIVE_CHARTS)
+    return pool[int(seed or 0) % len(pool)]
 
 
 # 2026-12-21: 체감형 도표는 화면 정중앙(응시점 540,960) 좌표로 직접 그린다 — 상단 이동(_shift_up) 제거

@@ -105,6 +105,30 @@ def _job_retry_context(db, job: dict) -> dict:
     return fail if isinstance(fail, dict) else {}
 
 
+RECENT_CHART_LIMIT = 2   # 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 최근 N편에서 쓴 종류 제외
+
+
+def _recent_chart_types(db, limit: int = RECENT_CHART_LIMIT) -> list[str]:
+    """눈깜빡 최근 편(승인·대기·보류)의 착시 종류(chart_type) — meta.chart_type 또는 images[0].credit '(type)' 에서 읽는다."""
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select coalesce(meta->>'chart_type','') as chart_type, coalesce(meta->'images'->0->>'credit','') as credit "
+                         "from public.mp4_reviews where channel = 'nyunkkambbak' and status in ('approved','pending','hold') "
+                         f"order by created_at desc limit {int(limit)}) t")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"눈깜빡 최근 착시 종류 조회 실패: {str(error)[:120]}")
+        return []
+    out: list[str] = []
+    for row in rows:
+        ct = str(row.get("chart_type") or "").strip()
+        if not ct:
+            m = re.search(r"\(([a-z_]+)\)", str(row.get("credit") or ""))
+            ct = m.group(1) if m else ""
+        if ct and ct not in out:
+            out.append(ct)
+    return out
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as handle:
@@ -800,6 +824,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {_exp[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
     subscribe_label = str(sub_kw[0]).capitalize() if conf.get("english") else str(sub_kw[0])
+    recent_chart_types = ", ".join(str(x) for x in (job.get("recent_chart_types") or []) if str(x).strip()) or "없음"
     prompt = channel_audit_template(conf.get("key") or "").format(
         channel_name=conf["name"], title=script.get("title") or job.get("topic") or "",
         min_s=conf["min_s"], max_s=conf["max_s"], target=conf["target"], script=narr[:1600],
@@ -807,6 +832,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         scene_table="\n".join(scene_table[:8]),
         qm_tone=conf.get("qm_tone") or "",
         subscribe_label=subscribe_label,
+        recent_chart_types=recent_chart_types,
     )
     if any(str(im.get("source") or "") == "custom_source" for im in images_meta):
         prompt += ("\n\n[우선 규칙 — 상품 실사 컷(custom_source) 영상] 이 영상의 장면 사진은 소싱한 실물 상품의 상세 실사 컷을 순서대로 쓴 것이다. "
@@ -925,6 +951,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
         "task_id": job.get("task_id") or "", "slot_title": job.get("slot_title") or "",
         "publish_track": str(job.get("publish_track") or ""),
+        "chart_type": str(job.get("chart_type") or ""),   # 2026-12-22: 눈깜빡 착시 종류 교차 편 중복 검사용
         "format_version": FORMAT_VERSION,
         "bgm": job.get("bgm_used") or "", "lufs": conf.get("lufs"),
         "images": [
@@ -1025,6 +1052,21 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     job = {**job, "channel": conf["key"], "channel_name": channel_name, "comment": comment or job.get("comment") or ""}
     topic = job.get("topic") or job.get("title") or job.get("slot_title") or "새 영상"
 
+    video_id = str(uuid.uuid4())
+    if conf["key"] == "nyunkkambbak":
+        try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
+            # 2026-12-22: 교차 편 중복 금지 — 최근 2편에 쓴 chart_type 은 빼고 고른다(수정 재제작은 기존대로)
+            from mw_pillow_chart import pick_chart
+            _recent_ct = _recent_chart_types(db) if int(revision_round or 0) == 0 else []
+            job["recent_chart_types"] = _recent_ct
+            if not job.get("chart_type"):
+                _bs = hashlib.sha1(f"{job.get('slot_key')}-{job.get('run_date')}-{video_id}".encode("utf-8")).hexdigest()[:8]
+                job["chart_type"] = pick_chart(topic, str(job.get("memo") or ""), seed=int(_bs, 16) % 1_000_000,
+                                               exclude=_recent_ct)
+            log("INFO", f"A1 착시 종류 {job['chart_type']} · {video_id[:8]} (최근 제외 {', '.join(_recent_ct) or '없음'})")
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"A1 착시 종류 선정 실패 {video_id[:8]}: {str(error)[:120]}")
+
     # ---- 제작회의 게이트 (2026-12-19, 대표님 지시 #56661) — 렌더·대본·이미지 소싱 전에 차단 ----
     if meeting is None and not bypass_meeting and int(revision_round or 0) == 0:
         try:
@@ -1046,15 +1088,6 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         job["meeting"] = meeting
         log("INFO", f"제작회의 통과 · {conf['name']} · {topic[:50]} ({meeting.get('model')})")
 
-    video_id = str(uuid.uuid4())
-    if conf["key"] == "nyunkkambbak" and not job.get("chart_type"):
-        try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
-            from mw_pillow_chart import pick_chart
-            _bs = hashlib.sha1(f"{job.get('slot_key')}-{job.get('run_date')}-{video_id}".encode("utf-8")).hexdigest()[:8]
-            job["chart_type"] = pick_chart(topic, str(job.get("memo") or ""), seed=int(_bs, 16) % 1_000_000)
-            log("INFO", f"A1 착시 종류 {job['chart_type']} · {video_id[:8]}")
-        except Exception as error:  # noqa: BLE001
-            log("WARN", f"A1 착시 종류 선정 실패 {video_id[:8]}: {str(error)[:120]}")
     log("INFO", f"A1 제작 시작 {video_id[:8]} · {conf['name']} · {topic[:50]} (수정 {revision_round}차)")
 
     # 2026-12-19: 대표님 제공/편집 실사 컷(custom_sources)이 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.

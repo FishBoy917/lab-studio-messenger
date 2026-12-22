@@ -494,6 +494,14 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
     if sourcing.get("required") and not sourcing.get("pass"):
         reasons.append(sourcing.get("reason") or "소싱 규칙 미충족")
 
+    # ②-c 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 하드 게이트. 최근 편과 같은 종류면 차단.
+    if channel_key == "nyunkkambbak" and str(job.get("chart_type") or "").strip():
+        _ct = str(job.get("chart_type")).strip()
+        _recent = [str(x) for x in (job.get("recent_chart_types") or []) if str(x).strip()]
+        checks["chart_type"] = {"pass": _ct not in _recent, "chart_type": _ct, "recent": _recent}
+        if _ct in _recent:
+            reasons.append(f"착시 도표 종류 중복 — 최근 편과 같은 chart_type({_ct}) · 최근 {', '.join(_recent)}")
+
     base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
             "topic": str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:150],
             "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text(),

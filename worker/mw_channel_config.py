@@ -492,6 +492,10 @@ def channel_audit_template(key_or_name: str = "") -> str:
     notes = [str(x).strip() for x in ((cfg.get("qm") or {}).get("notes") or []) if str(x).strip()]
     if notes:
         parts.append("\n[채널 전용 판정 기준]\n" + "\n".join(notes) + "\n")
+    # 2026-12-22: qm.forbidden(금기 목록)도 QM 프롬프트에 싣는다 — 비어 있으면 현행 프롬프트 그대로.
+    forb = [str(x).strip() for x in ((cfg.get("qm") or {}).get("forbidden") or []) if str(x).strip()]
+    if forb:
+        parts.append("\n[채널 금기 — 하나라도 어기면 fail]\n" + "\n".join(forb) + "\n")
     parts.append(QM_TAIL)
     return "".join(parts)
 
@@ -520,6 +524,11 @@ CHANNEL_CONFIG["nyunkkambbak"]["qm"]["notes"] = [
     "④ 음성: 2컷 응시 구간(최소 15초)에서 낭독이 끝난 뒤 배경음악만 흐르는 정적 구간은 시선 고정을 위한 의도된 연출이므로 무음·깨짐으로 fail 하지 않는다(1컷·3컷 낭독은 또렷해야 한다).",
     "② 길이: 25~30초가 정상이며 2컷은 최소 15초 고정이다.",
     "⑨-b: 3컷 결과 확인 화면(흰 화면·회색 화면·정렬 확인선)은 정상 구성이다.",
+    "⑨-b: 착시 도표 종류(chart_type) 교차 편 중복 금지 — 이번 편 생성기록의 종류가 최근 편 착시 종류({recent_chart_types}) 중 하나와 같으면 이전 편과 같은 착시이므로 overall \"fail\"(무조건 반려)이다.",
+]
+# 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 금기 목록
+CHANNEL_CONFIG["nyunkkambbak"]["qm"]["forbidden"] = [
+    "이전 편과 같은 착시 도표(chart_type) — 최근 편 착시 종류({recent_chart_types}) 중 하나와 같은 종류이면 fail",
 ]
 # 2026-12-22 LD-1: 등대지기·벡터 QM 보충 노트(문장·말투·이미지 배치·3트랙)
 CHANNEL_CONFIG["lighthouse"]["qm"]["notes"] = [
