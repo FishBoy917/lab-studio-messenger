@@ -358,7 +358,13 @@ def ensure_sourced(db, plan: dict, today: str = "", now: datetime | None = None)
         d = _detail(plan)
         return {"ok": True, "memo": str(d.get("memo") or ""), "link": str(d.get("link") or ""),
                 "model": "", "reason": "already"}
+    
+    d = _detail(plan)
+    tr = d.get("moa_trigger") or {}
     slot_key = str(plan.get("slot_key") or "")
+    if isinstance(tr, dict) and tr.get("state") in ("sent", "done"):
+        log("INFO", f"긴급 편성 소싱 생략 — 모아 트리거 대기/완료 {slot_key}")
+        return {"ok": False, "memo": "", "link": "", "model": "moa_trigger", "reason": "moa_triggered"}
     if not slot_key:
         return {"ok": False, "memo": "", "link": "", "model": "", "reason": "no slot_key"}
     cab = find_cabinet_source(db, plan)

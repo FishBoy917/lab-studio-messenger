@@ -719,6 +719,12 @@ def start_loop(db: DB) -> None:
     _loop_state["emergency_thread"] = e_thread
     e_thread.start()
 
+    try:
+        import mw_moa_trigger
+        mw_moa_trigger.start_loop(db)
+    except Exception as error:
+        log("WARN", f"모아 트리거 스레드를 붙이지 못했습니다(루틴은 계속): {error}")
+
 
 if __name__ == "__main__":  # 단독 점검: python mw_routines.py [--once] [--slot <slot_key>] [--dry]
     import argparse
