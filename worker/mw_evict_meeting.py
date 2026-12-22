@@ -94,7 +94,7 @@ def _ask_evict(db, evict: list, joined: dict, role: str) -> dict:
               "2) new_actions: 금지 목록에 없는 실행 가능한 새 개선 액션 1~2개만 [{channel_or_scope, action, why_new, evidence}]. 없으면 [] (억지로 만들지 않음)\n"
               "3) already_applied_skipped: 금지 목록 때문에 제외한 개선안 이름 배열\n"
               "JSON 하나만 출력: {\"per_video\":[{\"id\":\"\",\"title\":\"\",\"views\":0,\"duration_sec\":0,\"diagnosis\":\"\"}],\"new_actions\":[{\"channel_or_scope\":\"\",\"action\":\"\",\"why_new\":\"\",\"evidence\":\"\"}],\"already_applied_skipped\":[\"\"]}")
-    out = _gemini(persona, prompt) or {"error": role + " 분석 실패"}
+    out = _gemini(persona, prompt, role) or {"error": role + " 분석 실패"}
     hit = _banned_hit(out)
     if hit:
         again = _gemini(persona, prompt + "\n이전 출력에 금지 목록(" + ", ".join(hit[:5]) + ")이 겹쳤다. 금지 목록에 없는 새 액션만 다시 JSON 하나로.", role)
