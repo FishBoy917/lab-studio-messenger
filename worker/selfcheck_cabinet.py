@@ -593,6 +593,90 @@ def test_cabinet_mode():
           not mode1 and mode2 and not mode3,
           f"mode1={mode1} mode2={mode2} mode3={mode3}")
 
+def test_p3_cabinet_production():
+    """P3-6a. 캐비넷 출고 제작 경로 — 같은 실행 재출고 금지·mark_used 재시도·편집 재제작"""
+    import mw_a1_producer as P
+    import mw_a1_meeting as MT
+
+    class FakeDB:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return []
+
+    old_cab = os.environ.get("CABINET_MODE")
+
+    # ① 같은 실행 안 재출고 금지 — comma 2회 반복: 1회차 exclude=[], 2회차 1회차 page_id 제외
+    os.environ["CABINET_MODE"] = "1"
+    seen = []
+
+    def fake_checkout(ch, today=None, exclude_page_ids=None):
+        seen.append({"ch": ch, "today": today, "exclude": list(exclude_page_ids or [])})
+        pid = "cab-pid-%d" % len(seen)
+        return {"ok": True, "fields": {"cabinet_page_id": pid, "topic": "상품%d" % len(seen),
+                                       "memo": "메모", "link": "https://shop.example/" + pid}}
+
+    def fake_produce(db, job):
+        return {"ok": True, "review_id": "r-" + str(job.get("cabinet_page_id")), "title": job.get("topic") or "t",
+                "duration": 5, "video_url": "u"}
+
+    try:
+        with patch.object(P, "cabinet_checkout", side_effect=fake_checkout), \
+             patch.object(P, "produce_video", side_effect=fake_produce):
+            res = P._run_planned_production(FakeDB(), {"title": "밤 쇼핑", "start_min": 60,
+                                           "detail": {"publish_track": ""}}, "night-shop-0100", "2026-12-23",
+                                           [("comma", 2)])
+        okA = (len(seen) == 2 and seen[0]["exclude"] == [] and seen[1]["exclude"] == ["cab-pid-1"]
+               and res.get("evidence", {}).get("produced") == 2)
+        check("P3 같은 실행 재출고 금지", okA, f"seen={seen} res={str(res)[:160]}")
+    finally:
+        if old_cab is None:
+            os.environ.pop("CABINET_MODE", None)
+        else:
+            os.environ["CABINET_MODE"] = old_cab
+
+    # ② produce_video 진입부 mark_used — 1회 실패 후 재시도 성공 / 2회 실패여도 흐름 계속(WARN만)
+    calls = []
+
+    def mu_fail_once(pid):
+        calls.append(pid)
+        if len(calls) == 1:
+            raise RuntimeError("notion 1차 실패")
+
+    job0 = {"channel": "comma", "topic": "테스트 상품", "cabinet_page_id": "pid-001"}
+    blocked = {"result": "blocked", "checks": {}, "reasons": ["테스트 차단"], "model": "test", "stage": "gate"}
+    with patch.object(C, "mark_used", side_effect=mu_fail_once), \
+         patch.object(MT, "run_production_meeting", return_value=blocked):
+        r1 = P.produce_video(FakeDB(), dict(job0))
+    okB = (len(calls) == 2 and r1.get("reason") == "meeting_blocked"
+           and bool(str((r1.get("job") or {}).get("cabinet_used_at") or "")))
+    calls2 = []
+
+    def mu_always_fail(pid):
+        calls2.append(pid)
+        raise RuntimeError("notion 계속 실패")
+
+    with patch.object(C, "mark_used", side_effect=mu_always_fail), \
+         patch.object(MT, "run_production_meeting", return_value=blocked):
+        r2 = P.produce_video(FakeDB(), dict(job0))
+    okC = (len(calls2) == 2 and r2.get("reason") == "meeting_blocked")
+    check("P3 mark_used 1회 재시도", okB and okC, f"calls={calls} r1={str(r1)[:120]} calls2={calls2} r2={str(r2)[:120]}")
+
+    # ③ 편집 문제 재제작 1회 → True / 반복 → 탈락 False · 상품 결함 확정 → 탈락
+    rej = []
+    with patch.object(C, "mark_rejected", side_effect=lambda pid, reason="": rej.append((pid, reason))):
+        t0 = P._cabinet_edit_retry_or_reject({"cabinet_page_id": "pid-001", "cabinet_edit_retry": 0}, "대본 문제")
+        t1 = P._cabinet_edit_retry_or_reject({"cabinet_page_id": "pid-001", "cabinet_edit_retry": 1}, "대본 문제")
+        t2 = P._cabinet_edit_retry_or_reject({"cabinet_page_id": ""}, "대본 문제")
+        P._reject_cabinet_job({"cabinet_page_id": "pid-002"}, "품절 — 판매처 페이지에서 품절 확인")
+    okE = (t0 is True and t1 is False and t2 is False and len(rej) == 2
+           and rej[0][0] == "pid-001" and rej[0][1].startswith("반복 편집 차단 — ")
+           and rej[1][0] == "pid-002" and rej[1][1] == "품절 — 판매처 페이지에서 품절 확인")
+    check("P3 편집 재제작 1회/반복 탈락", okE, f"t={t0},{t1},{t2} rej={rej}")
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -607,6 +691,7 @@ def main():
         test_recheck_price_stock,
         test_checkout,
         test_cabinet_mode,
+        test_p3_cabinet_production,
     ]
 
     for test in tests:
