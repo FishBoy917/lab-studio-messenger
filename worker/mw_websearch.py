@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-from worker.mw_web_lookup import web_lookup  # 다중 통로 체인 검색
 import html as _html
 import re
 import urllib.parse
@@ -177,26 +176,16 @@ def parse_naver_links(html: str, max_results: int = 4) -> list[dict]:
     return out
 
 
+def web_lookup(query: str, max_results: int = 6, timeout: int = 20) -> dict:
+    """다중 통로 폴백 체인(G-8) — ① Gemini 그라운딩 → ② Naver 웹 HTML → ③ Google News RSS.
+    체인 구현은 worker/mw_websearch_chain.py 에 위임한다."""
+    from mw_websearch_chain import web_lookup as _chain_lookup
+    return _chain_lookup(query, max_results=max_results, timeout=timeout)
+
+
 def web_search(query: str, max_results: int = 6, timeout: int = 20) -> list[dict]:
-    """무료 웹 검색 — Naver 웹 HTML. 실패·0건이면 빈 목록."""
-    q = clean_query(query)
-    if not q:
-        return []
-    try:
-        html = _get(NAVER_WEB_URL.format(q=urllib.parse.quote(q)), timeout=timeout)
-    except Exception:  # noqa: BLE001 - 네트워크 오류는 빈 결과로(호출부 가드가 처리)
-        return []
-    results = parse_naver_web(html, max_results)
-    if not results:
-        results = parse_naver_links(html, max_results=4)
-    uniq: list[dict] = []
-    seen: set[str] = set()
-    for r in results:
-        if r["url"] in seen:
-            continue
-        seen.add(r["url"])
-        uniq.append(r)
-    return uniq[:max_results]
+    """무료 웹 검색(다중 통로 체인) — 결과 목록만 반환."""
+    return web_lookup(query, max_results=max_results, timeout=timeout)["results"]
 
 
 def fetch_page_text(url: str, max_chars: int = 2500, timeout: int = 20) -> str:
