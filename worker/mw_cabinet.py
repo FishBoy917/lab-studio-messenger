@@ -34,8 +34,10 @@ def db_id() -> str:
     return os.getenv("NOTION_CABINET_DB_ID") or CABINET_DB_ID
 
 def notion_call(method, path, body=None) -> dict:
-    """mw_moa_trigger._notion_call 지연 위임"""
+    """mw_moa_trigger._notion_call 지연 위임 — path의 /v1 접두는 여기서 정규화한다."""
     from mw_moa_trigger import _notion_call
+    if path.startswith("/v1/"):
+        path = path[3:]
     return _notion_call(method, path, body)
 
 def _plain(prop) -> str:
@@ -89,25 +91,27 @@ def _urls_from_rich(prop) -> list[str]:
 def parse_page(page: dict) -> dict:
     """21키로 정규화(원문 표기 그대로)"""
     props = page.get("properties", {})
+    title = "".join(t.get("plain_text", t.get("text", {}).get("content", "")) 
+                   for t in props.get("상품명", {}).get("title", []))
     return {
         "page_id": page["id"],
         "url": page.get("url", ""),
-        "created_time": _date_start(props.get("생성일시")),
-        "last_edited_time": _date_start(props.get("최종수정일시")),
-        "title": _plain(props.get("제목")),
+        "created_time": page.get("created_time", ""),
+        "last_edited_time": page.get("last_edited_time", ""),
+        "title": title,
         "channel": LABEL_CHANNELS.get(_select(props.get("구분")), ""),
         "channel_label": _select(props.get("구분")),
-        "summary": _plain(props.get("요약")),
-        "demand": _plain(props.get("요구사항")),
-        "link": _url(props.get("링크")),
-        "price": _number(props.get("가격")),
-        "cost": _number(props.get("원가")),
-        "margin_rate": _number(props.get("마진율")),
-        "shipping_raw": _plain(props.get("배송비")),
-        "detail_raw": _plain(props.get("상세설명")),
-        "images_raw": _plain(props.get("이미지")),
-        "image_urls": _urls_from_rich(props.get("이미지")),
-        "hook": _plain(props.get("후크")),
+        "summary": _plain(props.get("한 줄 설명")),
+        "demand": _plain(props.get("수요 근거")),
+        "link": _url(props.get("판매처 주소")),
+        "price": _number(props.get("판매가(원)")),
+        "cost": _number(props.get("원가(원·배송포함)")),
+        "margin_rate": _number(props.get("마진율(%)")),
+        "shipping_raw": _plain(props.get("배송·원산지")),
+        "detail_raw": _plain(props.get("상세 정보")),
+        "images_raw": _plain(props.get("실물 이미지")),
+        "image_urls": _urls_from_rich(props.get("실물 이미지")),
+        "hook": _plain(props.get("영상 훅")),
         "valid_until": _date_start(props.get("유효기간")),
         "status": _select(props.get("상태")),
         "reject_reason": _plain(props.get("탈락 사유"))
@@ -151,13 +155,14 @@ def query_ready(channel, today=None) -> list[dict]:
         filter_body=ready_filter(channel, today),
         sorts=[{"property": "유효기간", "direction": "ascending"}]
     )
-    return [
-        row for row in rows
-        if row["status"] == STATUS_READY 
-        and row["channel"] == channel 
-        and row["valid_until"] 
-        and row["valid_until"] >= today
-    ]
+    return sorted(
+        [row for row in rows
+         if row["status"] == STATUS_READY 
+         and row["channel"] == channel 
+         and row["valid_until"] 
+         and row["valid_until"] >= today],
+        key=lambda r: (r.get("valid_until") or "", r.get("created_time") or "")
+    )
 
 def title_key(text) -> str:
     """소문자화 + 공백·기호 제거 정규화"""
@@ -236,7 +241,8 @@ def mark_used(page_id) -> dict:
 
 def mark_rejected(page_id, reason="") -> dict:
     """PATCH /v1/pages/{page_id} 상태를 탈락으로"""
-    reason = (reason or "대표 폐기").strip()[:2000]
+    reason = (reason or "").strip() or "대표 폐기"
+    reason = reason[:2000]
     body = {
         "properties": {
             "상태": {"select": {"name": STATUS_REJECTED}},
