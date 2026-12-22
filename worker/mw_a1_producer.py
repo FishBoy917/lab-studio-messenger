@@ -752,7 +752,7 @@ REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused", "product", 
 
 
 def _gemini_key() -> str:
-    key = _env("GEMINI_API_KEY")
+    key = _env("GEMINI_API_KEY_MARK") or _env("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
     return key

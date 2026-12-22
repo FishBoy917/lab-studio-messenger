@@ -280,7 +280,7 @@ def _add_mismatch_skip(title: str) -> None:
 
 def _vision_verify(scene: dict, path: Path, topic: str = "") -> bool | None:
     """Verify image matches scene using Gemini vision API."""
-    key = os.environ.get("GEMINI_API_KEY")
+    key = os.environ.get("GEMINI_API_KEY_MARK") or os.environ.get("GEMINI_API_KEY")
     if not key or not path.exists():
         return None
     

@@ -21,14 +21,14 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, WORKSPACE_DIR, lit, log
 
 ROUTINE_DIR = WORKSPACE_DIR / "routines"
-from mw_gemini import call_gemini
+from mw_gemini import call_gemini, gemini_key
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"  # 무료 모델
 
-def _gemini(persona: str, prompt: str) -> dict | None:
+def _gemini(persona: str, prompt: str, role: str = "moa") -> dict | None:
     """Gemini 호출 후 JSON 파싱. 실패 시 None 반환."""
     try:
-        text = call_gemini(GEMINI_MODEL, persona, prompt)
+        text = call_gemini(GEMINI_MODEL, persona, prompt, key=gemini_key(role))
         if not text:
             return None
         # 첫 { ... 마지막 } 추출
@@ -97,7 +97,7 @@ def _ask_evict(db, evict: list, joined: dict, role: str) -> dict:
     out = _gemini(persona, prompt) or {"error": role + " 분석 실패"}
     hit = _banned_hit(out)
     if hit:
-        again = _gemini(persona, prompt + "\n이전 출력에 금지 목록(" + ", ".join(hit[:5]) + ")이 겹쳤다. 금지 목록에 없는 새 액션만 다시 JSON 하나로.")
+        again = _gemini(persona, prompt + "\n이전 출력에 금지 목록(" + ", ".join(hit[:5]) + ")이 겹쳤다. 금지 목록에 없는 새 액션만 다시 JSON 하나로.", role)
         if isinstance(again, dict):
             out = again
             out["already_applied_skipped"] = list(dict.fromkeys(list(out.get("already_applied_skipped") or []) + hit))
