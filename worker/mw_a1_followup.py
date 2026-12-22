@@ -17,10 +17,79 @@ import json
 
 from mw_core import lit, log
 
-def _place_cabinet_replace(db, job, cab, mode, now):
-    """P5-4b에서 구현될 캐비넷 교체 슬롯 예약 함수 (임시 플레이스홀더)"""
-    log("WARN", f"P5-4b 미구현 _place_cabinet_replace 호출됨: {job.get('slot_key')} {mode}")
-    return {"mode": "error", "error": "P5-4b 미구현"}
+# ---------------------------------------------------------------- ④ 캐비넷 교체·재제작 슬롯 (2026-12-22 P5)
+def _place_cabinet_replace(db, source: dict, cab: dict, mode: str, now=None, edit_retry: int = 0) -> dict:
+    """캐비넷 상품 폐기·편집 문제 → 1회성 emg 슬롯 예약.
+
+    mode='next': 대표 폐기 → 다음 대기 상품으로 교체(새 emg 슬롯 · 주제 비움).
+    mode='same': 같은 상품 재제작(cab['detail'] 스냅샷을 detail 최상위로 펼침 · edit_retry>0이면 회차 카운터).
+    · 반복 슬롯(once_date NULL·enabled 정규 슬롯)에서 mode='next' 는 다음 회차에 맡긴다({'mode':'next_run'}).
+    · 실패해도 예외 던지지 않고 {'mode':'error'} 반환.
+    """
+    try:
+        from datetime import datetime
+        from mw_core import KST
+        now0 = now or datetime.now(KST)
+        now_k = now0.astimezone(KST) if now0.tzinfo else now0.replace(tzinfo=KST)
+        src = source or {}
+        slot_key = str(src.get("slot_key") or "").strip()
+        review_id = str(src.get("review_id") or "").strip()
+        ch = str((cab or {}).get("channel") or src.get("channel") or "comma").strip() or "comma"
+        if slot_key:
+            got = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                            "select slot_key, enabled, coalesce(once_date::text,'') as once_date "
+                            f"from public.schedule_plan where slot_key = {lit(slot_key)} limit 1) t")
+            if got:
+                first = got[0] or {}
+                if first.get("enabled") and not first.get("once_date") and mode != "same":
+                    return {"mode": "next_run", "slot_key": slot_key}
+        conf_name = ch
+        try:
+            from mw_a1_producer import _channel as _a1_channel
+            conf_name = str(_a1_channel(ch).get("name") or ch)
+        except Exception:  # noqa: BLE001
+            conf_name = ch
+        day = now_k.date().isoformat()
+        mins = now_k.hour * 60 + now_k.minute
+        base_key = "emg-" + now_k.strftime("%Y%m%d-%H%M")
+        new_key = ""
+        for i in range(20):
+            cand = base_key if i == 0 else base_key + "-" + str(i + 1)
+            if not db.q(f"select 1 as x from public.schedule_plan where slot_key = {lit(cand)} limit 1"):
+                new_key = cand
+                break
+        if not new_key:
+            new_key = base_key + "-21"
+        want_same = mode == "same"
+        if want_same:
+            note = "편집 문제 — 같은 상품 재제작" if int(edit_retry or 0) > 0 else "대표 폐기 — 같은 상품 재제작"
+        else:
+            note = "대표 폐기 — 다음 상품 교체"
+        detail = {"emergency": True, "date": day, "channel": ch, "channel_name": conf_name,
+                  "runner": "server", "handler": "produce",
+                  "sourced_at": now_k.isoformat(timespec="seconds"),
+                  "cabinet_replace_of": str(review_id or slot_key or ""),
+                  "cabinet_replace_mode": "same" if want_same else "next",
+                  "note": note}
+        if want_same:
+            detail.update({k: v for k, v in ((cab or {}).get("detail") or {}).items() if k != "cabinet_edit_retry"})
+            if int(edit_retry or 0) > 0:
+                detail["cabinet_edit_retry"] = int(edit_retry)
+        else:
+            detail.update({"topic": "", "memo": "", "link": "", "task_id": ""})
+        title = (("[재제작] " if want_same else "[교체] ") + conf_name)[:120]
+        db.q(
+            "insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
+            "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
+            + lit(new_key) + ", 'slot', 'work', '{" + str(now_k.isoweekday()) + "}', " + str(mins) + ", "
+            + str(min(mins + 60, 1439)) + ", " + lit(title) + ", " + _jsonb(detail) + ", '긴급제작', '루다', '', 90, true, "
+            + str(1000 + now_k.hour) + ", true, " + lit(day) + "::date, '{}') on conflict (slot_key) do nothing"
+        )
+        log("INFO", f"캐비넷 교체 슬롯 예약 {new_key} — {note} ({conf_name})")
+        return {"mode": "new_slot", "slot_key": new_key, "cabinet_mode": mode}
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"캐비넷 교체 슬롯 예약 실패: {type(error).__name__}: {str(error)[:160]}")
+        return {"mode": "error", "error": str(error)[:200]}
 
 MAX_REVISION_ROUND = 3
 
