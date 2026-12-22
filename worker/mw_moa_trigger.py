@@ -44,6 +44,13 @@ _SRC_SQL = (
     "and description like '%[SOURCING_TASK]%' and created_at>now()-interval '15 minutes' "
     "order by created_at limit 20"
 )
+_REVIEW_SQL = (
+    "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
+    "from public.tasks where assignee='모아' and status in ('pending','in_progress') "
+    "and (description like '%[MUSE_REVIEW]%' or description like '%[MOA_REVIEW]%') "
+    "and created_at>now()-interval '15 minutes' "
+    "order by created_at limit 20"
+)
 
 
 class HttpError(Exception):
@@ -419,6 +426,10 @@ def fetch_sourcing_tasks(db):
     return _q_rows(db, _SRC_SQL)
 
 
+def fetch_review_tasks(db):
+    return _q_rows(db, _REVIEW_SQL)
+
+
 # ---------------------------------------------------------------- 상태 파일
 def _state_path():
     return Path(STATE_DIR) / STATE_NAME
@@ -504,6 +515,10 @@ def _on_sourcing():
     return _env("MOA_TRIGGER_ON_SOURCING", "1").lower() not in ("0", "false", "no", "off")
 
 
+def _on_review():
+    return _env("MOA_TRIGGER_ON_REVIEW", "1").lower() not in ("0", "false", "no", "off")
+
+
 def _emg_payload(row, now, grace):
     slot_key = str(row.get("slot_key") or "").strip()
     if not slot_key:
@@ -557,6 +572,27 @@ def _src_payload(row, now):
     )
     return {"kind": "sourcing", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
             "instruction": instruction, "slot_start": None, "source_title": origin}
+
+
+def _review_payload(row, now):
+    """[MUSE_REVIEW]/[MOA_REVIEW] 모아 태스크 → 뮤즈 개발 검토(스펙 합의·교차검수·기술 제안)."""
+    task_id = str(row.get("id") or "").strip()
+    if not task_id:
+        return None
+    key = "review:" + task_id
+    origin = str(row.get("title") or "").strip()
+    desc = str(row.get("description") or "")
+    title = f"[뮤즈 개발 검토] {origin[:80]}"
+    instruction = (
+        "[자동 트리거 — 뮤즈 개발 검토] 집 서버 워커가 등록한 지시입니다.\n"
+        f"원 태스크: {origin}\n{desc[:1500]}\n\n"
+        "요청: 위 내용(개발 스펙 합의·완료 교차검수·기술 제안)을 기술적인 관점에서 검토해 주세요. "
+        "판정(통과/수정 필요)과 근거, 빠진 부분·부작용·보완안을 적어 주세요.\n"
+        "'📥 모아 자료 수집함' 아래에 결과 페이지를 만들고, 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요.\n"
+        f"※ 자동 키: moa-trigger:{key} (행 재사용 판별용 — 지우지 마세요)"
+    )
+    return {"kind": "review", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
+            "instruction": instruction, "slot_start": None, "source_title": origin, "task_id": task_id}
 
 
 def _task_no(rows, reserved):
@@ -628,6 +664,51 @@ def _update_timeout_detail(db, entry, now):
     return db.q(sql)
 
 
+def _review_task_id(entry):
+    task_id = str(entry.get("task_id") or "").strip()
+    if task_id:
+        return task_id
+    key = str(entry.get("key") or "")
+    if key.startswith("review:"):
+        return key.split(":", 1)[1].strip()
+    return ""
+
+
+def _record_review_result(db, entry, url, summary, now):
+    """뮤즈가 완료한 개발 검토 결과를 원 DB 태스크에 기록 — 상태 completed + task_events 결과 요약."""
+    task_id = _review_task_id(entry)
+    if not task_id:
+        return None
+    details = {
+        "source": "moa_trigger", "mode": "muse_review",
+        "notion_task_no": str(entry.get("task_no") or ""),
+        "block_id": str(entry.get("block_id") or ""),
+        "result_url": str(url or ""),
+        "summary": str(summary or "")[:4000],
+        "reviewed_at": _iso(now),
+    }
+    sql = (
+        "with before as ("
+        "select id, status from public.tasks where id = " + lit(task_id) + "::uuid "
+        "and status in ('pending','in_progress')"
+        "), upd as ("
+        "update public.tasks set status = 'completed', updated_at = now() "
+        "where id in (select id from before) returning id"
+        "), ev as ("
+        "insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, actor_id, details) "
+        "select b.id, 'status_changed', b.status, 'completed', 'agent', "
+        "(select id from public.agents where agent_key = 'moa'), "
+        + lit(json.dumps(details, ensure_ascii=False)) + "::jsonb "
+        "from before b join upd u on u.id = b.id returning task_id"
+        ") select task_id::text as id from ev"
+    )
+    try:
+        return db.q(sql)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"뮤즈 검토 결과 기록 실패 {task_id[:8]}: {str(err)[:160]}")
+        return None
+
+
 def _is_timeout(entry, now, ttl):
     sent = _parse_dt(entry.get("sent_at"))
     if sent and now >= sent + timedelta(minutes=ttl):
@@ -684,6 +765,8 @@ def _register_new(db, candidate, now, dry, reserved, seen, result):
         "task_no": task_no, "block_id": block_id, "title": candidate["title"],
         "state": "sent", "sent_at": _iso(now), "notified": False,
     }
+    if candidate.get("task_id"):
+        entry["task_id"] = candidate["task_id"]
     if candidate.get("slot_start"):
         entry["slot_start"] = _iso(candidate["slot_start"])
     if reused:
@@ -729,6 +812,11 @@ def process_once(db, now=None, dry=False):
         if _on_sourcing():
             for row in fetch_sourcing_tasks(db) or []:
                 item = _src_payload(row, now)
+                if item:
+                    candidates.append(item)
+        if _on_review():
+            for row in fetch_review_tasks(db) or []:
+                item = _review_payload(row, now)
                 if item:
                     candidates.append(item)
 
@@ -824,15 +912,24 @@ def process_once(db, now=None, dry=False):
                         else:
                             if entry.get("slot_key"):
                                 _update_done_detail(db, entry, url, summary, now)
-                            insert_reply(db, "ruda",
-                                         f"✅ [모아 완료] {entry.get('task_no')} · {entry.get('title')} · 결과: {url or '(결과 링크 없음)'}",
-                                         None)
+                            if entry.get("kind") == "review":
+                                _record_review_result(db, entry, url, summary, now)
+                                body = (f"✅ [뮤즈 개발 검토 완료] {entry.get('task_no')} · {entry.get('title')} · "
+                                        f"결과: {url or '(결과 링크 없음)'}")
+                                if summary:
+                                    body += "\n" + summary[:800]
+                                insert_reply(db, "ruda", body, _review_task_id(entry) or None)
+                            else:
+                                insert_reply(db, "ruda",
+                                             f"✅ [모아 완료] {entry.get('task_no')} · {entry.get('title')} · 결과: {url or '(결과 링크 없음)'}",
+                                             None)
                             entry["state"] = "done"
                             entry["notified"] = True
                             entry["result_url"] = url
                             entry["result_summary"] = summary
                             entry["done_at"] = _iso(now)
-                            result["actions"].append({"type": "complete", "key": key, "url": url})
+                            result["actions"].append({"type": "complete", "key": key, "url": url,
+                                                      "kind": entry.get("kind") or ""})
                         continue
                 if _is_timeout(entry, now, ttl):
                     result["timeouts"].append(key)
@@ -841,9 +938,10 @@ def process_once(db, now=None, dry=False):
                     else:
                         if entry.get("slot_key"):
                             _update_timeout_detail(db, entry, now)
+                        is_review = entry.get("kind") == "review"
                         insert_reply(db, "ruda",
-                                     f"⚠️ [모아 지연] {entry.get('task_no')} · {entry.get('title')} — {ttl}분 안에 완료되지 않았습니다.",
-                                     None)
+                                     f"⚠️ [{'뮤즈 개발 검토 지연' if is_review else '모아 지연'}] {entry.get('task_no')} · {entry.get('title')} — {ttl}분 안에 완료되지 않았습니다.",
+                                     (_review_task_id(entry) or None) if is_review else None)
                         entry["state"] = "timeout"
                         entry["notified"] = True
                         entry["timeout_at"] = _iso(now)

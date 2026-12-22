@@ -37,6 +37,8 @@ def fetch_pending_task(db: DB) -> dict | None:
                       and e.details ? 'message_id') as from_messenger
       from public.tasks t
       where t.status = 'pending' and t.assignee in {TASK_ASSIGNEE_LIST_SQL}
+        and coalesce(t.description, '') not like '%[MUSE_REVIEW]%'
+        and coalesce(t.description, '') not like '%[MOA_REVIEW]%'
       order by t.created_at
       limit 1
     ) as x
