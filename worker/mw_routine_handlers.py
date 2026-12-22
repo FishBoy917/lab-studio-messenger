@@ -1683,6 +1683,99 @@ def handle_mini_night(ctx: dict) -> dict:
             "evidence": {"night_volume": 40, "detail": text}}
 
 
+# ================================================================ ⑫ 캐비넷 입고·만료 1회 점검 (2026-12-23 v2)
+def handle_cabinet_check(ctx: dict) -> dict:
+    """cabinet-check-0930 — 하루 1회 캐비넷 입고·만료 점검(만료 스윕 → 재고 집계 → 0건만 최대 1회 알림)."""
+    from mw_cabinet import cabinet_mode, expire_stale, stock_counts
+    db, now, run_date = ctx["db"], ctx["now"], str(ctx["run_date"])[:10]
+    slot_key = str(ctx.get("slot_key") or "cabinet-check-0930")
+    if not cabinet_mode():
+        return {"status": "skipped", "note": "캐비넷 모드 꺼짐 — 입고·만료 점검 건너뜀", "link": "",
+                "evidence": {"cabinet_mode": False}}
+    # 이전 시도에서 이미 알림을 보냈는지(schedule_runs.evidence.alerted) — 재시도 중복 발송 방지
+    prev = {}
+    try:
+        _rows = db.q("select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+                     "select coalesce(evidence, '{}'::jsonb) as evidence from public.schedule_runs "
+                     f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1 limit 1) x")
+        _data = _rows[0].get("rows") if isinstance(_rows, list) and _rows else []
+        if isinstance(_data, str):
+            _data = json.loads(_data)
+        prev = ((_data or [{}])[0].get("evidence") or {}) if _data else {}
+        if not isinstance(prev, dict):
+            prev = {}
+    except Exception as error:  # noqa: BLE001 — 이전 기록 조회 실패가 점검을 막지 않는다
+        log("WARN", f"cabinet_check 이전 기록 조회 실패: {str(error)[:140]}")
+        prev = {}
+    already_alerted = prev.get("alerted") is True
+
+    sweep = expire_stale(today=run_date)
+    stock = stock_counts(today=run_date)
+    chs = stock["channels"]
+    names = {"comma": "쉼표의자리", "commafinds": "쉼표 직구템"}
+    shortage = [ch for ch in ("comma", "commafinds") if not (chs[ch]["usable"] > 0)]
+    no_date = {ch: int(chs[ch].get("no_date") or 0) for ch in ("comma", "commafinds")}
+    no_date_total = sum(no_date.values())
+    checked_at = (now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)).isoformat(timespec="seconds")
+    note = (f"국내 {names['comma']} {chs['comma']['usable']}건 · 직구 {names['commafinds']} "
+            f"{chs['commafinds']['usable']}건 · 만료 정리 {sweep['expired_count']}건")
+    if no_date_total:
+        note += f" · 유효기간 빈 대기 {no_date_total}건"
+
+    alerted = already_alerted             # 실제 insert_reply 저장에 성공한 경우에만 True
+    alert_failed = False
+    if shortage and not already_alerted:  # 국내 또는 직구 0건일 때만 · 최대 1회 — 정상이면 침묵
+        alert = ("⚠️ [캐비넷 재고 부족] 오늘 점검 — " +
+                 " · ".join(f"{names[ch]} {chs[ch]['usable']}건" for ch in ("comma", "commafinds")) +
+                 f". 0건인 채널({', '.join(names[ch] for ch in shortage)})은 오늘 만들 상품이 없습니다. "
+                 "뮤즈 입고(매일 08:00)를 확인해 주세요.")
+        if no_date_total:
+            alert += f" 유효기간이 비어 있는 대기 상품 {no_date_total}건도 확인이 필요합니다."
+        try:
+            insert_reply(db, "ruda", alert, None)
+            alerted = True
+        except Exception as error:  # noqa: BLE001 — 저장 실패는 재시도로 이어 간다(유실 방지)
+            alert_failed = True
+            log("WARN", f"캐비넷 재고 부족 알림 저장 실패: {str(error)[:140]}")
+
+    payload = {"date": run_date, "checked_at": checked_at,
+               "comma": chs["comma"]["usable"], "commafinds": chs["commafinds"]["usable"],
+               "comma_ready": chs["comma"]["ready"], "commafinds_ready": chs["commafinds"]["ready"],
+               "duplicate": chs["comma"]["duplicate"] + chs["commafinds"]["duplicate"],
+               "no_date": no_date_total, "expired": sweep["expired_count"],
+               "shortage": shortage, "alert": alerted, "note": note}
+    try:
+        db.q("insert into public.lab_settings (key, value, updated_at, updated_by) values ("
+             "'cabinet.stock', " + lit(json.dumps(payload, ensure_ascii=False)) + "::jsonb, now(), 'cabinet_check') "
+             "on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by")
+    except Exception as error:  # noqa: BLE001 — 기록 실패가 점검을 막지 않는다
+        log("WARN", f"cabinet.stock 저장 실패: {str(error)[:140]}")
+
+    evidence = {"date": run_date, "checked_at": checked_at,
+                "stock": {"comma": chs["comma"]["usable"], "commafinds": chs["commafinds"]["usable"]},
+                "ready": {"comma": chs["comma"]["ready"], "commafinds": chs["commafinds"]["ready"]},
+                "no_date": no_date, "no_date_total": no_date_total,
+                "query_rows": {"expire": sweep.get("queried", 0),
+                               "comma": chs["comma"].get("queried", 0),
+                               "commafinds": chs["commafinds"].get("queried", 0)},
+                "expired": sweep["expired"], "expired_count": sweep["expired_count"],
+                "sweep_errors": sweep["errors"], "shortage": shortage, "alerted": alerted}
+    partial_note = ""
+    fail_cause = ""
+    if sweep["errors"]:
+        partial_note += f" · 만료 정리 실패 {len(sweep['errors'])}건(재시도)"
+        fail_cause = "cabinet_expire_partial"
+    if alert_failed:
+        partial_note += " · 재고 부족 알림 저장 실패(재시도)"
+        fail_cause = fail_cause or "cabinet_alert_failed"
+    if fail_cause:
+        evidence["failure_class"] = "transient"
+        evidence["fail_cause"] = fail_cause
+        return {"status": "partial", "note": note + partial_note, "link": "", "evidence": evidence}
+    evidence["failure_class"] = ""
+    evidence["fail_cause"] = ""
+    return {"status": "done", "note": note, "link": "", "evidence": evidence}
+
 # ================================================================ 등록표
 HANDLERS = {
     "ledger": handle_ledger,
@@ -1698,4 +1791,5 @@ HANDLERS = {
     "pre_source": handle_pre_source,
     "shop23": handle_shop23,
     "mini_night": handle_mini_night,
+    "cabinet_check": handle_cabinet_check,
 }
