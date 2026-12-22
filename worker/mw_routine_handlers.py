@@ -1177,12 +1177,11 @@ def handle_news(ctx: dict) -> dict:
     old_cut = (now - timedelta(days=30)).date().isoformat()
     seen = {k: v for k, v in seen.items() if str(v) >= old_cut}
     _save_json(seen_path, seen)
-    if fresh:
-        # 다음 회차 수집 하한 — 이번 회차 성공 시각 이후 새로 올라온 기사만 가져온다.
-        _save_json(last_run_path, {"last_run_at": now.isoformat()})
 
     if not items:
         _save_news_topics(topic_state)
+        if fresh:   # 다음 회차 수집 하한 — 이번 회차 성공 시각 이후 새로 올라온 기사만 가져온다.
+            _save_json(last_run_path, {"last_run_at": now.isoformat()})
         return {"status": "done", "note": f"새 뉴스 이슈 없음(필터 뒤 0건 · 제외 {len(dropped)}건)", "link": "",
                 "evidence": {"new": 0, "dropped": dropped[:12]}}
 
@@ -1317,6 +1316,8 @@ def handle_news(ctx: dict) -> dict:
                      f"  (제작회의 통과 {passed}건 → 제작 대기열 / 차단 {blocked}건{tail}{fb})", None)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
+    if fresh:   # 다음 회차 수집 하한 — 이번 회차 성공 시각 이후 새로 올라온 기사만 가져온다.
+        _save_json(last_run_path, {"last_run_at": now.isoformat()})
     note = (f"신규 후보 {len(fresh)}건 · 필터 제외 {len(dropped)}건 · 판독 {len(urgent_lines)}건 — "
             + " / ".join(urgent_lines)[:300])
     return {"status": "done", "note": note, "link": "",
