@@ -248,3 +248,150 @@ def mark_rejected(page_id, reason="") -> dict:
         }
     }
     return notion_call("PATCH", f"/v1/pages/{page_id}", body)
+def parse_shipping(text) -> dict:
+    """Parse shipping info from raw text into structured dict.
+    
+    Args:
+        text: Raw shipping info string like "배송비 3,000원 · 배송기간 2~3일 · 원산지 중국"
+    
+    Returns:
+        dict: {"shipping_fee": int|None, "delivery_days": str, "origin": str}
+    """
+    if not text:
+        return {"shipping_fee": None, "delivery_days": "", "origin": ""}
+    
+    parts = [p.strip() for p in re.split(r"[/·|\n]", text) if p.strip()]
+    result = {"shipping_fee": None, "delivery_days": "", "origin": ""}
+    
+    # Parse shipping fee
+    for part in parts:
+        if "배송비" in part or "무료" in part:
+            if "무료" in part:
+                result["shipping_fee"] = 0
+            else:
+                match = re.search(r"([0-9,]+)\s*원", part)
+                if match:
+                    result["shipping_fee"] = int(match.group(1).replace(",", ""))
+            break
+    
+    # Parse delivery days
+    for part in parts:
+        match = re.search(r"(당일|익일|즉시|오늘|내일|\d+\s*(?:~\s*\d+\s*)?(?:일|영업일))", part)
+        if match:
+            result["delivery_days"] = match.group(1)
+            break
+    
+    # Parse origin
+    for part in parts:
+        if "원산지" in part:
+            match = re.search(r"원산지\s*[:：]?\s*([^\n/·,|]+)", part)
+            if match:
+                result["origin"] = match.group(1).strip()
+                break
+        elif not result["origin"] and part not in ("배송비", "배송기간"):
+            result["origin"] = part.strip()
+    
+    return result
+
+
+def parse_detail(text) -> dict:
+    """Parse product details from raw text into structured sections.
+    
+    Args:
+        text: Raw detail text with sections like "핵심 스펙\n- Item 1\n- Item 2"
+    
+    Returns:
+        dict: {"specs": [...], "selling_points": [...], "cautions": [...]}
+    """
+    if not text:
+        return {"specs": [], "selling_points": [], "cautions": []}
+    
+    sections = {"specs": [], "selling_points": [], "cautions": []}
+    current_section = None
+    
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+            
+        # Detect section headers
+        if re.search(r"(스펙|상세\s*스펙|핵심\s*스펙|스펙\s*정보)", line):
+            current_section = "specs"
+            continue
+        elif re.search(r"(장점|소구점|핵심\s*포인트|특징)", line):
+            current_section = "selling_points"
+            continue
+        elif re.search(r"(주의|주의사항|단점|유의)", line):
+            current_section = "cautions"
+            continue
+            
+        # Parse bullet points
+        if line.startswith(("-", "•", "·", "*")) or re.match(r"\d+\.", line):
+            item = re.sub(r"^[-•·*\d.\s]+", "", line).strip()
+            if not item or "확인 필요" in item:
+                continue
+                
+            if current_section:
+                sections[current_section].append(item)
+            else:
+                sections["specs"].append(item)
+        elif current_section:
+            sections[current_section].append(line)
+        else:
+            sections["specs"].append(line)
+    
+    return sections
+
+
+def row_to_job_fields(row, image_paths) -> dict:
+    """Convert parsed cabinet row to job fields dict for production.
+    
+    Args:
+        row: Parsed cabinet row from parse_page()
+        image_paths: List of absolute paths to downloaded images
+    
+    Returns:
+        dict: Structured job fields with required keys
+    """
+    shipping = parse_shipping(row["shipping_raw"])
+    detail = parse_detail(row["detail_raw"])
+    
+    memo_parts = []
+    if row["summary"]:
+        memo_parts.append(row["summary"])
+    if row["price"]:
+        memo_parts.append(f"판매가 {int(row['price']):,}원")
+    if row["shipping_raw"]:
+        memo_parts.append(f"배송·원산지: {row['shipping_raw']}")
+    memo = " · ".join(memo_parts)[:400]
+    
+    images = [{"src": path, "kind": "product"} for path in image_paths] if image_paths else []
+    
+    return {
+        "channel": row["channel"],
+        "channel_name": row.get("channel_label", ""),
+        "topic": row["title"],
+        "memo": memo,
+        "link": row["link"],
+        "price": int(row["price"]) if row["price"] else None,
+        "cost": int(row["cost"]) if row["cost"] else None,
+        "hook": row["hook"],
+        "valid_until": row["valid_until"],
+        "cabinet_page_id": row["page_id"],
+        "shorts_type": "sale",
+        "shipping_fee": shipping["shipping_fee"],
+        "delivery_days": shipping["delivery_days"],
+        "origin": shipping["origin"],
+        "product_info": {
+            "specs": detail["specs"],
+            "selling_points": detail["selling_points"],
+            "cautions": detail["cautions"],
+            **shipping,
+            "cost": int(row["cost"]) if row["cost"] else None,
+        },
+        "pre_images": image_paths,
+        "images": images,
+        "image_kind": "product",
+        "sourcing_evidence": row["demand"],
+        "margin_rate": float(row["margin_rate"]) if row["margin_rate"] else None,
+    }
