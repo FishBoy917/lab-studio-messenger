@@ -22,11 +22,25 @@ from pathlib import Path
 from typing import Optional
 
 from mw_core import DB, log, lit
-from mw_channel_config import sourcing_categories, normalize_sourcing_category
+from mw_channel_config import sourcing_categories, normalize_sourcing_category, resale_exclude_match
 
 SOURCING_CHANNELS = ("comma", "commafinds")
 AFFILIATE_PLATFORMS = ("coupang", "aliexpress", "other")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,59}$")
+
+# 2026-12-22 SH-3: 사입 최상단 기준 — '확인 필요'·AI 면책문구 등 더미/플레이스홀더 즉시 불합격
+PLACEHOLDER_MARKERS = (
+    "확인 필요", "확인필요", "확인 후 기재", "미확인", "정보 없음", "알 수 없음", "옵션 참조", "추후 기재",
+    "해당사항 없음", "해당사항없음", "해당 없음", "해당없음",
+    "AI에 의해 생성", "AI 에 의해 생성", "AI에 의해 작성", "AI가 생성", "AI 생성", "생성형 AI",
+    "판매자 문의", "상세페이지 참조", "상품 상세 참조", "TBD", "N/A", "n/a",
+)
+SPEC_COPY_RE = re.compile(r"^(상품명|가격|평점|리뷰|구매|배송비|판매가|할인|링크|배송)\s*[:：]")
+
+
+def _placeholder_in(text) -> str:
+    s = str(text or "")
+    return next((m for m in PLACEHOLDER_MARKERS if m in s), "")
 
 
 def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
@@ -139,18 +153,26 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     norm["shipping_fee"] = shipping_fee
 
     shipping_days = (payload.get("shipping_days") or "").strip()
-    if not shipping_days:
-        errors.append("shipping_days")
+    _sd_ph = _placeholder_in(shipping_days)
+    if not shipping_days or _sd_ph:
+        errors.append("shipping_days" + (":placeholder:" + _sd_ph if _sd_ph else ""))
+    elif not re.search(r"\d|당일|익일|즉시|오늘|내일", shipping_days):
+        errors.append("shipping_days:not_real")
     norm["shipping_days"] = shipping_days
 
     origin = (payload.get("origin") or "").strip()
-    if not origin:
-        errors.append("origin")
+    _or_ph = _placeholder_in(origin)
+    if not origin or _or_ph:
+        errors.append("origin" + (":placeholder:" + _or_ph if _or_ph else ""))
     norm["origin"] = origin
 
-    # 3. 상세 정보 검증
-    specs = [s.strip() for s in payload.get("specs", []) if s.strip()]
-    if len(specs) < 1:
+    # 3. 상세 정보 검증 (2026-12-22 SH-3: 실제 스펙 3개 이상·플레이스홀더 즉시 불합격)
+    raw_specs = [str(s).strip() for s in (payload.get("specs") or []) if str(s).strip()]
+    _spec_ph = next((m for s in raw_specs for m in [_placeholder_in(s)] if m), "")
+    if _spec_ph:
+        errors.append("specs:placeholder:" + _spec_ph)
+    specs = [s for s in raw_specs if not _placeholder_in(s) and not SPEC_COPY_RE.match(s)]
+    if len(specs) < 3:
         errors.append("specs")
     norm["specs"] = specs
 
@@ -159,8 +181,12 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("selling_points")
     norm["selling_points"] = selling_points
 
-    cautions = [s.strip() for s in payload.get("cautions", []) if s.strip()]
-    if len(cautions) < 1:
+    raw_cautions = [str(s).strip() for s in (payload.get("cautions") or []) if str(s).strip()]
+    _cau_ph = next((m for s in raw_cautions for m in [_placeholder_in(s)] if m), "")
+    if _cau_ph:
+        errors.append("cautions:placeholder:" + _cau_ph)
+    cautions = list(dict.fromkeys([s for s in raw_cautions if not _placeholder_in(s)]))
+    if len(cautions) < 2:
         errors.append("cautions")
     norm["cautions"] = cautions
 
