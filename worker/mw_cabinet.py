@@ -417,3 +417,330 @@ def row_to_job_fields(row, image_paths) -> dict:
         "sourcing_evidence": row["demand"],
         "margin_rate": float(row["margin_rate"]) if row["margin_rate"] else None,
     }
+def image_candidates(urls) -> list[str]:
+    """Generate image candidate URLs from original URLs by adding variants.
+    
+    Args:
+        urls: List of original image URLs
+        
+    Returns:
+        List of unique candidate URLs (original + variants)
+    """
+    candidates = set()
+    for url in urls:
+        if not url:
+            continue
+        candidates.add(url)
+        
+        # Naver image variants (main_<n>/<id>(.N).jpg → .1.jpg~.5.jpg)
+        if "main_" in url and ".jpg" in url:
+            base = url.split(".jpg")[0]
+            for n in range(1, 6):
+                candidates.add(f"{base}.{n}.jpg")
+        
+        # AliExpress variants (/kf/<id>_... → /kf/<id>.(jpg|png|webp))
+        if "/kf/" in url and ("_jpg" in url or "_png" in url or "_webp" in url):
+            base = url.split("_")[0]
+            for ext in ["jpg", "png", "webp"]:
+                candidates.add(f"{base}.{ext}")
+        
+        # Remove .avif extension variants
+        if url.endswith(".avif"):
+            candidates.add(url.rsplit(".", 1)[0])
+    
+    return sorted(candidates)
+
+
+def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
+    """Download and validate product images from row's image_urls.
+    
+    Args:
+        row: Parsed cabinet row with image_urls and page_id
+        limit: Maximum number of images to download (default MAX_IMAGES)
+        fetch: Optional fetch function (url) -> bytes, defaults to urllib.request
+    
+    Returns:
+        dict: {
+            "ok": bool, 
+            "paths": [abs_paths], 
+            "rel": [hub-img/rel_paths],
+            "failed": [failed_urls],
+            "network_failed": [network_failed_urls],
+            "transient": bool,
+            "reason": str
+        }
+    """
+    result = {
+        "ok": False,
+        "paths": [],
+        "rel": [],
+        "failed": [],
+        "network_failed": [],
+        "transient": False,
+        "reason": ""
+    }
+    
+    if not row.get("image_urls"):
+        result["reason"] = "이미지 URL 없음"
+        return result
+    
+    if fetch is None:
+        def fetch(url):
+            req = urllib.request.Request(url, headers={"User-Agent": "lab-studio-cabinet/1.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.read()
+    
+    candidates = image_candidates(row["image_urls"])
+    os.makedirs("hub-img", exist_ok=True)
+    page_prefix = row["page_id"][:8]
+    
+    for url in candidates:
+        if len(result["paths"]) >= limit:
+            break
+            
+        try:
+            data = fetch(url)
+        except Exception:
+            result["network_failed"].append(url)
+            continue
+            
+        # Validate image size and magic bytes
+        size = len(data)
+        if size < 4000 or size > 3200000:
+            result["failed"].append(url)
+            continue
+            
+        magic = data[:4]
+        if magic.startswith(b"\xff\xd8"):  # JPEG
+            ext = "jpg"
+        elif magic.startswith(b"\x89PNG"):  # PNG
+            ext = "png"
+        elif magic.startswith(b"RIFF") and data[8:12] == b"WEBP":  # WebP
+            ext = "webp"
+        else:
+            result["failed"].append(url)
+            continue
+            
+        # Save image
+        n = len(result["paths"]) + 1
+        rel_path = f"hub-img/cab-{page_prefix}-{n}.{ext}"
+        abs_path = os.path.abspath(rel_path)
+        
+        try:
+            with open(abs_path, "wb") as f:
+                f.write(data)
+            result["paths"].append(abs_path)
+            result["rel"].append(rel_path)
+        except Exception:
+            result["failed"].append(url)
+            continue
+    
+    # Determine result status
+    if len(result["paths"]) >= MIN_IMAGES:
+        result["ok"] = True
+    elif result["network_failed"] and len(result["network_failed"]) == len(candidates):
+        result["transient"] = True
+        result["reason"] = f"이미지 다운로드 일시 오류 — {len(candidates)}장 모두 실패"
+    else:
+        result["reason"] = f"이미지 부족 — {len(result['paths'])}장 확보(최소 {MIN_IMAGES}장)"
+    
+    return result
+
+
+def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> dict:
+    """Recheck product price and stock status from source.
+    
+    Args:
+        row: Parsed cabinet row with title, link, price, cost, channel
+        tool: Optional tool function (name, params) -> dict, defaults to mw_sourcing_agent.browser_tool
+        tolerance_pct: Price tolerance percentage (default PRICE_TOLERANCE_PCT)
+        
+    Returns:
+        dict: {
+            "ok": bool,
+            "verdict": "ok|out_of_stock|price_changed|transient",
+            "observed_price": int|null,
+            "row_price": int|null,
+            "match_confidence": "certain|uncertain",
+            "margin_rate_new": float|null,
+            "source": "naver_shopping_search|fetch_page|aliexpress_product",
+            "reason": str,
+            "checked_at": str (ISO KST)
+        }
+    """
+    from mw_sourcing_agent import browser_tool  # Lazy import
+    
+    if tool is None:
+        tool = browser_tool
+    
+    from datetime import timedelta, timezone
+    
+    result = {
+        "ok": False,
+        "verdict": "transient",
+        "observed_price": None,
+        "row_price": row.get("price"),
+        "match_confidence": "uncertain",
+        "margin_rate_new": None,
+        "source": "",
+        "reason": "가격·재고 확인 실패",
+        "checked_at": datetime.datetime.now(timezone(timedelta(hours=9))).isoformat()
+    }
+    
+    if not row.get("link"):
+        return result
+    
+    # Aliexpress product check
+    if row.get("channel") == "commafinds" or "aliexpress" in row["link"].lower():
+        try:
+            data = tool("aliexpress_product", {"url": row["link"]})
+            if not data:
+                return result
+                
+            price = data.get("price_krw")
+            if not price and data.get("price") and data.get("currency"):
+                if data["currency"].lower() in ["krw", "원", "won"]:
+                    price = data["price"]
+                elif data["currency"].lower() == "usd":
+                    price = data["price"] * 1300  # Rough USD to KRW conversion
+            
+            if price:
+                result["observed_price"] = int(price)
+                result["match_confidence"] = "certain"
+                result["source"] = "aliexpress_product"
+                
+                # Check stock status
+                if any(m in str(data.get("stock_status", "")).lower() 
+                       for m in STOCK_OUT_MARKERS if m != "품절 임박"):
+                    result["verdict"] = "out_of_stock"
+                    result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
+                    return result
+                
+                # Check price change
+                row_price = row.get("price") or 0
+                if abs(price - row_price) / max(row_price, 1) > tolerance_pct / 100:
+                    cost = row.get("cost") or 0
+                    margin = round((price - cost) / max(price, 1) * 100, 1)
+                    result["margin_rate_new"] = margin
+                    
+                    if margin < MIN_MARGIN_PCT:
+                        result["verdict"] = "price_changed"
+                        result["reason"] = f"마진율 25% 미만 — 재확인가 {price:,}원·원가 {cost:,}원 (마진 {margin}%)"
+                    else:
+                        result["verdict"] = "price_changed"
+                        result["reason"] = f"가격 변동 — 캐비넷 {row_price:,}원 → 판매처 {price:,}원 ({result['checked_at'][:16]})"
+                    return result
+                
+                result["verdict"] = "ok"
+                result["reason"] = "가격·재고 확인 완료"
+                result["ok"] = True
+                return result
+        except Exception:
+            return result
+    
+    # Domestic product check (Naver shopping search)
+    try:
+        search_data = tool("naver_shopping_search", {"keyword": row["title"], "limit": 10})
+        if not search_data or not search_data.get("results"):
+            raise ValueError("No search results")
+            
+        # Find matching product by link_key or title_key
+        matched = None
+        for item in search_data["results"]:
+            item_link = item.get("link", "")
+            if link_key(item_link) == link_key(row["link"]):
+                matched = item
+                result["match_confidence"] = "certain"
+                break
+                
+            if title_key(item.get("title", "")) == title_key(row["title"]):
+                matched = item
+                result["match_confidence"] = "certain"
+                break
+        
+        if matched:
+            price = matched.get("price")
+            if price:
+                result["observed_price"] = int(price)
+                result["source"] = "naver_shopping_search"
+                
+                # Check stock status
+                if any(m in str(matched.get("stock_status", "")).lower() 
+                       for m in STOCK_OUT_MARKERS if m != "품절 임박"):
+                    result["verdict"] = "out_of_stock"
+                    result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
+                    return result
+                
+                # Check price change
+                row_price = row.get("price") or 0
+                if abs(price - row_price) / max(row_price, 1) > tolerance_pct / 100:
+                    cost = row.get("cost") or 0
+                    margin = round((price - cost) / max(price, 1) * 100, 1)
+                    result["margin_rate_new"] = margin
+                    
+                    if margin < MIN_MARGIN_PCT:
+                        result["verdict"] = "price_changed"
+                        result["reason"] = f"마진율 25% 미만 — 재확인가 {price:,}원·원가 {cost:,}원 (마진 {margin}%)"
+                    else:
+                        result["verdict"] = "price_changed"
+                        result["reason"] = f"가격 변동 — 캐비넷 {row_price:,}원 → 판매처 {price:,}원 ({result['checked_at'][:16]})"
+                    return result
+                
+                result["verdict"] = "ok"
+                result["reason"] = "가격·재고 확인 완료"
+                result["ok"] = True
+                return result
+    except Exception:
+        pass
+    
+    # Fallback to direct page fetch
+    try:
+        page_data = tool("fetch_page", {"url": row["link"]})
+        if not page_data:
+            return result
+            
+        # Check stock status from page text
+        page_text = (page_data.get("text") or "").lower()
+        if any(m in page_text for m in STOCK_OUT_MARKERS if m != "품절 임박"):
+            result["verdict"] = "out_of_stock"
+            result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
+            return result
+            
+        # Try to extract price from structured data or text
+        price = None
+        if page_data.get("data", {}).get("price"):
+            price = page_data["data"]["price"]
+            result["match_confidence"] = "certain"
+        else:
+            # Find first KRW price in text
+            match = re.search(r"[0-9][0-9,]{2,8}\s*원", page_text)
+            if match:
+                price = int(match.group().replace(",", "").replace("원", "").strip())
+                result["match_confidence"] = "uncertain"
+                
+        if price:
+            result["observed_price"] = price
+            result["source"] = "fetch_page"
+            
+            # Check price change
+            row_price = row.get("price") or 0
+            if abs(price - row_price) / max(row_price, 1) > tolerance_pct / 100:
+                cost = row.get("cost") or 0
+                margin = round((price - cost) / max(price, 1) * 100, 1)
+                result["margin_rate_new"] = margin
+                
+                if margin < MIN_MARGIN_PCT:
+                    result["verdict"] = "price_changed"
+                    result["reason"] = f"마진율 25% 미만 — 재확인가 {price:,}원·원가 {cost:,}원 (마진 {margin}%)"
+                else:
+                    result["verdict"] = "price_changed"
+                    result["reason"] = f"가격 변동 — 캐비넷 {row_price:,}원 → 판매처 {price:,}원 ({result['checked_at'][:16]})"
+                return result
+                
+            result["verdict"] = "ok"
+            result["reason"] = "가격·재고 확인 완료"
+            result["ok"] = True
+    except Exception:
+        pass
+    
+    return result
