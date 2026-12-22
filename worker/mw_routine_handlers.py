@@ -1537,6 +1537,11 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
     queued = []
     for ch, items in approved.items():
         for row in items:
+            # 2026-12-22: 빈칸·면책 표기 잔재 제거 — 사입 필수값이 비어 있으면 대기열 등록을 건너뛴다
+            if not (str(row.get("title") or "").strip() and str(row.get("shipping_days") or "").strip()
+                    and str(row.get("origin") or "").strip() and row.get("cost")):
+                log("WARN", "사전 소싱 대기열 건너뜀 — 사입 필수값 누락: " + str(row.get("slug") or row.get("id")))
+                continue
             imgs = [os.path.join(root, str(x).replace("/", os.sep)) for x in (row.get("images") or []) if str(x).strip()]
             fee = row.get("shipping_fee")
             j = lambda v: json.dumps(v, ensure_ascii=False)
@@ -1544,9 +1549,9 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
                     ("제휴", str(row.get("affiliate_platform") or "") + " · " + str(row.get("affiliate_url") or "")),
                     ("상품 이미지", ", ".join(imgs)), ("상세 스펙", j(row.get("specs"))),
                     ("핵심 소구점", j(row.get("selling_points"))), ("주의사항·단점", j(row.get("cautions"))),
-                    ("배송비", ("무료" if fee in (None, 0, "", "0") else str(fee) + "원") + " · 배송 소요일: " + (str(row.get("shipping_days") or "") or "확인 필요")),
-                    ("원산지", (str(row.get("origin") or "") or "확인 필요") + " · 인증: 확인 필요"),
-                    ("원가", (str(row.get("cost")) + "원") if row.get("cost") else "확인 필요"),
+                    ("배송비", ("무료" if fee in (None, 0, "", "0") else str(fee) + "원") + " · 배송 소요일: " + str(row.get("shipping_days") or "")),
+                    ("원산지", str(row.get("origin") or "")),
+                    ("원가", (str(row.get("cost")) + "원") if row.get("cost") else ""),
                     ("가격", str(row.get("price")) + "원")]
             desc = "[쇼핑 2채널 사전 소싱 합격 — " + CHANNELS[ch]["name"] + "]\n" + "\n".join(k + ": " + v for k, v in meta)
             title = "[영상제작] " + CHANNELS[ch]["name"] + " — " + str(row.get("title") or "")[:80]

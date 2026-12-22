@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+import re
+
 CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
 DEFAULT_CHANNEL = "vector"
 DEFAULT_IMAGE_CHANNEL = "gakkeum"
@@ -259,28 +261,185 @@ RESALE_EXCLUDE_KEYWORDS = {
         "모조품", "짝퉁", "레플리카", "가품", "총기", "도검", "마약", "대마", "화약", "폭죽",
         "인화성", "부탄", "가스통", "리튬배터리", "보조배터리",
     ),
+    # 2026-12-22 대표님 확정("다 포함 해야 실제 사입 시 적용되지 않을까요? 나중을 위한 실전 연습이니") — 추가 4분류
+    "상온식품·음료": (
+        "과자", "스낵", "초콜릿", "젤리", "사탕", "캔디", "빵", "케이크", "쿠키", "라면", "컵라면",
+        "우동", "국수", "파스타", "쌀", "잡곡", "견과류", "시리얼", "음료", "음료수", "탄산", "주스",
+        "커피", "원두", "티백", "녹차", "홍차", "양념", "소스", "간장", "고추장", "된장", "참기름",
+        "식용유", "통조림", "참치캔", "햄", "소시지", "육포", "식품", "먹거리",
+    ),
+    "반려동물_사료·간식": (
+        "강아지사료", "고양이사료", "펫사료", "반려견사료", "반려묘사료", "애견사료", "사료",
+        "강아지간식", "고양이간식", "펫간식", "반려견간식", "애견간식", "개껌", "츄르", "캣닙", "트릿",
+    ),
+    "KC인증·전열·유아": (
+        "전기장판", "온수매트", "전기요", "히터", "온풍기", "난방기", "헤어드라이기", "고데기", "전기포트",
+        "멀티탭", "충전기", "어댑터", "콘센트", "전자레인지", "유아용", "아기용", "신생아", "젖병",
+        "이유식", "쪽쪽이", "카시트", "유모차", "아기띠", "보행기", "유아완구", "어린이완구", "장난감",
+    ),
+    "파손·고위험_화장품": (
+        "유리컵", "유리병", "와인글라스", "거울", "전신거울", "대형가구", "장롱", "침대", "매트리스",
+        "소파", "냉장고", "세탁기", "건조기", "TV", "향수", "스킨케어", "로션", "에센스", "앰플",
+        "세럼", "립스틱", "립밤", "파운데이션", "쿠션팩트", "자외선차단제", "선크림", "마스크팩",
+    ),
 }
-# 오탐 방지 — 이 문구들은 매칭 전에 지운다(예: 와인잔·김치냉장고·냉동실 정리함)
+# 오탐 방지 — 이 문구들은 매칭 전에 지운다(예: 와인잔·냉동실 정리함·커피머신·사료통)
+# 2026-12-22 추가 4분류 예외 — 꼭 필요한 것만. *긴 문구를 먼저 둔다(앞 문구가 지워지면 뒤가 안 걸림)*
 RESALE_EXCLUDE_ALLOW = (
     "와인잔", "와인오프너", "와인거치대", "와인랙", "와인스토퍼", "소주잔", "맥주잔", "위스키잔",
-    "병따개", "김치냉장고", "냉장고", "냉동실", "냉동고",
+    "병따개", "냉동실", "냉동고",
+    # 상온식품·음료 예외 (주방용품·조리기구)
+    "커피머신", "커피포트", "커피그라인더", "커피메이커", "원두분쇄기", "커피잔", "커피컵", "빵칼",
+    "라면포트", "식용유통", "양념통", "소스통", "티백보관함", "쌀통", "밀폐용기",
+    # 반려동물_사료·간식 예외 (그릇·통·간식볼)
+    "사료그릇", "사료통", "간식주머니", "간식통", "간식볼", "햄스터장난감", "햄스터",
+    # KC인증·전열·유아 예외 (반려동물 장난감은 유아 장난감이 아니다)
+    "강아지장난감", "반려견장난감", "고양이장난감", "반려묘장난감", "펫장난감", "애견장난감", "반려동물장난감",
+    # 파손·고위험_화장품 예외 (대형가전 액세서리 — 가전 본체만 차단)
+    "냉장고정리함", "냉장고정리대", "냉장고정리", "냉장고선반", "냉장고수납", "냉장고커버",
+    "냉장고걸이", "냉장고포켓", "냉장고타트", "보조거울",
 )
+# 분류별 추가 예외 — 다른 분류 키워드가 우연히 걸리는 것을 그 분류에서만 막는다
+# (예: '냉장고'는 신선·냉동식품의 '냉장/김치'에는 걸리지 않게 하고, '파손·고위험_화장품'에서 차단)
+RESALE_EXCLUDE_ALLOW_BY_CAT = {
+    "신선·냉동식품": ("김치냉장고", "냉장고"),
+}
 
 
 def resale_exclude_match(text: str = "") -> str:
     """사입 불가 품목 키워드 매칭 — '분류:키워드' 반환, 없으면 ''. (소문자·공백 제거 후 부분 문자열 매칭)"""
-    t = str(text or "").lower()
-    for _allow in RESALE_EXCLUDE_ALLOW:
-        t = t.replace(str(_allow).lower(), "")
-    t = t.replace(" ", "")
-    if not t:
+    raw = str(text or "").lower().replace(" ", "")
+    if not raw:
         return ""
+    base = raw
+    for _allow in RESALE_EXCLUDE_ALLOW:
+        base = base.replace(str(_allow).lower().replace(" ", ""), "")
     for _cat, _kws in RESALE_EXCLUDE_KEYWORDS.items():
+        t = base
+        for _allow in RESALE_EXCLUDE_ALLOW_BY_CAT.get(_cat, ()):
+            t = t.replace(str(_allow).lower().replace(" ", ""), "")
+        if not t:
+            continue
         for _kw in _kws:
             _k = str(_kw).lower().replace(" ", "")
             if _k and _k in t:
                 return _cat + ":" + _kw
     return ""
+
+
+# ---------------------------------------------------------------- 2026-12-22 쇼츠 구분: 상품판매쇼츠(sale) / 상품안내쇼츠(guide)
+# 대표님 지시: "내부적으로 쇼츠 구분이 없는 것 같음(상품안내쇼츠,상품판매쇼츠), 판매용쇼츠 경우 이미지 4장,
+# 상세페이지용 스펙 필요, 설명용쇼츠 동일, 활용성 안내" — 판정 로직을 이 한 곳에 집중한다.
+SHORTS_TYPES = ("sale", "guide")                 # sale = 상품판매쇼츠 / guide = 상품안내쇼츠
+SHORTS_TYPE_LABELS = {"sale": "상품판매쇼츠", "guide": "상품안내쇼츠"}
+SHORTS_COMMON_REQ = {"min_images": 4, "require_specs": True, "min_specs": 3, "crop_mode": "pad_full"}
+SHORTS_TYPE_REQ = {
+    "sale": {"require_cost": True, "require_origin": True, "require_shipping_days": True,
+             "min_cautions": 2, "require_resale_exclude_pass": True},
+    "guide": {"require_usage_guide": True, "min_usage_guide": 1},
+}
+# '확인 필요'·AI 면책문구 등 더미/플레이스홀더 (mw_sourcing_store.PLACEHOLDER_MARKERS 와 같은 목록)
+SHORTS_PLACEHOLDER_MARKERS = (
+    "확인 필요", "확인필요", "확인 후 기재", "미확인", "정보 없음", "알 수 없음", "옵션 참조", "추후 기재",
+    "해당사항 없음", "해당사항없음", "해당 없음", "해당없음",
+    "AI에 의해 생성", "AI 에 의해 생성", "AI에 의해 작성", "AI가 생성", "AI 생성", "생성형 AI",
+    "판매자 문의", "상세페이지 참조", "상품 상세 참조", "TBD", "N/A", "n/a",
+)
+SHORTS_SPEC_COPY_RE = re.compile(r"^(상품명|가격|평점|리뷰|구매|배송비|판매가|할인|링크|배송)\s*[:：]")
+
+
+def normalize_shorts_type(value) -> str:
+    """쇼츠 유형 정규화 — 빈 값은 기존 호환 기본값 'sale'."""
+    return str(value or "").strip().lower() or "sale"
+
+
+def _shorts_text_list(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        value = [str(value)]
+    return [str(x).strip() for x in value if str(x).strip()]
+
+
+def _shorts_placeholder_in(text) -> str:
+    s = str(text or "")
+    return next((m for m in SHORTS_PLACEHOLDER_MARKERS if m in s), "")
+
+
+def validate_shorts_payload(shorts_type: str = "sale", payload: dict = None) -> dict:
+    """상품판매쇼츠(sale)·상품안내쇼츠(guide) 필수 요건 판정 — 공통 + 유형별.
+
+    공통(SHORTS_COMMON_REQ): 이미지 4장 이상 · 상세페이지용 실제 스펙 3개 이상(빈칸·확인 필요·AI면책 금지) · pad_full.
+    sale: 원가(cost) · 원산지(origin) · 배송일(shipping_days) · 주의사항(cautions) 2개 이상 · 사입 불가 품목 통과.
+    guide: 위 공통 + 활용성 안내(usage_guide: 어디에·어떻게 쓰는지 1개 이상, 빈칸·면책 금지).
+    반환: {"ok": bool, "shorts_type": str, "missing": [str]}
+    """
+    p = payload if isinstance(payload, dict) else {}
+    raw_type = shorts_type if shorts_type not in (None, "") else p.get("shorts_type")
+    st = normalize_shorts_type(raw_type)
+    missing = []
+    if st not in SHORTS_TYPES:
+        return {"ok": False, "shorts_type": st, "missing": ["shorts_type"]}
+
+    # --- 공통 ---
+    crop = str(p.get("crop_mode") or SHORTS_COMMON_REQ["crop_mode"]).strip().lower()
+    if crop != SHORTS_COMMON_REQ["crop_mode"]:
+        missing.append("crop_mode")
+    images = _shorts_text_list(p.get("images"))
+    if len(images) < int(SHORTS_COMMON_REQ["min_images"]):
+        missing.append("images")
+    raw_specs = _shorts_text_list(p.get("specs"))
+    spec_ph = next((m for s in raw_specs for m in [_shorts_placeholder_in(s)] if m), "")
+    if spec_ph:
+        missing.append("specs:placeholder:" + spec_ph)
+    specs = [s for s in raw_specs if not _shorts_placeholder_in(s) and not SHORTS_SPEC_COPY_RE.match(s)]
+    if len(specs) < int(SHORTS_COMMON_REQ["min_specs"]):
+        missing.append("specs")
+
+    # --- 유형별 ---
+    req = SHORTS_TYPE_REQ[st]
+    if st == "sale":
+        c = p.get("cost")
+        try:
+            cost_ok = (not isinstance(c, bool)) and c is not None and int(c) >= 1
+        except (TypeError, ValueError):
+            cost_ok = False
+        if not cost_ok:
+            missing.append("cost")
+        origin = str(p.get("origin") or "").strip()
+        o_ph = _shorts_placeholder_in(origin)
+        if not origin or o_ph:
+            missing.append("origin" + (":placeholder:" + o_ph if o_ph else ""))
+        sd = str(p.get("shipping_days") or "").strip()
+        sd_ph = _shorts_placeholder_in(sd)
+        if not sd or sd_ph:
+            missing.append("shipping_days" + (":placeholder:" + sd_ph if sd_ph else ""))
+        elif not re.search(r"\d|당일|익일|즉시|오늘|내일", sd):
+            missing.append("shipping_days:not_real")
+        raw_cautions = _shorts_text_list(p.get("cautions"))
+        cau_ph = next((m for s in raw_cautions for m in [_shorts_placeholder_in(s)] if m), "")
+        if cau_ph:
+            missing.append("cautions:placeholder:" + cau_ph)
+        cautions = list(dict.fromkeys([s for s in raw_cautions if not _shorts_placeholder_in(s)]))
+        if len(cautions) < int(req["min_cautions"]):
+            missing.append("cautions")
+        hit = resale_exclude_match(" ".join([str(p.get("title") or ""), str(p.get("subtitle") or ""),
+                                             str(p.get("category") or "")]))
+        if hit:
+            missing.append("resale_excluded:" + hit)
+    elif st == "guide":
+        raw_usage = _shorts_text_list(p.get("usage_guide"))
+        ug_ph = next((m for s in raw_usage for m in [_shorts_placeholder_in(s)] if m), "")
+        if ug_ph:
+            missing.append("usage_guide:placeholder:" + ug_ph)
+        usage = [s for s in raw_usage if not _shorts_placeholder_in(s)]
+        if len(usage) < int(req["min_usage_guide"]):
+            missing.append("usage_guide")
+
+    missing = list(dict.fromkeys(missing))
+    return {"ok": not missing, "shorts_type": st, "missing": missing}
 SOURCING_CATEGORY_DATALAB = {                 # 네이버 데이터랩 분야별 인기검색어 분야 cid
     "올리브영 뷰티": "50000002",              # 화장품/미용
     "캠핑/아웃도어": "50000007",              # 스포츠/레저

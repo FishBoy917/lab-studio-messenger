@@ -22,20 +22,19 @@ from pathlib import Path
 from typing import Optional
 
 from mw_core import DB, log, lit
-from mw_channel_config import sourcing_categories, normalize_sourcing_category, resale_exclude_match
+from mw_channel_config import (
+    sourcing_categories, normalize_sourcing_category,
+    SHORTS_PLACEHOLDER_MARKERS, SHORTS_SPEC_COPY_RE, normalize_shorts_type, validate_shorts_payload,
+)
 
 SOURCING_CHANNELS = ("comma", "commafinds")
 AFFILIATE_PLATFORMS = ("coupang", "aliexpress", "other")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,59}$")
 
 # 2026-12-22 SH-3: 사입 최상단 기준 — '확인 필요'·AI 면책문구 등 더미/플레이스홀더 즉시 불합격
-PLACEHOLDER_MARKERS = (
-    "확인 필요", "확인필요", "확인 후 기재", "미확인", "정보 없음", "알 수 없음", "옵션 참조", "추후 기재",
-    "해당사항 없음", "해당사항없음", "해당 없음", "해당없음",
-    "AI에 의해 생성", "AI 에 의해 생성", "AI에 의해 작성", "AI가 생성", "AI 생성", "생성형 AI",
-    "판매자 문의", "상세페이지 참조", "상품 상세 참조", "TBD", "N/A", "n/a",
-)
-SPEC_COPY_RE = re.compile(r"^(상품명|가격|평점|리뷰|구매|배송비|판매가|할인|링크|배송)\s*[:：]")
+# (2026-12-22 쇼츠 구분 패치 — 목록은 mw_channel_config.SHORTS_PLACEHOLDER_MARKERS 한 곳에서 관리)
+PLACEHOLDER_MARKERS = SHORTS_PLACEHOLDER_MARKERS
+SPEC_COPY_RE = SHORTS_SPEC_COPY_RE
 
 
 def _placeholder_in(text) -> str:
@@ -100,10 +99,12 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     norm["emoji"] = payload.get("emoji", "").strip()
     norm["badge"] = payload.get("badge", "").strip()
 
-    # 2026-12-22 SH-3R: 사입 불가 품목 하드 제외 — SOURCING_CATEGORY_FREE 여부와 무관(제목+부제+카테고리)
-    _resale_hit = resale_exclude_match(" ".join([title, norm.get("subtitle") or "", str(norm.get("category") or "")]))
-    if _resale_hit:
-        errors.append("resale_excluded:" + _resale_hit)
+    # 2026-12-22 쇼츠 구분 — 기본값 'sale'(상품판매쇼츠)로 기존 호출 100% 하위 호환, 'guide' = 상품안내쇼츠
+    shorts_type = normalize_shorts_type(payload.get("shorts_type"))
+    norm["shorts_type"] = shorts_type
+
+    # 2026-12-22 SH-3R: 사입 불가 품목 하드 제외 — 판정은 validate_shorts_payload(sale) 한 곳에서 한다
+    # (공통·유형별 필수값·사입 불가 품목까지 아래 validate_shorts_payload 호출에서 errors에 합쳐진다)
 
     # 2. 가격 정보 검증
     price = 0
@@ -129,15 +130,18 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
 
     try:
         if payload.get("cost") is None:
-            errors.append("cost")
+            if shorts_type == "sale":
+                errors.append("cost")
+            norm["cost"] = 0
         else:
             cost = int(payload["cost"])
-            if cost < 1:
-                errors.append("cost")
-            elif cost > price:
-                errors.append("cost>price")
-            elif cost == price and payload.get("margin_mode") != "affiliate":
-                errors.append("cost==price")
+            if shorts_type == "sale":
+                if cost < 1:
+                    errors.append("cost")
+                elif cost > price:
+                    errors.append("cost>price")
+                elif cost == price and payload.get("margin_mode") != "affiliate":
+                    errors.append("cost==price")
             norm["cost"] = cost
     except (ValueError, TypeError):
         errors.append("cost")
@@ -157,18 +161,21 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("shipping_fee")
     norm["shipping_fee"] = shipping_fee
 
+    # 사입 기준(배송일·원산지·주의사항 2개↑)은 상품판매쇼츠(sale) 필수 — 상품안내쇼츠(guide)는 선택
     shipping_days = (payload.get("shipping_days") or "").strip()
-    _sd_ph = _placeholder_in(shipping_days)
-    if not shipping_days or _sd_ph:
-        errors.append("shipping_days" + (":placeholder:" + _sd_ph if _sd_ph else ""))
-    elif not re.search(r"\d|당일|익일|즉시|오늘|내일", shipping_days):
-        errors.append("shipping_days:not_real")
+    if shorts_type == "sale":
+        _sd_ph = _placeholder_in(shipping_days)
+        if not shipping_days or _sd_ph:
+            errors.append("shipping_days" + (":placeholder:" + _sd_ph if _sd_ph else ""))
+        elif not re.search(r"\d|당일|익일|즉시|오늘|내일", shipping_days):
+            errors.append("shipping_days:not_real")
     norm["shipping_days"] = shipping_days
 
     origin = (payload.get("origin") or "").strip()
-    _or_ph = _placeholder_in(origin)
-    if not origin or _or_ph:
-        errors.append("origin" + (":placeholder:" + _or_ph if _or_ph else ""))
+    if shorts_type == "sale":
+        _or_ph = _placeholder_in(origin)
+        if not origin or _or_ph:
+            errors.append("origin" + (":placeholder:" + _or_ph if _or_ph else ""))
     norm["origin"] = origin
 
     # 3. 상세 정보 검증 (2026-12-22 SH-3: 실제 스펙 3개 이상·플레이스홀더 즉시 불합격)
@@ -181,17 +188,18 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
         errors.append("specs")
     norm["specs"] = specs
 
-    selling_points = [s.strip() for s in payload.get("selling_points", []) if s.strip()]
-    if len(selling_points) < 3:
+    selling_points = [str(s).strip() for s in (payload.get("selling_points") or []) if str(s).strip()]
+    if shorts_type == "sale" and len(selling_points) < 3:
         errors.append("selling_points")
     norm["selling_points"] = selling_points
 
     raw_cautions = [str(s).strip() for s in (payload.get("cautions") or []) if str(s).strip()]
-    _cau_ph = next((m for s in raw_cautions for m in [_placeholder_in(s)] if m), "")
-    if _cau_ph:
-        errors.append("cautions:placeholder:" + _cau_ph)
+    if shorts_type == "sale":
+        _cau_ph = next((m for s in raw_cautions for m in [_placeholder_in(s)] if m), "")
+        if _cau_ph:
+            errors.append("cautions:placeholder:" + _cau_ph)
     cautions = list(dict.fromkeys([s for s in raw_cautions if not _placeholder_in(s)]))
-    if len(cautions) < 2:
+    if shorts_type == "sale" and len(cautions) < 2:
         errors.append("cautions")
     norm["cautions"] = cautions
 
@@ -221,7 +229,26 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     norm["affiliate_platform"] = payload.get("affiliate_platform")
 
     # 6. 소싱 근거 (선택)
-    norm["sourcing_evidence"] = payload.get("sourcing_evidence", {})
+    # 2026-12-22 쇼츠 구분은 DB 컬럼 추가 없이 기존 sourcing_evidence jsonb에 함께 저장한다.
+    _ev = payload.get("sourcing_evidence", {})
+    _ev = dict(_ev) if isinstance(_ev, dict) else {}
+    _ev["shorts_type"] = shorts_type
+    if shorts_type == "guide":
+        _raw_ug = payload.get("usage_guide")
+        if _raw_ug is None:
+            _raw_ug = []
+        elif isinstance(_raw_ug, str):
+            _raw_ug = [_raw_ug]
+        norm["usage_guide"] = [str(x).strip() for x in _raw_ug if str(x).strip()]
+        if norm["usage_guide"]:
+            _ev["usage_guide"] = norm["usage_guide"]
+    norm["sourcing_evidence"] = _ev
+
+    # 2026-12-22 쇼츠 공통(이미지 4장·실제 스펙 3개·pad_full)·유형별(sale 사입 기준 / guide 활용성 안내)
+    # 필수 요건 판정은 mw_channel_config.validate_shorts_payload 한 곳에서만 한다.
+    _shorts = validate_shorts_payload(shorts_type, payload)
+    errors.extend(_shorts.get("missing") or [])
+    errors = list(dict.fromkeys(errors))
 
     # 정규화된 데이터에 고정값 추가
     norm["detail_status"] = "full"
