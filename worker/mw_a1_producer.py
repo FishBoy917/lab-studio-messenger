@@ -1339,6 +1339,20 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     script = _apply_mandatory_line(script, mandatory_line)
+    # 2026-12-22: 캐비넷 상품은 대본 뒤 1회 라이트 판정(대본·3초 훅·사진 배치) — 차단은 '편집 문제'(재제작 1회)
+    if str(job.get("cabinet_page_id") or "").strip() and not bypass_meeting and int(revision_round or 0) == 0:
+        from mw_a1_meeting import shop_script_fit_check
+        fit = shop_script_fit_check(job, conf, script, custom_pre, str(job.get("hook") or ""))
+        if fit.get("result") != "pass":
+            _unavail = fit.get("model") == "unavailable"
+            _retry = False if _unavail else _cabinet_edit_retry_or_reject(
+                job, "제작회의(대본·훅·사진) 차단 — " + "; ".join(fit.get("reasons") or []))
+            return {"ok": False, "reason": "meeting_blocked", "meeting": fit, "job": job,
+                    "channel": conf["key"], "topic": topic,
+                    "failure_class": "transient" if _unavail else "deterministic",
+                    "fail_cause": "meeting_unavailable" if _unavail else ("edit_issue" if _retry else "meeting_blocked"),
+                    "cabinet_edit_retry": bool(_retry)}
+        job["meeting"] = fit
     if conf["key"] == "nyunkkambbak" and job.get("chart_type"):
         script["chart_type"] = job["chart_type"]
     if job.get("news_infographic"):
