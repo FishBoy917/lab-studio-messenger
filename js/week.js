@@ -159,7 +159,9 @@ function fmtTs(iso) {
   } catch (_) { return d.toISOString().replace('T', ' ').slice(5, 16); }
 }
 function shortTitle(t) {
-  const s = String(t || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  let s = String(t || '').trim();
+  // 2026-12-22(#76072): '(홍보)'·'(1차)' 같은 짧은 구분 괄호는 화면에 남긴다 — 그 밖의 끝 괄호만 정리.
+  if (!/\((?:홍보|\d+차)\)$/.test(s)) s = s.replace(/\s*\([^)]*\)\s*$/, '').trim();
   return s.length > 26 ? s.slice(0, 25) + '…' : s;
 }
 

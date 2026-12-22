@@ -250,9 +250,28 @@ try:
     idx = (HERE.parent / "index.html").read_text(encoding="utf-8")
     check("최상단 배지 1개만 유지(별도 배지 추가 없음)", idx.count('id="live"') == 1)
     check("상세 팝오버 요소 존재", 'id="live-pop"' in idx)
-    check("캐시 버프 — main.js?v=64", "./js/main.js?v=64" in idx)
+    check("캐시 버프 — main.js?v=65", "./js/main.js?v=65" in idx)
     check("캐시 버프 — base.css?v=2", "css/base.css?v=2" in idx)
 
+    # --- shortTitle: '(홍보)'·'(N차)' 짧은 구분 괄호 보존 (#76072) ---
+    week_js = (js_dir / "week.js").read_text(encoding="utf-8")
+    m_st = re.search(r"if \(!/(.+?)/\.test\(s\)\) s = s\.replace\(/(.+?)/, ''\)", week_js)
+    check("week.js shortTitle 보존 가드 존재", bool(m_st))
+    if m_st:
+        guard_re = re.compile(m_st.group(1))
+        strip_re = re.compile(m_st.group(2))
+        def _short_title(t):
+            s = str(t or "").strip()
+            if not guard_re.search(s):
+                s = strip_re.sub("", s).strip()
+            return (s[:25] + "…") if len(s) > 26 else s
+        check("shortTitle('눈깜빡(홍보)') == '눈깜빡(홍보)'", _short_title("눈깜빡(홍보)") == "눈깜빡(홍보)", _short_title("눈깜빡(홍보)"))
+        check("shortTitle('이슈(1차)') == '이슈(1차)'", _short_title("이슈(1차)") == "이슈(1차)", _short_title("이슈(1차)"))
+        check("shortTitle 일반 끝 괄호는 기존대로 정리", _short_title("제목 (부가 설명)") == "제목", _short_title("제목 (부가 설명)"))
+    sb = (js_dir / "schedule-bridge.js").read_text(encoding="utf-8")
+    mj = (js_dir / "main.js").read_text(encoding="utf-8")
+    check("캐시 버프 — week.js?v=13", "./week.js?v=13" in sb)
+    check("캐시 버프 — schedule-bridge.js?v=11", "./schedule-bridge.js?v=11" in mj)
     # 모든 import 가 같은 버전 URL 을 쓰도록(모듈 중복 로드 방지) 일관성 확인
     refs = {}
     for path in js_dir.glob("*.js"):
