@@ -903,6 +903,78 @@ def test_p4_producer_prompt_and_gate():
           f"g0={str(g0)[:120]} g1={str(g1)[:120]} gu={str(gu)[:120]} rej={rej}")
 
 
+def test_p4_produce_edit_retry():
+    """P4-8c. produce_video empty_cut·mark_fail — 편집 문제 재제작 1회·반복 탈락·비캐비넷 무변화"""
+    import mw_a1_producer as P
+    import mw_a1_meeting as MT
+    import mw_a1_images as IMG
+
+    class FakeDB:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return []
+
+    script = {"title": "테스트 상품", "scenes": [
+        {"text": "1번", "tts": "첫 장면", "image_query": "q1"},
+        {"text": "2번 구분", "tts": "둘째 장면", "image_query": "q2"}]}
+    fit_pass = {"result": "pass", "checks": {}, "reasons": [], "model": "gemini:x", "stage": "shop_script"}
+    rej = []
+    j0 = {"channel": "comma", "topic": "테스트 상품", "cabinet_page_id": "pid-9", "cabinet_edit_retry": 0}
+    j1 = {**j0, "cabinet_edit_retry": 1}
+
+    def produce(job, images):
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "v.mp4"
+            mp4.write_bytes(b"0" * 4096)
+            with patch.object(C, "mark_used", return_value=None), \
+                 patch.object(P, "compose_script", return_value=(dict(script), "test")), \
+                 patch.object(MT, "shop_script_fit_check", return_value=fit_pass), \
+                 patch.object(IMG, "ensure_scene_images", return_value=images), \
+                 patch.object(IMG, "verify_scene_images", return_value=images), \
+                 patch.object(IMG, "check_scene_duplicates", return_value=[]), \
+                 patch.object(P, "render_video", return_value=(mp4, {}, {}, "", images)), \
+                 patch.object(P, "ffprobe_duration", return_value=18.0), \
+                 patch.object(P, "record_tts_calib", return_value=None), \
+                 patch.object(P, "make_thumbnail", return_value=mp4), \
+                 patch.object(P, "upload_to_storage", return_value="https://example.com/v.mp4"), \
+                 patch.object(P, "audit_video", return_value={"overall": "fail", "model": "test"}), \
+                 patch.object(C, "mark_rejected", side_effect=lambda pid, reason="": rej.append((pid, reason))):
+                return P.produce_video(FakeDB(), dict(job), meeting={"result": "pass", "checks": {}})
+
+    # ① empty_cut — 첫 실패→재제작 예약(True·탈락 없음) / 반복 실패→탈락(False)
+    empty_imgs = [{"path": "/no/such/file.jpg", "source": "pool", "match": "custom_ok", "custom": True}] * 2
+    ec0 = produce(j0, empty_imgs)
+    okA = (ec0.get("reason") == "empty_cut" and ec0.get("cabinet_edit_retry") is True
+           and ec0.get("fail_cause") == "edit_issue" and len(rej) == 0)
+    ec1 = produce(j1, empty_imgs)
+    okB = (ec1.get("cabinet_edit_retry") is False and ec1.get("fail_cause") == "empty_cut"
+           and len(rej) == 1 and rej[0][0] == "pid-9" and "empty_cut" in rej[0][1])
+    check("P4 empty_cut 재제작 1회/반복 탈락", okA and okB,
+          f"ec0={str(ec0)[:140]} ec1={str(ec1)[:140]} rej={rej}")
+
+    # ② mark_fail — 캐비넷 재제작 1회/반복 탈락 · 비캐비넷은 동작 변화 0(cabinet_edit_retry=False·fail_cause 유지)
+    with tempfile.TemporaryDirectory() as td2:
+        seen = []
+        for i in range(2):
+            p = Path(td2) / ("s%d.jpg" % i)
+            p.write_bytes(b"\xff\xd8\xff" + b"0" * 5000)
+            seen.append({"path": str(p), "source": "pool", "match": "custom_ok", "custom": True})
+        m0 = produce(j0, seen)
+        okC = (m0.get("reason") == "mark_fail" and m0.get("cabinet_edit_retry") is True
+               and m0.get("fail_cause") == "edit_issue" and len(rej) == 1)
+        m1 = produce(j1, seen)
+        okD = (m1.get("cabinet_edit_retry") is False and m1.get("fail_cause") == "mark_fail"
+               and len(rej) == 2 and "mark_fail" in rej[1][1])
+        mn = produce({"channel": "comma", "topic": "테스트 상품"}, seen)
+        okE = (mn.get("reason") == "mark_fail" and mn.get("cabinet_edit_retry") is False
+               and mn.get("fail_cause") == "mark_fail" and len(rej) == 2)
+    check("P4 mark_fail 재제작 1회/반복 탈락/비캐비넷 무변화", okC and okD and okE,
+          f"m0={str(m0)[:120]} m1={str(m1)[:120]} mn={str(mn)[:120]} rej={rej}")
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -921,6 +993,7 @@ def main():
         test_p3_cabinet_production_meta,
         test_p4_meeting_cabinet_and_fit,
         test_p4_producer_prompt_and_gate,
+        test_p4_produce_edit_retry,
     ]
 
     for test in tests:
