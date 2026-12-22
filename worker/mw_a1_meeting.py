@@ -23,7 +23,7 @@ import re
 from datetime import date, datetime
 
 from mw_core import KST, log
-from mw_channel_config import NEWS_OFFICIAL_ONLY_KEYWORDS, PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping
+from mw_channel_config import NEWS_LOCAL_EXCLUDE, NEWS_OFFICIAL_ONLY_KEYWORDS, PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping
 
 MEETING_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
@@ -201,7 +201,14 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
         official_only = any(w in str(job.get("topic") or "") for w in NEWS_OFFICIAL_ONLY_KEYWORDS)
         if not news_official and not official_only and job.get("news_infographic") and str(job.get("news_source_name") or "").strip():
             news_infographic = (str(job.get("news_source_name") or "").strip() + " · " + str(job.get("news_source_date") or "").strip())
-    passed = bool(hit) or auto_scene or bool(news_official) or bool(news_infographic)
+    card_required = False
+    if (required == "official" and channel_key == "lighthouse"
+            and not (hit or news_official or news_infographic)
+            and str(job.get("publish_track") or "") != "shop23"):
+        _txt = " ".join(str(job.get(k) or "") for k in ("topic", "memo", "description"))
+        if not any(w in _txt for w in NEWS_LOCAL_EXCLUDE):
+            card_required = True
+    passed = bool(hit) or auto_scene or bool(news_official) or bool(news_infographic) or card_required
     if passed:
         if hit:
             reason = "확보 이미지 " + str(len(hit)) + "장 — " + ", ".join(sorted({i["kind"] for i in hit}) or ["auto_scene"])
@@ -209,6 +216,8 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
             reason = "공식 출처 링크 확인(뉴스 이슈) — " + news_official[:120]
         elif news_infographic:
             reason = "기사 출처 기반 자체 인포그래픽(뉴스 이슈) — " + news_infographic[:100]
+        elif card_required:
+            reason = "전국 공통 정책 — 자체 Pillow 요약 카드로 제작(출처 표기)"
         else:
             reason = "A1 장면 이미지 자동 실사 소싱 가능"
     else:
@@ -216,7 +225,8 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
         if images and not hit:
             reason += f" · 후보 {len(images)}개가 요건({required})에 맞지 않거나 파일이 없음"
     return {"pass": passed, "required_kind": required, "label": policy.get("label") or "",
-            "reason": reason, "found": images[:8], "auto_scene": auto_scene, "news_official_link": news_official}
+            "reason": reason, "found": images[:8], "auto_scene": auto_scene, "news_official_link": news_official,
+            "card_required": card_required}
 
 
 # ---------------------------------------------------------------- 소싱 결과 규칙 충족 체크 (쇼핑 2채널 상세페이지 풀 정보)
@@ -358,6 +368,18 @@ def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict |
         prompt += ("\n\n※ 이 소재는 등대지기·벡터 채널의 '상품 쇼츠'(3채널 맞춤 상품 쇼츠 기획)다 — "
                    "광고가 아닌 상품 정보 안내 톤(정보 3 : 상품 1 · 가격·할인·구매 유도 금지 · 마지막 1~2장면 상품 소개). "
                    "fit 은 이 상품 정보가 채널 타겟(라이더 / 40~70대 시니어)에게 유용한지로 판단하라 — 뉴스·정책 이슈 소재가 아니다.")
+    _ck_ld = str(conf.get("key") or "")
+    if _ck_ld == "lighthouse":
+        prompt += ("\n\n[등대지기 판독 기준] 주제 범위는 ① 건강(당뇨·치매 등) ② 경제(연금·상속 등 — 전문 금융·정책 용어 대신 시니어 눈높이의 쉬운 생활 단어로 풀어 쓸 수 있는 주제) "
+                   "③ 감성(인생 이야기) ④ 국뽕(한국 성과·자긍심: K-방산·누리호 등) ⑤ 전국 공통 복지·제도다. "
+                   "특정 시·군·구·읍면동 한정 모집·공고·지원(지자체 공고문)·지역 지원금은 blocked. 전국 제도라도 특정 지자체에서만 먼저 시행하는 지역 시범사업은 중앙부처·공공기관 공식 보도자료가 동반된 경우에만 허용. "
+                   "단순한 내용(물 마셔라·날씨 등)·해법 없는 우울한 주제·젊은 층 주제·의료 진단·치료 지시·투자 추천도 blocked. "
+                   "대본 구조는 다정한 해요체·짧은 단문(~입니다/~합니다 공고문체 금지), 한 화면 2줄 이하(한 줄 15~20자), 주변 안내 문구 2~3회, 첫 2초 숫자 훅, 마지막 2초 질문·구독이며 "
+                   "이미지는 [앞: 인물 이미지] → [중간: 공식 이미지·자료] → [마지막: 인물 이미지] 구성을 기본 전제로 한다. fit 은 이 범위·구조 기준으로 판정하라.")
+    elif _ck_ld == "vector" and str(job.get("publish_track") or "") != "shop23":
+        prompt += ("\n\n[벡터 라이더 랩 판독 기준] 주제 3트랙 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰 중 하나여야 한다. "
+                   "채널 성장·구독자·유튜버 메타 주제는 즉시 탈락. 길이 20~25초(절대 35초 초과 금지)·공백 포함 200~260자, 현장감 있는 동료 말투(짧고 직설, 공감 먼저), "
+                   "장면 이미지는 9:16 실사·한국 도시 거리·헬멧 쓴 라이더·한글 간판(그림체 금지)이며 첫 컷에 인물 이미지가 반드시 있어야 한다. fit 은 이 기준으로 판정하라.")
     errors: list[str] = []
     for model in MEETING_MODELS:
         try:
