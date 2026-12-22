@@ -211,6 +211,42 @@ def _utc_dt(text: str):
     return dt.astimezone(timezone.utc)
 
 
+PINNED_DONE_NOTE = "고정댓글 게시 완료"
+
+
+def record_dyn_promo_done(db, review_id: str, video_id: str, comment_id: str,
+                          link_url: str, pinned_at: str = "", run_date: str = "") -> str:
+    """2026-12-22: 고정댓글 게시 완료 → dyn-promo-<rid8> 슬롯 schedule_runs done(🟢) 1행 (멱등 upsert).
+
+    schedule_runs 는 unique(slot_key, run_date, attempt) — 이미 있으면 ON CONFLICT DO UPDATE 로 갱신한다.
+    run_date 는 게시 완료 시점의 KST 날짜(= 고정댓글 예약 시각 = 공개 시각 +1분 = dyn-promo 슬롯의 once_date).
+    반환: 기록한 slot_key (review_id 없으면 "").
+    """
+    rid = str(review_id or "")
+    rid8 = rid[:8]
+    if not rid8:
+        return ""
+    slot_key = "dyn-promo-" + rid8
+    rdate = str(run_date or "")[:10] or datetime.now(KST).date().isoformat()
+    ev = {"youtube_id": str(video_id or ""), "comment_id": str(comment_id or ""),
+          "mp4_review_id": rid, "pinned_at": str(pinned_at or "")}
+    sql = (
+        "insert into public.schedule_runs "
+        "(slot_key, run_date, attempt, status, started_at, finished_at, note, link_url, "
+        " evidence, source, tries, next_retry_at, updated_at) values ("
+        + lit(slot_key) + ", " + lit(rdate) + "::date, 1, 'done', now(), now(), "
+        + lit(PINNED_DONE_NOTE) + ", " + lit(str(link_url or "")[:500]) + ", "
+        + _jsonb(ev) + ", 'cron', 1, null, now()) "
+        "on conflict (slot_key, run_date, attempt) do update set "
+        "status = 'done', started_at = coalesce(public.schedule_runs.started_at, now()), "
+        "finished_at = now(), note = excluded.note, link_url = excluded.link_url, "
+        "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence, "
+        "updated_at = now(), next_retry_at = null"
+    )
+    db.q(sql)
+    return slot_key
+
+
 def post_due_pinned_comments(db) -> int:
     """고정댓글 게시 — 6채널 공통 publish_at +1분(즉시 공개면 업로드 완료 +1분)에 홍보팀 카피라이터가 작성·등록 (2026-12-19).
 
@@ -288,6 +324,11 @@ def post_due_pinned_comments(db) -> int:
             )
         except Exception as error:  # noqa: BLE001 - 로그 기록 실패가 등록을 되돌리지 않는다
             log("WARN", f"sns_logs 고정댓글 기록 실패 {video_id}: {str(error)[:120]}")
+        try:  # 2026-12-22: 홍보(고정댓글) 완료 → dyn-promo-<rid8> 슬롯 schedule_runs done(🟢)
+            link_url = str(row.get("upload_url") or "") or (f"https://www.youtube.com/shorts/{video_id}")
+            record_dyn_promo_done(db, str(row.get("id") or ""), video_id, comment_id, link_url, upd["pinned_at"])
+        except Exception as error:  # noqa: BLE001 - 실행 기록 실패가 홍보 등록을 되돌리지 않는다
+            log("WARN", f"dyn-promo 완료 기록 실패 {video_id} (dyn-promo-{str(row.get('id') or '')[:8]}): {str(error)[:140]}")
         log("INFO", f"고정댓글 등록 완료 {video_id} · comment {comment_id} · 카피 {pinned_model} (게시 시각 +1분)")
         done += 1
     return done
