@@ -142,8 +142,11 @@ def call_openrouter(model: str, persona: str, user_text: str, max_tokens: int = 
                 req.add_header("Authorization", "Bearer " + key)
                 req.add_header("User-Agent", UA)
                 with urllib.request.urlopen(req, timeout=10) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    balance = data.get("total_credits", 0) - data.get("total_usage", 0)
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    info = payload.get("data") if isinstance(payload, dict) else None
+                    if not isinstance(info, dict):
+                        info = payload if isinstance(payload, dict) else {}
+                    balance = float(info.get("total_credits") or 0) - float(info.get("total_usage") or 0)
                     spend["balance_remaining"] = balance
                     spend["balance_checked_at"] = now
                     _grok_save(spend)
@@ -185,7 +188,7 @@ def call_openrouter(model: str, persona: str, user_text: str, max_tokens: int = 
     # Update spending
     month_data = spend.setdefault(month_key, {"calls": 0, "usd": 0.0})
     month_data["calls"] += 1
-    month_data["usd"] = round(month_data["usd"] + cost, 4)
+    month_data["usd"] = round(month_data["usd"] + cost, 6)
     if balance is not None:
         spend["balance_remaining"] = max(0, round(balance - cost, 4))
     _grok_save(spend)
