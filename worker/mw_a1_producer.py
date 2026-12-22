@@ -839,6 +839,13 @@ def _gemini_upload_video(path: Path, key: str) -> str:
     return uri
 
 
+def _is_custom_shot(im: dict) -> bool:
+    """custom 사진 판별 — 실제 custom 사진은 source='pool', custom=True, match='custom_ok'로 들어온다."""
+    return (str((im or {}).get("source") or "").strip().lower() == "custom_source"
+            or bool((im or {}).get("custom"))
+            or str((im or {}).get("match") or "") == "custom_ok")
+
+
 def _valid_images(images_meta) -> list:
     """meta.images 에서 실제 실사 사물 이미지(REAL_IMAGE_SOURCES·verified) 또는 대표/상품 제공 실사 컷(custom_source·custom_ok)을 센다."""
     return [row for row in (images_meta or [])
@@ -868,7 +875,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
             pv = ", ".join(f"{k}={cparams.get(k)}" for k in keys if k in cparams)
             chart_note = f" | 생성기록: {chart.get('type') or ''} ({pv}) · 정답: {str(chart.get('answer') or '')[:80]}"
         _exp = (scene.get('image_prompt') or img.get('prompt') or '')
-        if str(img.get('source') or '').strip().lower() == 'custom_source':
+        if _is_custom_shot(img):
             _exp = '실물 상품 실사 컷(아래 실제 장면 이미지 참조)'
         scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {_exp[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
@@ -883,7 +890,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         subscribe_label=subscribe_label,
         recent_chart_types=recent_chart_types,
     )
-    if any(str(im.get("source") or "") == "custom_source" for im in images_meta):
+    if any(_is_custom_shot(im) for im in images_meta):
         prompt += ("\n\n[우선 규칙 — 상품 실사 컷(custom_source) 영상] 이 영상의 장면 사진은 소싱한 실물 상품의 상세 실사 컷을 순서대로 쓴 것이다. "
                    "아래 규칙을 ⑨·⑨-b·⑩ 판정에 우선 적용한다: ① 각 장면 대본이 그 상품의 특징·스펙·구성·사용법을 설명하고 화면에 그 상품이 보이면 ⑨·⑨-b 통과. "
                    "② 같은 상품의 다른 각도·구성 컷이라 배경이 비슷하거나 반복돼도 정상이다(반복 지적 금지). "
