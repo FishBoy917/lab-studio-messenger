@@ -1053,3 +1053,144 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
         pass
     
     return result
+
+# P1-1c additions start here
+_CHECKOUT_LOCK = threading.RLock()
+
+def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6) -> dict:
+    """Check out a product from the cabinet with thread-safe locking.
+    
+    Args:
+        channel: Channel name ("comma" or "commafinds")
+        today: Date string in YYYY-MM-DD format (default: today)
+        tool: Optional sourcing tool function (name, params) -> dict
+        fetch: Optional image download function (url) -> bytes
+        exclude_page_ids: List of page IDs to exclude
+        max_tries: Maximum number of candidates to try
+        
+    Returns:
+        dict: {
+            "ok": bool,
+            "fields": dict|None,  # row_to_job_fields result if ok
+            "row": dict|None,     # Selected row if ok
+            "rejected": list,     # List of rejected candidates
+            "reason": str,        # Failure reason if not ok
+            "failure_class": str  # "transient" or "permanent"
+        }
+    """
+    try:
+        with _CHECKOUT_LOCK:
+            today = today or datetime.date.today().isoformat()
+            dups = recent_duplicates(today)
+            exclude = set(exclude_page_ids or [])
+            rejected = []
+            
+            for _ in range(max_tries):
+                try:
+                    row = pick_ready(channel, today, dups=dups, exclude_ids=exclude)
+                    if not row:
+                        return {
+                            "ok": False,
+                            "reason": "cabinet_empty",
+                            "rejected": rejected,
+                            "failure_class": "permanent"
+                        }
+                    
+                    exclude.add(row["page_id"])
+                    
+                    # Recheck price and stock
+                    price_check = recheck_price_stock(row, tool=tool)
+                    if not price_check["ok"]:
+                        if price_check["verdict"] in ("out_of_stock", "price_changed"):
+                            try:
+                                mark_rejected(row["page_id"], price_check["reason"])
+                            except Exception as e:
+                                print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                            rejected.append({"page_id": row["page_id"], "reason": price_check["reason"]})
+                            continue
+                        elif price_check["verdict"] == "transient":
+                            return {
+                                "ok": False,
+                                "reason": "transient",
+                                "failure_class": "transient",
+                                "detail": price_check
+                            }
+                    
+                    # Update price if recheck found a valid different price
+                    if price_check["ok"] and price_check["observed_price"] and price_check["observed_price"] != row["price"]:
+                        row = {**row, "price": price_check["observed_price"]}
+                    
+                    # Download images
+                    img_result = download_images(row, fetch=fetch)
+                    if not img_result["ok"]:
+                        if img_result["transient"]:
+                            return {
+                                "ok": False,
+                                "reason": "transient",
+                                "failure_class": "transient",
+                                "detail": img_result
+                            }
+                        else:
+                            try:
+                                mark_rejected(row["page_id"], img_result["reason"])
+                            except Exception as e:
+                                print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                            rejected.append({"page_id": row["page_id"], "reason": img_result["reason"]})
+                            continue
+                    
+                    # Convert to job fields
+                    fields = row_to_job_fields(row, img_result["paths"])
+                    return {
+                        "ok": True,
+                        "fields": fields,
+                        "row": {
+                            "page_id": row["page_id"],
+                            "title": row["title"],
+                            "channel": row["channel"],
+                            "price": row["price"],
+                            "cost": row["cost"],
+                            "hook": row["hook"],
+                            "valid_until": row["valid_until"]
+                        },
+                        "rejected": rejected,
+                        "reason": ""
+                    }
+                
+                except Exception as e:
+                    print(f"WARN: Error during checkout attempt: {e}")
+                    continue
+            
+            return {
+                "ok": False,
+                "reason": "max_tries_reached",
+                "rejected": rejected,
+                "failure_class": "permanent"
+            }
+    
+    except Exception as e:
+        return {
+            "ok": False,
+            "reason": "transient",
+            "failure_class": "transient",
+            "detail": str(e)
+        }
+
+def _cli_main() -> int:
+    """Handle --check CLI command."""
+    if "--check" in sys.argv:
+        if not os.getenv("NOTION_TOKEN"):
+            print("NOTION_TOKEN not set - skipping cabinet check")
+            return 0
+        
+        try:
+            rows = query_ready("comma")
+            print(f"Found {len(rows)} ready items in cabinet (read-only check)")
+            return 0
+        except Exception as e:
+            print(f"Error checking cabinet: {e}")
+            return 1
+    
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(_cli_main())
