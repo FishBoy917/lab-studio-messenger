@@ -100,6 +100,11 @@ def validate_product(payload: dict, repo_root: Optional[str] = None) -> dict:
     norm["emoji"] = payload.get("emoji", "").strip()
     norm["badge"] = payload.get("badge", "").strip()
 
+    # 2026-12-22 SH-3R: 사입 불가 품목 하드 제외 — SOURCING_CATEGORY_FREE 여부와 무관(제목+부제+카테고리)
+    _resale_hit = resale_exclude_match(" ".join([title, norm.get("subtitle") or "", str(norm.get("category") or "")]))
+    if _resale_hit:
+        errors.append("resale_excluded:" + _resale_hit)
+
     # 2. 가격 정보 검증
     price = 0
     cost = 0
