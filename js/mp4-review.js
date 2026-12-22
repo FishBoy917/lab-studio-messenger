@@ -644,26 +644,64 @@ function cardHtml(r) {
 /* ---------- 결재 ---------- */
 async function decide(id, status) {
   if (!id || !status || state.busy) return;
-  if (status === 'discarded' && !window.confirm('이 영상을 폐기할까요?\n서버 원본(mp4·srt·jpg)과 저장소 파일이 삭제되고 화면에서 사라집니다.')) return;
   const card = document.getElementById('mp4-card-' + id);
   const ta = card ? card.querySelector('.mp4-comment') : null;
   const etcTxt = (ta && !ta.hidden) ? ta.value.trim() : '';
+  const row0 = state.rows.find((x) => x.id === id) || {};
+  const cab = (row0.meta && row0.meta.cabinet) || {};
+  const isCab = !!(cab.page_id) || row0.channel === 'comma' || row0.channel === 'commafinds';
+  const picked = (state.revs[id] && state.revs[id].length)
+    ? state.revs[id]
+    : (card ? Array.from(card.querySelectorAll('.mp4-rbox')).filter((b) => b.checked).map((b) => b.dataset.revCode) : []);
   let comment = etcTxt;
-  if (status === 'revision') {
-    const picked = (state.revs[id] && state.revs[id].length)
-      ? state.revs[id]
-      : (card ? Array.from(card.querySelectorAll('.mp4-rbox')).filter((b) => b.checked).map((b) => b.dataset.revCode) : []);
-    if (!picked.length) {
-      toast('✏️ 수정 요청 사유를 하나 이상 선택해 주세요', true);
-      return;
+  if (isCab) {
+    const prod = picked.filter((c) => SHOP_REASONS.some((x) => x.code === c && x.group === 'product'));
+    const edit = picked.filter((c) => SHOP_REASONS.some((x) => x.code === c && x.group === 'edit'));
+    const lab = (codes) => SHOP_REASONS.filter((x) => codes.includes(x.code)).map((x) => x.label);
+    if (status === 'revision') {
+      if (prod.length) {
+        toast('상품 문제가 함께 선택됐어요. 상품 문제는 🗑️ 폐기 버튼으로 처리해 주세요', true);
+        return;
+      }
+      if (!edit.length) {
+        toast('편집 사유를 선택해 주세요', true);
+        return;
+      }
+      if (edit.includes('etc') && edit.length === 1 && !etcTxt) {
+        toast('기타를 선택했으면 내용을 적어 주세요', true);
+        if (ta) ta.focus();
+        return;
+      }
+      comment = '편집 문제: ' + lab(edit).join(', ') + (etcTxt ? ' / ' + etcTxt : '');
+    } else if (status === 'discarded') {
+      if (!prod.length) {
+        toast('폐기 사유(상품 문제)를 선택해 주세요', true);
+        return;
+      }
+      if (prod.includes('pother') && prod.length === 1 && !etcTxt) {
+        toast('기타를 선택했으면 내용을 적어 주세요', true);
+        if (ta) ta.focus();
+        return;
+      }
+      const desc = lab(prod).join(', ') + (edit.length ? ' / 편집: ' + lab(edit).join(', ') : '') + (etcTxt ? ' / ' + etcTxt : '');
+      if (!window.confirm('이 영상을 폐기하고 다음 상품으로 교체할까요?\n사유: ' + desc)) return;
+      comment = '상품 문제: ' + desc;
     }
-    const labels = REV_REASONS.filter((x) => picked.includes(x.code) && x.code !== 'etc').map((x) => x.label);
-    if (picked.includes('etc') && picked.length === 1 && !etcTxt) {
-      toast('기타를 선택했으면 내용을 적어 주세요', true);
-      if (ta) ta.focus();
-      return;
+  } else {
+    if (status === 'discarded' && !window.confirm('이 영상을 폐기할까요?\n서버 원본(mp4·srt·jpg)과 저장소 파일이 삭제되고 화면에서 사라집니다.')) return;
+    if (status === 'revision') {
+      if (!picked.length) {
+        toast('✏️ 수정 요청 사유를 하나 이상 선택해 주세요', true);
+        return;
+      }
+      const labels = REV_REASONS.filter((x) => picked.includes(x.code) && x.code !== 'etc').map((x) => x.label);
+      if (picked.includes('etc') && picked.length === 1 && !etcTxt) {
+        toast('기타를 선택했으면 내용을 적어 주세요', true);
+        if (ta) ta.focus();
+        return;
+      }
+      comment = '사유: ' + (labels.join(', ') || '기타') + (etcTxt ? ' / ' + etcTxt : '');
     }
-    comment = '사유: ' + (labels.join(', ') || '기타') + (etcTxt ? ' / ' + etcTxt : '');
   }
   state.busy = id;
   if (card) card.classList.add('is-busy');
@@ -679,7 +717,7 @@ async function decide(id, status) {
     toast((status === 'approved' ? '✅ 승인 — 업로드 게이트로 넘겼습니다'
         : status === 'revision' ? '✏️ 수정 요청 — 워커가 코멘트대로 재제작·재검수합니다'
         : status === 'hold' ? '⏸ 보류로 두었습니다'
-        : status === 'discarded' ? '🗑️ 폐기 — 원본과 저장소 파일을 정리합니다'
+        : status === 'discarded' ? (isCab ? '🗑️ 폐기 — 노션에서 탈락 처리하고 다음 대기 상품으로 교체합니다' : '🗑️ 폐기 — 원본과 저장소 파일을 정리합니다')
         : '⏳ ' + label) + relNote);
     await loadMp4();
   } catch (err) {
