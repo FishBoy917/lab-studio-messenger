@@ -551,6 +551,12 @@ def _slot_start(now, start_min):
 
 
 def _on_sourcing():
+    try:
+        from mw_cabinet import cabinet_mode
+        if cabinet_mode():
+            return False
+    except Exception:
+        pass
     return _env("MOA_TRIGGER_ON_SOURCING", "1").lower() not in ("0", "false", "no", "off")
 
 
