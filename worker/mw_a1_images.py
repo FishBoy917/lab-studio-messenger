@@ -86,11 +86,12 @@ def _valid_image(path: Path) -> bool:
 
 def _to_vertical(im: "Image.Image", crop_mode: str = "") -> "Image.Image":
     """1080×1920 세로 변환.
+    crop_mode='pad_full' → 비율과 무관하게 원본 전체를 자르지 않고 비율 유지 축소해 중앙에 통째로 넣는다(빈 곳은 흐린 배경) — 상품 사진용(좌우/상하 크롭 금지) (2026-12-22 SH-1)
     crop_mode='pad'(기본) → 가로 원본(w/h>1.2)은 자르지 않고 전체를 넣고 빈 곳은 흐린 배경
     crop_mode='center' → 기존 상단 정렬 크롭(ImageOps.fit)"""
     im = im.convert("RGB")
     mode = str(crop_mode or _CROP_MODE or "pad")
-    if mode != "center" and im.width / max(1, im.height) > 1.2:
+    if mode == "pad_full" or (mode != "center" and im.width / max(1, im.height) > 1.2):
         bg = ImageOps.fit(im, (W, H), method=Image.LANCZOS, centering=(0.5, 0.5))
         try:
             bg = bg.filter(ImageFilter.GaussianBlur(36))
@@ -595,6 +596,9 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
     있으면 자동 소싱(Wikimedia·Pollinations·pool) 대신 이 파일들을 장면 순서대로 그대로 쓴다
     (1080×1920 세로 크롭 → scene_0N.jpg, source='pool', match='verified', custom=True).
     """
+    global _CROP_MODE
+    _policy0 = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
+    _CROP_MODE = str(_policy0.get("crop_mode") or "pad")   # 2026-12-22 SH-1: custom_source 분기보다 먼저 채널 crop_mode 설정(아래 중복 블록 삭제)
     scenes = script.get("scenes") or []
     outdir = ASSET_ROOT / str(video_id)
     manifest_path = outdir / "images.json"
@@ -631,7 +635,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             except Exception:  # noqa: BLE001
                 pass
             try:
-                im = _to_vertical(Image.open(src_path))
+                im = _to_vertical(Image.open(src_path), _CROP_MODE)
                 im.save(out, "JPEG", quality=92, optimize=True)
                 if _valid_image(out):
                     rec["path"] = str(out)
@@ -722,9 +726,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             except OSError:
                 pass
             return results
-    global _CROP_MODE
-    _policy0 = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
-    _CROP_MODE = str(_policy0.get("crop_mode") or "pad")
+    # 2026-12-22 SH-1: _CROP_MODE 설정은 ensure_scene_images 초입으로 이동(중복 선언 제거)
 
     if Image is None:
         _log(log_fn, "WARN", "PIL 없음 — 장면 이미지를 만들 수 없습니다")
