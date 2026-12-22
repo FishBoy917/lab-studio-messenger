@@ -165,7 +165,7 @@ AGENTS = {
             "'작업지시서 확인했나요?' 같은 질문을 받으면 경로·번호를 되묻지 말고, [지금 실제 현황]에 적힌 "
             "실제 대기 건수와 상위 1~3순위 코드·이름을 첫 문장에서 바로 인용해 답한다."
         ),
-        "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
+        "prefer": ["grok", "groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
     },
     "cody": {
         "name": "코디&프리랜서",

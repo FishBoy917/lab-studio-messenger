@@ -9,7 +9,7 @@ from datetime import datetime
 
 from mw_core import KST, MAX_BODY, log
 from mw_config import AGENTS, MOA_LARGE, SYSTEM_RULES
-from mw_gemini import GROQ_MODEL, QuotaBlocked, call_gemini, call_gemini_video, call_groq
+from mw_gemini import GROQ_MODEL, QuotaBlocked, call_gemini, call_gemini_video, call_grok, call_groq, gemini_key, grok_model
 from mw_youtube import youtube_meta
 
 # ---------------------------------------------------------------- 프롬프트
@@ -141,8 +141,10 @@ def generate(agent_key: str, prompt: str) -> tuple[str, str]:
         try:
             if route == "groq":
                 return call_groq(system, prompt), f"groq:{GROQ_MODEL}"
+            if route == "grok":
+                return call_grok(system, prompt), f"openrouter:{grok_model()}"
             _, model = route.split(":", 1)
-            return call_gemini(model, system, prompt), f"gemini:{model}"
+            return call_gemini(model, system, prompt, key=gemini_key(agent_key)), f"gemini:{model}"
         except Exception as error:  # 제공자별 실패는 다음 후보로
             errors.append(f"{route} → {error}")
             log("WARN", f"모델 실패 {agent_key}/{route}: {error}")
@@ -162,7 +164,7 @@ def generate_mark(prompt: str, video_urls: list[str]) -> tuple[str, str]:
             continue
         _, model = route.split(":", 1)
         try:
-            return (call_gemini_video(model, system, prompt, video_urls[0]),
+            return (call_gemini_video(model, system, prompt, video_urls[0], key=gemini_key("mark")),
                     f"gemini:{model}(영상)")
         except Exception as error:
             errors.append(f"{route} → {error}")
@@ -175,7 +177,7 @@ def generate_mark(prompt: str, video_urls: list[str]) -> tuple[str, str]:
             f"제목 '{meta['title']}' · 채널 '{meta['author']}'만 근거로 추정해서 답한다. "
             "핵심 요약을 지어내지 말고, 확인하려면 무엇이 필요한지 1줄로 쓴다.")
     try:
-        return (call_gemini("gemini-3.5-flash-lite", system, prompt + hint),
+        return (call_gemini("gemini-3.5-flash-lite", system, prompt + hint, key=gemini_key("mark")),
                 "gemini:gemini-3.5-flash-lite(제목만)")
     except Exception as error:
         if "429" in str(error):
