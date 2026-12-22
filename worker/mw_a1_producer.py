@@ -1201,6 +1201,23 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     job = {**job, "channel": conf["key"], "channel_name": channel_name, "comment": comment or job.get("comment") or ""}
     topic = job.get("topic") or job.get("title") or job.get("slot_title") or "새 영상"
 
+    # 2026-12-22: 캐비넷 상품은 제작 시작 시점에 '사용완료' 표시(실패 시 0.5초 간격 1회 재시도, 둘 다 실패면 WARN만)
+    pid = str(job.get("cabinet_page_id") or "").strip()
+    if pid and int(revision_round or 0) == 0:
+        last_err = None
+        for _try in range(2):
+            try:
+                from mw_cabinet import mark_used
+                mark_used(pid)
+                job["cabinet_used_at"] = datetime.now(KST).isoformat(timespec="seconds")
+                last_err = None
+                break
+            except Exception as error:  # noqa: BLE001
+                last_err = error
+                time.sleep(0.5)
+        if last_err is not None:
+            log("WARN", f"캐비넷 사용완료 표시 실패(재시도 포함) {pid}: {str(last_err)[:140]}")
+
     video_id = str(uuid.uuid4())
     if conf["key"] == "nyunkkambbak":
         try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
@@ -1901,6 +1918,9 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     except Exception as error:  # noqa: BLE001
         log("ERROR", f"A1 제작 실패 {slot_key}: {type(error).__name__}: {str(error)[:200]}")
         raise
+
+    if result.get("cabinet_edit_retry"):
+        _reserve_cabinet_edit_retry(db, job, slot_key)
 
     # ---- 제작회의 차단 → 렌더링 전 사전 차단(skipped) + 사유 기록 (2026-12-19 #56661) ----
     if not result.get("ok") and result.get("reason") == "meeting_blocked":
