@@ -1298,7 +1298,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     # 2026-12-19: 대표님 제공/편집 실사 컷(custom_sources)이 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.
     custom_pre = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
     custom_pre = [p for p in custom_pre if Path(p).is_file()]
-    if len(custom_pre) > 1:
+    # 2026-12-22: 캐비넷 상품은 같은 상품 스튜디오 컷이라 중복 제거를 통째로 건너뛴다. 일반은 임계값 <4 + 최소 2장 유지.
+    if len(custom_pre) > 1 and not str(job.get("cabinet_page_id") or "").strip():
         try:
             from PIL import Image
 
@@ -1309,16 +1310,17 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 return [1 if v > _avg else 0 for v in _px]
 
             _kept, _hashes = [], []
+            _min_keep = min(2, len(custom_pre))
             for _p in custom_pre:
                 try:
                     _h = _pre_hash(_p)
                 except Exception:
                     continue
-                if any(sum(1 for _a, _b in zip(_h, _x) if _a != _b) < 20 for _x in _hashes):
+                if any(sum(1 for _a, _b in zip(_h, _x) if _a != _b) < 4 for _x in _hashes):
                     continue
                 _kept.append(_p)
                 _hashes.append(_h)
-            if _kept:
+            if len(_kept) >= _min_keep:
                 custom_pre = _kept
                 job["pre_images"] = _kept
         except Exception as _err:  # noqa: BLE001
