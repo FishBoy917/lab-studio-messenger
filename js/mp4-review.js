@@ -48,6 +48,9 @@ const state = {
   loadSeq: 0,
   focusId: '',
   drafts: {},      // 입력 중인 코멘트 보존(15초 자동 새로고침에 덮이지 않게)
+  revs: {},        // 카드별 수정 요청 사유 체크 상태(id → [code…]) — 재렌더에도 유지
+  recogs: {},      // 카드별 음성 인식 객체 — 재렌더가 되어도 녹음이 끊기지 않게
+  recordingId: '', // 지금 녹음 중인 카드 id
   snsRows: [],
   snsBusy: false,
   wideIds: new Set(),   // 16:9 가로 영상으로 확인된 카드 — 새로고침 때도 넓은 배치 유지
@@ -102,6 +105,12 @@ function fmtSize(b) {
 function channelName(r) {
   return r.channel_name || CHANNEL_NAMES[r.channel] || r.channel || '-';
 }
+// 사유를 체크했거나 기타 내용을 입력·녹음 중인 카드가 있으면 15초 자동 새로고침을 건너뛴다
+function isEditing() {
+  if (Object.values(state.revs).some((a) => a && a.length)) return true;
+  return Object.values(state.drafts).some((v) => String(v || '').length > 0);
+}
+function pickedRevs(id) { return Array.isArray(state.revs[id]) ? state.revs[id] : []; }
 
 /* ---------- 초기화 ---------- */
 export function initMp4Review() {
