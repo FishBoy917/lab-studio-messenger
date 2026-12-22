@@ -2321,7 +2321,7 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     #    UI·대형파일(app.js·index.html·Rider Log) 및 기존 실패 이력이 있는 건은
     #    무료 모델에서 재시도하며 시간 끌지 말고 **즉시 프리랜서로 직행**한다.
     #    (OPENROUTER_API_KEY 가 .env 에 있을 때만)
-    if (freelance_ready() and engine_available(state, "freelance") and (big or had_failure)
+    if (freelance_ready() and engine_available(state, "freelance")
             and not _recently_failed_freelance(state, task_id)):
         stopped = stopped_or_none(db, task_id)
         if stopped:
@@ -2350,20 +2350,9 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     stopped = stopped_or_none(db, task_id)
     if stopped:
         return "stopped"
-    if member == "cody":
-        res = try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, state, dry_run)
-        if res:
-            return res
-        res = run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run)
-        if res:
-            return res
-    else:
-        res = run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run)
-        if res:
-            return res
-        res = try_free_cli_chain(db, task, member, repo, repo_name, instruction, title, state, dry_run)
-        if res:
-            return res
+    res = run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run)
+    if res:
+        return res
 
     set_status(db, task_id, "pending",
                {"reason": "무료 엔진 모두 한도 휴식 중 — 대기 없이 다음 점검에서 재시도", "repo": repo_name},
