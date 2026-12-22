@@ -870,17 +870,29 @@ def _news_record_topic(topic_state: dict, title: str, channel: str, status: str,
 
 
 def _parse_news_line(line: str) -> dict | None:
-    """판독 한 줄 '[그룹] 제목 — 이유' → {channel, topic, reason}. 그룹 변형(벡터 라이더 랩·등대) 허용."""
-    m = _NEWS_CH_RE.search(line or "")
-    if not m:
-        return None
-    ch = "lighthouse" if m.group(1).startswith("등대") else "vector"
+    """판독 한 줄 '[그룹] 제목 — 이유' → {channel, topic, reason}. 그룹 변형(벡터 라이더 랩·등대) 허용.
+    2026-12-22 G-7: 모델이 '[그룹]' 머리말을 빼먹은 줄은 앞 번호를 떼고 제목 키워드로 채널을 보정한다."""
+    line = re.sub(r"^\s*(?:[①-⑩]|\d+[.)]|[-*•])\s*", "", str(line or ""))
+    m = _NEWS_CH_RE.search(line)
     parts = line.split("—", 1)
     if len(parts) < 2:
         parts = re.split(r"\s+[-–]\s+", line, 1)
         if len(parts) < 2:
             return None
-    topic = parts[0].replace(m.group(0), "").strip()
+    if m:
+        ch = "lighthouse" if m.group(1).startswith("등대") else "vector"
+        topic = parts[0].replace(m.group(0), "").strip()
+    else:
+        # '[그룹]' 머리말 누락 보정 — 제목 키워드로 채널 추정(한쪽에만 걸릴 때만)
+        topic = parts[0].strip()
+        _vec = any(k in topic for k in ("배달", "배민", "쿠팡이츠", "라이더", "이륜차", "오토바이", "배달료", "수수료", "천룡인", "아파트 갑질", "화물엘리베이터", "배달원"))
+        _light = any(k in topic for k in ("연금", "복지", "수당", "수급", "지원금", "건강검진", "건강보험", "의료", "당뇨", "치매", "난방", "전기요금", "가스요금", "통신비", "상속", "정부", "어르신", "노인", "장기요양"))
+        if _vec and not _light:
+            ch = "vector"
+        elif _light and not _vec:
+            ch = "lighthouse"
+        else:
+            return None
     reason = parts[1].strip()
     if not topic:
         return None
@@ -1140,7 +1152,9 @@ def handle_news(ctx: dict) -> dict:
         + ("· 최근 7일 다룬 주제(같은 사건은 다시 고르지 말 것): " + " / ".join(recent_titles) + "\n" if recent_titles else "")
         + ("· 이미 다룬/폐기한 주제(최근 30개, 다시 고르지 말 것): " + " / ".join(blacklist) + "\n" if blacklist else "")
         + f"오늘 수집한 뉴스 제목:\n{listing}\n\n"
-        "이 중 당일 새로 뜬 파급력 큰 것을 골라 '[그룹] 제목 — 한 줄 이유' 형식으로 최대 5건(긴급한 순). 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
+        "이 중 당일 새로 뜬 파급력 큰 것을 골라 '[그룹] 제목 — 한 줄 이유' 형식으로 최대 5건(긴급한 순). "
+        "각 줄은 반드시 `[등대지기]` 또는 `[벡터 라이더 랩]` 머리말로 시작하고 번호(①·1.)는 붙이지 마라. "
+        "예: `[등대지기] 기초연금 인상 — 이유 한 줄`. 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
     )
     urgent_lines, model = [], ""
     try:
