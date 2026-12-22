@@ -1666,7 +1666,8 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 if not cab.get("ok"):
                     reason = cab.get("reason") or "cabinet_empty"
                     item = {"channel": conf["key"], "channel_name": conf["name"],
-                            "reason": ("캐비넷 대기 상품 없음" if reason == "cabinet_empty" else reason)}
+                            "reason": ("캐비넷 대기 상품 없음" if reason == "cabinet_empty" else reason),
+                            "cabinet_empty": reason == "cabinet_empty"}
                     if reason == "transient":
                         transient.append({**item, "cause": "cabinet_transient", "failure_class": "transient"})
                     else:
@@ -1782,6 +1783,12 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
     if excluded_only and not produced and not transient and not blocked:
         return {"status": "done", "note": "자동 수집 제외 채널 — 정상 건너뜀", "link": "",
                 "evidence": {"auto_source_excluded": True, "slot_key": slot_key, "skipped": skipped}}
+    cabinet_empty_only = (bool(skipped) and not produced and not transient and not blocked
+                          and all(x.get("cabinet_empty") for x in skipped))
+    if cabinet_empty_only:
+        # 2026-12-23 A: 빈 캐비넷은 소재 소진(no_material)이 아니다 — 슬롯 중지 없이 09:30 점검 알림에 맡긴다
+        return {"status": "skipped", "note": "캐비넷 대기 상품 없음 — 재고 0건 알림은 09:30 점검 몫입니다", "link": "",
+                "evidence": {"cabinet_empty": True, "slot_key": slot_key, "skipped": skipped}}
     return {"status": "skipped", "note": "소재 없음 — [영상제작] 대기 소재가 없습니다", "link": "",
             "evidence": {"no_material": True, "pause_slot": True, "slot_key": slot_key, "skipped": skipped}}
 
