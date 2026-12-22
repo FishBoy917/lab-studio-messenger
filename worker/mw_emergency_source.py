@@ -352,6 +352,64 @@ def _request_moa_sourcing(db, plan: dict, slot_key: str, ch: str, now: datetime)
     return {"ok": False, "memo": "", "link": "", "model": "moa_sourcing", "reason": "sourcing_requested"}
 
 
+def _assign_cabinet_product(db, slot_key: str, plan: dict, ch: str, today: str) -> dict:
+    """노션 뮤즈 캐비넷에서 상품 1건을 출고해 긴급 슬롯 detail 에 배정한다(CABINET_MODE=1 쇼핑 2채널 전용)."""
+    try:
+        from mw_cabinet import checkout
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "memo": "", "link": "", "model": "cabinet", "reason": "import:" + str(error)[:100],
+                "failure_class": "deterministic"}
+    exclude: list = []
+    try:
+        rows = db.q("select distinct coalesce(detail->>'cabinet_page_id','') as page_id "
+                    "from public.schedule_plan "
+                    "where slot_key <> " + lit(slot_key) + " and coalesce(detail->>'cabinet_page_id','') <> '' "
+                    "and (once_date is null or once_date = " + lit(today) + "::date "
+                    "or detail->>'date' = " + lit(today) + ")")
+        if isinstance(rows, list):
+            exclude = [str(r.get("page_id") or "").strip() for r in rows
+                       if isinstance(r, dict) and str(r.get("page_id") or "").strip()]
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"캐비넷 같은 날 배정 상품 조회 실패 {slot_key}: {str(error)[:120]}")
+    res = checkout(ch, today=today, exclude_page_ids=exclude) or {}
+    if res.get("ok"):
+        fields = res.get("fields") or {}
+        patch = {
+            "topic": fields.get("topic") or "",
+            "memo": fields.get("memo") or "",
+            "link": fields.get("link") or "",
+            "images": fields.get("images") or [],
+            "image_kind": fields.get("image_kind") or "product",
+            "pre_images": fields.get("pre_images") or [],
+            "product_info": fields.get("product_info") or {},
+            "cost": fields.get("cost"),
+            "price": fields.get("price"),
+            "hook": fields.get("hook") or "",
+            "valid_until": fields.get("valid_until") or "",
+            "shipping_fee": fields.get("shipping_fee"),
+            "delivery_days": fields.get("delivery_days") or "",
+            "origin": fields.get("origin") or "",
+            "cabinet_page_id": fields.get("cabinet_page_id") or "",
+            "shorts_type": fields.get("shorts_type") or "sale",
+            "sourcing_evidence": fields.get("sourcing_evidence") or "",
+            "margin_rate": fields.get("margin_rate"),
+            "assign_source": "cabinet",
+            "assigned_at": datetime.now(KST).isoformat(timespec="seconds"),
+        }
+        db.q("update public.schedule_plan set detail = coalesce(detail, '{}'::jsonb) || "
+             + lit(json.dumps(patch, ensure_ascii=False)) + "::jsonb, updated_at = now() where slot_key = "
+             + lit(slot_key))
+        _save_source(db, slot_key, patch["memo"], patch["link"], "cabinet")
+        log("INFO", f"긴급 편성 캐비넷 상품 배정 {slot_key} ← {str(patch['topic'])[:40]} ({ch})")
+        return {"ok": True, "memo": patch["memo"], "link": patch["link"], "model": "cabinet", "reason": "",
+                "fields": patch}
+    reason = str(res.get("reason") or "cabinet_empty")
+    _mark_attempt(db, slot_key, "cabinet", reason)
+    log("INFO", f"긴급 편성 캐비넷 출고 실패 {slot_key} ({ch}) — {reason}")
+    return {"ok": False, "memo": "", "link": "", "model": "cabinet", "reason": reason,
+            "failure_class": res.get("failure_class") or ("transient" if reason == "transient" else "deterministic")}
+
+
 def ensure_sourced(db, plan: dict, today: str = "", now: datetime | None = None) -> dict:
     """긴급 슬롯 1건을 소싱해 detail.memo·link 를 채운다 — 캐비넷 먼저, 없으면 모아 새 소싱.
     반환 {'ok': bool, 'memo': str, 'link': str, 'model': str, 'reason': str}"""
@@ -370,6 +428,11 @@ def ensure_sourced(db, plan: dict, today: str = "", now: datetime | None = None)
         return {"ok": False, "memo": "", "link": "", "model": "moa_trigger", "reason": "moa_triggered"}
     if not slot_key:
         return {"ok": False, "memo": "", "link": "", "model": "", "reason": "no slot_key"}
+    # 2026-12-22: 쇼핑 2채널은 CABINET_MODE=1일 때 노션 캐비넷 출고를 먼저/단독으로 탄다
+    from mw_cabinet import cabinet_mode
+    ch = str(_detail(plan).get("channel") or "").strip()
+    if ch in _SHOP_CHANNELS and cabinet_mode():
+        return _assign_cabinet_product(db, slot_key, plan, ch, today)
     cab = find_cabinet_source(db, plan)
     if cab.get("memo"):
         _save_source(db, slot_key, cab["memo"], cab.get("link") or "", "cabinet:" + str(cab.get("from") or ""))
