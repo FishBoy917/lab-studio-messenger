@@ -39,6 +39,21 @@ const REV_REASONS = [
   { code: 'topic', label: '주제·소재 부적합' }, { code: 'script', label: '대본·훅 부족' },
   { code: 'audio', label: '음성·BGM 이상' }, { code: 'etc', label: '기타' }
 ];
+// 2026-12-22: 쇼핑 카드 전용 사유 — 상품 문제(탈락+교체) / 편집 문제(같은 상품 재제작)
+const SHOP_REASONS = [
+  { code: 'pbad',   label: '상품 불량·파손',       group: 'product' },
+  { code: 'pstock', label: '품절·판매 종료',       group: 'product' },
+  { code: 'pprice', label: '가격·정보 오류',       group: 'product' },
+  { code: 'ptopic', label: '주제·소재와 안 맞음',   group: 'product' },
+  { code: 'pother', label: '기타(상품)',           group: 'product' },
+  { code: 'cut',    label: '화면 잘림·구도',       group: 'edit' },
+  { code: 'dup',    label: '장면 중복',            group: 'edit' },
+  { code: 'sub',    label: '자막·싱크',            group: 'edit' },
+  { code: 'qual',   label: '화질·전환',            group: 'edit' },
+  { code: 'script', label: '대본·훅 부족',         group: 'edit' },
+  { code: 'audio',  label: '음성·BGM 이상',        group: 'edit' },
+  { code: 'etc',    label: '기타(편집)',           group: 'edit' }
+];
 
 const state = {
   ready: false,
@@ -111,6 +126,20 @@ function isEditing() {
   return Object.values(state.drafts).some((v) => String(v || '').length > 0);
 }
 function pickedRevs(id) { return Array.isArray(state.revs[id]) ? state.revs[id] : []; }
+function reasonBox(id, x) {
+  const on = pickedRevs(id).includes(x.code);
+  return '<label class="mp4-rcheck' + (on ? ' on' : '') + '"><input type="checkbox" class="mp4-rbox" data-rev-code="' + x.code + '"' + (on ? ' checked' : '') + '><span class="mp4-rbox-mark" aria-hidden="true">✓</span><span>' + esc(x.label) + '</span></label>';
+}
+function reasonBoxes(id, group) {
+  return SHOP_REASONS.filter((x) => x.group === group).map((x) => reasonBox(id, x)).join('');
+}
+function reasonsHtml(id, isCab) {
+  if (!isCab) return '<div class="mp4-reasons" data-mid="' + esc(id) + '">' + REV_REASONS.map((x) => reasonBox(id, x)).join('') + '</div>';
+  return '<div class="mp4-rgroup-t">상품 문제 (탈락 + 다음 상품으로 교체)</div>'
+    + '<div class="mp4-reasons mp4-rgroup" data-mid="' + esc(id) + '">' + reasonBoxes(id, 'product') + '</div>'
+    + '<div class="mp4-rgroup-t">편집 문제 (같은 상품 재제작)</div>'
+    + '<div class="mp4-reasons mp4-rgroup" data-mid="' + esc(id) + '">' + reasonBoxes(id, 'edit') + '</div>';
+}
 
 /* ---------- 초기화 ---------- */
 export function initMp4Review() {
@@ -134,12 +163,12 @@ export function initMp4Review() {
       state.revs[id] = picked;
       const wrap = cb.closest('.mp4-rcheck');
       if (wrap) wrap.classList.toggle('on', cb.checked);
-      const etcOn = picked.includes('etc');
+      const etcOn = picked.includes('etc') || picked.includes('pother');
       const ta0 = card0.querySelector('.mp4-comment');
       const lb0 = card0.querySelector('label.mp4-clabel');
       if (ta0) ta0.hidden = !etcOn;
       if (lb0) lb0.hidden = !etcOn;
-      if (cb.dataset.revCode === 'etc' && cb.checked && ta0) ta0.focus();
+      if ((cb.dataset.revCode === 'etc' || cb.dataset.revCode === 'pother') && cb.checked && ta0) ta0.focus();
     });
     list.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-mp4-act]');
@@ -554,6 +583,8 @@ function uploadBlock(r) {
 
 function cardHtml(r) {
   const st = STATUS_META[r.status] || { icon: '·', label: r.status, cls: 'pending' };
+  const cab = (r.meta && r.meta.cabinet) || {};
+  const isCab = !!(cab.page_id) || r.channel === 'comma' || r.channel === 'commafinds';
   const video = r.video_url
     ? '<video class="mp4-video" controls playsinline webkit-playsinline preload="auto"'
       + (r.thumb_url ? ' poster="' + esc(r.thumb_url) + '"' : '')
@@ -595,9 +626,9 @@ function cardHtml(r) {
     +   markBlock(r)
     +   uploadBlock(r)
     +   '<div class="mp4-clabel">✏️ 수정 요청 사유 <em>(여러 개 체크할 수 있어요)</em></div>'
-    +   '<div class="mp4-reasons" data-mid="' + esc(r.id) + '">' + REV_REASONS.map((x) => { const on = pickedRevs(r.id).includes(x.code); return '<label class="mp4-rcheck' + (on ? ' on' : '') + '"><input type="checkbox" class="mp4-rbox" data-rev-code="' + x.code + '"' + (on ? ' checked' : '') + '><span class="mp4-rbox-mark" aria-hidden="true">✓</span><span>' + esc(x.label) + '</span></label>'; }).join('') + '</div>'
-    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '"' + (pickedRevs(r.id).includes('etc') ? '' : ' hidden') + '>기타 내용</label>'
-    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="직접 적어 주세요"' + (pickedRevs(r.id).includes('etc') ? '' : ' hidden') + '>' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : '') + '</textarea>'
+    +   reasonsHtml(r.id, isCab)
+    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '"' + (pickedRevs(r.id).some((c) => c === 'etc' || c === 'pother') ? '' : ' hidden') + '>기타 내용</label>'
+    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="직접 적어 주세요"' + (pickedRevs(r.id).some((c) => c === 'etc' || c === 'pother') ? '' : ' hidden') + '>' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : '') + '</textarea>'
     +   '<div class="mp4-actions">'
     +     '<button type="button" class="btn ghost small" data-mp4-act="mic">' + (state.recordingId === r.id ? '⏹ 정지' : '🎤 말로 입력') + '</button>'
     +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
