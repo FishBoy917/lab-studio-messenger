@@ -1515,19 +1515,6 @@ def _plan_queue_task(db, channel_key: str, channel_name: str, exclude: list | No
     return rows[0] if rows else {}
 
 
-def _reserve_cabinet_edit_retry(db, job: dict, slot_key: str) -> None:
-    """캐비넷 출고 제작 실패 시 재시도 예약."""
-    try:
-        from mw_cabinet import mark_rejected
-        page_id = str(job.get("cabinet_page_id") or "")
-        if page_id:
-            mark_rejected(page_id, "제작 실패 — 재시도 예약됨")
-        db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
-             + lit(f"[캐비넷 재출고] {job.get('channel_name') or ''} · {job.get('topic') or ''}") + ", "
-             + lit(f"캐비넷 출고 제작 실패 후 재시도 예약 — slot {slot_key} · cabinet_page_id {page_id}") + ", "
-             + "'pending', '모아', (select representative_user_id from app_private.settings where singleton))")
-    except Exception as error:
-        log("WARN", f"캐비넷 재출고 예약 실패 {slot_key}: {str(error)[:120]}")
 
 def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, targets: list) -> dict:
     """계획 슬롯 1개 → 채널별로 [영상제작] 대기 소재를 하나씩 꺼내 A1 제작(제작회의 게이트 포함)한다."""
