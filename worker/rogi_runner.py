@@ -110,6 +110,11 @@ BIG_FILE_LINES = 200           # ② 이 줄 수 이상은 '대형 파일' — G
 EMPTY_COMMIT_PREFIX = "빈 커밋 차단: "   # ② 실제 변경 0줄 커밋 차단 표식
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
+# 2026-12-23 TASK-067 A안 — 카드 [대상 파일] 힌트 + 신규 파일 1개 생성 카드 지원
+NEWFILE_DIRECT_ENV = "ROGI_NEWFILE_DIRECT"   # 0/off 이면 신규 파일 aider 직행 끔(킬스위치, 기본 켜짐)
+NEWFILE_RETRY_DELAY = 300                    # 신규 파일 aider 재시도 간격(초) — 기존 300초 쿨다운과 같게
+NEWFILE_MAX_RETRIES = 2                      # 신규 파일 aider 재시도 상한(회)
+
 
 def proc_flags() -> dict:
     """Windows 에서 subprocess 가 콘솔 창을 띄우지 않게 한다(서버 화면 깜빡임 방지)."""
@@ -181,13 +186,27 @@ def _recently_failed_freelance(state: dict, task_id: str, seconds: int = 300) ->
     return (datetime.now(timezone.utc) - ts).total_seconds() < seconds
 
 
-def is_big_file_task(task: dict) -> bool:
-    """큰 파일(app.js·index.html)·Rider Log·관제실 UI 수정인가 — 프리랜서(유료) 우선 대상."""
+def is_big_file_task(task: dict, hint: dict | None = None, repo: Path | None = None) -> bool:
+    """큰 파일(app.js·index.html)·Rider Log·관제실 UI 수정인가 — 프리랜서(유료) 우선 대상.
+
+    TASK-067 필수 4: new_file_hint 가 있거나 힌트 기존 파일이 200줄 미만일 때만 big=False.
+    힌트 없는 cody 카드는 기존 판정(classify_member=='cody' → True)을 그대로 유지한다.
+    """
     text = ((task.get("title") or "") + " " + (task.get("description") or ""))
     if pick_repo(task)[1] == "rider-manager":
         return True
     if re.search(r"app\.js|index\.html|Rider\s*Log|라이더\s*로그", text, re.I):
         return True
+    if hint and hint.get("rel"):
+        if hint.get("kind") == "new":
+            return False
+        if hint.get("kind") == "existing" and repo is not None:
+            try:
+                lines = _line_count((repo / hint["rel"]).read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                lines = None
+            if lines is not None and lines < BIG_FILE_LINES:
+                return False
     return classify_member(task) == "cody"
 
 
@@ -576,7 +595,8 @@ def reset_stale_in_progress(db) -> str:
     return ",".join(done)
 
 
-def select_task(db, task_hint: str = "", limit: int = 60) -> dict | None:
+def select_task(db, task_hint: str = "", limit: int = 60,
+                exclude_ids: set[str] | None = None) -> dict | None:
     """로기 pending 지시 1건 — dev-status 대기 목록 순서대로, 목록에 없는새 지시는 먼저."""
     where = [f"t.assignee in {TEAM_ASSIGNEES_SQL}", "t.status = 'pending'"]
     if task_hint:
@@ -598,6 +618,8 @@ def select_task(db, task_hint: str = "", limit: int = 60) -> dict | None:
     rows = db.q(sql)
     data = rows[0]["rows"] if isinstance(rows, list) and rows else []
     items = [item for item in (data or []) if isinstance(item, dict)]
+    if exclude_ids:
+        items = [item for item in items if item.get("id") not in exclude_ids]
     if not items:
         return None
     if os.environ.get("ROGI_BLOCK_DEFERRED", "").strip().lower() in ("1", "true", "yes"):
@@ -1051,6 +1073,84 @@ def list_repo_files(repo: Path) -> list[str]:
     return files
 
 
+TARGET_HINT_LINE_RE = re.compile(r"^\s*(?:[-*+]\s*)?(?:\*\*)?\[대상 파일\](?:\*\*)?\s*(.*)$")
+TARGET_HINT_TOKEN_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
+
+
+def _inside_repo(repo: Path, rel: str) -> bool:
+    """정규화(resolve) 뒤에도 저장소 안에 있는 상대 경로인가."""
+    try:
+        (repo / rel).resolve().relative_to(repo.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def target_file_hint(text: str, repo: Path, files: list[str]) -> dict:
+    """카드 본문의 [대상 파일] 줄에서 대상 경로 힌트 1개를 뽑는다(TASK-067 A안).
+
+    - 백틱 유무와 무관하게 줄 시작 앵커(- **[대상 파일]** ...)의 같은 줄에서 worker/xxx.py 꼴 토큰만 모은다.
+    - 후보 0개·2개 이상, 또는 화이트리스트(safe_relpath: repo 상대 경로·허용 확장자·
+      .env·비밀/설정·..·절대 경로 거부 + 정규화 후 repo 내부 확인) 밖이면 "힌트 없음 + 로그 1줄"로 기존 흐름.
+    - 돌려주는 값: {"rel": str|None, "kind": "new"|"existing"|"", "note": str}
+    """
+    candidates: list[str] = []
+    for line in (text or "").splitlines():
+        match = TARGET_HINT_LINE_RE.match(line)
+        if not match:
+            continue
+        for token in TARGET_HINT_TOKEN_RE.findall(match.group(1)):
+            if "/" in token and token not in candidates:
+                candidates.append(token)
+    if len(candidates) != 1:
+        note = f"대상 파일 힌트 없음 — [대상 파일] 줄 후보 {len(candidates)}개 (기존 흐름)"
+        log("INFO", note)
+        return {"rel": None, "kind": "", "note": note}
+    raw = candidates[0]
+    rel = safe_relpath(raw)
+    if not rel or not _inside_repo(repo, rel):
+        note = f"대상 파일 힌트 없음 — 허용되지 않는 경로({raw[:80]}) (기존 흐름)"
+        log("INFO", note)
+        return {"rel": None, "kind": "", "note": note}
+    kind = "existing" if rel in files else "new"
+    note = f"대상 파일 힌트 {kind}: {rel}"
+    log("INFO", note)
+    return {"rel": rel, "kind": kind, "note": note}
+
+
+def has_real_content(rel: str, text: str) -> bool:
+    """빈 파일·자리표시자만 있는 파일인가(커밋 조건 '파일 비어 있지 않음').
+
+    - 빈 파일(공백뿐)·모듈 docstring 뿐인 파이썬 파일 → False
+    - 파이썬: docstring·주석·pass 를 걷어낸 실제 코드가 없고 남은 줄이 2줄 이하인
+      자리표시자(예: `# placeholder for ...`) → False
+    - JS/TS: 블록·라인 주석을 걷어낸 실제 코드가 없고 남은 줄이 2줄 이하 → False
+    """
+    if not (text or "").strip():
+        return False
+    suffix = Path(rel).suffix.lower()
+    if suffix == ".py":
+        body = (text or "").lstrip()
+        m = re.match(r"(?:[rRuUbB]{0,2})(\"\"\"|''')", body)
+        if m:
+            end = body.find(m.group(1), m.end())
+            if end >= 0:
+                body = body[end + len(m.group(1)):]
+        nonblank = [ln for ln in body.splitlines() if ln.strip()]
+        code = [ln for ln in nonblank if not ln.strip().startswith("#") and ln.strip() != "pass"]
+        if code:
+            return True
+        return len(nonblank) > 2
+    if suffix in (".js", ".jsx", ".ts", ".tsx"):
+        no_block = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        nonblank = [ln for ln in no_block.splitlines() if ln.strip()]
+        code = [ln for ln in nonblank if not ln.strip().startswith("//")]
+        if code:
+            return True
+        return len(nonblank) > 2
+    return True
+
+
 def tokens(text: str) -> set[str]:
     words = re.findall(r"[가-힣]{2,}|[A-Za-z][A-Za-z0-9_./-]{2,}", text or "")
     return {word.lower() for word in words}
@@ -1159,10 +1259,16 @@ def build_context(files: dict[str, str], per_file: int = MAX_FILE_CHARS,
 
 # ---------------------------------------------------------------- 수정안
 def plan_files(instruction: str, title: str, files: list[str],
-               state: dict | None = None, allow_groq: bool = True) -> tuple[list[str], str]:
+               state: dict | None = None, allow_groq: bool = True,
+               hint: dict | None = None) -> tuple[list[str], str]:
+    hint_rel = (hint or {}).get("rel") or ""
+    if hint_rel and (hint or {}).get("kind") == "new":
+        return [hint_rel], "대상 파일 힌트(신규)"
     candidates = score_files(files, instruction, title)
+    if hint_rel and hint_rel in files:  # 기존 파일 힌트는 후보 1순위로 고정한다
+        candidates = [hint_rel] + [rel for rel in candidates if rel != hint_rel]
     if len(candidates) <= 8:
-        return candidates, "키워드 점수"
+        return candidates, ("대상 파일 힌트+키워드 점수" if hint_rel else "키워드 점수")
     listing = "\n".join(candidates)
     user = f"[지시]\n{title}\n{instruction[:1500]}\n\n[파일 목록]\n{listing}"
     try:
@@ -1171,20 +1277,31 @@ def plan_files(instruction: str, title: str, files: list[str],
         picked = [safe_relpath(rel) for rel in data.get("files", []) if isinstance(rel, str)]
         picked = [rel for rel in picked if rel and rel in files]
         if picked:
+            if hint_rel and hint_rel in files:
+                picked = [hint_rel] + [rel for rel in picked if rel != hint_rel]
             log("INFO", f"파일 선택({label}): {picked}")
             return picked[:MAX_FILES], f"모델 선택({label})"
     except Exception as error:
         log("WARN", f"파일 선택 실패 — 키워드 점수로 대체: {error}")
-    return candidates[:6], "키워드 점수"
+    return candidates[:6], ("대상 파일 힌트+키워드 점수" if hint_rel else "키워드 점수")
 
 
 def make_patch(instruction: str, title: str, files: dict[str, str], repo: Path,
-               state: dict | None = None, allow_groq: bool = True) -> tuple[dict, str]:
+               state: dict | None = None, allow_groq: bool = True,
+               hint: dict | None = None) -> tuple[dict, str]:
     head = f"[지시]\n제목: {title}\n{instruction[:2500]}\n\n[저장소] {repo.name}\n\n"
+    system = PATCH_SYSTEM
+    if hint and hint.get("rel") and hint.get("kind") == "new":
+        rel = hint["rel"]
+        head += (f"[신규 파일] {rel} — 아직 없는 파일이다. path=\"{rel}\", \"new_file\": true, "
+                 "find=\"\", replace=파일 전체 내용\n\n")
+        system = PATCH_SYSTEM + (
+            f"\n7. 이 카드는 신규 파일 1개 생성이다: path=\"{rel}\", \"new_file\": true, find=\"\", "
+            "replace=파일 전체 내용.")
     tail = "\n\n위 지시를 수행하는 JSON 수정안을 출력해라."
     user = head + "[파일]\n" + build_context(files) + tail
     compact = head + "[파일]\n" + build_context(files, COMPACT_FILE_CHARS, COMPACT_TOTAL_CHARS) + tail
-    text, label = ask_model(PATCH_SYSTEM, user, compact, state=state, allow_groq=allow_groq)
+    text, label = ask_model(system, user, compact, state=state, allow_groq=allow_groq)
     data = parse_json_object(text)
     if not isinstance(data.get("changes"), list):
         raise ValueError("changes 배열이 없습니다")
@@ -1850,29 +1967,65 @@ def run_aider_freelance(repo: Path, repo_name: str, instruction: str, title: str
     return result
 
 
+def _cleanup_preplaced(repo: Path, preplaced: str, before: set[str], force: bool = False) -> None:
+    """선배치한 빈 신규 파일 정리 — 타임아웃(force)·무변경 시 잔존물을 남기지 않는다."""
+    if not preplaced or preplaced in before:
+        return
+    path = repo / preplaced
+    try:
+        if not path.exists():
+            return
+        if force or not path.read_text(encoding="utf-8-sig", errors="replace").strip():
+            path.unlink()
+            log("INFO", f"선배치 빈 파일 정리: {preplaced}")
+    except OSError:
+        pass
+
+
 def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
                     member: str, exe: str, key: str, model: str) -> dict:
     """한 모델로 aider 1회 실행."""
     result = {"ok": False, "note": "", "files": [], "output": "", "engine": "freelance",
               "model": model, "cost": None}
     files = list_repo_files(repo)
-    picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
+    hint = target_file_hint(instruction, repo, files)
+    hint_rel = hint.get("rel") or ""
+    if hint_rel and hint.get("kind") == "new":
+        picked = [hint_rel]  # 신규 파일 힌트 — 점수 계산 없이 이 파일 하나만
+    else:
+        picked = [rel for rel in score_files(files, instruction, title)[:MAX_FILES + 4] if (repo / rel).exists()]
+        if hint_rel and hint_rel in files:
+            picked = [hint_rel] + [rel for rel in picked if rel != hint_rel]
     # 워커 본체(약 70k 토큰)는 지시가 워커를 언급할 때만 후보로 — 프리랜서 프롬프트 토큰 절약
     text_it = (instruction or "") + " " + (title or "")
     mentioned = {r for r in files if r in text_it}
     if not re.search(r"워커|rogi_runner|messenger_worker|자동개발|러너", text_it, re.I):
-        picked = [rel for rel in picked if rel in mentioned or rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")
-                  and not rel.startswith("worker/mw_")]
+        picked = [rel for rel in picked if rel == hint_rel or rel in mentioned
+                  or (rel not in ("worker/rogi_runner.py", "worker/messenger_worker.py")
+                      and not rel.startswith("worker/mw_"))]
     if member == "cody":  # 관제실 UI 작업 — 화면 입구(index.html·js/main.js·js/core.js)는 반드시 후보에 넣는다
         for rel in ("index.html", "js/main.js", "js/core.js"):
             if rel in files and rel not in picked and (repo / rel).exists():
                 picked.append(rel)
+    if hint_rel:
+        picked = [hint_rel] + [rel for rel in picked if rel != hint_rel]
     picked = picked[:MAX_FILES + 4]
     if not picked:
         result["note"] = "aider 에 넘길 파일을 찾지 못했습니다"
         return result
     timeout = int(os.environ.get("ROGI_FREELANCE_TIMEOUT", "600"))
     before = worktree_paths(repo)
+    preplaced = ""
+    if (hint_rel and hint.get("kind") == "new" and hint_rel not in before
+            and not (repo / hint_rel).exists()):
+        try:  # aider 는 저장소에 없는 파일을 파일 목록에 못 넣는다 — 빈 파일을 먼저 만들어 목록에 넘긴다
+            (repo / hint_rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / hint_rel).write_text("", encoding="utf-8")
+            preplaced = hint_rel
+            log("INFO", f"신규 파일 빈 파일 선배치: {hint_rel} (aider 파일 목록에 포함)")
+        except OSError as error:
+            log("WARN", f"신규 파일 선배치 실패 {hint_rel}: {str(error)[:120]}")
+            preplaced = ""
     argv = [exe, "--yes", "--no-auto-commits", "--analytics-disable", "--no-check-update",
             "--no-show-model-warnings", "--no-gitignore", "--model", model,
             "--message", freelance_prompt(instruction, title, repo_name), *picked]
@@ -1885,10 +2038,12 @@ def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
         result["note"] = f"aider 시간 초과({timeout}s)"
         log("WARN", result["note"])
         _cleanup_aider_artifacts(repo)
+        _cleanup_preplaced(repo, preplaced, before, force=True)
         return result
     if rc is None:
         result["note"] = f"aider 실행 실패: {terr}"
         log("WARN", result["note"])
+        _cleanup_preplaced(repo, preplaced, before, force=True)
         return result
     out = (out_b.decode("utf-8", "replace") + err_b.decode("utf-8", "replace")).strip()
     result["output"] = out[-4000:]
@@ -1901,6 +2056,15 @@ def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
     _cleanup_aider_artifacts(repo)
     good, bad = cli_changed_files(repo)
     good = [rel for rel in good if not Path(rel).name.startswith(".aider")]
+    if preplaced and preplaced in good:
+        try:
+            pre_txt = (repo / preplaced).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            pre_txt = ""
+        if not has_real_content(preplaced, pre_txt):
+            good = [rel for rel in good if rel != preplaced]
+            _cleanup_preplaced(repo, preplaced, before)
+            log("INFO", f"신규 파일이 빈 파일 그대로 — aider 변경 0건으로 처리({preplaced})")
     if not good:  # 실패 원인 파악용 — aider 출력 앞부분도 남긴다
         log("INFO", f"프리랜서 출력(앞) · {out[:500]}")
     if before:
@@ -1934,6 +2098,23 @@ def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: 
     if stopped:
         revert_tree(repo, list(changed))
         return "stopped"
+    hint_info = target_file_hint(task.get("description") or task.get("title") or "", repo, list_repo_files(repo))
+    hint_rel = hint_info.get("rel") or ""
+    if hint_rel:  # TASK-067 필수 3 — 변경 범위 가드: 커밋 전에 힌트 1개 파일만 바뀌었는지 확인
+        real = [rel for rel in changed if Path(rel).name not in BOOKKEEPING_FILES]
+        if set(real) != {hint_rel}:
+            extra = [rel for rel in real if rel != hint_rel]
+            revert_tree(repo, list(changed))
+            reason = (f"[안전장치] 변경 범위 가드 — 힌트 {hint_rel} 외 파일 변경"
+                      + (f": {', '.join(extra)[:200]}" if extra else " (힌트 파일 변경 없음)"))
+            log("ERROR", f"{reason} ({task_id[:8]})")
+            set_status(db, task_id, "on_hold",
+                       {"reason": reason[:400], "safety": "hint_scope_guard", "hint": hint_rel,
+                        "files": list(changed), "model": engine_label, "repo": repo_name},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[안전장치] 변경 범위 가드로 커밋 차단 — {reason[:160]} · 원복 완료 · "
+                    f"[{member_name}] {engine_label}", task_id, agent_key=member)
+            return "on_hold"
     tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
     tmpdir.mkdir(parents=True, exist_ok=True)
     problems = []
@@ -1975,6 +2156,28 @@ def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: 
                     "files": [hit["path"] for hit in hits], "model": engine_label, "repo": repo_name},
                    from_status="in_progress", agent_key=member)
         say(db, f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail} · 원복 완료 · "
+                f"[{member_name}] {engine_label}", task_id, agent_key=member)
+        return "on_hold"
+    # ①-2 빈 파일·자리표시자만 있는 변경은 성공으로 보지 않는다(커밋 조건: 파일 비어 있지 않음 + py_compile rc=0)
+    empty = []
+    for rel in changed:
+        if Path(rel).name in BOOKKEEPING_FILES:
+            continue
+        try:
+            body = (repo / rel).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            body = ""
+        if not has_real_content(rel, body):
+            empty.append(rel)
+    if empty:
+        revert_tree(repo, list(changed))
+        reason = "[안전장치] 빈 파일·자리표시자만 있어 커밋 차단 — " + ", ".join(empty)[:200]
+        log("ERROR", f"{reason} ({task_id[:8]})")
+        set_status(db, task_id, "on_hold",
+                   {"reason": reason[:400], "safety": "empty_file_guard", "files": empty,
+                    "model": engine_label, "repo": repo_name},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[안전장치] 빈 파일·자리표시자만 있어 커밋 차단 — {', '.join(empty)[:120]} · 원복 완료 · "
                 f"[{member_name}] {engine_label}", task_id, agent_key=member)
         return "on_hold"
     message = (f"{member}({engine_label}): {title[:100]}"
@@ -2071,6 +2274,52 @@ def hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run, files, 
     return "on_hold"
 
 
+def newfile_retry_wait(state: dict, task: dict) -> str:
+    """신규 파일 aider 재시도 예약 시각(UTC ISO)이 아직 안 왔으면 그 시각을 돌려준다 — 30초 점검마다 중복 픽업 방지."""
+    entry = (state.get("newfile_retry") or {}).get(str((task or {}).get("id") or ""))
+    if not isinstance(entry, dict):
+        return ""
+    next_at = str(entry.get("next_at") or "")
+    return next_at if next_at and next_at > now_iso() else ""
+
+
+def schedule_newfile_retry(db, task, member: str, repo_name: str, state: dict,
+                           hint_rel: str, why: str, failed: bool = True) -> str:
+    """신규 파일 카드 aider 실패 → Gemini JSON 경로로 내리지 않고 상한 내에서 300초 뒤 재시도(pending).
+
+    - 실패 1회당 재시도 횟수 +1(상한 NEWFILE_MAX_RETRIES=2), 300초 이상 간격(NEWFILE_RETRY_DELAY=300).
+    - 반환값 "retry" 는 check_once 에서 task_fails[task]+=1 로 집계되고, 상한 소진 "on_hold" 는
+      task_fails+=1 + fails_count+=1(MAX_FAILS_PER_HOUR=6 이면 10분 휴식)로 기존과 똑같이 집계된다.
+    - failed=False(엔진 휴식·쿨다운으로 시도 자체를 못함)는 재시도 횟수를 소모하지 않는다.
+    """
+    task_id = task["id"]
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    table = state.setdefault("newfile_retry", {})
+    entry = table.get(task_id) if isinstance(table.get(task_id), dict) else {}
+    tries = int(entry.get("tries") or 0) + (1 if failed else 0)
+    if tries <= NEWFILE_MAX_RETRIES:
+        next_at = ((datetime.now(timezone.utc) + timedelta(seconds=NEWFILE_RETRY_DELAY))
+                   .isoformat(timespec="seconds").replace("+00:00", "Z"))
+        table[task_id] = {"tries": tries, "next_at": next_at, "at": now_iso(), "hint": hint_rel}
+        set_status(db, task_id, "pending",
+                   {"reason": f"new-file aider 재시도 예약 {tries}/{NEWFILE_MAX_RETRIES} — {NEWFILE_RETRY_DELAY}초 뒤 다시: {why[:160]}",
+                    "hint": hint_rel, "repo": repo_name},
+                   from_status="in_progress", agent_key=member)
+        touch_agent(db, "working", f"신규 파일 aider 재시도 대기 {tries}/{NEWFILE_MAX_RETRIES}", agent_key=member)
+        log("WARN", f"신규 파일 aider 재시도 예약 {task_id[:8]} {tries}/{NEWFILE_MAX_RETRIES} → {next_at} UTC · {why[:120]}")
+        return "retry"
+    table.pop(task_id, None)
+    reason = f"new-file aider 재시도 소진({NEWFILE_MAX_RETRIES}회) — {why[:200]}"
+    log("WARN", f"{reason} ({task_id[:8]})")
+    set_status(db, task_id, "on_hold",
+               {"reason": reason[:400], "safety": "newfile_aider_retry_exhausted", "hint": hint_rel,
+                "repo": repo_name},
+               from_status="in_progress", agent_key=member)
+    say(db, f"[{member_name}] 신규 파일({hint_rel}) 프리랜서 재시도 상한({NEWFILE_MAX_RETRIES}회) 소진 — "
+            f"{why[:120]}. 다른 방법이 필요합니다.", task_id, agent_key=member)
+    return "on_hold"
+
+
 def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, dry_run):
     """무료 API(Gemini API → Groq) 패치 경로. 시도할 API 엔진이 하나도 없으면 None(다른 엔진으로 인계)."""
     task_id = task["id"]
@@ -2082,7 +2331,9 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
             set_status(db, task_id, "on_hold", {"reason": reason}, from_status="in_progress", agent_key=member)
             say(db, f"[{member_name}] {reason}. 저장소 상태 확인이 필요합니다.", task_id, agent_key=member)
         return "on_hold"
-    big_task = is_big_file_task(task)
+    hint_info = target_file_hint(instruction, repo, files)
+    hint_rel = hint_info.get("rel") or ""
+    big_task = is_big_file_task(task, hint_info, repo)
     if not any(engine_available(state, key) for key in ("gemini", "groq")):
         log("INFO", "무료 API 엔진(gemini·groq) 모두 한도 휴식 중 — 다른 엔진으로 인계")
         return None
@@ -2091,9 +2342,13 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
         return hold_big_file_groq_skip(db, task, member, repo_name, state, dry_run, [],
                                        "Gemini 무료 한도 휴식 중")
 
-    picked, pick_reason = plan_files(instruction, title, files, state, allow_groq=not big_task)
+    picked, pick_reason = plan_files(instruction, title, files, state, allow_groq=not big_task,
+                                     hint=hint_info)
     contents = {rel: read_text(repo, rel) for rel in picked}
-    contents = {rel: text for rel, text in contents.items() if text}
+    if hint_rel and hint_info.get("kind") == "new":
+        contents = {hint_rel: contents.get(hint_rel, "")}   # 신규 파일은 빈 내용으로라도 컨텍스트에 넘긴다
+    else:
+        contents = {rel: text for rel, text in contents.items() if text}
     log("INFO", f"대상 파일 {len(contents)}개 ({pick_reason}): {', '.join(contents) or '(없음)'}")
     large_files = is_large_context(contents)
     allow_groq = not (big_task or large_files)
@@ -2105,7 +2360,8 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
     if stopped:
         return "stopped"
     try:
-        data, model = make_patch(instruction, title, contents, repo, state, allow_groq=allow_groq)
+        data, model = make_patch(instruction, title, contents, repo, state, allow_groq=allow_groq,
+                                 hint=hint_info)
     except AllEnginesBlocked as error:
         log("WARN", f"무료 API 엔진 모두 한도 휴식 중({task_id[:8]}) — 다른 엔진으로 인계: {str(error)[:120]}")
         return None
@@ -2157,8 +2413,26 @@ def run_api_patch(db, task, member, repo, repo_name, instruction, title, state, 
 
     tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
     tmpdir.mkdir(parents=True, exist_ok=True)
+    if hint_rel:  # TASK-067 필수 3 — 변경 범위 가드: 힌트 1개 파일만 바뀌었는지(아직 파일에 쓰기 전)
+        real = [rel for rel in updated if Path(rel).name not in BOOKKEEPING_FILES]
+        if set(real) != {hint_rel}:
+            extra = [rel for rel in real if rel != hint_rel]
+            reason = (f"[안전장치] 변경 범위 가드 — 힌트 {hint_rel} 외 파일 변경"
+                      + (f": {', '.join(extra)[:200]}" if extra else " (힌트 파일 변경 없음)"))
+            log("WARN", f"변경 범위 가드 {task_id[:8]}: {reason}")
+            if not dry_run:
+                set_status(db, task_id, "on_hold",
+                           {"reason": reason[:400], "safety": "hint_scope_guard", "hint": hint_rel,
+                            "files": list(updated), "model": model, "repo": repo_name},
+                           from_status="in_progress", agent_key=member)
+                say(db, f"[안전장치] 변경 범위 가드로 커밋 차단 — {reason[:160]} · "
+                        f"[{member_name}] {model}", task_id, agent_key=member)
+            return "on_hold"
     problems = []
     for rel, text in updated.items():
+        if Path(rel).name not in BOOKKEEPING_FILES and not has_real_content(rel, text):
+            problems.append(f"{rel}: 비어 있음(자리표시자만)")
+            continue
         result = verify(rel, text, tmpdir)
         if result != "ok":
             problems.append(f"{rel}: {result}")
@@ -2317,12 +2591,20 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     if dry_run:
         return run_api_patch(db, task, member, repo, repo_name, instruction, title, state, True) or "dry-run"
 
+    hint_info = target_file_hint(instruction, repo, list_repo_files(repo))
+    newfile_hint = hint_info.get("rel") if hint_info.get("kind") == "new" else ""
+    direct_newfile = bool(newfile_hint and env_flag(NEWFILE_DIRECT_ENV, True) and freelance_ready())
+    if direct_newfile:
+        log("INFO", f"신규 파일 카드 OpenRouter aider 직행 {task_id[:8]} — {newfile_hint} "
+                    f"({NEWFILE_DIRECT_ENV}=1·실패 시 Gemini JSON 경로로 내리지 않고 {NEWFILE_RETRY_DELAY}초 간격 재시도 {NEWFILE_MAX_RETRIES}회)")
+
     # ① 임시 유료 프리랜서(Aider + OpenRouter) — 대표님 지시(2026-12-18):
     #    UI·대형파일(app.js·index.html·Rider Log) 및 기존 실패 이력이 있는 건은
     #    무료 모델에서 재시도하며 시간 끌지 말고 **즉시 프리랜서로 직행**한다.
     #    (OPENROUTER_API_KEY 가 .env 에 있을 때만)
-    if (freelance_ready() and engine_available(state, "freelance")
-            and not _recently_failed_freelance(state, task_id)):
+    fr_can_run = (freelance_ready() and engine_available(state, "freelance")
+                  and not _recently_failed_freelance(state, task_id))
+    if fr_can_run:
         stopped = stopped_or_none(db, task_id)
         if stopped:
             return "stopped"
@@ -2343,6 +2625,12 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
         # ③ 실제 HTTP 401/402 또는 잔액 부족 JSON일 때만 차단한다 — '401'·'budget' 우연한 단어로 6시간 차단 금지
         apply_freelance_block(state, fr_text)
         write_state(state)
+        if direct_newfile:  # TASK-067 A안: 신규 파일 카드는 Gemini JSON 으로 내려가지 않고 aider 재시도
+            return schedule_newfile_retry(db, task, member, repo_name, state, newfile_hint,
+                                          str(fr.get("note") or "aider 실패"), failed=True)
+    elif direct_newfile:  # aider 가 휴식·쿨다운 중 — Gemini 로 내려가지 않고 다음 시각에 다시
+        return schedule_newfile_retry(db, task, member, repo_name, state, newfile_hint,
+                                      "프리랜서 엔진 휴식/쿨다운 중", failed=False)
 
     # ② 무료 팀 엔진 — 한쪽이 한도(429)면 대기 없이 곧바로 다음 엔진으로 인계(폴백)
     #    코디(UI·대형파일): OpenCode 무료 CLI → agy → gemini-cli → (폴백) Gemini API → Groq API
@@ -2443,6 +2731,16 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
             log("INFO", f"미커밋 잔여 stash 완료({cleaned or '정리됨'}) — 바로 다음 지시로 진행")
 
     task = select_task(db, task_hint)
+    if task and not task_hint:
+        wait_until = newfile_retry_wait(state, task)
+        if wait_until:  # 신규 파일 aider 재시도 예약 시각 전 — 30초마다 같은 건을 다시 집지 않는다
+            log("INFO", f"신규 파일 aider 재시도 대기 {task['id'][:8]} — 다음 {wait_until} UTC (중복 픽업 방지)")
+            task = select_task(db, task_hint, exclude_ids={task["id"]})
+            if not task:
+                note_status(db, state, f"신규 파일 재시도 대기 — {wait_until[11:19]}(UTC)")
+                state["last_check"] = now_iso()
+                write_state(state)
+                return "none"
     if not task:
         note_status(db, state, "대기 지시 없음 — 다음 점검에서 다시 본다")
         state["last_check"] = now_iso()
@@ -2482,6 +2780,8 @@ def check_once(db=None, dry_run: bool = False, task_hint: str = "") -> str:
         state.get("retry", {}).pop(task["id"], None)
         task_fails.pop(task["id"], None)
         state.get("freelance_failed", {}).pop(task["id"], None)
+        if isinstance(state.get("newfile_retry"), dict):
+            state["newfile_retry"].pop(task["id"], None)
     elif result == "retry":
         task_fails[task["id"]] = int(task_fails.get(task["id"], 0)) + 1
     elif result == "on_hold":
