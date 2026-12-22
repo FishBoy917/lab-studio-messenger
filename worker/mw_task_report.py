@@ -14,6 +14,7 @@ from mw_config import AGENTS
 from mw_core import DB, KST, lit, log
 from mw_gemini import TASK_REPORT_MODELS, call_gemini_report, call_groq
 from mw_messages import insert_reply, touch_agent
+from mw_websearch import clean_query, format_search_context, query_from_text, search_and_fetch
 
 STANDING_TASK_RE = re.compile(
     r"상시|항상|계속|늘\s|유지\s*해\s*(?:주|보)|유지해|최신의?\s*상태|최신\s*유지|시기나?\s*유행|만료"
@@ -60,8 +61,10 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
     system = (
         f"너는 Lab Studio(1인 회사)의 사원 '{agent['name']}'이다. 담당: {agent['role']}.\n"
         "대표님이 public.tasks로 내린 업무 지시서 1건을 받아 '실무 조사 보고서'를 작성한다.\n"
-        "규칙: ① 첫 줄에 결론을 한두 문장으로 쓴다. ② 확인한 사실과 추정을 구분하고, "
-        "확실하지 않은 것은 '확인 필요'라고 쓴다(없는 이름·수치·URL을 지어내지 않는다). "
+        "규칙: ① 첫 줄에 결론을 한두 문장으로 쓴다. ② 확인한 사실과 추정을 구분한다. "
+        "사실·숫자·URL·제품 스펙은 맨 아래 [웹 검색 결과]·[확인한 페이지 본문]에 실제로 있는 내용만 쓰고, "
+        "거기에 없는 값은 절대 짐작하거나 지어내지 말고 '이번에 확인하지 못함(이유)'이라고 쓴다. "
+        "없는 이름·수치·URL을 지어내지 않는다. "
         "③ 0원·무료 대안을 먼저 제시하고 유료는 예상 비용을 원/달러 숫자로 적는다. "
         "④ 실행 순서와 검증 방법을 구체적으로 쓴다. ⑤ 한국어, 인사·서론 없이, 전체 3000자 이내. "
         "메신저에서 읽기 좋게 짧은 소제목(■)과 번호를 쓴다."
@@ -111,13 +114,28 @@ def build_task_report_prompt(task: dict, agent_key: str) -> tuple[str, str]:
             "1. 핵심 분석",
             "2. 실행안 (0원 우선 · 유료는 예상 비용)",
             "3. 주의할 점 / 확인 필요",
-            "마지막 줄: 출처: (실제 URL이 있을 때만 링크를 적고, 없으면 출처 줄을 쓰지 마라)",
+            "마지막 줄: 출처: (위 [웹 검색 결과]에 있는 URL만 적어라. 확인한 출처가 없으면 '출처: 없음(직접 확인 불가)'이라고 적어라)",
         ]
     return system, "\n".join(lines)
 
 
+def _task_search_queries(task: dict) -> list[str]:
+    """조사 지시서 → 웹 검색어 후보(구체 → 단순). 2026-12-22 G-2."""
+    title = re.sub(r"^\s*[\[【(][^\]】)]*[\]】)]\s*", "", task.get("title") or "")
+    desc_lines = (task.get("description") or "").strip().splitlines()
+    desc = desc_lines[0] if desc_lines else ""
+    cands = [query_from_text(title, 40), clean_query(title, 60), clean_query(desc, 60), clean_query(title, 24)]
+    out: list[str] = []
+    for q in cands:
+        if q and len(q) >= 2 and q not in out:
+            out.append(q)
+    return out[:3]
+
+
 def generate_task_report(task: dict, agent_key: str) -> tuple[str, str, list[str]]:
-    """(보고서 본문, 모델 라벨, 출처 URL 목록). 그라운딩 → Gemini 무료 모델 순차 → Groq 폴백."""
+    """(보고서 본문, 모델 라벨, 출처 URL 목록).
+    2026-12-22 G-2: 무료 웹 검색(Naver HTML)으로 실제 근거를 먼저 모아 프롬프트에 넣는다.
+    출처는 실제 검색 결과 URL만. 검색 근거가 0건이면 completed 금지(raise → on_hold)."""
     persona, prompt = build_task_report_prompt(task, agent_key)
     if agent_key in ("moa", "mark") and "드라이브" in ((task.get("title") or "") + " " + (task.get("description") or "")):
         try:
@@ -129,19 +147,31 @@ def generate_task_report(task: dict, agent_key: str) -> tuple[str, str, list[str
             prompt = prompt + "\n".join(lines)
         except Exception as error:
             log("WARN", f"모아 드라이브 목록 조회 실패: {error}")
+    # 1) 무료 웹 검색(Naver HTML) — 쿼리 후보를 차례로 시도(결과 있으면 멈춤)
+    results: list[dict] = []
+    pages: list[tuple[str, str]] = []
+    used_query = ""
+    for query in _task_search_queries(task):
+        try:
+            results, pages = search_and_fetch(query, max_results=6, fetch_top=2, max_chars=2500)
+        except Exception as error:  # noqa: BLE001
+            results, pages = [], []
+            log("WARN", f"지시 조사 웹 검색 오류({agent_key}) {query!r}: {str(error)[:120]}")
+        if results:
+            used_query = query
+            break
+    task["_search_meta"] = {"query": used_query, "engine": (results[0].get("engine") if results else ""),
+                            "result_count": len(results), "pages_fetched": len(pages)}
+    if not results:
+        raise RuntimeError("웹 검색 근거 0건 — 직접 확인 불가(검색 결과가 없습니다)")
+    sources = [str(r.get("url") or "") for r in results if r.get("url")]
+    prompt = prompt + "\n" + format_search_context(used_query, results, pages)
     errors: list[str] = []
-    # 1) Google Search 그라운딩 — 되면 실제 출처가 붙는다(무료 한도 소진 시 빠르게 건너뜀)
-    try:
-        text, sources = call_gemini_report(TASK_REPORT_MODELS[0], persona, prompt, search=True)
-        return text, f"gemini:{TASK_REPORT_MODELS[0]}+search", sources
-    except Exception as error:  # noqa: BLE001
-        errors.append(f"search → {str(error)[:100]}")
-        log("WARN", f"지시 조사 검색 그라운딩 실패({agent_key}): {str(error)[:120]}")
-    # 2) 일반 Gemini 모델 순차
+    # 2) Gemini 무료 모델 순차 — 검색 결과를 프롬프트에 넣은 일반 호출(그라운딩 429 경로 제거)
     for model in TASK_REPORT_MODELS:
         try:
             text, _ = call_gemini_report(model, persona, prompt, search=False)
-            return text, f"gemini:{model}", []
+            return text, f"gemini:{model}+웹검색", sources
         except Exception as error:  # noqa: BLE001
             errors.append(f"{model} → {str(error)[:100]}")
             log("WARN", f"지시 조사 모델 실패 {agent_key}/{model}: {str(error)[:120]}")
@@ -150,7 +180,7 @@ def generate_task_report(task: dict, agent_key: str) -> tuple[str, str, list[str
         groq_label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
         text = call_groq(persona, prompt)
         if text and text.strip():
-            return text.strip(), f"groq:{groq_label}", []
+            return text.strip(), f"groq:{groq_label}+웹검색", sources
     except Exception as error:  # noqa: BLE001
         errors.append(f"groq → {str(error)[:100]}")
     raise RuntimeError("모든 조사 모델 실패: " + " | ".join(errors))
@@ -188,6 +218,7 @@ def process_claimed_task(db: DB, task: dict, agent_key: str) -> None:
         first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:200]
         set_task_status_event(db, task_id, "completed", {
             "source": "messenger_worker", "mode": "task_poll", "agent_key": agent_key,
+            "search": task.get("_search_meta") or {},
             "model": model, "sources": sources[:5], "summary": first_line,
             "standing": is_standing_task(task), "reply_id": reply_id,
         }, agent_key)
