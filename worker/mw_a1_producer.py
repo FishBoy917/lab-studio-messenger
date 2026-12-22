@@ -1041,6 +1041,9 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
             for r in (job.get("images_meta") or []) if isinstance(r, dict)
         ],
     }
+    _cab = cabinet_meta(job)
+    if _cab:
+        meta["cabinet"] = _cab
     sql = f"""
     insert into public.mp4_reviews
       (id, channel, channel_name, title, file_path, video_url, thumb_url, duration_sec, size_bytes, file_hash,
@@ -1129,6 +1132,59 @@ def _meeting_alert(db, text: str) -> None:
         insert_reply(db, "ruda", text[:3500], None)
     except Exception as error:  # noqa: BLE001 - 알림 저장 실패가 차단 기록을 막지 않는다
         log("WARN", f"제작회의 차단 알림 저장 실패: {str(error)[:120]}")
+
+
+def cabinet_meta(job: dict) -> dict:
+    """캐비넷 상품 job → mp4_reviews.meta.cabinet 스냅샷(P5 폐기·재제작이 읽는다)."""
+    pid = str((job or {}).get("cabinet_page_id") or "").strip()
+    if not pid:
+        return {}
+    return {"page_id": pid, "channel": job.get("channel"),
+            "title": job.get("topic") or "", "price": job.get("price"), "cost": job.get("cost"),
+            "hook": job.get("hook") or "", "used_at": job.get("cabinet_used_at") or "",
+            "detail": {k: job.get(k) for k in (
+                "images", "image_kind", "pre_images", "product_info", "cost", "price", "hook",
+                "valid_until", "shorts_type", "shipping_fee", "delivery_days", "origin",
+                "sourcing_evidence", "margin_rate", "memo", "link", "topic", "cabinet_page_id",
+                "cabinet_edit_retry")
+                if job.get(k) not in (None, "", [])}}
+
+
+def _reject_cabinet_job(job: dict, reason: str) -> None:
+    """캐비넷 상품 결함 확정 → 노션 상태 '탈락'(실패해도 예외 없이 WARN)."""
+    pid = str((job or {}).get("cabinet_page_id") or "").strip()
+    if not pid:
+        return
+    try:
+        from mw_cabinet import mark_rejected
+        mark_rejected(pid, str(reason or "").strip()[:2000])
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"캐비넷 탈락 표시 실패 {pid}: {str(error)[:140]}")
+
+
+def _cabinet_edit_retry_or_reject(job: dict, reason: str) -> bool:
+    """True=첫 편집 문제(재제작 예약용) / False=상품 없음 또는 반복 차단(이미 탈락 처리)."""
+    if not str((job or {}).get("cabinet_page_id") or "").strip():
+        return False
+    retry = int((job or {}).get("cabinet_edit_retry") or 0)
+    if retry == 0:
+        return True
+    _reject_cabinet_job(job, "반복 편집 차단 — " + str(reason or ""))
+    return False
+
+
+def _reserve_cabinet_edit_retry(db, job: dict, slot_key: str = "") -> dict:
+    """첫 편집 문제 → 같은 상품 재제작 1회성 슬롯 예약(P5 _place_cabinet_replace 지연 위임)."""
+    try:
+        from mw_a1_followup import _place_cabinet_replace
+        return _place_cabinet_replace(
+            db,
+            {"slot_key": slot_key or str(job.get("slot_key") or ""), "review_id": "",
+             "channel": str(job.get("channel") or "")},
+            cab=cabinet_meta(job), mode="same", edit_retry=1)
+    except Exception as error:  # noqa: BLE001 - P5 적용 전에는 없음 → WARN만
+        log("WARN", f"캐비넷 편집 재제작 슬롯 예약 건너뜀: {type(error).__name__}: {str(error)[:140]}")
+        return {"mode": "error", "error": str(error)[:200]}
 
 
 def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = "",
