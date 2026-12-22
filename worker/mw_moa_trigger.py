@@ -20,7 +20,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from mw_core import DB, KST, STATE_DIR, lit, load_env, log, proc_flags
+from mw_core import DB, KST, LOG_PATH, STATE_DIR, lit, load_env, log, proc_flags
 
 NOTION_VERSION = "2022-06-28"
 DEFAULT_TABLE_ID = "432670c1-3c75-8127-88d0-e6efa9473198"
@@ -142,6 +142,36 @@ def _rich_plain(rich):
     return "".join(out)
 
 
+def _rich_href(item):
+    """Notion rich_text 항목의 링크 URL — href 우선, 없으면 text.link.url."""
+    if not isinstance(item, dict):
+        return ""
+    href = item.get("href")
+    if href:
+        return str(href).strip()
+    link = (item.get("text") or {}).get("link")
+    if isinstance(link, dict):
+        return str(link.get("url") or "").strip()
+    return ""
+
+
+def _rich_plain_linked(rich):
+    """링크 텍스트에 URL(href)을 함께 남긴다 — '[결과 페이지](https://…)' 모양에서도 URL 을 꺼낼 수 있게."""
+    out = []
+    for item in rich or []:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("plain_text")
+        if text is None:
+            text = (item.get("text") or {}).get("content") or ""
+        text = str(text)
+        href = _rich_href(item)
+        if href and href not in text:
+            text = (text.rstrip() + " " + href) if text.strip() else href
+        out.append(text)
+    return "".join(out)
+
+
 def _cell_rich(value):
     if isinstance(value, list):
         return value
@@ -183,11 +213,11 @@ def _row_str_cell(cell):
     if isinstance(cell, str):
         return cell
     if isinstance(cell, list):
-        return _rich_plain(cell)
+        return _rich_plain_linked(cell)
     if isinstance(cell, dict):
         rich = cell.get("rich_text")
         if isinstance(rich, list):
-            return _rich_plain(rich)
+            return _rich_plain_linked(rich)
         for key in ("plain_text", "text", "content"):
             if cell.get(key) is not None:
                 return str(cell.get(key))
@@ -212,7 +242,7 @@ def notion_list_rows():
             if block.get("type") != "table_row" and "table_row" not in block:
                 continue
             payload = block.get("table_row") or {}
-            cells = [_rich_plain(c) for c in (payload.get("cells") or [])]
+            cells = [_rich_plain_linked(c) for c in (payload.get("cells") or [])]
             rows.append({"id": str(block.get("id") or ""), "cells": _pad_cells(cells)})
         if not (data or {}).get("has_more"):
             break
@@ -519,6 +549,378 @@ def _on_review():
     return _env("MOA_TRIGGER_ON_REVIEW", "1").lower() not in ("0", "false", "no", "off")
 
 
+# ---------------------------------------------------------------- 증거 첨부 (2026-12-22)
+# [MUSE_REVIEW] → 커밋 stat·diff + 검증 요약 / [SOURCING_TASK] → 실측 원자료
+_COMMIT_HASH_RE = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
+_CHANNEL_LABELS = {"comma": "쉼표의자리", "commafinds": "쉼표 직구템"}
+_PLACEHOLDER_TEXT = ("확인 필요", "해당사항 없음", "해당 없음", "AI에 의해", "면책")
+_HUB_IMAGE_BASE = "https://fishboy917.github.io/lab-studio-messenger/"
+
+
+def _cap_text(text, limit):
+    text = str(text or "").strip()
+    try:
+        limit = max(1, int(limit))
+    except (TypeError, ValueError):
+        limit = 1500
+    if len(text) <= limit:
+        return text
+    cut = max(0, limit - 12)
+    piece = text[:cut]
+    nl = piece.rfind("\n")
+    if nl >= int(cut * 0.6):
+        piece = piece[:nl]
+    return piece.rstrip() + "\n… (생략)"
+
+
+# ---------------- [MUSE_REVIEW] 코드 근거 (git show --stat + diff 요약)
+def _repo_root():
+    return _env("MOA_TRIGGER_REPO_DIR") or str(Path(__file__).resolve().parent.parent)
+
+
+def _git(args, timeout=5):
+    """git 명령 1회 — 실패·시간초과는 빈 문자열(의뢰서는 그대로 나간다)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", _repo_root(), "--no-pager"] + [str(a) for a in args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, **proc_flags())
+        if proc.returncode == 0:
+            return (proc.stdout or "").strip()
+    except Exception as err:  # noqa: BLE001
+        log("INFO", f"뮤즈 검토 git 조회 생략: {str(err)[:120]}")
+    return ""
+
+
+def _review_commit_hashes(desc):
+    """description 에 적힌 커밋 해시 중 실제 저장소에 있는 것만(최대 4개)."""
+    found = []
+    for match in _COMMIT_HASH_RE.finditer(str(desc or "")):
+        sha = match.group(0)
+        if sha.isdigit() or sha.lower() in [x.lower() for x in found]:
+            continue
+        if not any(ch.isdigit() for ch in sha) or not any(ch.isalpha() for ch in sha):
+            continue
+        if _git(["rev-parse", "--verify", sha + "^{commit}"]):
+            found.append(sha)
+        if len(found) >= 4:
+            break
+    return found
+
+
+def _review_diff_block(desc, max_len=None):
+    """git show --stat + 핵심 diff 요약 — max_len(기본 1500자) 제한, 실패 시 빈 문자열."""
+    try:
+        limit = max(200, int(max_len or _env_int("MOA_TRIGGER_REVIEW_DIFF_MAX", 1500)))
+    except (TypeError, ValueError):
+        limit = 1500
+    shas = _review_commit_hashes(desc)
+    if not shas:
+        if not _git(["rev-parse", "--verify", "HEAD^{commit}"]):
+            return ""
+        shas = ["HEAD"]
+    stat_lines, diff_chunks = [], []
+    head_budget = max(120, limit // 2)
+    count = min(len(shas), 3)
+    per_stat = max(100, (head_budget - 44 * count) // max(1, count))
+    for sha in shas[:3]:
+        info = _git(["show", "-s", "--format=%h %s", sha])
+        stat = _git(["show", "--stat", "--format=", sha])
+        patch = _git(["show", "--format=", "--unified=2", "--no-color", sha])
+        head = (info or sha)[:160]
+        if sha == "HEAD":
+            head = "최근 1커밋 — " + head
+        stat_lines.append("■ " + head)
+        if stat:
+            stat_lines.append(_cap_text(stat, per_stat))
+        if patch:
+            cleaned = []
+            for line in patch.splitlines():
+                if line.startswith("index "):
+                    continue
+                cleaned.append(line[:140])
+            diff_chunks.append(f"--- {sha} diff ---\n" + "\n".join(cleaned))
+    if len(shas) > 3:
+        stat_lines.append(f"… 외 {len(shas) - 3}개 커밋 생략")
+    if not stat_lines:
+        return ""
+    head_txt = _cap_text("\n".join(stat_lines), head_budget)
+    remain = max(0, limit - len(head_txt) - 30)
+    block = "[코드 근거 — git]\n" + head_txt
+    if diff_chunks and remain > 60:
+        block += "\n[diff 요약]\n" + _cap_text("\n".join(diff_chunks), remain)
+    return _cap_text(block, limit)
+
+
+def _recent_selfcheck_line():
+    """worker.log 최근 꼬리에서 마지막 SELFCHECK OK/FAIL 줄 1개(있을 때만)."""
+    try:
+        path = Path(LOG_PATH)
+        if not path.exists():
+            return ""
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 65536))
+            tail = fh.read().decode("utf-8", "replace")
+        hits = re.findall(r"SELFCHECK\s+(?:OK|FAIL)[^\"\\\r\n]{0,60}", tail)
+        return ("최근 selfcheck 로그: " + hits[-1].strip())[:200] if hits else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _verification_block(desc, limit=None):
+    """description 에 있는 검증·selfcheck 줄(없으면 최근 로그 1줄) — 최대 limit 자."""
+    try:
+        limit = max(120, int(limit or _env_int("MOA_TRIGGER_VERIFY_MAX", 600)))
+    except (TypeError, ValueError):
+        limit = 600
+    picks = []
+    for raw in str(desc or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        upper = line.upper()
+        if ("SELFCHECK" in upper or "PY_COMPILE" in upper or "테스트 통과" in line
+                or line.startswith("검증") or line.startswith("[검증") or line.startswith("- 검증")
+                or line.startswith("실측:") or line.startswith("실측 ")):
+            if line not in picks:
+                picks.append(line)
+    if picks:
+        return "[검증 요약]\n" + _cap_text("\n".join(picks[:6]), limit)
+    recent = _recent_selfcheck_line()
+    if recent:
+        return "[검증 요약]\n" + _cap_text(recent, limit)
+    return ""
+
+
+def _review_evidence(desc):
+    """[MUSE_REVIEW]/[MOA_REVIEW] 노션 본문에 붙일 코드·검증 근거 — 실패해도 예외 없이."""
+    blocks = []
+    try:
+        diff_block = _review_diff_block(desc)
+        if diff_block:
+            blocks.append(diff_block)
+    except Exception as err:  # noqa: BLE001
+        log("INFO", f"뮤즈 검토 diff 첨부 생략: {str(err)[:120]}")
+    try:
+        verify = _verification_block(desc)
+        if verify:
+            blocks.append(verify)
+    except Exception as err:  # noqa: BLE001
+        log("INFO", f"뮤즈 검토 검증요약 첨부 생략: {str(err)[:120]}")
+    return "\n\n".join(blocks)
+
+
+# ---------------- [SOURCING_TASK] 실측 원자료 (commerce_products · 로컬 캐시 · 설명 포함)
+def _clean_text(value, limit=200):
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return ""
+    for marker in _PLACEHOLDER_TEXT:
+        if marker in text:
+            return ""
+    return text[:limit]
+
+
+def _as_list(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    return parsed
+            except ValueError:
+                pass
+        return [text] if text else []
+    return []
+
+
+def _num_won(value, zero_ok=False):
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return ""
+    if n < 0 or (n == 0 and not zero_ok):
+        return ""
+    return f"{n:,}원"
+
+
+def _image_urls(images, limit=4):
+    out = []
+    for item in _as_list(images):
+        text = str(item or "").strip().replace("\\", "/")
+        if not text:
+            continue
+        if text.startswith("http://") or text.startswith("https://"):
+            url = text
+        elif len(text) > 1 and text[1] == ":":
+            url = text  # 로컬 절대경로는 URL 을 만들지 않고 경로 그대로
+        else:
+            url = _HUB_IMAGE_BASE + text.lstrip("/")
+        if url not in out:
+            out.append(url)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _parse_sourcing_marker(desc, title=""):
+    """[SOURCING_TASK] JSON 또는 제목·본문에서 대상 채널을 읽는다(못 읽으면 쇼핑 2채널)."""
+    marker = {}
+    text = str(desc or "")
+    if "[SOURCING_TASK]" in text:
+        tail = text.split("[SOURCING_TASK]")[-1].strip()
+        try:
+            parsed = json.loads(tail)
+            if isinstance(parsed, dict):
+                marker = parsed
+        except ValueError:
+            brace = tail.find("{")
+            if brace >= 0:
+                try:
+                    parsed = json.loads(tail[brace:])
+                    if isinstance(parsed, dict):
+                        marker = parsed
+                except ValueError:
+                    marker = {}
+    raw = marker.get("channel") or marker.get("channels") or []
+    channels = [raw] if isinstance(raw, str) else list(raw or [])
+    channels = [str(c).strip() for c in channels if str(c).strip() in _CHANNEL_LABELS]
+    if not channels:
+        blob = (str(title or "") + " " + text).lower()
+        if "commafinds" in blob or "직구" in blob:
+            channels.append("commafinds")
+        if "comma" in blob or "쉼표의자리" in blob or "쉼표" in blob:
+            channels.append("comma")
+        channels = list(dict.fromkeys(channels))
+    return channels or list(_CHANNEL_LABELS), marker
+
+
+def _desc_has_raw_sourcing(desc):
+    text = str(desc or "")
+    if "실측 원자료" in text:
+        return True
+    return bool(re.search(r'"(?:price|cost|shipping_fee|origin|images)"\s*:', text))
+
+
+def _sourcing_db_rows(db, channels, limit=6):
+    if db is None:
+        return []
+    chs = ", ".join(lit(c) for c in channels) or "'comma', 'commafinds'"
+    sql = (
+        "select slug, channel, title, price, cost, shipping_fee, shipping_days, origin, specs, images, "
+        "detail_status, active, updated_at::text as updated_at from public.commerce_products "
+        "where channel in (" + chs + ") "
+        "order by (case when active then 0 else 1 end), "
+        "(case when detail_status = 'full' then 0 else 1 end), updated_at desc nulls last limit "
+        + str(int(limit))
+    )
+    return _q_rows(db, sql)
+
+
+def _local_sourcing_rows(channels):
+    base = Path(os.environ.get("LAB_WORKSPACE_DIR") or r"D:\LabStudio\workspace")
+    paths = [
+        Path(STATE_DIR) / "sourcing_cache.json",
+        Path(STATE_DIR) / "sourcing_cabinet.json",
+        base / "routines" / "sourcing_cabinet.json",
+        base / "sourcing_cabinet.json",
+    ]
+    rows = []
+    for path in paths:
+        try:
+            if not path.exists():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data = (data.get("items") or data.get("entries")
+                        or data.get("products") or data.get("data") or [])
+            for item in (data if isinstance(data, list) else []):
+                if not isinstance(item, dict):
+                    continue
+                ch = str(item.get("channel") or "").strip()
+                if ch and channels and ch not in channels:
+                    continue
+                if any(k in item for k in ("price", "cost", "origin", "images")):
+                    rows.append(item)
+        except Exception:  # noqa: BLE001 - 캐시 없음·형식 오류는 무시
+            continue
+    return rows
+
+
+def _format_product_raw(row, idx):
+    title = _clean_text(row.get("title"), 80) or str(row.get("title") or "").strip()[:80]
+    if not title:
+        return ""
+    slug = str(row.get("slug") or "").strip()
+    lines = [f"{idx}) {title}" + (f" (slug: {slug})" if slug else "")]
+    price = _num_won(row.get("price"))
+    cost = _num_won(row.get("cost"))
+    ship_txt = _num_won(row.get("shipping_fee"), zero_ok=True)
+    days = _clean_text(row.get("shipping_days"), 60)
+    origin = _clean_text(row.get("origin"), 60)
+    pairs = [f"{label} {val}" for label, val in (
+        ("가격", price), ("원가", cost), ("배송비", ship_txt), ("배송기간", days), ("원산지", origin)) if val]
+    if pairs:
+        lines.append("  · " + " / ".join(pairs))
+    specs = [s for s in (_clean_text(x, 100) for x in _as_list(row.get("specs"))) if s][:6]
+    if specs:
+        lines.append("  · 스펙: " + " / ".join(specs))
+    imgs = _image_urls(row.get("images"), 4)
+    if imgs:
+        lines.append("  · 이미지 URL(최대 4장): " + " | ".join(imgs))
+    missing = [name for name, ok in (("가격", price), ("원가", cost), ("배송비", ship_txt),
+                                      ("배송기간", days), ("원산지", origin), ("스펙", specs), ("이미지", imgs)) if not ok]
+    if missing:
+        lines.append("  · 미수집 항목: " + ", ".join(missing))
+    meta = []
+    if row.get("detail_status"):
+        meta.append("detail_status=" + str(row.get("detail_status")))
+    if row.get("active") is not None:
+        meta.append("active=" + ("true" if row.get("active") else "false"))
+    if row.get("updated_at"):
+        meta.append("갱신 " + str(row.get("updated_at"))[:16])
+    if meta:
+        lines.append("  · 상태: " + " · ".join(meta))
+    return "\n".join(lines)
+
+
+def _sourcing_raw_block(desc, title="", db=None):
+    """[실측 원자료] 섹션 문자열 — 설명에 이미 있으면 그대로, 없으면 DB·로컬 캐시 읽기 전용 조회."""
+    limit = max(300, _env_int("MOA_TRIGGER_SOURCING_RAW_MAX", 2200))
+    if _desc_has_raw_sourcing(desc):
+        return "[실측 원자료]\n위 태스크 설명에 포함된 실측 원자료를 그대로 사용하세요(추측·보완 금지)."
+    channels, _marker = _parse_sourcing_marker(desc, title)
+    rows, note = [], "commerce_products 조회(읽기 전용)"
+    try:
+        rows = _sourcing_db_rows(db, channels)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"소싱 실측 원자료 조회 실패: {str(err)[:120]}")
+    if not rows:
+        try:
+            rows = _local_sourcing_rows(channels)
+        except Exception:  # noqa: BLE001
+            rows = []
+        note = "로컬 소싱 캐시 조회(읽기 전용)"
+    blocks = []
+    for row in rows[:6]:
+        block = _format_product_raw(row, len(blocks) + 1)
+        if block:
+            blocks.append(block)
+    if not blocks:
+        label = "/".join(_CHANNEL_LABELS.get(c, c) for c in channels) or "전체"
+        return ("[실측 원자료]\n아직 집 서버 실측 수집 전 — 수집 완료 후 재의뢰 필요 "
+                f"(채널 {label} · commerce_products 실측 기록 없음 — 가격·원가·배송비·원산지·이미지 URL을 추측하지 말 것)")
+    label = "/".join(_CHANNEL_LABELS.get(c, c) for c in channels) or "전체"
+    header = (f"[실측 원자료 — {note} · 채널 {label}]\n"
+              "아래는 집 서버가 실제로 수집해 둔 값만 적었습니다. 비어 있는 값은 추측하지 말고 미확인으로 적으세요.")
+    return _cap_text(header + "\n" + "\n".join(blocks), limit)
+
+
 def _emg_payload(row, now, grace):
     slot_key = str(row.get("slot_key") or "").strip()
     if not slot_key:
@@ -557,7 +959,7 @@ def _emg_payload(row, now, grace):
             "source_title": str(row.get("title") or topic)}
 
 
-def _src_payload(row, now):
+def _src_payload(row, now, db=None):
     task_id = str(row.get("id") or "").strip()
     if not task_id:
         return None
@@ -565,11 +967,26 @@ def _src_payload(row, now):
     origin = str(row.get("title") or "").strip()
     desc = str(row.get("description") or "")
     title = f"[소싱 보완] {origin[:80]}"
-    instruction = (
-        f"{origin}\n{desc[:1500]}\n"
+    has_raw = False
+    try:
+        has_raw = _desc_has_raw_sourcing(desc)
+    except Exception:  # noqa: BLE001
+        has_raw = False
+    desc_max = max(1500, _env_int("MOA_TRIGGER_SOURCING_DESC_MAX", 3500)) if has_raw else 1500
+    raw_block = ""
+    try:
+        raw_block = _sourcing_raw_block(desc, origin, db)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"소싱 실측 원자료 첨부 생략: {str(err)[:120]}")
+    parts = [f"{origin}\n{desc[:desc_max]}".rstrip()]
+    if raw_block:
+        parts.append(raw_block)
+    parts.append(
         "결과 페이지를 만들고 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요.\n"
+        "실측 원자료에 없는 가격·원가·배송비·원산지·이미지는 지어내지 말고, 있는 값만 근거로 판정해 주세요.\n"
         f"※ 자동 키: moa-trigger:{key} (행 재사용 판별용 — 지우지 마세요)"
     )
+    instruction = "\n\n".join(parts)
     return {"kind": "sourcing", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
             "instruction": instruction, "slot_start": None, "source_title": origin}
 
@@ -583,14 +1000,24 @@ def _review_payload(row, now):
     origin = str(row.get("title") or "").strip()
     desc = str(row.get("description") or "")
     title = f"[뮤즈 개발 검토] {origin[:80]}"
-    instruction = (
+    evidence = ""
+    try:
+        evidence = _review_evidence(desc)
+    except Exception as err:  # noqa: BLE001
+        log("INFO", f"뮤즈 검토 근거 첨부 생략: {str(err)[:120]}")
+    parts = [
         "[자동 트리거 — 뮤즈 개발 검토] 집 서버 워커가 등록한 지시입니다.\n"
-        f"원 태스크: {origin}\n{desc[:1500]}\n\n"
+        f"원 태스크: {origin}\n{desc[:1500]}".rstrip(),
+    ]
+    if evidence:
+        parts.append(evidence)
+    parts.append(
         "요청: 위 내용(개발 스펙 합의·완료 교차검수·기술 제안)을 기술적인 관점에서 검토해 주세요. "
         "판정(통과/수정 필요)과 근거, 빠진 부분·부작용·보완안을 적어 주세요.\n"
         "'📥 모아 자료 수집함' 아래에 결과 페이지를 만들고, 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요.\n"
         f"※ 자동 키: moa-trigger:{key} (행 재사용 판별용 — 지우지 마세요)"
     )
+    instruction = "\n\n".join(parts)
     return {"kind": "review", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
             "instruction": instruction, "slot_start": None, "source_title": origin, "task_id": task_id}
 
@@ -811,7 +1238,7 @@ def process_once(db, now=None, dry=False):
                 candidates.append(item)
         if _on_sourcing():
             for row in fetch_sourcing_tasks(db) or []:
-                item = _src_payload(row, now)
+                item = _src_payload(row, now, db)
                 if item:
                     candidates.append(item)
         if _on_review():
