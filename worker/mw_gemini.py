@@ -71,6 +71,126 @@ def call_gemini(model: str, persona: str, user_text: str) -> str:
 
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
+# Grok via OpenRouter constants
+GROK_DEFAULT_MODEL = "x-ai/grok-4.3"
+GROK_MONTH_BUDGET_USD = float(os.environ.get("GROK_MONTH_BUDGET_USD") or 3.0)
+GROK_MIN_BALANCE_USD = float(os.environ.get("GROK_MIN_BALANCE_USD") or 0.35)
+
+def grok_model() -> str:
+    """Get Grok model name from env or default."""
+    return os.environ.get("GROK_MODEL", "").strip() or GROK_DEFAULT_MODEL
+
+def _grok_spend_path() -> str:
+    """Get path to Grok spending JSON file."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "grok_spend.json")
+
+def _grok_load() -> dict:
+    """Load Grok spending data from JSON file."""
+    try:
+        with open(_grok_spend_path(), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+def _grok_save(data: dict) -> None:
+    """Save Grok spending data to JSON file (silently fails)."""
+    try:
+        with open(_grok_spend_path(), "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except (IOError, TypeError):
+        pass
+
+def call_openrouter(model: str, persona: str, user_text: str, max_tokens: int = 1200,
+                   temperature: float = 0.55, timeout: int = 45) -> str:
+    """Call OpenRouter API with budget and balance guards."""
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("OPENROUTER_API_KEY 없음")
+
+    # Load spending data
+    spend = _grok_load()
+    now = time.time()
+    month_key = time.strftime("%Y-%m", time.gmtime())
+
+    # Check monthly budget
+    if GROK_MONTH_BUDGET_USD > 0:
+        month_usd = spend.get(month_key, {}).get("usd", 0.0)
+        if month_usd >= GROK_MONTH_BUDGET_USD:
+            raise RuntimeError(
+                f"그록 월 예산 상한 도달 ${month_usd:.4f} >= ${GROK_MONTH_BUDGET_USD:.2f}")
+
+    # Check balance (cached for 10 minutes)
+    balance = None
+    if GROK_MIN_BALANCE_USD > 0:
+        last_check = spend.get("balance_checked_at", 0)
+        if now - last_check < 600:  # 10 minute cache
+            balance = spend.get("balance_remaining")
+        else:
+            try:
+                req = urllib.request.Request("https://openrouter.ai/api/v1/credits")
+                req.add_header("Authorization", "Bearer " + key)
+                req.add_header("User-Agent", UA)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    balance = data.get("total_credits", 0) - data.get("total_usage", 0)
+                    spend["balance_remaining"] = balance
+                    spend["balance_checked_at"] = now
+                    _grok_save(spend)
+            except Exception as e:
+                log("WARN", f"OpenRouter 잔액 조회 실패: {e}")
+                balance = None
+
+        if balance is not None and balance < GROK_MIN_BALANCE_USD:
+            raise RuntimeError(
+                f"OpenRouter 잔액 부족 ${balance:.2f} < ${GROK_MIN_BALANCE_USD:.2f}")
+
+    # Call API
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": persona},
+            {"role": "user", "content": user_text}
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    headers = {"Authorization": "Bearer " + key}
+    data = http_json(url, payload, headers, timeout=timeout, retries=2, retry_429=False, retry_delay=0.5)
+
+    try:
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError):
+        raise RuntimeError(f"openrouter 응답 형식 이상: {str(data)[:200]}")
+    if not text.strip():
+        raise RuntimeError("openrouter 빈 응답")
+
+    # Calculate and track cost
+    usage = data.get("usage", {})
+    prompt_tokens = usage.get("prompt_tokens", 0)
+    completion_tokens = usage.get("completion_tokens", 0)
+    cost = usage.get("cost") or (prompt_tokens * 1.25 / 1e6 + completion_tokens * 2.5 / 1e6)
+
+    # Update spending
+    month_data = spend.setdefault(month_key, {"calls": 0, "usd": 0.0})
+    month_data["calls"] += 1
+    month_data["usd"] = round(month_data["usd"] + cost, 4)
+    if balance is not None:
+        spend["balance_remaining"] = max(0, round(balance - cost, 4))
+    _grok_save(spend)
+
+    log("INFO", 
+        f"그록 호출 openrouter:{model} in={prompt_tokens} out={completion_tokens} "
+        f"cost=${cost:.5f} month=${month_data['usd']:.4f} "
+        f"balance=${spend.get('balance_remaining', '?')}")
+
+    return text.strip()
+
+
+def call_grok(persona: str, user_text: str) -> str:
+    """Call Grok model via OpenRouter with default settings."""
+    return call_openrouter(grok_model(), persona, user_text)
+
 
 class QuotaBlocked(RuntimeError):
     """Gemini 무료 한도(429) — 재시도해도 이번엔 안 되므로 정직하게 답하고 멈춘다."""
