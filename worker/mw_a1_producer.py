@@ -234,7 +234,8 @@ def _channel(channel_key: str) -> dict:
 def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
     """W1 슬롯(schedule_plan 행)에서 제작 job 을 만든다. 긴급 편성은 detail 에 소재가 들어 있다."""
     d = slot.get("detail") or {}
-    base = {"slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or ""}
+    base = {"slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+            "slot_start_min": slot.get("start_min")}
     if d.get("emergency"):
         ch = d.get("channel") or "vector"
         conf = _channel(ch)
@@ -942,6 +943,26 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
 
 
 # ====================================================================== mp4_reviews insert
+# #mp4 카드 슬롯 표기는 좁은 칸에 맞춘 짧은 약칭 — `HH:MM 눈깜빡` (2026-12-22 대표님 지시)
+SLOT_CHANNEL_SHORT = {"nyunkkambbak": "눈깜빡", "comma": "쉼표", "commafinds": "직구템",
+                      "vector": "벡터", "lighthouse": "등대", "gakkeum": "상추"}
+
+
+def slot_card_title(job: dict, conf: dict | None = None) -> str:
+    """mp4_reviews.meta.slot_title — `HH:MM 채널약칭` (예: `03:00 눈깜빡`)."""
+    sm = job.get("slot_start_min")
+    if sm in (None, ""):
+        m = re.search(r"-(\d{2})(\d{2})$", str(job.get("slot_key") or ""))
+        sm = (int(m.group(1)) * 60 + int(m.group(2))) if m else None
+    try:
+        clock = f"{int(sm) // 60:02d}:{int(sm) % 60:02d}"
+    except (TypeError, ValueError):
+        return str(job.get("slot_title") or "")
+    key = str(job.get("channel") or (conf or {}).get("key") or "")
+    name = SLOT_CHANNEL_SHORT.get(key) or str(job.get("channel_name") or (conf or {}).get("name") or "").strip()
+    return f"{clock} {name}" if name else str(job.get("slot_title") or "")
+
+
 def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: Path,
                   video_url: str, verdict: dict, duration: float, sha: str,
                   revision_round: int = 0, parent_id: str = "", revision_note: str = "",
@@ -956,7 +977,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
     meta = {
         "video_id": video_id, "script": job.get("script_meta") or {},
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
-        "task_id": job.get("task_id") or "", "slot_title": job.get("slot_title") or "",
+        "task_id": job.get("task_id") or "", "slot_title": slot_card_title(job, conf),
         "publish_track": str(job.get("publish_track") or ""),
         "chart_type": str(job.get("chart_type") or ""),   # 2026-12-22: 눈깜빡 착시 종류 교차 편 중복 검사용
         "format_version": FORMAT_VERSION,
@@ -1449,6 +1470,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
             tried.setdefault(conf["key"], []).append(task_id)
             job = {
                 "slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+                "slot_start_min": slot.get("start_min"),
                 "channel": conf["key"], "channel_name": conf["name"], "topic": topic,
                 "memo": "", "link": "", "task_id": task_id,
                 "description": task.get("description") or "", "source": "plan",
@@ -1579,6 +1601,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     memo = str(task.get("description") or "")
     job = {
         "slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+        "slot_start_min": slot.get("start_min"),
         "channel": conf["key"], "channel_name": conf["name"], "topic": topic.strip(),
         "memo": memo, "link": "", "task_id": task_id,
         "description": memo, "source": "shop23", "publish_track": "shop23",
