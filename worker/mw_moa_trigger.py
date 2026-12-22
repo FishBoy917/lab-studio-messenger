@@ -812,7 +812,7 @@ def process_once(db, now=None, dry=False):
                     status = texts[2].strip() if len(texts) > 2 else ""
                     link_text = texts[5].strip() if len(texts) > 5 else ""
                     url = _extract_url(link_text)
-                    if status == "완료" and url:
+                    if status == "완료":
                         summary = ""
                         try:
                             summary = notion_page_summary(url)
@@ -825,7 +825,7 @@ def process_once(db, now=None, dry=False):
                             if entry.get("slot_key"):
                                 _update_done_detail(db, entry, url, summary, now)
                             insert_reply(db, "ruda",
-                                         f"✅ [모아 완료] {entry.get('task_no')} · {entry.get('title')} · 결과: {url}",
+                                         f"✅ [모아 완료] {entry.get('task_no')} · {entry.get('title')} · 결과: {url or '(결과 링크 없음)'}",
                                          None)
                             entry["state"] = "done"
                             entry["notified"] = True
