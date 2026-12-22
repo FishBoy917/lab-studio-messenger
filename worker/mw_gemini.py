@@ -2,6 +2,10 @@
 """mw_gemini.py — Gemini / Groq 호출·JSON 헬퍼 (텍스트·영상·조사 보고용).
 
 연결: mw_prompts(generate) · mw_task_report(generate_task_report) · mw_handle(QuotaBlocked)
+주요 함수:
+- gemini_key(role): 역할별 Gemini API 키 선택
+- call_gemini*(): Gemini 모델 호출 4종 (텍스트·영상·사진·보고서)
+- call_groq/grok(): Groq/Grok 모델 호출
 """
 from __future__ import annotations
 
@@ -10,6 +14,13 @@ import os
 import time
 import urllib.error
 import urllib.request
+
+
+def gemini_key(role: str = "") -> str:
+    """역할별 Gemini 키 — mark 는 GEMINI_API_KEY_MARK 우선, 없으면 공용 GEMINI_API_KEY."""
+    if str(role or "").strip().lower() in ("mark", "마크"):
+        return os.environ.get("GEMINI_API_KEY_MARK", "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    return os.environ.get("GEMINI_API_KEY", "").strip()
 
 from mw_core import UA, log
 
@@ -46,8 +57,8 @@ def http_json(url: str, payload: dict, headers: dict, timeout: int = 60, retries
     raise RuntimeError(last or "unknown error")
 
 
-def call_gemini(model: str, persona: str, user_text: str) -> str:
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+def call_gemini(model: str, persona: str, user_text: str, key: str | None = None) -> str:
+    key = (key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -230,9 +241,9 @@ TASK_REPORT_MAX_TOKENS = 2600
 
 
 def call_gemini_video(model: str, persona: str, user_text: str, video_url: str,
-                      timeout: int = 180) -> str:
+                      timeout: int = 180, key: str | None = None) -> str:
     """Gemini에 유튜브 URL을 file_data로 직접 넘겨 영상을 보게 한다(공식 지원 방식)."""
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = (key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -259,11 +270,11 @@ def call_gemini_video(model: str, persona: str, user_text: str, video_url: str,
     return text.strip()
 
 
-def call_gemini_images(model: str, persona: str, user_text: str, image_paths, timeout: int = 60) -> str:
+def call_gemini_images(model: str, persona: str, user_text: str, image_paths, timeout: int = 60, key: str | None = None) -> str:
     """상품 실사 사진(로컬 경로)을 inline_data 로 함께 보여 주고 Gemini 텍스트 응답을 받는다."""
     import base64
     import io
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = (key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
     parts = []
@@ -299,9 +310,9 @@ def call_gemini_images(model: str, persona: str, user_text: str, image_paths, ti
 
 
 def call_gemini_report(model: str, persona: str, user_text: str,
-                       search: bool = False) -> tuple[str, list[str]]:
+                       search: bool = False, key: str | None = None) -> tuple[str, list[str]]:
     """조사 보고용 Gemini 호출 — 보고서 분량(maxOutputTokens 2600), 선택적으로 Google Search 그라운딩."""
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = (key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
