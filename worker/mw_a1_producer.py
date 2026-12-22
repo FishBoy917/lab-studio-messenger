@@ -105,7 +105,7 @@ def _job_retry_context(db, job: dict) -> dict:
     return fail if isinstance(fail, dict) else {}
 
 
-RECENT_CHART_LIMIT = 2   # 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 최근 N편에서 쓴 종류 제외
+RECENT_CHART_LIMIT = 5   # 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 최근 N편(5편)에서 쓴 종류 제외(활성 8종)
 
 
 def _recent_chart_types(db, limit: int = RECENT_CHART_LIMIT) -> list[str]:
@@ -415,6 +415,11 @@ BLINK_CHART_BRIEFS = {
     "afterimage": "보색 잔상(Complementary Afterimage): 2컷 = 고대비 보색 하트의 정중앙 빨간 점을 15초 응시. 3컷 = 완전 흰 화면(작은 십자) — 'Look at the white screen!' 처럼 결과를 확인시키고 질문·Subscribe.",
     "motion_aftereffect": "움직임 잔상(Motion Aftereffect): 2컷 = 검은·흰 소용돌이의 정중앙 점을 15초 응시. 3컷 = 정지한 회색 화면(작은 십자) — 'Look at the still gray screen — does it seem to move?' 처럼 결과를 확인시키고 질문·Subscribe.",
     "cafe_wall": "카페 월(Cafe Wall) 기하 착시: 2컷 = 검은·흰 벽돌 사이 회색 가로줄눈의 정중앙 점을 15초 응시. 3컷 = 곧은 평행선 두 줄 확인 화면 — 'Are those lines really straight?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "hering": "헤링(Hering) 기하 착시: 2컷 = 방사선 무늬 위 두 세로 검은 선(실제로는 곧은 평행선)의 정중앙 점을 15초 응시. 3컷 = 방사선을 걷어낸 곧은 세로선 두 개 확인 화면 — 'Are those lines really straight?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "muller_lyer": "뮐러-라이어(Müller-Lyer) 기하 착시: 2컷 = 양 끝 깃 방향이 다른 두 가로선(실제 같은 길이)의 정중앙 점을 15초 응시. 3컷 = 깃을 뗀 두 가로선을 나란히 놓은 같은 길이 확인 화면 — 'Are the two lines the same length?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "ebbinghaus": "에빙하우스(Ebbinghaus) 기하 착시: 2컷 = 큰 원과 작은 원 사이 두 가운데 원(실제 같은 크기)의 정중앙 점을 15초 응시. 3컷 = 주변 원을 걷어낸 두 원만 나란히 놓은 같은 크기 확인 화면 — 'Are the two circles the same size?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "checker_shadow": "체커 그림자(Checker Shadow) 명도 착시: 2컷 = 체커판 파란 테두리 A 칸과 그림자 속 주황 테두리 B 칸 사이 정중앙 점을 15초 응시(A와 B는 실제 같은 회색). 3컷 = A·B 가 같은 회색임을 연결 띠로 보여 주는 확인 화면 — 'Are A and B the same shade of gray?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "ponzo": "폰조(Ponzo) 기하 착시: 2컷 = 수렴하는 기찻길 위 같은 길이 두 파란 막대 사이 정중앙 점을 15초 응시. 3컷 = 철로를 걷어낸 같은 길이 두 막대 확인 화면 — 'Are both bars the same length?' 처럼 결과를 확인시키고 질문·Subscribe.",
 }
 
 
@@ -815,7 +820,9 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         if chart:
             cparams = chart.get("parameters") or {}
             keys = ("fix_x", "fix_y", "fix_r", "heart_size", "inner_size", "turns", "band", "gap_per_turn", "r_start",
-                    "rows", "pitch", "brick_h", "brick_w", "mortar", "zoom", "cut", "stage")
+                    "rows", "pitch", "brick_h", "brick_w", "mortar", "zoom", "cut", "stage",
+                    "line_x", "line_length", "radial_count", "shaft_length", "center_radius", "square_px", "grid",
+                    "a_index", "b_index", "shadow_alpha", "bar_length", "bar_y_top", "bar_y_bottom")
             pv = ", ".join(f"{k}={cparams.get(k)}" for k in keys if k in cparams)
             chart_note = f" | 생성기록: {chart.get('type') or ''} ({pv}) · 정답: {str(chart.get('answer') or '')[:80]}"
         _exp = (scene.get('image_prompt') or img.get('prompt') or '')
@@ -1055,7 +1062,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     video_id = str(uuid.uuid4())
     if conf["key"] == "nyunkkambbak":
         try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
-            # 2026-12-22: 교차 편 중복 금지 — 최근 2편에 쓴 chart_type 은 빼고 고른다(수정 재제작은 기존대로)
+            # 2026-12-22: 교차 편 중복 금지 — 최근 5편에 쓴 chart_type 은 빼고 고른다(활성 8종, 수정 재제작은 기존대로)
             from mw_pillow_chart import pick_chart
             _recent_ct = _recent_chart_types(db) if int(revision_round or 0) == 0 else []
             job["recent_chart_types"] = _recent_ct

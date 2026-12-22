@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""mw_pillow_chart.py — 눈깜빡 체감형 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-21 v2)
+"""mw_pillow_chart.py — 눈깜빡 체감형 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-22 v3)
 
-· 체감형 템플릿 3종(15초 응시 → 잔상/착시 체험): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) · cafe_wall(카페 월)
-  (기존 ebbinghaus·penrose_triangle 등 약한 도형은 CHARTS 레거시로만 남기고 활성 풀에서 제외)
+· 체감형 템플릿 8종(15초 응시 → 잔상/착시 체험 → 결과 확인): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) ·
+  cafe_wall(카페 월) · hering(헤링) · muller_lyer(뮐러-라이어) · ebbinghaus(에빙하우스) · checker_shadow(체커 그림자) · ponzo(폰조)
+  (약한 도형 frazer_spiral·necker_cube·penrose_triangle 은 CHARTS 레거시로만 남기고 활성 풀에서 제외)
 · 3컷 구성: generate_chart = 2컷 응시 도표(전체·정중앙 응시점) · generate_chart_zoom(cut=1) = 1컷 훅 도표(0.94배)
-  · generate_chart_zoom(cut=2) = 3컷 결과 확인 화면(흰/회색 화면 십자·곧은 평행선) · cut=3 = 0.82배(레거시)
+  · generate_chart_zoom(cut=2) = 3컷 결과 확인 화면(템플릿별 결과 화면 + 십자·점) · cut=3 = 0.82배(레거시)
 · 1080×1920 세로 JPEG. 응시점은 화면 정중앙(x=540, y=960) 고정.
 · 생성 수치(템플릿 · 파라미터 · 정답 · prompt_hint · seed · sha256)를 evidence 로 남긴다 → 마크 Vision 검수(QM)가 화면과 이 기록을 대조한다.
 · 도표 안에는 정답 문구를 그리지 않는다(글자 자체를 넣지 않음). 정답은 대본·자막·evidence 로만.
@@ -24,7 +25,7 @@ INK = (28, 30, 36)
 ACCENT = (226, 120, 40)
 ACCENT2 = (58, 116, 196)
 LIGHT = (248, 248, 248)
-TEMPLATE_VERSION = "2026-12-21.v2"
+TEMPLATE_VERSION = "2026-12-22.v3"
 
 
 def _lum(rgb, alpha):
@@ -43,7 +44,7 @@ def _new_canvas(color=BG):
 def _draw_ebbinghaus(rng, p):
     """에빙하우스 원 크기 착시 — 가운데 두 원(같은 반지름)이 주변 원 크기에 따라 달라 보인다."""
     img, d = _new_canvas()
-    cy = H // 2 - 60
+    cy = H // 2
     cx_l, cx_r = 350, 730
     for i in range(p["left_surround_count"]):
         a = 2 * math.pi * i / p["left_surround_count"]
@@ -60,6 +61,7 @@ def _draw_ebbinghaus(rng, p):
     for cx in (cx_l, cx_r):
         r = p["center_radius"]
         d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=LIGHT, outline=INK, width=7)
+    _fixation(d, r=p.get("fix_r", 22))
     return img
 
 
@@ -78,33 +80,50 @@ def _draw_muller_lyer(rng, p):
             fx = sx * (dx if outward else -dx)
             d.line((x0, y, x0 + fx, y - dy), fill=ACCENT2, width=8)
             d.line((x0, y, x0 + fx, y + dy), fill=ACCENT2, width=8)
+    _fixation(d, r=p.get("fix_r", 22))
     return img
 
 
 def _draw_hering(rng, p):
-    """헤링 착시 — 방사선 배경 위의 두 세로선은 실제로 곧은 평행선이다."""
+    """헤링 착시 — 방사선 배경 위의 두 세로선은 실제로 곧은 평행선이다(가운데 응시점 15초 응시).
+    방사선은 중앙 패널(panel=[x0,y0,x1,y1]) 안으로 잘라 그려 자막 안전 여백을 지킨다."""
     img, d = _new_canvas()
-    cx, cy = W // 2, H // 2
+    cx, cy = FIX_X, FIX_Y
+    x0, y0, x1, y1 = p["panel"]
     for i in range(p["radial_count"]):
         a = math.pi * i / p["radial_count"]
-        dx, dy = 1500 * math.cos(a), 1500 * math.sin(a)
-        d.line((cx - dx, cy - dy, cx + dx, cy + dy), fill=(176, 180, 188), width=4)
+        dx, dy = math.cos(a), math.sin(a)
+        tx = (x1 - cx) / dx if dx > 1e-9 else ((cx - x0) / -dx if dx < -1e-9 else float("inf"))
+        ty = (y1 - cy) / dy if dy > 1e-9 else ((cy - y0) / -dy if dy < -1e-9 else float("inf"))
+        t = min(tx, ty)
+        d.line((cx - dx * t, cy - dy * t, cx + dx * t, cy + dy * t), fill=(170, 174, 184), width=4)
     half = p["line_length"] / 2
     for x in p["line_x"]:
-        d.line((x, cy - half, x, cy + half), fill=INK, width=13)
+        d.line((x, cy - half, x, cy + half), fill=INK, width=14)
+    _fixation(d, r=p.get("fix_r", 22))
     return img
 
 
 def _draw_ponzo(rng, p):
     """폰조 착시 — 수렴하는 기찻길 위 같은 길이의 두 막대가 위쪽이 더 길어 보인다."""
     img, d = _new_canvas()
-    cx = W // 2
-    vx, vy = cx, p["vanishing_y"]
-    d.line((vx, vy, 130, 1770), fill=(186, 188, 194), width=9)
-    d.line((vx, vy, W - 130, 1770), fill=(186, 188, 194), width=9)
+    cx = FIX_X
+    vy, by = p["vanishing_y"], p["rail_bottom_y"]
+    xl = p["rail_bottom_x"]
+    half_rail = cx - xl
+
+    def rail_x(side, y):    # y 높이에서 왼(-1)/오른(+1) 레일의 x
+        return cx + side * half_rail * (y - vy) / (by - vy)
+
+    for sy in p["sleepers"]:    # 가로 침목 — 원근감 강화
+        d.line((rail_x(-1, sy), sy, rail_x(1, sy), sy), fill=(198, 200, 208), width=6)
+    d.line((cx, vy, xl, by), fill=(150, 152, 160), width=10)
+    d.line((cx, vy, 2 * cx - xl, by), fill=(150, 152, 160), width=10)
     half = p["bar_length"] / 2
-    for y, col in ((p["bar_y_top"], ACCENT2), (p["bar_y_bottom"], ACCENT2)):
-        d.rectangle((cx - half, y - p["bar_half_height"], cx + half, y + p["bar_half_height"]), fill=col)
+    hh = p["bar_half_height"]
+    for y in (p["bar_y_top"], p["bar_y_bottom"]):
+        d.rectangle((cx - half, y - hh, cx + half, y + hh), fill=ACCENT2, outline=INK, width=4)
+    _fixation(d, r=p.get("fix_r", 22))
     return img
 
 
@@ -151,6 +170,7 @@ def _draw_checker_shadow(rng, p):
     for (rr, cc), col in (((ar, ac), ACCENT2), ((br, bc), ACCENT)):
         bx, by = x0 + cc * sq, y0 + rr * sq
         d.rectangle((bx, by, bx + sq - 1, by + sq - 1), outline=col, width=6)
+    _fixation(d, r=p.get("fix_r", 22))
     return img
 
 
@@ -203,7 +223,7 @@ def _draw_penrose_triangle(rng, p):
     return img
 
 
-# ============================================================ 체감형 착시 3종 (2026-12-21 v2 · 15초 응시 → 잔상/착시 체험)
+# ============================================================ 체감형 착시 8종 (2026-12-22 v3 · 15초 응시 → 착시 체험 → 결과 확인)
 FIX_X, FIX_Y = W // 2, H // 2
 
 
@@ -319,31 +339,97 @@ def _draw_result_cafe_wall(params):
     return img
 
 
+def _draw_result_hering(params):
+    """3컷 결과 화면(헤링) — 방사선을 걷어낸 곧은 세로선 두 개 + 가운데 십자·점."""
+    img, d = _new_canvas(BG)
+    half = params["line_length"] / 2
+    for x in params["line_x"]:
+        d.line((x, FIX_Y - half, x, FIX_Y + half), fill=INK, width=14)
+    for y in (FIX_Y - half, FIX_Y + half):   # 위·아래 끝을 가로로 이어 같은 길이임을 보여 준다
+        d.line((min(params["line_x"]) - 70, y, max(params["line_x"]) + 70, y), fill=(160, 164, 174), width=4)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_result_muller_lyer(params):
+    """3컷 결과 화면(뮐러-라이어) — 깃을 뗀 두 가로선을 나란히, 양 끝 정렬선으로 같은 길이 확인."""
+    img, d = _new_canvas(BG)
+    half = params["shaft_length"] / 2
+    for y in (FIX_Y - 120, FIX_Y + 120):
+        d.line((FIX_X - half, y, FIX_X + half, y), fill=INK, width=12)
+    for x in (FIX_X - half, FIX_X + half):
+        d.line((x, FIX_Y - 170, x, FIX_Y + 170), fill=ACCENT2, width=5)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_result_ebbinghaus(params):
+    """3컷 결과 화면(에빙하우스) — 주변 원을 걷어낸 같은 크기 두 원 + 위아래 정렬선."""
+    img, d = _new_canvas(BG)
+    r = params["center_radius"]
+    for cx in (350, 730):
+        d.ellipse((cx - r, FIX_Y - r, cx + r, FIX_Y + r), fill=LIGHT, outline=INK, width=7)
+    for y in (FIX_Y - r, FIX_Y + r):
+        d.line((220, y, 860, y), fill=(160, 164, 174), width=4)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_result_checker_shadow(params):
+    """3컷 결과 화면(체커 그림자) — A·B 가 같은 회색임을 같은 색 연결 띠로 보여 준다."""
+    img, d = _new_canvas(BG)
+    gray = (120, 120, 122)
+    ys, ye = FIX_Y - 110, FIX_Y + 110
+    d.rectangle((190, ys, 410, ye), fill=gray)
+    d.rectangle((670, ys, 890, ye), fill=gray)
+    d.rectangle((410, FIX_Y - 50, 670, FIX_Y + 50), fill=gray)
+    d.rectangle((190, ys, 410, ye), outline=ACCENT2, width=6)
+    d.rectangle((670, ys, 890, ye), outline=ACCENT, width=6)
+    _cross(d, arm=58, width=9, color=(250, 250, 250), dot=(250, 250, 250))
+    return img
+
+
+def _draw_result_ponzo(params):
+    """3컷 결과 화면(폰조) — 철로를 걷어낸 같은 길이 두 막대 + 양 끝 정렬선."""
+    img, d = _new_canvas(BG)
+    half = params["bar_length"] / 2
+    hh = params["bar_half_height"]
+    for y in (FIX_Y - 110, FIX_Y + 110):
+        d.rectangle((FIX_X - half, y - hh, FIX_X + half, y + hh), fill=ACCENT2, outline=INK, width=4)
+    for x in (FIX_X - half, FIX_X + half):
+        d.line((x, FIX_Y - 160, x, FIX_Y + 160), fill=(160, 164, 174), width=5)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
 CHARTS = {
     "ebbinghaus": {
         "defaults": {"center_radius": 90, "left_surround_radius": 100, "left_surround_count": 6,
                      "left_surround_dist": 195, "right_surround_radius": 45, "right_surround_count": 8,
-                     "right_surround_dist": 150},
-        "draw": _draw_ebbinghaus,
+                     "right_surround_dist": 150, "fix_r": 22},
+        "draw": _draw_ebbinghaus, "result": _draw_result_ebbinghaus,
         "answer": "두 가운데 원은 같은 크기(반지름 90px)입니다.",
         "prompt_hint": "ebbinghaus illusion, two equal center circles surrounded by large left circles and small right circles, clean infographic",
     },
     "muller_lyer": {
-        "defaults": {"shaft_length": 520, "fin_length": 120, "fin_angle_deg": 35, "y_top": 780, "y_bottom": 1140},
-        "draw": _draw_muller_lyer,
+        "defaults": {"shaft_length": 520, "fin_length": 120, "fin_angle_deg": 35, "y_top": 780, "y_bottom": 1140,
+                     "fix_r": 22},
+        "draw": _draw_muller_lyer, "result": _draw_result_muller_lyer,
         "answer": "두 가로선은 같은 길이(520px)입니다.",
         "prompt_hint": "muller lyer illusion, two horizontal lines of equal length, fins pointing outward on top and inward on bottom",
     },
     "hering": {
-        "defaults": {"line_x": [420, 660], "line_length": 900, "radial_count": 24},
-        "draw": _draw_hering,
+        "defaults": {"line_x": [430, 650], "line_length": 640, "radial_count": 26,
+                     "panel": [70, 610, 1010, 1296], "fix_r": 22},
+        "draw": _draw_hering, "result": _draw_result_hering,
         "answer": "두 세로선은 평행한 직선입니다.",
         "prompt_hint": "hering illusion, two straight parallel vertical lines on a radial line background",
     },
     "ponzo": {
-        "defaults": {"bar_length": 360, "bar_half_height": 20, "bar_y_top": 820, "bar_y_bottom": 1340,
-                     "vanishing_y": 320},
-        "draw": _draw_ponzo,
+        "defaults": {"bar_length": 360, "bar_half_height": 22, "bar_y_top": 760, "bar_y_bottom": 1140,
+                     "vanishing_y": 400, "rail_bottom_y": 1296, "rail_bottom_x": 120,
+                     "sleepers": [620, 1060, 1240], "fix_r": 22},
+        "draw": _draw_ponzo, "result": _draw_result_ponzo,
         "answer": "두 막대는 같은 길이(360px)입니다.",
         "prompt_hint": "ponzo illusion, two equal horizontal bars over converging railway perspective lines",
     },
@@ -354,8 +440,9 @@ CHARTS = {
         "prompt_hint": "frazer spiral illusion, concentric circles with small ring texture that look like a spiral",
     },
     "checker_shadow": {
-        "defaults": {"square_px": 120, "grid": 6, "a_index": [2, 2], "b_index": [4, 5], "shadow_alpha": 125},
-        "draw": _draw_checker_shadow,
+        "defaults": {"square_px": 120, "grid": 6, "a_index": [2, 2], "b_index": [4, 5], "shadow_alpha": 125,
+                     "fix_r": 22},
+        "draw": _draw_checker_shadow, "result": _draw_result_checker_shadow,
         "answer": "A와 B 사각형은 같은 회색(RGB 120,120,122)입니다.",
         "prompt_hint": "checker shadow illusion, checkerboard with a soft circular shadow, marked squares A and B are the same gray",
     },
@@ -373,7 +460,9 @@ CHARTS = {
     },
 }
 
-# 2026-12-21(대표님): 불가능 도형 같은 약한 착시는 빼고, 15초 응시로 실제 체감하는 착시 3종만 쓴다
+# 2026-12-22 v3(대표님): 활성 도표를 3종→8종으로 — 잔상·움직임 3종(afterimage·motion_aftereffect·cafe_wall)에
+# 체감형 기하·명도 착시 5종(hering·muller_lyer·ebbinghaus·checker_shadow·ponzo)을 더한다.
+# 약한 레거시(frazer_spiral·necker_cube·penrose_triangle)는 CHARTS 에만 남기고 활성 풀에서 제외.
 CHARTS.update({
     "afterimage": {
         "defaults": {"fix_r": 22, "heart_size": 560, "inner_size": 300},
@@ -394,12 +483,18 @@ CHARTS.update({
         "prompt_hint": "cafe wall illusion, offset rows of black and white bricks with gray mortar lines that look slanted",
     },
 })
-ACTIVE_CHARTS = ("afterimage", "motion_aftereffect", "cafe_wall")
+ACTIVE_CHARTS = ("afterimage", "motion_aftereffect", "cafe_wall",
+                  "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo")
 
 CHART_HINTS = (
     ("afterimage", ("afterimage", "after-image", "after image", "잔상", "보색", "flag", "heart", "깃발", "하트")),
     ("motion_aftereffect", ("motion aftereffect", "motion", "spiral", "rotat", "snake", "움직임", "회전", "소용돌이", "나선")),
-    ("cafe_wall", ("cafe wall", "café wall", "cafe", "카페", "벽돌", "줄눈", "기울", "parallel", "hermann", "헤링")),
+    ("cafe_wall", ("cafe wall", "café wall", "cafe", "카페", "벽돌", "줄눈", "기울", "parallel")),
+    ("hering", ("hering", "헤링", "방사선", "radial", "bowed", "휘어")),
+    ("muller_lyer", ("muller", "müller", "뮐러", "뮬러", "라이어", "lyer", "화살", "깃")),
+    ("ebbinghaus", ("ebbinghaus", "에빙하우스", "surround", "원 크기", "둘레 원")),
+    ("checker_shadow", ("checker shadow", "checkerboard", "checker", "체커", "체크무늬", "그림자", "shadow", "same gray", "같은 회색")),
+    ("ponzo", ("ponzo", "폰조", "railway", "기찻길", "철로", "perspective", "원근")),
 )
 
 
@@ -408,8 +503,8 @@ def chart_types() -> list:
 
 
 def pick_chart(topic: str = "", memo: str = "", seed: int = 0, exclude=()) -> str:
-    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 3종만. 힌트→seed→afterimage 폴백.
-    2026-12-22: exclude — 최근 편에서 이미 쓴 종류(교차 편 중복 금지)는 빼고 고른다."""
+    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 8종만. 힌트→seed→afterimage 폴백.
+    2026-12-22: exclude — 최근 편에서 이미 쓴 종류(최대 5편)는 빼고 고른다."""
     skip = {str(x) for x in (exclude or ()) if str(x) in ACTIVE_CHARTS}
     text = (str(topic or "") + " " + str(memo or "")).lower()
     for key, words in CHART_HINTS:
