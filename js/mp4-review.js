@@ -567,12 +567,12 @@ function cardHtml(r) {
     +   note
     +   markBlock(r)
     +   uploadBlock(r)
-    +   '<div class="mp4-clabel">✏️ 수정 요청 사유</div>'
-    +   '<div class="mp4-reasons" data-mid="' + esc(r.id) + '">' + REV_REASONS.map((x) => '<button type="button" class="mp4-sum-chip mp4-rchip" data-rev-code="' + x.code + '" aria-pressed="false">' + esc(x.label) + '</button>').join('') + '</div>'
-    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '" hidden>기타 내용</label>'
-    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="직접 적어 주세요" hidden>' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : '') + '</textarea>'
+    +   '<div class="mp4-clabel">✏️ 수정 요청 사유 <em>(여러 개 체크할 수 있어요)</em></div>'
+    +   '<div class="mp4-reasons" data-mid="' + esc(r.id) + '">' + REV_REASONS.map((x) => { const on = pickedRevs(r.id).includes(x.code); return '<label class="mp4-rcheck' + (on ? ' on' : '') + '"><input type="checkbox" class="mp4-rbox" data-rev-code="' + x.code + '"' + (on ? ' checked' : '') + '><span class="mp4-rbox-mark" aria-hidden="true">✓</span><span>' + esc(x.label) + '</span></label>'; }).join('') + '</div>'
+    +   '<label class="mp4-clabel" for="mp4-c-' + esc(r.id) + '"' + (pickedRevs(r.id).includes('etc') ? '' : ' hidden') + '>기타 내용</label>'
+    +   '<textarea id="mp4-c-' + esc(r.id) + '" data-mid="' + esc(r.id) + '" class="mp4-comment" rows="2" maxlength="2000" placeholder="직접 적어 주세요"' + (pickedRevs(r.id).includes('etc') ? '' : ' hidden') + '>' + esc(state.drafts[r.id] != null ? state.drafts[r.id] : '') + '</textarea>'
     +   '<div class="mp4-actions">'
-    +     '<button type="button" class="btn ghost small" data-mp4-act="mic">🎤 말로 입력</button>'
+    +     '<button type="button" class="btn ghost small" data-mp4-act="mic">' + (state.recordingId === r.id ? '⏹ 정지' : '🎤 말로 입력') + '</button>'
     +     '<button type="button" class="btn ok small" data-mp4-act="approved"' + (r.status === 'approved' ? ' disabled' : '') + '>✅ 승인</button>'
     +     '<button type="button" class="btn small" data-mp4-act="hold"' + (r.status === 'hold' ? ' disabled' : '') + '>⏸ 보류</button>'
     +     '<button type="button" class="btn warn small" data-mp4-act="revision">✏️ 수정 요청</button>'
