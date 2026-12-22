@@ -44,7 +44,7 @@ def _plain(prop) -> str:
     """Notion property JSON 안전 추출(없으면 "")"""
     if not prop or not prop.get("rich_text"):
         return ""
-    return "".join(t.get("plain_text", "") for t in prop["rich_text"])
+    return "".join(t.get("plain_text") or (t.get("text") or {}).get("content") or "" for t in prop["rich_text"])
 
 def _rich(prop) -> list[dict]:
     """Notion rich_text property 안전 추출(없으면 [])"""
@@ -52,7 +52,7 @@ def _rich(prop) -> list[dict]:
 
 def _select(prop) -> str:
     """Notion select property 안전 추출(없으면 "")"""
-    return prop.get("select", {}).get("name", "") if prop else ""
+    return ((prop or {}).get("select") or {}).get("name") or ""
 
 def _number(prop) -> float | None:
     """Notion number property 안전 추출(없으면 None)"""
@@ -60,13 +60,12 @@ def _number(prop) -> float | None:
 
 def _url(prop) -> str:
     """Notion url property 안전 추출(없으면 "")"""
-    return prop.get("url", "") if prop else ""
+    return (prop.get("url") or "") if prop else ""
 
 def _date_start(prop) -> str:
     """Notion date property start 안전 추출(없으면 "")"""
-    if not prop or not prop.get("date"):
-        return ""
-    return prop["date"].get("start", "")
+    date = (prop or {}).get("date") or {}
+    return date.get("start") or ""
 
 def _urls_from_rich(prop) -> list[str]:
     """plain_text·href·text.link.url에서 _URL_RE.findall(...)로 https?:// 추출, 중복 제거, 순서 유지"""
@@ -76,13 +75,12 @@ def _urls_from_rich(prop) -> list[str]:
     urls = set()
     result = []
     for item in _rich(prop):
-        text = item.get("plain_text", "")
-        href = item.get("href", "")
-        if item.get("text") and item["text"].get("link") and item["text"]["link"].get("url"):
-            href = item["text"]["link"]["url"]
+        item_text = item.get("plain_text") or (item.get("text") or {}).get("content") or ""
+        link = (item.get("text") or {}).get("link") or {}
+        href = item.get("href") or link.get("url") or ""
         
-        for source in [text, href]:
-            for url in _URL_RE.findall(source):
+        for source in [item_text, href]:
+            for url in _URL_RE.findall(source or ""):
                 if url not in urls:
                     urls.add(url)
                     result.append(url)
@@ -91,7 +89,7 @@ def _urls_from_rich(prop) -> list[str]:
 def parse_page(page: dict) -> dict:
     """21키로 정규화(원문 표기 그대로)"""
     props = page.get("properties", {})
-    title = "".join(t.get("plain_text", t.get("text", {}).get("content", "")) 
+    title = "".join(t.get("plain_text") or (t.get("text") or {}).get("content") or ""
                    for t in props.get("상품명", {}).get("title", []))
     return {
         "page_id": page["id"],
