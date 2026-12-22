@@ -17,6 +17,11 @@ import json
 
 from mw_core import lit, log
 
+def _place_cabinet_replace(db, job, cab, mode, now):
+    """P5-4b에서 구현될 캐비넷 교체 슬롯 예약 함수 (임시 플레이스홀더)"""
+    log("WARN", f"P5-4b 미구현 _place_cabinet_replace 호출됨: {job.get('slot_key')} {mode}")
+    return {"mode": "error", "error": "P5-4b 미구현"}
+
 MAX_REVISION_ROUND = 3
 
 
@@ -203,7 +208,8 @@ def _run_discards(db) -> int:
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
       select id::text as id, coalesce(video_url,'') as video_url, coalesce(thumb_url,'') as thumb_url,
              coalesce(file_path,'') as file_path, coalesce(slot_key,'') as slot_key,
-             coalesce(run_date::text,'') as run_date
+             coalesce(run_date::text,'') as run_date, coalesce(channel,'') as channel,
+             coalesce(comment,'') as comment, coalesce(meta,'{}'::jsonb) as meta
       from public.mp4_reviews
       where status = 'discarded' and coalesce(followup_state,'') = ''
       order by updated_at limit 5) r
@@ -249,6 +255,32 @@ def _run_discards(db) -> int:
                     slot_result["mp4_wait_disabled"] = wkey
             except Exception as error:  # noqa: BLE001
                 log("WARN", f"폐기 대기 슬롯 정리 실패 {rid[:8]}: {str(error)[:160]}")
+
+            # 2026-12-22 P5: 캐비넷 상품 폐기 — 노션 '탈락' + 교체(next)·같은 상품 재제작(same) 슬롯 예약
+            cab = (row.get("meta") or {}).get("cabinet") or {}
+            page_id = str(cab.get("page_id") or "").strip()
+            comment = str(row.get("comment") or "").strip()
+            product_issue = comment.startswith("상품 문제") or (bool(page_id) and not comment.startswith("편집 문제"))
+            edit_issue = comment.startswith("편집 문제")
+            if page_id and product_issue:
+                try:
+                    from mw_cabinet import mark_rejected
+                    mark_rejected(page_id, comment or "대표 폐기")
+                except Exception as error:  # noqa: BLE001 — 노션 실패 → 다음 tick 재시도
+                    log("WARN", f"폐기 노션 탈락 실패 {rid[:8]} — {str(error)[:140]}")
+                    db.q(
+                        "update public.mp4_reviews set followup_state = '', updated_at = now() "
+                        f"where id = {lit(rid)}::uuid"
+                    )
+                    continue
+                replace_result = _place_cabinet_replace(db, {"slot_key": row.get("slot_key") or "", "review_id": rid, "channel": row.get("channel") or ""}, cab, mode="next", now=None)
+                slot_result["cabinet_action"] = "rejected"
+                slot_result["cabinet_page_id"] = page_id
+                slot_result["cabinet_replace"] = replace_result
+            elif page_id and edit_issue:
+                replace_result = _place_cabinet_replace(db, {"slot_key": row.get("slot_key") or "", "review_id": rid, "channel": row.get("channel") or ""}, cab, mode="same", now=None)
+                slot_result["cabinet_action"] = "kept_remake"
+                slot_result["cabinet_replace"] = replace_result
 
             db.q(
                 "update public.mp4_reviews set followup_state = 'discarded', updated_at = now(), "
