@@ -648,7 +648,9 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         return results
     # ---- 2026-12-21: 등대지기 뉴스 — 공식 포스터 대신 기사 사실 + 출처 표기 Pillow 인포그래픽 ----
     news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else None
-    if str((conf or {}).get("key") or "") == "lighthouse" and news_src and scenes:
+    if str((conf or {}).get("key") or "") == "lighthouse" and (news_src or script.get("card_required")) and scenes:
+        if not news_src:
+            news_src = {"name": "정부·공공기관 발표", "date": str(script.get("card_source_date") or "")}
         try:
             import mw_pillow_chart as _pc2
         except Exception as error:  # noqa: BLE001
