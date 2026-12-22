@@ -3,7 +3,7 @@
    연결: iot.js(sendIotCommand→loadIotCommands) · iot-board.js(renderIotAutomation/renderIotSeasonals)
    ===================================================================== */
 import { $, state, supabase, onEl, shortWhen } from './core.js';
-import { IOT_LIFE_MODES, IOT_KIND_LABELS, iotCmdTitle, setIotStatus, sendIotCommand, toggleIotDevice, renderIotControls, miniSpeakerNightBlocked } from './iot.js?v=3';
+import { IOT_LIFE_MODES, IOT_KIND_LABELS, iotCmdTitle, setIotStatus, sendIotCommand, toggleIotDevice, renderIotControls, miniSpeakerNightBlocked } from './iot.js?v=4';
 
 /* ---------- IoT 원격 제어 입력기 ---------- */
 onEl("life-btns", "click", (e) => {

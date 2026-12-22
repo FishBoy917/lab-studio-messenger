@@ -3,8 +3,8 @@
    연결: data.js(refreshAll→renderThreads/renderChat/renderDeliveries) · tabs.js(openKpi→selectThread)
    ===================================================================== */
 import { $, state, statusLabels, supabase, easyTitle } from './core.js';
-import { visibleTasks } from './office.js';
-import { refreshAll } from './data.js';
+import { visibleTasks } from './office.js?v=1';
+import { refreshAll } from './data.js?v=64';
 
 /* ---------- 스레드 ---------- */
 export function renderThreads() {

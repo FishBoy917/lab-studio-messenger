@@ -111,15 +111,19 @@ textarea { min-height: 76px; resize: vertical; }
 /* ===== 앱 껍데기 ===== */
 .app { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 
-header.top { display: flex; align-items: center; gap: 10px; padding: 0 16px; min-height: 50px; background: linear-gradient(180deg, #0c1424 0%, #111d33 100%); color: #fff; }
+header.top { position: relative; display: flex; align-items: center; gap: 10px; padding: 0 16px; min-height: 50px; background: linear-gradient(180deg, #0c1424 0%, #111d33 100%); color: #fff; }
 header.top .brand-dot { width: 28px; height: 28px; border-radius: 9px; font-size: 11px; box-shadow: none; }
 header.top .title { font-weight: 700; font-size: 15px; letter-spacing: -.01em; line-height: 1.1; }
 header.top .title small { display: block; font-size: 10.5px; font-weight: 500; color: #8fa2c4; letter-spacing: 0; margin-top: 2px; }
 header.top .spacer { flex: 1; }
-.live { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #c8d3ea; background: rgba(255, 255, 255, .08); padding: 5px 9px; border-radius: 999px; white-space: nowrap; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #c8d3ea; background: rgba(255, 255, 255, .08); padding: 5px 9px; border-radius: 999px; white-space: nowrap; cursor: pointer; user-select: none; }
+.live:focus-visible { outline: 2px solid #8fb4ff; outline-offset: 2px; }
 .live i { width: 7px; height: 7px; border-radius: 50%; background: #6b7893; }
 .live.on i { background: #46d38a; box-shadow: 0 0 0 3px rgba(70, 211, 138, .18); }
+.live.dev i { background: #f5b942; box-shadow: 0 0 0 3px rgba(245, 185, 66, .2); }
 .live.err i { background: #ff7a86; }
+.live-pop { position: absolute; top: 46px; left: 14px; z-index: 80; background: #0b1628; color: #e8eefb; border: 1px solid rgba(255, 255, 255, .16); border-radius: 12px; padding: 10px 13px; font-size: 12.5px; line-height: 1.6; white-space: pre-line; box-shadow: 0 12px 34px rgba(0, 0, 0, .5); max-width: min(360px, calc(100vw - 24px)); }
+.live-pop[hidden] { display: none; }
 .user { font-size: 11.5px; color: #c8d3ea; }
 .linkish { background: none; border: 0; color: #c8d3ea; font-size: 11.5px; text-decoration: underline; padding: 0; white-space: nowrap; }
 

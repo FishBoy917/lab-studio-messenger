@@ -3,11 +3,11 @@
    연결: auth.js(setSignedIn→setTab) · gems.js · index.html 탭 버튼
    ===================================================================== */
 import { $, state, kstDayStartIso, statusLabels, easyTitle, supabase } from './core.js';
-import { selectThread } from './chat.js';
-import { renderIot } from './iot-board.js?v=3';
-import { loadIotCommands } from './iot-controls.js?v=3';
-import { renderTraffic } from './traffic.js';
-import { renderDev } from './dev.js';
+import { selectThread } from './chat.js?v=1';
+import { renderIot } from './iot-board.js?v=4';
+import { loadIotCommands } from './iot-controls.js?v=4';
+import { renderTraffic } from './traffic.js?v=1';
+import { renderDev } from './dev.js?v=1';
 import { renderMp4Review } from './mp4-review.js?v=12';
 
 /* ---------- 탭 ---------- */

@@ -28,11 +28,14 @@ import time
 import traceback
 from datetime import datetime, timedelta
 
+import mw_mode
 from mw_core import DB, KST, lit, log
 from mw_messages import insert_reply
 
 POLL_SECONDS = max(5, int(os.environ.get("ROUTINE_POLL", "20") or 20))
-ROUTINE_PAUSED = os.environ.get("ROUTINE_PAUSED", "0").strip().lower() in ("1", "true", "yes", "on")  # 2026-12-21 개발 중 운영 루틴·긴급 소싱 일시 중단 스위치
+# 2026-12-22: 루틴 일시 중지는 mw_mode(전산팀 활성 개발 의뢰 건수 기반 자동 개발/운영 모드)가 판단한다.
+#   개발 모드 진입 = 활성 개발 의뢰 ≥1 · 운영 복귀 = 0건 180초 유지 · 수동 고정 = MODE_OVERRIDE=dev|prod
+#   런타임 플래그(mw_mode.routines_paused())라 워커 재기동 없이 즉시 토글된다.
 RETRY_MINUTES = max(1, int(os.environ.get("ROUTINE_RETRY_MIN", "5") or 5))
 MAX_TRIES = max(1, int(os.environ.get("ROUTINE_MAX_TRIES", "3") or 3))
 DEADLINE_MIN = int(os.environ.get("ROUTINE_DEADLINE_MIN", str(22 * 60 + 30)) or (22 * 60 + 30))
@@ -686,7 +689,7 @@ def _deadline_sweep(db: DB, plans: list, runs: dict, now: datetime, minute: int,
 def _loop(db: DB) -> None:
     log("INFO", f"공통 루틴 러너 시작 — {POLL_SECONDS}s 간격 · 재시도 {RETRY_MINUTES}분/{MAX_TRIES}회 · 마감 {_hhmm(DEADLINE_MIN)}")
     while True:
-        if not ROUTINE_PAUSED:
+        if not mw_mode.routines_paused():   # 2026-12-22: 개발 모드(활성 개발 의뢰 ≥1)면 루틴 일시 중지
             try:
                 tick(db)
             except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
@@ -701,7 +704,7 @@ def _emergency_loop(db: DB) -> None:
     """긴급·추가 편성(detail.emergency) 슬롯이 등록되면 start_min 을 기다리지 않고 즉시 1차 소싱한다."""
     from mw_emergency_source import source_pending_emergency
     while True:
-        if not ROUTINE_PAUSED:
+        if not mw_mode.routines_paused():   # 2026-12-22: 개발 모드면 긴급 편성 자동 소싱도 일시 중지
             try:
                 source_pending_emergency(db)
             except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
@@ -712,6 +715,15 @@ def _emergency_loop(db: DB) -> None:
 def start_loop(db: DB) -> None:
     if _loop_state.get("thread") is not None:
         return
+    # 2026-12-22: 자동 개발/운영 모드 — 시작 즉시 활성 개발 의뢰 건수로 모드를 정하고, 20초마다 재판단한다.
+    try:
+        mw_mode.tick_mode(db)
+    except Exception as error:  # noqa: BLE001 - 모드 판단 실패로 루틴을 막지 않는다
+        log("WARN", f"자동 모드 초기 판단 실패: {str(error)[:160]}")
+    try:
+        mw_mode.start_loop(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"자동 모드 전환 스레드를 붙이지 못했습니다: {str(error)[:160]}")
     thread = threading.Thread(target=_loop, args=(db,), name="routine_runner", daemon=True)
     _loop_state["thread"] = thread
     thread.start()

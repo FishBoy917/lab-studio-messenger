@@ -8,7 +8,7 @@
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
-import { setTab } from './tabs.js?v=10';
+import { setTab } from './tabs.js?v=11';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const CHANNELS = [

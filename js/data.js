@@ -1,24 +1,126 @@
 /* =====================================================================
-   data.js — 실시간 구독 · 전체 데이터 새로고침(refreshAll)
+   data.js — 실시간 구독 · 전체 데이터 새로고침(refreshAll) · 최상단 3상태 배지
    연결: auth.js(로그인 후 subscribe/refreshAll) · 각 탭의 scheduleRefresh()
    ===================================================================== */
-import { $, state, supabase, kstDayStartIso } from './core.js';
-import { renderStats, renderDayStats, renderOffice } from './office.js';
-import { renderThreads, renderChat, renderDeliveries } from './chat.js';
-import { renderIot } from './iot-board.js?v=3';
-import { renderTraffic } from './traffic.js';
-import { renderDev } from './dev.js';
-import { isGemMessage } from './gems.js';
-import { loadIotCommands } from './iot-controls.js?v=3';
+import { $, state, supabase, kstDayStartIso, shortWhen } from './core.js';
+import { renderStats, renderDayStats, renderOffice } from './office.js?v=1';
+import { renderThreads, renderChat, renderDeliveries } from './chat.js?v=1';
+import { renderIot } from './iot-board.js?v=4';
+import { renderTraffic } from './traffic.js?v=1';
+import { renderDev } from './dev.js?v=1';
+import { isGemMessage } from './gems.js?v=1';
+import { loadIotCommands } from './iot-controls.js?v=4';
+
+/* ---------- 최상단 3상태 배지 공통 상태 ---------- */
+// 실시간 연결 상태: state.liveKind ('on' 정상 / 'err' 오류 / 'off' 연결 중·끊김)
+// 현재 모드: state.systemMode — 워커가 public.lab_settings['system_mode'] 에 남긴 값
+//   { mode: 'prod' | 'dev', active_count, source: 'auto' | 'manual', switched_at, last_from, next_prod_at ... }
+// 하트비트: state.heartbeatOk — 60초마다 가벼운 조회(1행)로 연결 생존 확인
+state.liveKind = state.liveKind || 'off';
+state.liveNote = state.liveNote || '';
+state.systemMode = state.systemMode || null;
+state.heartbeatOk = state.heartbeatOk !== false;
 
 /* ---------- 실시간 ---------- */
 export function setLive(kind, text) {
-  const el = $("live");
-  el.classList.toggle("on", kind === "on");
-  el.classList.toggle("err", kind === "err");
-  $("live-text").textContent = text;
+  state.liveKind = kind;
+  if (text !== undefined) state.liveNote = String(text || '');
+  paintLiveBadge();
 }
 
+// 라벨 규칙(쉬운 한글만): 정상 연결 + 운영 모드 → 🟢 운영 중 / 정상 연결 + 개발 모드 → 🛠️ 개발 중 (N건)
+// 연결이 끊기거나 하트비트가 끊기면 🔴 연결 끊김. 별도 배지를 추가하지 않고 기존 배지 하나만 바꾼다.
+function liveBadgeInfo() {
+  const sm = state.systemMode;
+  const connected = state.liveKind === 'on' && state.heartbeatOk !== false;
+  if (!connected) return { cls: 'err', text: '🔴 연결 끊김', connected: false, sm };
+  if (sm && sm.mode === 'dev') {
+    const n = Math.max(0, Number(sm.active_count) || 0);
+    return { cls: 'dev', text: `🛠️ 개발 중 (${n}건)`, connected: true, sm };
+  }
+  return { cls: 'on', text: '🟢 운영 중', connected: true, sm };
+}
+
+function liveWhen(iso) {
+  const text = shortWhen(iso);
+  return text || '';
+}
+
+export function liveDetailLines() {
+  const { connected, sm } = liveBadgeInfo();
+  const lines = ['실시간 연결 상태: ' + (connected ? '정상 연결됨' : '연결이 끊겼습니다')];
+  if (sm && sm.mode) {
+    const modeName = sm.mode === 'dev' ? '개발 모드' : '운영 모드';
+    const how = sm.source === 'manual' ? '수동 지정' : '자동 전환';
+    lines.push(`현재 모드: ${modeName} (${how})`);
+    lines.push(`활성 개발 의뢰: ${Math.max(0, Number(sm.active_count) || 0)}건`);
+    const when = liveWhen(sm.switched_at);
+    if (when) {
+      const move = sm.last_from === 'prod' && sm.mode === 'dev' ? ' · 운영 → 개발'
+        : sm.last_from === 'dev' && sm.mode === 'prod' ? ' · 개발 → 운영' : '';
+      lines.push(`마지막 전환: ${when}${move}`);
+    }
+    if (sm.mode === 'dev' && sm.source !== 'manual' && sm.next_prod_at) {
+      const back = liveWhen(sm.next_prod_at);
+      if (back) lines.push(`운영 복귀 예정: ${back} (의뢰 0건 3분 유지 시)`);
+    }
+  } else {
+    lines.push('현재 모드: 확인 중');
+  }
+  return lines;
+}
+
+export function paintLiveBadge() {
+  const el = $('live');
+  const textEl = $('live-text');
+  if (!el || !textEl) return;
+  const { cls, text } = liveBadgeInfo();
+  el.classList.toggle('on', cls === 'on');
+  el.classList.toggle('dev', cls === 'dev');
+  el.classList.toggle('err', cls === 'err');
+  textEl.textContent = text;
+  const lines = liveDetailLines();
+  el.title = lines.join('\n');            // 마우스를 올리면 상세 표시
+  el.setAttribute('aria-label', '실시간 연결 상태 — ' + lines.join(', '));
+  const pop = $('live-pop');
+  if (pop) pop.textContent = lines.join('\n');  // 배지를 누르면 같은 상세를 펼쳐 보인다
+}
+
+export function initLiveBadge() {
+  const el = $('live');
+  const pop = $('live-pop');
+  if (!el) return;
+  const toggle = (show) => {
+    if (!pop) return;
+    const next = show === undefined ? pop.hidden : show;
+    pop.hidden = !next;
+    el.setAttribute('aria-expanded', String(next));
+  };
+  el.addEventListener('click', (e) => { e.stopPropagation(); paintLiveBadge(); toggle(); });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); paintLiveBadge(); toggle(); }
+  });
+  document.addEventListener('click', (e) => {
+    if (!pop || pop.hidden) return;
+    if (!pop.contains(e.target) && e.target !== el) toggle(false);
+  });
+  paintLiveBadge();
+}
+
+// 가벼운 하트비트 확인(1행 조회) — 현재 모드·활성 건수를 바로 읽고, 실패하면 '🔴 연결 끊김'으로 바꾼다.
+export async function refreshSystemMode() {
+  try {
+    const { data, error } = await supabase.from('lab_settings')
+      .select('key,value').eq('key', 'system_mode').maybeSingle();
+    if (error) throw error;
+    state.systemMode = (data && data.value) || null;
+    state.heartbeatOk = true;
+  } catch (e) {
+    state.heartbeatOk = false;
+  }
+  paintLiveBadge();
+  return state.heartbeatOk;
+}
 
 export function subscribe() {
   state.channel = supabase
@@ -32,9 +134,15 @@ export function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_seasonal_switches" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "channel_counts" }, scheduleRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "lab_settings" }, scheduleRefresh)
     .subscribe((status) => {
-      if (status === "SUBSCRIBED") setLive("on", "실시간 연결됨");
-      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLive("err", "재연결 중");
+      if (status === "SUBSCRIBED") {
+        state.liveKind = "on";
+        state.heartbeatOk = true;
+        paintLiveBadge();
+        refreshSystemMode();          // 연결 직후 현재 모드·개발 의뢰 건수를 바로 읽는다
+      }
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") setLive("err", "재연결 중");
       else setLive("off", "연결 중");
     });
 }
@@ -48,7 +156,7 @@ export function scheduleRefresh() {
 /* ---------- 데이터 ---------- */
 export async function refreshAll() {
   const seq = ++state.seq;
-  const [tasks, feed, failed, office, day, iot, traffic, carry, counts, seasonRows] = await Promise.all([
+  const [tasks, feed, failed, office, day, iot, traffic, carry, counts, seasonRows, modeRow] = await Promise.all([
     supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(300),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
@@ -67,11 +175,19 @@ export async function refreshAll() {
     supabase.rpc("get_channel_counts"),
     // 계절 가전 자동화 스위치 — 대표 계정만 읽는다(RLS)
     supabase.from("iot_seasonal_switches")
-      .select("key,label,seat,note,enabled,sort_order,updated_at").order("sort_order")
+      .select("key,label,seat,note,enabled,sort_order,updated_at").order("sort_order"),
+    // 워커가 남긴 현재 모드(운영/개발)·활성 개발 의뢰 건수 — 최상단 3상태 배지가 읽는다
+    supabase.from("lab_settings").select("key,value").eq("key", "system_mode").maybeSingle()
   ]);
   if (seq !== state.seq) return;
 
-  if (tasks.error) return setLive("err", "오류: " + tasks.error.message);
+  if (tasks.error) {
+    state.heartbeatOk = false;        // 실패 → 배지 '🔴 연결 끊김', 다음 성공 때 자동 복구
+    paintLiveBadge();
+    return;
+  }
+  state.heartbeatOk = true;
+  if (!modeRow.error) state.systemMode = (modeRow.data && modeRow.data.value) || null;
   state.tasks = tasks.data ?? [];
   // 개인 Gems 문답은 사내 메신저 피드에서 빼고 💎 Gems 탭에서만 본다.
   state.messages = feed.error ? [] : (feed.data ?? []).filter((m) => !isGemMessage(m));
@@ -90,6 +206,7 @@ export async function refreshAll() {
     }
   }
 
+  paintLiveBadge();
   renderStats();
   renderDayStats();
   renderOffice();

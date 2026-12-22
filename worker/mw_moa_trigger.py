@@ -968,7 +968,13 @@ def process_once(db, now=None, dry=False):
 
 # ---------------------------------------------------------------- 루프 / CLI
 def _paused():
-    return _env("ROUTINE_PAUSED", "0").lower() in ("1", "true", "yes", "on")
+    """2026-12-22: 자동 개발 모드에서도 뮤즈 트리거(모아 트리거)는 계속 돈다.
+
+    개발 모드(mw_mode)는 루틴 제작·업로드·일상 자동 실행만 멈춘다 — [MUSE_REVIEW] 감지·
+    노션 TASK 등록·moa-queue 푸시/회수는 두 모드 모두 유지해야 한다.
+    완전히 멈추려면 MOA_TRIGGER_PAUSED=1 은 명시적으로 쓴다.
+    """
+    return _env("MOA_TRIGGER_PAUSED", "0").lower() in ("1", "true", "yes", "on")
 
 
 def _loop(db):

@@ -3,10 +3,10 @@
    연결: core.js(supabase) · data.js(subscribe/refreshAll) · tabs.js(setTab) · iot-controls.js(loadIotCommands)
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
-import { setLive, subscribe, refreshAll } from './data.js';
-import { setTab } from './tabs.js?v=10';
-import { loadIotCommands } from './iot-controls.js?v=3';
-import { startNotify, stopNotify } from './notify.js';
+import { setLive, subscribe, refreshAll } from './data.js?v=64';
+import { setTab } from './tabs.js?v=11';
+import { loadIotCommands } from './iot-controls.js?v=4';
+import { startNotify, stopNotify } from './notify.js?v=1';
 
 /* ---------- 로그인 ---------- */
 const EMAIL_COOLDOWN_SEC = 60;

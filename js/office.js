@@ -3,7 +3,7 @@
    연결: data.js(refreshAll→renderOffice/renderStats) · tabs.js(KPI 클릭) · chat.js(visibleTasks)
    ===================================================================== */
 import { $, state, AGENT_META, kstDayStartIso, shortWhen, minutesSince, summarize, normName, cleanBotText } from './core.js';
-import { renderThreads } from './chat.js';
+import { renderThreads } from './chat.js?v=1';
 
 export function renderDayStats() {
   const s = state.dayStats;

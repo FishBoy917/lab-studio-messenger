@@ -3,26 +3,31 @@
    역할: 각 기능 모듈을 불러 리스너를 등록시키고, 주간 시간표 모듈 연결 + 1분 갱신 타이머를 건다.
    ===================================================================== */
 import './core.js';
-import './data.js';
-import './office.js';
-import './chat.js';
-import './gems.js';
-import './tabs.js?v=10';
-import './dev.js';
-import './traffic.js';
-import './iot.js?v=3';
-import './iot-controls.js?v=3';
-import './iot-board.js?v=3';
-import './schedule-bridge.js?v=9';
-import { renderOffice } from './office.js';
+import { initLiveBadge, refreshSystemMode } from './data.js?v=64';
+import './office.js?v=1';
+import './chat.js?v=1';
+import './gems.js?v=1';
+import './tabs.js?v=11';
+import './dev.js?v=1';
+import './traffic.js?v=1';
+import './iot.js?v=4';
+import './iot-controls.js?v=4';
+import './iot-board.js?v=4';
+import './schedule-bridge.js?v=10';
+import { renderOffice } from './office.js?v=1';
 import { $, state, minutesSince, shortWhen } from './core.js';
-import './auth.js';
-import './notify.js';
+import './auth.js?v=1';
+import './notify.js?v=1';
+
+// 최상단 3상태 배지(운영 중 · 개발 중 · 연결 끊김) 클릭/툴팁 리스너
+initLiveBadge();
 
 // 1분마다 '몇 분 전' 표시만 갱신한다(데이터 요청 없음).
+// 단, 최상단 배지의 현재 모드·하트비트는 1행 조회(가벼운 확인)로 갱신한다.
 setInterval(() => {
   if (state.session && !$("app").classList.contains("hidden")) {
     renderOffice();
+    refreshSystemMode();
     if (state.tab === "iot") {
       // '몇 분 전'만 다시 계산해 상단 메타를 갱신한다(데이터 요청 없음).
       const mins = minutesSince(state.iot?.payload?.captured_at);
@@ -33,4 +38,3 @@ setInterval(() => {
     }
   }
 }, 60000);
-
