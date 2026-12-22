@@ -342,6 +342,49 @@ def test_sourcing_raw_material():
     check("sourcing desc raw kept",
           "그대로 사용" in p3["instruction"] and '"price": 1000' in p3["instruction"] and not mock_q.called)
 
+def test_cabinet_mode_gate():
+    """19. CABINET_MODE 가드 — _on_sourcing/_on_review · process_once([SOURCING_TASK] 차단, [MUSE_REVIEW] 유지)"""
+    old = os.environ.pop("CABINET_MODE", None)
+    try:
+        check("cabinet_mode unset → _on_sourcing True", M._on_sourcing() is True)
+        check("cabinet_mode unset → _on_review True", M._on_review() is True)
+        with patch.dict(os.environ, {"CABINET_MODE": "1"}):
+            check("CABINET_MODE=1 → _on_sourcing False", M._on_sourcing() is False)
+            check("CABINET_MODE=1 → _on_review True", M._on_review() is True)
+        with patch.dict(os.environ, {"CABINET_MODE": "0"}):
+            check("CABINET_MODE=0 → _on_sourcing True", M._on_sourcing() is True)
+    finally:
+        if old is not None:
+            os.environ["CABINET_MODE"] = old
+
+    src_row = {"id": "s1", "title": "[소싱 보완] 쉼표의자리", "description": "[SOURCING_TASK] {}"}
+    review_row = {"id": "r1", "title": "[MUSE_REVIEW] 점검", "description": "x"}
+    src_payload = {"key": "sourcing:s1", "kind": "sourcing", "title": "t1",
+                   "deadline": "2026-12-23 03:00", "instruction": "x"}
+    review_payload = {"key": "review:r1", "kind": "review", "title": "t2",
+                      "deadline": "2026-12-23 03:00", "instruction": "y"}
+
+    def _run_once(env):
+        with patch.dict(os.environ, env), \
+             patch.object(M, "fetch_emergency_slots", return_value=[]), \
+             patch.object(M, "fetch_sourcing_tasks", return_value=[src_row]), \
+             patch.object(M, "fetch_review_tasks", return_value=[review_row]), \
+             patch.object(M, "_src_payload", return_value=src_payload), \
+             patch.object(M, "_review_payload", return_value=review_payload), \
+             patch.object(M, "_load_state", return_value={"baseline_done": True}), \
+             patch.object(M, "_state_path", return_value=_tmp_state()), \
+             patch.object(M, "notion_list_rows", return_value=[]), \
+             patch.object(M, "github_get_queue", return_value="1"), \
+             patch.object(M, "github_put_queue"):
+            return M.process_once(FakeDB(), dry=True)
+
+    r1 = _run_once({"CABINET_MODE": "1", "NOTION_TOKEN": "test-token"})
+    r2 = _run_once({"NOTION_TOKEN": "test-token"})
+    check("CABINET_MODE=1 process_once → review만 검출",
+          r1.get("detected") == ["review:r1"], str(r1.get("detected")))
+    check("CABINET_MODE 미설정 process_once → 둘 다 검출",
+          r2.get("detected") == ["sourcing:s1", "review:r1"], str(r2.get("detected")))
+
 def main():
     tests = [
         test_allocate_task_no,
@@ -362,6 +405,7 @@ def main():
         test_hyperlink_url_extraction,
         test_review_evidence,
         test_sourcing_raw_material,
+        test_cabinet_mode_gate,
     ]
 
     for test in tests:
