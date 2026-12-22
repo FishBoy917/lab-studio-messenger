@@ -27,7 +27,7 @@ BROWSER_PATH = os.path.join(ROOT, "worker", "mw_sourcing_browser.py")
 SOURCING_MODEL = "gemini-3.5-flash-lite"
 FX_CACHE = os.path.join(ROOT, "worker", "state", "fx_cache.json")
 
-from mw_channel_config import SOURCING_CATEGORY_KEYWORDS, SOURCING_CATEGORY_BLOCK, sourcing_categories, normalize_sourcing_category
+from mw_channel_config import SOURCING_CATEGORY_KEYWORDS, SOURCING_CATEGORY_BLOCK, sourcing_categories, normalize_sourcing_category, resale_exclude_match
 DEFAULT_KEYWORDS = {
     "commafinds": ["캠핑 장비", "낚시 용품", "백패킹 소품", "차량 용품", "바이크 용품"],
     "comma": ["올리브영 뷰티", "반려견 용품"]
@@ -292,8 +292,8 @@ def _derive_keywords(ch, cats, titles, trend_keywords, limit=8):
         "아래는 오늘 네이버 쇼핑 인기 상품명과 트렌드 검색어다. 이 안에 실제로 나오는 '특징+품목' 형태의 한국어 세부 검색어를 "
         + str(limit) + "개 뽑아 JSON 배열로만 답하라.\n"
         "규칙: ① 2단어 이상(가능하면 3어절), ② 대분류 이름(" + ", ".join(cats) + ") 그대로 금지, "
-        "③ 브랜드명 단독 금지, ④ 상품명에 없는 단어 창작 금지"
-        + (" ⑤ 제외 단어: " + ", ".join(blocked) if blocked else "") + ".\n"
+        "③ 브랜드명 단독 금지, ④ 상품명에 없는 단어 창작 금지, ⑤ 사입 불가 품목(신선·냉동식품·김치·과메기·육류·해산물·과일·채소·반찬·밀키트 / 의약품·건기식·영양제 / 주류·담배 / 통관금지·위험물) 키워드 금지"
+        + (" ⑥ 제외 단어: " + ", ".join(blocked) if blocked else "") + ".\n"
         "상품명:\n- " + "\n- ".join(sample_titles) + "\n트렌드 검색어: " + ", ".join(sample_trend)
     )
     try:
@@ -303,7 +303,7 @@ def _derive_keywords(ch, cats, titles, trend_keywords, limit=8):
             arr = json.loads(m.group())
             if isinstance(arr, list):
                 kws = [_norm_ws(x) for x in arr if isinstance(x, str) and _norm_ws(x)]
-                kws = [k for k in kws if len(k.split()) >= 2]
+                kws = [k for k in kws if len(k.split()) >= 2 and not resale_exclude_match(k)]
                 if kws:
                     return kws[:12]
     except Exception as e:
@@ -386,6 +386,8 @@ def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
         if not k or k in out or "/" in k or k in cat_names:
             continue
         if len(k) < 2:
+            continue
+        if resale_exclude_match(k):
             continue
         if any(b in k.lower() for b in blocked_words):
             continue
@@ -608,15 +610,24 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 if not cost:
                     blocked.append({"keyword": kw, "title": pick.get("title"), "reason": "no_cost"})
                     continue
+                _resale_hit = resale_exclude_match(str(pick.get("title") or ""))
+                if _resale_hit:
+                    blocked.append({"keyword": kw, "title": pick.get("title"), "reason": "resale_excluded:" + _resale_hit})
+                    continue
+                _dp = _call("fetch_page", {"url": pick.get("link") or ""}, counts) if pick.get("link") else {}
+                _dp_text = str(((_dp.get("data") or {}).get("text") or "")).strip() if _dp.get("ok") else ""
+                if len(_dp_text) < 80:
+                    blocked.append({"keyword": kw, "title": pick.get("title"), "reason": "detail_page_missing"})
+                    continue
                 product = {
                     "source": "naver", "keyword": kw, "title": _norm_ws(pick.get("title")),
                     "link": pick.get("link") or "", "shipping_fee": pick.get("shipping_fee") or 0,
                     "cost": int(cost), "wholesale": cost_info,
                     "image_urls": _naver_image_variants(pick.get("image_url")),
-                    "detail_text": ("상품명: %s\n가격: %s원\n배송비: %s\n평점: %s (리뷰 %s) · 구매 %s\n도매꾹: %s (%s원)" % (
+                    "detail_text": ("상품명: %s\n가격: %s원\n배송비: %s\n평점: %s (리뷰 %s) · 구매 %s\n도매꾹: %s (%s원)\n상세페이지: %s" % (
                         pick.get("title"), pick.get("price"), pick.get("shipping_fee"), pick.get("rating"),
                         pick.get("review_count"), pick.get("purchase_count"),
-                        (cost_info or {}).get("title"), cost)),
+                        (cost_info or {}).get("title"), cost, _dp_text[:2500])),
                     "naver_evidence": {"price": pick.get("price"), "rating": pick.get("rating"),
                                        "review_count": pick.get("review_count"),
                                        "purchase_count": pick.get("purchase_count"), "link": pick.get("link")},
@@ -654,6 +665,10 @@ def run_sourcing_task(db, task, agent_key="moa"):
                     temu_ev = {"price": t0.get("price"), "sales_text": t0.get("sales_text"),
                                "rating": t0.get("rating"), "title": str(t0.get("title") or "")[:80]}
                 a_title = re.sub(r"\s*[-|]\s*AliExpress.*$", "", str(ad.get("title") or ai.get("title") or "")).strip()
+                _resale_hit = resale_exclude_match(a_title)
+                if _resale_hit:
+                    blocked.append({"keyword": kw, "title": a_title, "reason": "resale_excluded:" + _resale_hit})
+                    continue
                 product = {
                     "source": "aliexpress", "keyword": kw, "title": _norm_ws(a_title),
                     "cost": cost, "margin_mode": "affiliate",
@@ -684,7 +699,10 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 continue
 
             prompt = (
-                "상품 정보에서 아래 JSON 객체 하나만 작성하라. 적힌 사실만 쓰고, 확인할 수 없는 값은 '확인 필요'로 써라. specs 3개·selling_points 3개·cautions 2개를 반드시 채워라(상품명·가격·배송 등 주어진 사실과 일반 상식으로 구성).\n"
+                "상품 정보에서 아래 JSON 객체 하나만 작성하라. 적힌 사실만 쓰고, 근거가 없는 값은 지어내지 말고 빈 문자열·빈 배열로 둔다. "
+                "specs 3개 이상은 규격·소재·사이즈·중량·용량·전원 등 실제 상세 스펙만 쓰고(상품명·가격·평점·리뷰·구매·배송비 같은 요약 줄 복사 금지), "
+                "origin 은 실제 원산지(국가/지역), shipping_days 는 실제 배송 소요일/도착 예정일(숫자 포함), cautions 는 실제 주의사항·단점 2개 이상. "
+                "'확인 필요'·'AI에 의해 생성'·'해당사항 없음' 같은 빈칸·면책 문구는 절대 쓰지 마라.\n"
                 "{\n"
                 '  "title": "제품명(60자 이내)",\n'
                 '  "subtitle": "한 줄 설명",\n'
@@ -698,7 +716,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 '  "affiliate_url": "https://...",\n'
                 '  "affiliate_platform": "aliexpress 또는 other"\n'
                 "}\n"
-                "상품명: " + str(product.get("title") or "") + "\n키워드: " + kw + "\n근거: " + str(product.get("detail_text") or "")[:1800]
+                "상품명: " + str(product.get("title") or "") + "\n키워드: " + kw + "\n근거: " + str(product.get("detail_text") or "")[:2500]
             )
             draft = None
             for _try in range(2):
@@ -713,10 +731,7 @@ def run_sourcing_task(db, task, agent_key="moa"):
             if not isinstance(draft, dict):
                 blocked.append({"keyword": kw, "title": product.get("title"), "reason": "draft_failed"})
                 continue
-            if not draft.get("origin"):
-                draft["origin"] = "중국" if product.get("source") == "aliexpress" else "확인 필요"
-            if not draft.get("shipping_days"):
-                draft["shipping_days"] = "확인 필요"
+            # 2026-12-22 SH-4: '확인 필요'·'중국' 자동 폴백 삭제 — 근거 없는 값은 빈 값 유지(검증에서 불합격)
             if (not isinstance(draft.get("specs"), list) or len([x for x in draft.get("specs") if str(x).strip()]) < 3 or
                     len([x for x in (draft.get("selling_points") or []) if str(x).strip()]) < 3 or
                     len([x for x in (draft.get("cautions") or []) if str(x).strip()]) < 2):
@@ -758,8 +773,8 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 "subtitle": str(draft.get("subtitle") or ""),
                 "price": price, "original_price": price, "cost": cost,
                 "shipping_fee": shipping_fee,
-                "shipping_days": str(draft.get("shipping_days") or "확인 필요"),
-                "origin": str(draft.get("origin") or "확인 필요"),
+                "shipping_days": str(draft.get("shipping_days") or ""),
+                "origin": str(draft.get("origin") or ""),
                 "specs": draft.get("specs") or [],
                 "selling_points": draft.get("selling_points") or [],
                 "cautions": draft.get("cautions") or [],
@@ -851,7 +866,7 @@ def generate_keywords(channel: str, categories: list | tuple | None = None) -> l
         if match:
             keywords = json.loads(match.group())
             if isinstance(keywords, list):
-                filtered = [kw for kw in keywords if category_ok(channel, kw)][:8]
+                filtered = [kw for kw in keywords if category_ok(channel, kw) and not resale_exclude_match(kw)][:8]
                 if filtered:
                     return filtered
     except Exception as e:  # noqa: BLE001
