@@ -1515,34 +1515,78 @@ def _plan_queue_task(db, channel_key: str, channel_name: str, exclude: list | No
     return rows[0] if rows else {}
 
 
+def _reserve_cabinet_edit_retry(db, job: dict, slot_key: str) -> None:
+    """캐비넷 출고 제작 실패 시 재시도 예약."""
+    try:
+        from mw_cabinet import mark_rejected
+        page_id = str(job.get("cabinet_page_id") or "")
+        if page_id:
+            mark_rejected(page_id, "제작 실패 — 재시도 예약됨")
+        db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
+             + lit(f"[캐비넷 재출고] {job.get('channel_name') or ''} · {job.get('topic') or ''}") + ", "
+             + lit(f"캐비넷 출고 제작 실패 후 재시도 예약 — slot {slot_key} · cabinet_page_id {page_id}") + ", "
+             + "'pending', '모아', (select representative_user_id from app_private.settings where singleton))")
+    except Exception as error:
+        log("WARN", f"캐비넷 재출고 예약 실패 {slot_key}: {str(error)[:120]}")
+
 def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, targets: list) -> dict:
     """계획 슬롯 1개 → 채널별로 [영상제작] 대기 소재를 하나씩 꺼내 A1 제작(제작회의 게이트 포함)한다."""
+    from mw_cabinet import cabinet_mode   # 2026-12-22: CABINET_MODE=1 쇼핑 2채널은 캐비넷 출고 경로
     produced: list = []
     skipped: list = []
     blocked: list = []
     transient: list = []      # ② 자동복구: 일시(transient) 실패 — task pending 유지, 러너가 재시도 예약
     tried: dict = {}          # channel_key → 이번 실행에서 이미 시도한 task id
+    checked_out: set[str] = set()   # 2026-12-22: 같은 실행 안 캐비넷 재출고 금지
     for channel_key, count in targets:
         conf = _channel(channel_key)
         for _ in range(max(1, int(count or 1))):
-            task = _plan_queue_task(db, conf["key"], conf["name"], tried.get(conf["key"]) or [])
-            if not task:
-                skipped.append({"channel": conf["key"], "channel_name": conf["name"], "reason": "대기 소재 없음"})
-                break
-            raw_title = str(task.get("title") or "")
-            topic = raw_title.split(" — ", 1)[1].strip() if " — " in raw_title else raw_title
-            task_id = str(task.get("id") or "")
-            tried.setdefault(conf["key"], []).append(task_id)
-            job = {
-                "slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
-                "slot_start_min": slot.get("start_min"),
-                "channel": conf["key"], "channel_name": conf["name"], "topic": topic,
-                "memo": "", "link": "", "task_id": task_id,
-                "description": task.get("description") or "", "source": "plan",
-                "publish_track": str((slot.get("detail") or {}).get("publish_track") or ""),
-            }
-            log("INFO", f"A1 계획 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
-            result = produce_video(db, job)          # 예외는 러너가 retry/failed 로 처리한다
+            if conf["key"] in SHOPPING_CHANNELS and cabinet_mode():
+                cab = cabinet_checkout(conf["key"], today=str(run_date)[:10] or None,
+                                       exclude_page_ids=sorted(checked_out))
+                if not cab.get("ok"):
+                    reason = cab.get("reason") or "cabinet_empty"
+                    item = {"channel": conf["key"], "channel_name": conf["name"],
+                            "reason": ("캐비넷 대기 상품 없음" if reason == "cabinet_empty" else reason)}
+                    if reason == "transient":
+                        transient.append({**item, "cause": "cabinet_transient", "failure_class": "transient"})
+                    else:
+                        skipped.append(item)
+                    break
+                pid = str((cab.get("fields") or {}).get("cabinet_page_id") or "").strip()
+                if pid:
+                    checked_out.add(pid)   # mark_used 성공 여부와 무관하게 즉시 추가 → 같은 실행 안 재출고 금지
+                job = {"slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+                       "slot_start_min": slot.get("start_min"),
+                       "channel": conf["key"], "channel_name": conf["name"],
+                       "publish_track": str((slot.get("detail") or {}).get("publish_track") or ""),
+                       "source": "cabinet", **cab["fields"]}
+                topic = str(job.get("topic") or "")
+                task_id = ""
+                log("INFO", f"A1 캐비넷 출고 제작 {slot_key} · {conf['name']} · {topic[:50]}")
+                result = produce_video(db, job)
+            else:
+                task = _plan_queue_task(db, conf["key"], conf["name"], tried.get(conf["key"]) or [])
+                if not task:
+                    skipped.append({"channel": conf["key"], "channel_name": conf["name"], "reason": "대기 소재 없음"})
+                    break
+                raw_title = str(task.get("title") or "")
+                topic = raw_title.split(" — ", 1)[1].strip() if " — " in raw_title else raw_title
+                task_id = str(task.get("id") or "")
+                tried.setdefault(conf["key"], []).append(task_id)
+                job = {
+                    "slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+                    "slot_start_min": slot.get("start_min"),
+                    "channel": conf["key"], "channel_name": conf["name"], "topic": topic,
+                    "memo": "", "link": "", "task_id": task_id,
+                    "description": task.get("description") or "", "source": "plan",
+                    "publish_track": str((slot.get("detail") or {}).get("publish_track") or ""),
+                }
+                log("INFO", f"A1 계획 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
+                result = produce_video(db, job)          # 예외는 러너가 retry/failed 로 처리한다
+            if result.get("cabinet_edit_retry"):
+                _reserve_cabinet_edit_retry(db, job, slot_key)
+                continue
             if result.get("ok"):
                 if task_id:
                     db.q(f"update public.tasks set status = 'completed', updated_at = now() "
