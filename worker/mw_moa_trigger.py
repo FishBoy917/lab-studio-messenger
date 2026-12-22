@@ -53,6 +53,15 @@ _REVIEW_SQL = (
 )
 
 
+# 2026-12-22 대표님 확정 단일 기준 — 뮤즈는 '판매 가능성'만 평가하고 고정 카테고리·사입 불가 8분류·실측 완비는 집 서버가 1차 필터링한다.
+_SOURCING_CRITERIA = (
+    "[판정 기준 — 집 서버 1차 필터 완료]\n"
+    "판정 기준: 고정 카테고리 제한 없음(트렌드·조회수 우선). "
+    "사입 불가 8분류·실측 완비(이미지 4장↑·스펙 3↑·원가·배송·원산지)는 집 서버가 이미 1차 필터링했으므로 재검사하지 마세요.\n"
+    "뮤즈는 실제 판매 가능 여부(실수요·트렌드·가격 경쟁력·과장/불만/가품 리스크·쇼츠 매력도)만 평가해 합격/불합격을 판정해 주세요."
+)
+
+
 class HttpError(Exception):
     def __init__(self, status, message="", retry_after=None):
         super().__init__(message or f"HTTP {status}")
@@ -981,6 +990,7 @@ def _src_payload(row, now, db=None):
     parts = [f"{origin}\n{desc[:desc_max]}".rstrip()]
     if raw_block:
         parts.append(raw_block)
+    parts.append(_SOURCING_CRITERIA)
     parts.append(
         "결과 페이지를 만들고 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요.\n"
         "실측 원자료에 없는 가격·원가·배송비·원산지·이미지는 지어내지 말고, 있는 값만 근거로 판정해 주세요.\n"

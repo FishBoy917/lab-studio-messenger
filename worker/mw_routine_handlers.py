@@ -1524,9 +1524,8 @@ def _ensure_top5_shortage_task(db, now) -> dict:
         exists = db.q("select 1 from public.tasks where status in ('pending','in_progress') and title = " + lit(title))
         if isinstance(exists, list) and exists:
             continue
-        desc = ("채널 합격 상품 풀 보충: " + CHANNEL_NAMES.get(ch, ch) + " " + str(total) + "/" + str(top_n)
-                + " (" + ", ".join(cats) + ")\n"
-                + "합격 기준: validate_product 통과(full)·active·category 일치·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지·아이템스카우트 등급 보통 이상.\n"
+        desc = ("채널 합격 상품 풀 보충: " + CHANNEL_NAMES.get(ch, ch) + " " + str(total) + "/" + str(top_n) + "\n"
+                + "합격 기준: validate_product 통과(full)·active·카테고리 제한 없음(트렌드·조회수 우선)·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지·아이템스카우트 등급 보통 이상.\n"
                 + marker + json.dumps({"channel": ch, "need": need, "categories": cats,
                                        "plan_b_allowed": True, "source": "top5-shortage", "date": today}, ensure_ascii=False))
         try:

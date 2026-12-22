@@ -314,6 +314,11 @@ def test_sourcing_raw_material():
     check("sourcing raw image url",
           "https://fishboy917.github.io/lab-studio-messenger/hub-img/a.jpg" in ins)
     check("sourcing raw no placeholder", "확인 필요" not in ins)
+    check("sourcing single criteria — 판매 가능성만",
+          "고정 카테고리 제한 없음" in ins and "실제 판매 가능 여부" in ins and "재검사하지 마세요" in ins,
+          ins[:300])
+    check("sourcing criteria keeps no-guess rule",
+          "실측 원자료에 없는 가격·원가·배송비·원산지·이미지는 지어내지 말고" in ins)
     check("sourcing db active filter",
           bool(fdb.sqls) and "and active = true" in fdb.sqls[0], (fdb.sqls or [""])[0][:240])
     big_rows = [{"slug": f"comma-big-{i}", "channel": "comma", "title": f"상품 {i}",

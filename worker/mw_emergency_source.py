@@ -335,7 +335,7 @@ def _request_moa_sourcing(db, plan: dict, slot_key: str, ch: str, now: datetime)
     if not (isinstance(exists, list) and exists):
         marker = "[SOURCING_" + "TASK] "
         desc = ("긴급 편성 슬롯(" + slot_key + ") 상품 풀이 비어 있음 — 합격 상품 1건 이상 소싱해 commerce_products 에 저장해 주세요. "
-                "합격 기준: validate_product 통과(full)·active·category 일치·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지.\n"
+                "합격 기준: validate_product 통과(full)·active·카테고리 제한 없음(트렌드·조회수 우선)·실물 이미지 2장 이상·specs·selling_points·cautions·원가·배송비·배송 소요일·원산지.\n"
                 + marker + json.dumps({"channel": ch, "need": 1, "plan_b_allowed": True, "source": "emergency",
                                        "slot_key": slot_key}, ensure_ascii=False))
         who = ", (select representative_user_id from app_private.settings where singleton))"
