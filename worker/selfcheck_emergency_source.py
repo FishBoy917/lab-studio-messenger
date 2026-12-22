@@ -156,6 +156,71 @@ try:
         os.environ.pop("CABINET_MODE", None)
         if old_cab is not None:
             os.environ["CABINET_MODE"] = old_cab
+
+    # ⑨ P3: 쇼핑 긴급 슬롯 + CABINET_MODE=1 → 캐비넷 출고 성공 시 fields 반환·cabinet_page_id 저장·SOURCING 태스크 0
+    import mw_cabinet as C
+    old_cab = os.environ.get("CABINET_MODE")
+    os.environ["CABINET_MODE"] = "1"
+    orig_checkout = C.checkout
+    shop_plan = {"slot_key": "emg-20261219-1900", "title": "긴급 쇼핑", "weekdays": [6], "start_min": 600,
+                 "detail": {"emergency": True, "channel": "comma", "topic": "", "memo": "", "link": "",
+                            "date": "2026-12-19"}}
+    try:
+        calls = []
+
+        def _fake_checkout(ch, today=None, exclude_page_ids=None, **kw):
+            calls.append({"ch": ch, "today": today, "exclude": exclude_page_ids})
+            return {"ok": True, "fields": {
+                "topic": "캐비넷 상품", "memo": "한 줄 · 판매가 9,900원", "link": "https://shop.example/p/1",
+                "cabinet_page_id": "cab-0001", "price": 9900, "cost": 5000, "hook": "훅",
+                "valid_until": "2026-12-31", "pre_images": ["/x/1.jpg"],
+                "images": [{"src": "/x/1.jpg", "kind": "product"}], "image_kind": "product",
+                "product_info": {"specs": [], "selling_points": [], "cautions": []},
+                "shorts_type": "sale", "shipping_fee": 3000, "delivery_days": "2~3일", "origin": "중국",
+                "sourcing_evidence": "수요", "margin_rate": 49.5},
+                "row": {"page_id": "cab-0001"}, "rejected": [], "reason": ""}
+
+        C.checkout = _fake_checkout
+        db5 = FakeDB()
+        out7 = E.ensure_sourced(db5, dict(shop_plan, detail=dict(shop_plan["detail"])), "2026-12-19", NOW)
+        check("P3 캐비넷 출고 ok", out7.get("ok") is True and out7.get("model") == "cabinet", str(out7)[:200])
+        check("P3 캐비넷 fields 반환", (out7.get("fields") or {}).get("cabinet_page_id") == "cab-0001")
+        check("P3 캐비넷 호출 ch", bool(calls) and calls[0]["ch"] == "comma", str(calls)[:120])
+        check("P3 cabinet_page_id 저장 SQL",
+              any(s.lstrip().lower().startswith("update public.schedule_plan")
+                  and "cabinet_page_id" in s for s in db5.sqls))
+        check("P3 SOURCING 태스크 미생성", not any("insert into public.tasks" in s.lower() for s in db5.sqls))
+
+        # ⑩ checkout 실패(transient·cabinet_empty) → ok False + 시도 마커 저장, moa 소싱 태스크 0
+        for _reason, _fclass in (("transient", "transient"), ("cabinet_empty", "permanent")):
+            def _fail_checkout(ch, today=None, exclude_page_ids=None, **kw):
+                return {"ok": False, "reason": _reason, "failure_class": _fclass, "rejected": []}
+            C.checkout = _fail_checkout
+            db6 = FakeDB()
+            out8 = E.ensure_sourced(db6, dict(shop_plan, detail=dict(shop_plan["detail"])), "2026-12-19", NOW)
+            check("P3 캐비넷 실패 " + _reason,
+                  out8.get("ok") is False and out8.get("reason") == _reason
+                  and (out8.get("failure_class") == "transient") == (_reason == "transient"), str(out8)[:200])
+            check("P3 실패 시도 마커 " + _reason, any("source_attempt_at" in s for s in db6.sqls))
+            check("P3 실패 moa 태스크 0 " + _reason,
+                  not any("insert into public.tasks" in s.lower() for s in db6.sqls))
+
+        # ⑪ 비쇼핑(vector) 긴급 슬롯은 기존 research_topic 경로 그대로
+        vec_plan = {"slot_key": "emg-vec-1", "title": "긴급 벡터", "weekdays": [6], "start_min": 600,
+                    "detail": {"emergency": True, "channel": "vector", "topic": "천룡인 갑질",
+                               "memo": "", "link": "", "date": "2026-12-19"}}
+        E.research_topic = lambda plan, today="": {"memo": "벡터 리서치", "link": "https://news.example/1",
+                                                   "model": "gemini:vec"}
+        db7 = FakeDB()
+        out9 = E.ensure_sourced(db7, vec_plan, "2026-12-19", NOW)
+        check("P3 비쇼핑 research_topic 유지", out9.get("ok") is True and out9.get("model") == "gemini:vec", str(out9)[:200])
+    finally:
+        C.checkout = orig_checkout
+        E.research_topic = orig_research
+        if old_cab is None:
+            os.environ.pop("CABINET_MODE", None)
+        else:
+            os.environ["CABINET_MODE"] = old_cab
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
 
