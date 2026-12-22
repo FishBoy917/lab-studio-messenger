@@ -36,7 +36,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, STATE_DIR, UA, lit, log, proc_flags
-from mw_gemini import call_gemini, call_groq
+from mw_gemini import call_gemini, call_grok, call_groq, grok_model
 from mw_messages import insert_reply
 from mw_channel_config import (CHANNEL_NAMES, CHANNEL_ORDER, FALLBACK_TOPICS, NEWS_TARGET_FILTER,
                                QUALITY_META_KEYWORDS, NEWS_OFFICIAL_ONLY_KEYWORDS, TOPIC_TRAFFIC, get_channel)
@@ -697,7 +697,12 @@ def handle_grok(ctx: dict) -> dict:
         "도움될 항목만 3~5개 — '제목 — 한 줄 적용 포인트'. 비용이 드는 건 [유료] 표시)\n"
         "전체 1200자 이내."
     )
-    text, model = _llm(persona, prompt)
+    try:
+        text = call_grok(persona, prompt)
+        model = f"openrouter:{grok_model()}"
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"그록 트렌드 OpenRouter 실패 → 무료 체인 폴백: {str(error)[:140]}")
+        text, model = _llm(persona, prompt)
 
     out_path = ROUTINE_DIR / f"grok-{run_date}.md"
     out_path.parent.mkdir(parents=True, exist_ok=True)

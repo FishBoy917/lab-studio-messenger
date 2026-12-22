@@ -12,7 +12,7 @@ from datetime import datetime
 
 from mw_config import AGENTS
 from mw_core import DB, KST, lit, log
-from mw_gemini import TASK_REPORT_MODELS, call_gemini_report, call_groq
+from mw_gemini import TASK_REPORT_MODELS, call_gemini_report, call_grok, call_groq, gemini_key, grok_model
 from mw_messages import insert_reply, touch_agent
 from mw_websearch import clean_query, format_search_context, query_from_text, search_and_fetch
 
@@ -167,22 +167,38 @@ def generate_task_report(task: dict, agent_key: str) -> tuple[str, str, list[str
     sources = [str(r.get("url") or "") for r in results if r.get("url")]
     prompt = prompt + "\n" + format_search_context(used_query, results, pages)
     errors: list[str] = []
+    if agent_key == "grok":
+        try:
+            text = call_grok(persona, prompt)
+            if text and text.strip():
+                return text.strip(), f"openrouter:{grok_model()}+웹검색", sources
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"grok → {str(error)[:100]}")
+            log("WARN", f"지시 조사 그록 실패 {agent_key}: {str(error)[:120]}")
+        try:
+            groq_label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+            text = call_groq(persona, prompt)
+            if text and text.strip():
+                return text.strip(), f"groq:{groq_label}+웹검색", sources
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"groq → {str(error)[:100]}")
     # 2) Gemini 무료 모델 순차 — 검색 결과를 프롬프트에 넣은 일반 호출(그라운딩 429 경로 제거)
     for model in TASK_REPORT_MODELS:
         try:
-            text, _ = call_gemini_report(model, persona, prompt, search=False)
+            text, _ = call_gemini_report(model, persona, prompt, search=False, key=gemini_key(agent_key))
             return text, f"gemini:{model}+웹검색", sources
         except Exception as error:  # noqa: BLE001
             errors.append(f"{model} → {str(error)[:100]}")
             log("WARN", f"지시 조사 모델 실패 {agent_key}/{model}: {str(error)[:120]}")
     # 3) Groq 마지막 폴백
-    try:
-        groq_label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
-        text = call_groq(persona, prompt)
-        if text and text.strip():
-            return text.strip(), f"groq:{groq_label}+웹검색", sources
-    except Exception as error:  # noqa: BLE001
-        errors.append(f"groq → {str(error)[:100]}")
+    if agent_key != "grok":
+        try:
+            groq_label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+            text = call_groq(persona, prompt)
+            if text and text.strip():
+                return text.strip(), f"groq:{groq_label}+웹검색", sources
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"groq → {str(error)[:100]}")
     raise RuntimeError("모든 조사 모델 실패: " + " | ".join(errors))
 
 
