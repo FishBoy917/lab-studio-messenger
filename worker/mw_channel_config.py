@@ -332,7 +332,8 @@ def resale_exclude_match(text: str = "") -> str:
 # 상세페이지용 스펙 필요, 설명용쇼츠 동일, 활용성 안내" — 판정 로직을 이 한 곳에 집중한다.
 SHORTS_TYPES = ("sale", "guide")                 # sale = 상품판매쇼츠 / guide = 상품안내쇼츠
 SHORTS_TYPE_LABELS = {"sale": "상품판매쇼츠", "guide": "상품안내쇼츠"}
-SHORTS_COMMON_REQ = {"min_images": 4, "require_specs": True, "min_specs": 3, "crop_mode": "pad_full"}
+# 2026-12-22: 최소 2장 · 4장 우선
+SHORTS_COMMON_REQ = {"min_images": 2, "require_specs": True, "min_specs": 3, "crop_mode": "pad_full"}
 SHORTS_TYPE_REQ = {
     "sale": {"require_cost": True, "require_origin": True, "require_shipping_days": True,
              "min_cautions": 2, "require_resale_exclude_pass": True},
@@ -724,4 +725,5 @@ for _shop_key in ("comma", "commafinds"):
         "⑩ 상품 사진은 pad_full(전체 보이기) 구성이다 — 상품이 좌우/상하로 잘리거나 일부만 확대돼 보이면 fail. 흐린 배경·여백 위에 상품 전체가 중앙에 온전히 보이면 정상.",
         "⑨ pad_full 상품 컷은 상·하단에 흐린 배경 여백이 생기지만 상품이 온전히 보이므로 '배경만 있는 장면'으로 fail 하지 않는다(상품이 실제로 보이는 장면만).",
         "⑧ 스펙·가격은 상품 정보와 일치해야 하며, 대본·자막·설명에 '확인 필요'·'AI에 의해 생성' 같은 빈칸·면책 문구가 나오면 fail.",
+        "⑤ 첫 3초 안에 훅(화면·음성)이 있으면 통과한다(숫자 없는 훅 허용 — 캐비넷 영상 훅 기준).",
     ]
