@@ -818,6 +818,91 @@ def test_p4_meeting_cabinet_and_fit():
           f"f1={str(f1)[:120]} f2={str(f2)[:120]} f3={str(f3)[:120]}")
 
 
+def test_p4_producer_prompt_and_gate():
+    """P4-8b. _audit_prompt custom 판별·_cabinet_facts/훅·produce_video 라이트 게이트 재제작/탈락/transient"""
+    import mw_a1_producer as P
+    import mw_a1_meeting as MT
+    import mw_gemini as G
+
+    class FakeDB:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return []
+
+    conf = P._channel("comma")
+
+    # ① _audit_prompt — source='pool'·custom=True·match='custom_ok' 도 custom 우선 규칙
+    pr = P._audit_prompt({"topic": "상품"}, conf, {"title": "t", "scenes": [{"text": "a", "tts": "a"}]},
+                         [{"source": "pool", "custom": True, "match": "custom_ok", "prompt": "orig"}])
+    ok1 = ("[우선 규칙 — 상품 실사 컷(custom_source) 영상]" in pr
+           and "실물 상품 실사 컷(아래 실제 장면 이미지 참조)" in pr)
+    check("P4 _audit_prompt custom 판별(_is_custom_shot)", ok1, str(pr)[-160:])
+
+    # ② _cabinet_facts + compose_script vprompt(훅·상품 사실)
+    f = P._cabinet_facts({"price": 19900, "cost": 8000, "delivery_days": "2~3일", "origin": "중국",
+                          "product_info": {"specs": ["무게 1.2kg"], "selling_points": ["가벼움"]}})
+    ok2a = ("판매가 19,900원" in f and "원가 8,000원" in f and "배송 2~3일" in f and "원산지 중국" in f
+            and "스펙: 무게 1.2kg" in f and "장점: 가벼움" in f and len(f) <= 500)
+    captured = {}
+
+    def fake_cg_img(model, persona, prompt, paths, *a, **k):
+        captured["vprompt"] = prompt
+        return json.dumps({"title": "무선 청소기", "scenes": [
+            {"text": "1번", "tts": "1번 장면입니다", "image_query": "q1", "image_prompt": "p1"},
+            {"text": "2번 구독", "tts": "2번 장면 어떤가요?", "image_query": "q2", "image_prompt": "p2"}]},
+            ensure_ascii=False)
+
+    ok2b = False
+    src = ""
+    with tempfile.TemporaryDirectory() as td:
+        imgs = []
+        for i in range(2):
+            p = Path(td) / ("shot%d.jpg" % i)
+            p.write_bytes(b"\xff\xd8\xff" + b"0" * 5000)
+            imgs.append(str(p))
+        jobc = {"channel": "comma", "topic": "무선 청소기", "cabinet_page_id": "pid-1", "price": 19900,
+                "cost": 8000, "delivery_days": "2~3일", "origin": "중국", "hook": "3초 훅!",
+                "product_info": {"specs": ["무게 1.2kg"], "selling_points": ["가벼움"]}, "pre_images": imgs}
+        with patch.object(G, "call_gemini_images", side_effect=fake_cg_img):
+            sc, src = P.compose_script(jobc, conf)
+        vp = captured.get("vprompt") or ""
+        ok2b = ("첫 장면은 다음 3초 훅으로 시작하라: 3초 훅!" in vp and "상품 사실: 판매가 19,900원" in vp
+                and "첫 3초 훅(그대로 또는 살려서): 3초 훅!" in vp and str(src).startswith("gemini-vision:"))
+    check("P4 _cabinet_facts·compose_script 훅/상품사실", ok2a and ok2b, f"f={f[:100]} src={src}")
+
+    # ③ produce_video 라이트 게이트(shop_script_fit_check) — 첫 차단 재제작 / 반복 탈락 / unavailable transient
+    script = {"title": "테스트 상품", "scenes": [
+        {"text": "1번", "tts": "첫 장면", "image_query": "q1"},
+        {"text": "2번 구분", "tts": "둘째 장면", "image_query": "q2"}]}
+    rej = []
+    fit_blk = {"result": "blocked", "reasons": ["대본 흐름 어긋남"], "checks": {}, "model": "gemini:x", "stage": "shop_script"}
+    fit_un = {"result": "blocked", "reasons": ["판정 불가"], "checks": {}, "model": "unavailable", "stage": "shop_script"}
+    j0 = {"channel": "comma", "topic": "테스트 상품", "cabinet_page_id": "pid-9", "cabinet_edit_retry": 0}
+    j1 = {**j0, "cabinet_edit_retry": 1}
+
+    def gate_call(job, fit):
+        with patch.object(C, "mark_used", return_value=None), \
+             patch.object(P, "compose_script", return_value=(dict(script), "test")), \
+             patch.object(MT, "shop_script_fit_check", return_value=fit), \
+             patch.object(C, "mark_rejected", side_effect=lambda pid, reason="": rej.append((pid, reason))):
+            return P.produce_video(FakeDB(), dict(job), meeting={"result": "pass", "checks": {}})
+
+    g0 = gate_call(j0, fit_blk)
+    ok3a = (g0.get("reason") == "meeting_blocked" and g0.get("cabinet_edit_retry") is True
+            and g0.get("fail_cause") == "edit_issue" and len(rej) == 0)
+    g1 = gate_call(j1, fit_blk)
+    ok3b = (g1.get("cabinet_edit_retry") is False and len(rej) == 1 and rej[0][0] == "pid-9"
+            and rej[0][1].startswith("반복 편집 차단 — "))
+    gu = gate_call(j0, fit_un)
+    ok3c = (gu.get("failure_class") == "transient" and gu.get("fail_cause") == "meeting_unavailable"
+            and gu.get("cabinet_edit_retry") is False and len(rej) == 1)
+    check("P4 produce_video 라이트 게이트 재제작/탈락/transient", ok3a and ok3b and ok3c,
+          f"g0={str(g0)[:120]} g1={str(g1)[:120]} gu={str(gu)[:120]} rej={rej}")
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -835,6 +920,7 @@ def main():
         test_p3_cabinet_production,
         test_p3_cabinet_production_meta,
         test_p4_meeting_cabinet_and_fit,
+        test_p4_producer_prompt_and_gate,
     ]
 
     for test in tests:
