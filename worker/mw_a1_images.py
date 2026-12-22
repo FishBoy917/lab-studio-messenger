@@ -98,7 +98,11 @@ def _to_vertical(im: "Image.Image", crop_mode: str = "") -> "Image.Image":
         except Exception:  # noqa: BLE001
             pass
         fg = im.copy()
-        fg.thumbnail((W, H), Image.LANCZOS)
+        if mode == "pad_full":  # 2026-12-22 SH-1S: 작은 원본(예: 300x300)도 프레임에 맞게 비율 유지 확대(전체 보이기) — thumbnail 은 축소만 한다
+            _scale = min(W / max(1, im.width), H / max(1, im.height))
+            fg = im.resize((max(1, int(round(im.width * _scale))), max(1, int(round(im.height * _scale)))), Image.LANCZOS)
+        else:
+            fg.thumbnail((W, H), Image.LANCZOS)
         bg.paste(fg, ((W - fg.width) // 2, (H - fg.height) // 2))
         return bg
     return ImageOps.fit(im, (W, H), method=Image.LANCZOS, centering=(0.5, 0.0))
