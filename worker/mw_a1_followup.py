@@ -145,12 +145,14 @@ def _run_revisions(db) -> int:
             from mw_a1_producer import produce_video
             meta = row.get("meta") or {}
             comment = row.get("comment") or ""
+            _cab_detail = ((meta.get("cabinet") or {}).get("detail") or {})
             job = {
                 "channel": row.get("channel"), "channel_name": row.get("channel_name"),
                 "topic": meta.get("topic") or row.get("title") or "",
                 "memo": meta.get("memo") or "", "link": meta.get("link") or "",
                 "task_id": meta.get("task_id") or "", "slot_key": row.get("slot_key") or "",
                 "run_date": row.get("run_date") or "", "source": "revision",
+                **{k: v for k, v in _cab_detail.items() if k not in ("topic", "memo", "link")},
             }
             log("INFO", f"P2 수정 요청 {rid[:8]} → 재제작 시작 · 코멘트: {comment[:60]!r}")
             # 2026-12-20(대표님): #mp4 정형 수정 사유("사유: ...") → 재제작 분기 (모아·마크 합의)
