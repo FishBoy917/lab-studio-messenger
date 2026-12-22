@@ -460,6 +460,22 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             "- 제목(\"title\")은 자연스러운 한국어 한 문장으로 쓴다.\n"
             + image_rule
         )
+    _ck_kr = str(conf.get("key") or "")
+    if not english and _ck_kr == "lighthouse":
+        prompt += ("\n[등대지기 대본·이미지 기준 — 필수]\n"
+                   "- 문장은 다정한 해요체·짧은 단문으로 쓴다('~입니다/~합니다' 공고문체·반말·과장 광고 톤 금지). 한 화면 2줄 이하, 자막 한 줄 15~20자.\n"
+                   "- 주변 안내 문구를 흐름 중간에 2~3회 넣는다(예: \"주변 어르신께 꼭 알려 주세요\", \"부모님 댁도 챙겨 보세요\").\n"
+                   "- 첫 장면에는 숫자 3개 이상을 화면에 노출하고 첫 음성이 그중 하나를 말한다(첫 2초 숫자 훅). 마지막 장면 마지막 2초에 질문과 구독 안내.\n"
+                   "- 경제 주제는 전문 금융·정책 용어 대신 시니어 눈높이의 쉬운 생활 단어로 풀어 쓴다. 의료 진단·치료 지시, 투자 추천 금지.\n"
+                   "- 이미지 구성: [앞: 인물 이미지] → [중간: 공식 이미지·자료] → [마지막: 인물 이미지]. 첫·마지막 장면의 image_prompt 는 50~70대 한국 시니어 인물이 나오는 실사 사진(일상 장면)으로, 중간 장면은 공식 자료·제도 설명에 맞는 실사·자료 이미지로 써라. 실제 정치인·연예인 등 실존 인물의 사진은 쓰지 마라.\n"
+                   "- 기사·공식 발표 본문에 명시된 숫자 외의 수치·금액·대상은 지어내지 마라.\n")
+    elif not english and _ck_kr == "vector":
+        prompt += ("\n[벡터 라이더 랩 대본·이미지 기준 — 필수]\n"
+                   "- 주제 3트랙: A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰.\n"
+                   "- 전체 길이 20~25초(절대 35초 초과 금지), 전체 tts 는 공백 포함 200~260자.\n"
+                   "- 말투: 현장감 있는 동료 말투(짧고 직설, 공감 먼저).\n"
+                   "- 장면 이미지는 9:16 실사 사진 · 한국 도시 거리 · 헬멧 쓴 라이더 · 한글 간판. 그림체(일러스트·만화·3D) 금지.\n"
+                   "- 첫 컷(첫 이미지)에는 반드시 인물(헬멧 쓴 라이더)이 있어야 한다 — 첫 장면 image_prompt 에 헬멧 쓴 라이더 인물을 실사 사진으로 명시하라.\n")
     _cust_v = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
     _cust_v = [p for p in _cust_v if Path(p).is_file()]
     if _cust_v and not english:
@@ -1087,6 +1103,13 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     if job.get("news_infographic"):
         script["news_source"] = {"name": str(job.get("news_source_name") or ""), "date": str(job.get("news_source_date") or ""),
                                   "url": str(job.get("article_url") or "")}
+    if (conf["key"] == "lighthouse" and not job.get("news_infographic")
+            and (((meeting or {}).get("checks") or {}).get("visual") or {}).get("card_required")):
+        script["card_required"] = True
+        _csn = str(job.get("news_source_name") or "").strip()
+        if _csn:
+            script["news_source"] = {"name": _csn, "date": str(job.get("news_source_date") or job.get("run_date") or ""),
+                                      "url": str(job.get("article_url") or "")}
     # 2026-12-20 품질 규칙 — 등대지기 구체 수치 명시(하드): 숫자+단위가 없으면 힌트 1회 재생성 → 그래도 없으면 차단
     if conf["key"] in QUALITY_CONCRETE_NUMBER_CHANNELS and not _has_concrete_number(script):
         script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
@@ -1100,6 +1123,13 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             return {"ok": False, "reason": "no_concrete_number", "verdict": verdict, "failure_class": "deterministic",
                     "fail_cause": "no_concrete_number", "mp4": "", "video_url": "", "thumb_url": "", "duration": 0,
                     "job": job, "title": topic[:120], "script": script}
+    if conf["key"] == "vector":
+        _vt_chars = sum(len(str(s.get("tts") or s.get("text") or "")) for s in (script.get("scenes") or []))
+        if _vt_chars < 200 or _vt_chars > 260:
+            script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
+                                                f"전체 tts 글자 수(공백 포함)가 {_vt_chars}자다. 20~25초(절대 35초 초과 금지)에 맞게 공백 포함 200~260자로 다시 맞춰라.")
+            script = _apply_mandatory_line(script, mandatory_line)
+            job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
     if custom_pre and len(script.get("scenes") or []) != len(custom_pre):
         # 사진 4장 ↔ 장면 수를 맞춘다(가이드로도 4장면을 요청하지만 어긋나면 한 번 더).
         h = (f"장면을 정확히 {len(custom_pre)}개로 구성하라. 사진 순서: "
