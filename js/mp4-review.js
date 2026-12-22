@@ -589,10 +589,12 @@ async function decide(id, status) {
   if (status === 'discarded' && !window.confirm('이 영상을 폐기할까요?\n서버 원본(mp4·srt·jpg)과 저장소 파일이 삭제되고 화면에서 사라집니다.')) return;
   const card = document.getElementById('mp4-card-' + id);
   const ta = card ? card.querySelector('.mp4-comment') : null;
-  const etcTxt = ta ? ta.value.trim() : '';
+  const etcTxt = (ta && !ta.hidden) ? ta.value.trim() : '';
   let comment = etcTxt;
   if (status === 'revision') {
-    const picked = card ? Array.from(card.querySelectorAll('.mp4-rchip.on')).map((b) => b.dataset.revCode) : [];
+    const picked = (state.revs[id] && state.revs[id].length)
+      ? state.revs[id]
+      : (card ? Array.from(card.querySelectorAll('.mp4-rbox')).filter((b) => b.checked).map((b) => b.dataset.revCode) : []);
     if (!picked.length) {
       toast('✏️ 수정 요청 사유를 하나 이상 선택해 주세요', true);
       return;
@@ -608,15 +610,19 @@ async function decide(id, status) {
   state.busy = id;
   if (card) card.classList.add('is-busy');
   try {
-    const { error } = await supabase.rpc('mp4_review_decide', { p_id: id, p_status: status, p_comment: comment });
+    const { data: decData, error } = await supabase.rpc('mp4_review_decide', { p_id: id, p_status: status, p_comment: comment });
     if (error) throw error;
     delete state.drafts[id];
+    delete state.revs[id];
+    const rel = decData && decData.slot_release;
+    const relNote = (rel && Array.isArray(rel.disabled) && rel.disabled.length)
+      ? ' · 시간표 시간대 ' + rel.disabled.length + '개를 비웠습니다' : '';
     const label = (STATUS_META[status] || {}).label || status;
-    toast(status === 'approved' ? '✅ 승인 — 업로드 게이트로 넘겼습니다'
+    toast((status === 'approved' ? '✅ 승인 — 업로드 게이트로 넘겼습니다'
         : status === 'revision' ? '✏️ 수정 요청 — 워커가 코멘트대로 재제작·재검수합니다'
-        : status === 'hold' ? '⏸ 보류로 두었습니다' 
+        : status === 'hold' ? '⏸ 보류로 두었습니다'
         : status === 'discarded' ? '🗑️ 폐기 — 원본과 저장소 파일을 정리합니다'
-        : '⏳ ' + label);
+        : '⏳ ' + label) + relNote);
     await loadMp4();
   } catch (err) {
     toast('결재 저장 실패: ' + (err && err.message ? err.message : err), true);
