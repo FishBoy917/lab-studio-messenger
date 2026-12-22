@@ -429,6 +429,7 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
     today = today or datetime.now(KST).date()
     checks: dict = {}
     reasons: list[str] = []
+    is_cabinet = bool(str(job.get("cabinet_page_id") or "").strip())
 
     # ①-가 shop23 상품 상세 하드 게이트 — detail_status == 'full' 만 통과
     if str(job.get("publish_track") or "") == "shop23":
@@ -477,6 +478,9 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
         checks["valid_until"] = {"pass": ok, "value": valid_until.isoformat(), "today": today.isoformat()}
         if not ok:
             reasons.append(f"유효기간 만료(valid_until={valid_until.isoformat()} · 오늘 {today.isoformat()})")
+            if is_cabinet:
+                from mw_a1_producer import _reject_cabinet_job
+                _reject_cabinet_job(job, "유효기간 만료")
 
     # ② 시각 자료 (하드 규칙) — 채널별 요건
     visual = check_visual_assets(job, conf)
@@ -487,12 +491,19 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
                                    "detail": i["detail"]} for i in (visual.get("found") or [])]}
     if not visual["pass"]:
         reasons.append(visual["reason"])
+        if is_cabinet:
+            from mw_a1_producer import _reject_cabinet_job
+            _reject_cabinet_job(job, "실물 사진 확보 실패")
 
-    # ②-b 소싱 결과가 소싱 규칙을 충족하는지(쇼핑 2채널: 상세페이지 풀 정보 4종) — #56724 · #56741
-    sourcing = check_product_info(job, conf, visual)
-    checks["sourcing"] = sourcing
-    if sourcing.get("required") and not sourcing.get("pass"):
-        reasons.append(sourcing.get("reason") or "소싱 규칙 미충족")
+    # ②-b 소싱 결과가 소싱 규칙을 충족하는지(쇼핑 2채널: 상세페이지 풀 정보 4종) — 캐비넷 상품은 생략
+    if is_cabinet:
+        checks["sourcing"] = {"required": False, "pass": True, "skipped": "cabinet",
+                              "reason": "캐비넷 출고 상품 — 상품 정보 재검사 생략(통합 기준)"}
+    else:
+        sourcing = check_product_info(job, conf, visual)
+        checks["sourcing"] = sourcing
+        if sourcing.get("required") and not sourcing.get("pass"):
+            reasons.append(sourcing.get("reason") or "소싱 규칙 미충족")
 
     # ②-c 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 하드 게이트. 최근 편과 같은 종류면 차단.
     if channel_key == "nyunkkambbak" and str(job.get("chart_type") or "").strip():
@@ -511,6 +522,10 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
         log("INFO", f"제작회의 차단(하드 규칙): {base['channel_name']} · {base['topic'][:50]} — {reasons[0][:120]}")
         return {**base, "result": "blocked", "reasons": reasons, "checks": checks,
                 "model": "rules", "stage": "rules"}
+
+    if is_cabinet:  # 캐비넷 상품 — 하드 규칙 통과 시 LLM 시의성 판정 생략(대본 뒤 shop_script_fit_check 1회)
+        return {**base, "result": "pass", "reasons": [], "checks": checks,
+                "model": "cabinet_rules", "stage": "rules"}
 
     # ③ 시기·유행·시의성 + 채널 타겟·수익/조회 적합성 — LLM 판독
     verdict, model = _llm_judge(job, conf, today, visual)
