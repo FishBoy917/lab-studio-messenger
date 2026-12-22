@@ -677,6 +677,89 @@ def test_p3_cabinet_production():
     check("P3 편집 재제작 1회/반복 탈락", okE, f"t={t0},{t1},{t2} rej={rej}")
 
 
+def test_p3_cabinet_production_meta():
+    """P3-6b. 캐비넷 job 병합·cabinet_meta 스냅샷·insert_review meta.cabinet·P5 전 예약 WARN"""
+    import mw_a1_producer as P
+    import mw_emergency_source as E
+
+    class FakeDB:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return []
+
+    # ④ job_from_slot extra + run_production fields 병합
+    merged = {}
+
+    def fake_ensure(db, plan, today="", now=None):
+        return {"ok": True, "memo": "memo-from-cabinet", "link": "https://shop.example/p",
+                "model": "cabinet", "reason": "",
+                "fields": {"cabinet_page_id": "pid-777", "price": 9900, "cost": 4000, "hook": "훅 문장",
+                           "shorts_type": "sale", "pre_images": ["/x/1.jpg"],
+                           "images": [{"src": "/x/1.jpg", "kind": "product"}], "image_kind": "product",
+                           "product_info": {"specs": ["스펙"], "selling_points": ["장점"], "cautions": []},
+                           "valid_until": "2026-12-31", "shipping_fee": 3000, "delivery_days": "2~3일",
+                           "origin": "중국", "sourcing_evidence": "수요", "margin_rate": 41.2}}
+
+    def cap_produce(db, job):
+        merged.update(job)
+        return {"ok": True, "review_id": "rid-1", "title": job.get("topic") or "t", "duration": 1.0,
+                "video_url": "u", "verdict": {"overall": "pass", "model": "m"}, "job": job, "file_path": "f"}
+
+    slot = {"title": "긴급 쇼핑", "start_min": 600,
+            "detail": {"emergency": True, "channel": "comma", "topic": "", "memo": "", "link": "",
+                       "date": "2026-12-23"}}
+    with patch.object(E, "ensure_sourced", side_effect=fake_ensure), \
+         patch.object(P, "produce_video", side_effect=cap_produce):
+        rr = P.run_production(FakeDB(), slot, "emg-20261223-0600", "2026-12-23")
+    okF = (merged.get("cabinet_page_id") == "pid-777" and merged.get("price") == 9900
+           and merged.get("hook") == "훅 문장" and merged.get("shorts_type") == "sale"
+           and merged.get("pre_images") == ["/x/1.jpg"]
+           and (merged.get("product_info") or {}).get("specs") == ["스펙"]
+           and rr.get("status") == "done")
+    check("P3 run_production fields 병합·job_from_slot extra", okF,
+          f"merged={str({k: merged.get(k) for k in ('cabinet_page_id', 'price', 'hook', 'shorts_type')})} rr={str(rr)[:160]}")
+
+    # ⑤ cabinet_meta 스냅샷
+    cm = P.cabinet_meta({"cabinet_page_id": "pid-9", "channel": "comma", "topic": "상품",
+                         "price": 9900, "cost": 4000, "hook": "훅", "cabinet_used_at": "2026-12-23T04:00:00+09:00",
+                         "pre_images": ["/x/1.jpg"], "cabinet_edit_retry": 1, "memo": "메모", "link": "l",
+                         "product_info": {"specs": ["a"]}})
+    okG = (cm.get("page_id") == "pid-9" and str(cm.get("used_at") or "").startswith("2026-12-23")
+           and cm.get("detail", {}).get("pre_images") == ["/x/1.jpg"]
+           and cm.get("detail", {}).get("cabinet_page_id") == "pid-9"
+           and cm.get("detail", {}).get("hook") == "훅"
+           and cm.get("detail", {}).get("cabinet_edit_retry") == 1
+           and P.cabinet_meta({}) == {})
+    check("P3 cabinet_meta 스냅샷", okG, str(cm)[:200])
+
+    # ⑥ insert_review meta.cabinet
+    with tempfile.TemporaryDirectory() as td:
+        mp4 = Path(td) / "v.mp4"
+        mp4.write_bytes(b"0" * 64)
+        fdb = FakeDB()
+        fdb.q = lambda sql: (fdb.sqls.append(sql) or [{"id": "rid-xyz"}])
+        with patch.object(P, "register_pending_slot", return_value={"slot_key": "mp4-wait-rid", "skipped": ""}):
+            P.insert_review(fdb, video_id="11111111-1111-1111-1111-111111111111",
+                            job={"cabinet_page_id": "pid-9", "channel": "comma", "topic": "상품",
+                                 "price": 9900, "cost": 4000, "hook": "훅", "pre_images": ["/x/1.jpg"],
+                                 "memo": "메모", "slot_key": "night-shop-0100", "run_date": "2026-12-23"},
+                            conf={"key": "comma", "name": "쉼표의자리"},
+                            title="테스트", mp4=mp4, video_url="u", verdict={"overall": "pass"},
+                            duration=1.0, sha="abc")
+        ins = [s for s in fdb.sqls if "insert into public.mp4_reviews" in s]
+        okH = bool(ins) and '"cabinet"' in ins[0] and "pid-9" in ins[0] and '"pre_images"' in ins[0]
+    check("P3 insert_review meta.cabinet", okH, str(ins)[:200] if ins else "no insert")
+
+    # ⑦ P5 적용 전 _place_cabinet_replace 지연 import 실패 → 예외 없이 WARN·{'mode': 'error'}
+    rv = P._reserve_cabinet_edit_retry(object(), {"cabinet_page_id": "pid-9", "channel": "comma", "topic": "상품"},
+                                       "night-shop-0100")
+    okI = isinstance(rv, dict) and rv.get("mode") == "error" and "error" in rv
+    check("P3 _reserve_cabinet_edit_retry P5전 WARN·예외없음", okI, str(rv)[:160])
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -692,6 +775,7 @@ def main():
         test_checkout,
         test_cabinet_mode,
         test_p3_cabinet_production,
+        test_p3_cabinet_production_meta,
     ]
 
     for test in tests:
