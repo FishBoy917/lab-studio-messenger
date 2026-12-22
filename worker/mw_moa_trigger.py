@@ -814,7 +814,7 @@ def _sourcing_db_rows(db, channels, limit=6):
     sql = (
         "select slug, channel, title, price, cost, shipping_fee, shipping_days, origin, specs, images, "
         "detail_status, active, updated_at::text as updated_at from public.commerce_products "
-        "where channel in (" + chs + ") "
+        "where channel in (" + chs + ") and active = true "
         "order by (case when active then 0 else 1 end), "
         "(case when detail_status = 'full' then 0 else 1 end), updated_at desc nulls last limit "
         + str(int(limit))
@@ -891,7 +891,7 @@ def _format_product_raw(row, idx):
 
 def _sourcing_raw_block(desc, title="", db=None):
     """[실측 원자료] 섹션 문자열 — 설명에 이미 있으면 그대로, 없으면 DB·로컬 캐시 읽기 전용 조회."""
-    limit = max(300, _env_int("MOA_TRIGGER_SOURCING_RAW_MAX", 2200))
+    limit = max(300, _env_int("MOA_TRIGGER_SOURCING_RAW_MAX", 6000))
     if _desc_has_raw_sourcing(desc):
         return "[실측 원자료]\n위 태스크 설명에 포함된 실측 원자료를 그대로 사용하세요(추측·보완 금지)."
     channels, _marker = _parse_sourcing_marker(desc, title)

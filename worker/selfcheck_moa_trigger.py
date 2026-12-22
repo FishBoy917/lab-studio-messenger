@@ -305,14 +305,26 @@ def test_sourcing_raw_material():
         "images": ["hub-img/a.jpg", "hub-img/b.jpg"], "detail_status": "full", "active": True,
         "updated_at": "2026-12-22 19:00:00",
     }]
+    fdb = FakeDB(row_db)
     payload = M._src_payload({"id": "s1", "title": "[소싱 보완] 쉼표의자리", "description": desc},
-                             datetime.now(M.KST), FakeDB(row_db))
+                             datetime.now(M.KST), fdb)
     ins = payload["instruction"] if payload else ""
     check("sourcing raw section",
           "[실측 원자료" in ins and "테스트 상품" in ins and "원가 8,200원" in ins, ins[:300])
     check("sourcing raw image url",
           "https://fishboy917.github.io/lab-studio-messenger/hub-img/a.jpg" in ins)
     check("sourcing raw no placeholder", "확인 필요" not in ins)
+    check("sourcing db active filter",
+          bool(fdb.sqls) and "and active = true" in fdb.sqls[0], (fdb.sqls or [""])[0][:240])
+    big_rows = [{"slug": f"comma-big-{i}", "channel": "comma", "title": f"상품 {i}",
+                 "price": 15900, "cost": 8200, "shipping_fee": 0, "shipping_days": "2~3일",
+                 "origin": "중국", "specs": [("스펙" + str(i)) * 40 for _ in range(6)],
+                 "images": [f"hub-img/{i}-{j}.jpg" for j in range(4)],
+                 "detail_status": "full", "active": True, "updated_at": "2026-12-22 19:00:00"}
+                for i in range(6)]
+    with patch.dict(os.environ, {"MOA_TRIGGER_SOURCING_RAW_MAX": ""}):
+        raw = M._sourcing_raw_block(desc, "", FakeDB(big_rows))
+    check("sourcing raw default cap 6000", 2200 < len(raw) <= 6000, f"len={len(raw)}")
     with patch.object(M, '_local_sourcing_rows', return_value=[]):
         empty = M._src_payload({"id": "s2", "title": "[소싱 보완] 쉼표 직구템", "description": desc},
                                datetime.now(M.KST), FakeDB([]))
