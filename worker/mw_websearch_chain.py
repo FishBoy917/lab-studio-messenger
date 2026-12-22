@@ -15,7 +15,7 @@ import urllib.parse
 from mw_core import log
 from mw_websearch import NAVER_WEB_URL, _get, clean_query, parse_naver_links, parse_naver_web
 
-GNEWS_RSS_URL = "https://news.google.com/rss/search?q={q}"
+GNEWS_RSS_URL = "https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko"
 SEARCH_PROVIDERS = ("gemini-grounding", "naver-web", "google-news-rss")
 
 
