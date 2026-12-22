@@ -556,3 +556,86 @@ def meeting_summary(meeting: dict) -> str:
     if result == "pass":
         return "제작회의 통과"
     return "제작회의 차단 — " + ("; ".join(str(r) for r in reasons)[:300] or "사유 없음")
+
+
+SHOP_MEETING_PROMPT = """당신은 Lab Studio 쇼핑 숏츠의 제작 검토자입니다. 아래 상품 실사 사진(2~4장)과 대본을 보고
+영상으로 자연스러운지만 가볍게 판정합니다. JSON 외 텍스트를 쓰지 마세요.
+[채널] {channel_name} — {target}
+[상품] {topic}
+[영상 훅(첫 3초 목표)] {hook}
+[사진 순서] {photo_desc}
+[대본] {script}
+점검 기준:
+① script_flow — 각 장면 대본이 사진 순서(1번 사진→1번 장면 …)와 맞게 이어지는가?
+② hook3s — 첫 3초(첫 장면)에 영상 훅이 화면·음성으로 자연스럽게 시작되는가? (숫자 강제 없음)
+③ photo_layout — 사진 배치·구도(상품 전체 보이기)가 영상에 어울리는가?
+셋 다 통과일 때만 result="pass". 하나라도 문제 있으면 result="blocked" 와 reasons.
+출력 JSON 하나만: {{"result":"pass"|"blocked","checks":{{"script_flow":{{"pass":true,"reason":".."}},"hook3s":{{"pass":true,"reason":".."}},"photo_layout":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
+
+
+def _parse_shop_verdict(raw: str) -> dict | None:
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    result = str(data.get("result") or "").strip().lower()
+    if result not in ("pass", "blocked"):
+        return None
+    checks = data.get("checks") if isinstance(data.get("checks"), dict) else {}
+    out_checks = {}
+    for key in ("script_flow", "hook3s", "photo_layout"):
+        item = checks.get(key) if isinstance(checks.get(key), dict) else {}
+        out_checks[key] = {"pass": item.get("pass") is not False, "reason": str(item.get("reason") or "")[:200]}
+    raw_reasons = data.get("reasons")
+    reasons = [str(r)[:200] for r in raw_reasons if str(r).strip()] if isinstance(raw_reasons, list) else []
+    blocked = result == "blocked" or any(v["pass"] is False for v in out_checks.values())
+    if blocked and not reasons:
+        reasons = [f"{k}: {v['reason']}" if v["reason"] else k for k, v in out_checks.items() if not v["pass"]]
+    return {"result": "blocked" if blocked else "pass", "checks": out_checks, "reasons": reasons}
+
+
+def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None, hook: str = "") -> dict:
+    """캐비넷 상품 대본 뒤 1회 라이트 판정 — 대본 흐름·3초 훅·사진 배치(JSON). 실패·판정 불가 → blocked/unavailable."""
+    from mw_gemini import call_gemini, call_groq
+    conf = conf or {}
+    channel_key = str(conf.get("key") or job.get("channel") or "").strip()
+    topic = str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:150]
+    scenes = (script or {}).get("scenes") or [] if isinstance(script, dict) else []
+    narr = " / ".join(f"{i}. {str((s or {}).get('text') or '')} | {str((s or {}).get('tts') or '')}"
+                      for i, s in enumerate(scenes, 1))[:1200]
+    paths = [str(p) for p in (image_paths or []) if str(p or "").strip()]
+    photo_desc = ", ".join(f"{i}번 {os.path.basename(p)}" for i, p in enumerate(paths, 1))[:400] or "(사진 없음)"
+    prompt = SHOP_MEETING_PROMPT.format(
+        channel_name=conf.get("name") or job.get("channel_name") or channel_key,
+        target=conf.get("target") or "", topic=topic,
+        hook=(str(hook or "").strip() or "(없음)")[:200], photo_desc=photo_desc, script=narr or "(대본 없음)")
+    base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
+            "topic": topic, "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text()}
+    errors: list[str] = []
+    for model in MEETING_MODELS:
+        try:
+            raw = call_gemini(model, MEETING_PERSONA, prompt)
+            verdict = _parse_shop_verdict(raw)
+            if verdict:
+                return {**base, "result": verdict["result"], "reasons": verdict["reasons"],
+                        "checks": verdict["checks"], "model": f"gemini:{model}", "stage": "shop_script"}
+            errors.append(f"{model}: JSON 판정 없음")
+        except Exception as error:  # noqa: BLE001 - 다음 모델로
+            errors.append(f"{model}: {str(error)[:120]}")
+            log("WARN", f"쇼핑 대본 판정 {model} 실패: {str(error)[:140]}")
+    try:
+        raw = call_groq(MEETING_PERSONA, prompt)
+        verdict = _parse_shop_verdict(raw)
+        if verdict:
+            return {**base, "result": verdict["result"], "reasons": verdict["reasons"],
+                    "checks": verdict["checks"], "model": "groq", "stage": "shop_script"}
+        errors.append("groq: JSON 판정 없음")
+    except Exception as error:  # noqa: BLE001
+        errors.append(f"groq: {str(error)[:120]}")
+    return {**base, "result": "blocked", "reasons": ["쇼핑 대본 판정 불가 — " + " | ".join(errors)[:200]],
+            "checks": {}, "model": "unavailable", "stage": "shop_script"}
