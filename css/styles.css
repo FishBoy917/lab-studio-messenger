@@ -801,9 +801,20 @@
 .mp4-clabel em { font-style: normal; color: var(--muted); font-weight: 500; }
 .mp4-clabel[hidden] { display: none; }
 .mp4-comment { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; font: inherit; font-size: 13px; background: var(--field, var(--panel)); color: var(--ink); resize: vertical; }
-.mp4-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mp4-actions .btn.warn { background: var(--warn-soft); color: var(--warn); }
-.mp4-actions .btn { min-height: 40px; }
+.mp4-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* 2026-12-22 — #mp4 하단 결재 버튼 4종 공통 3D 규격 (대기 양각 / 누름 음각 / 비활성 평면) */
+.mp4-actions .btn { min-height: 40px; padding: 8px 14px; font-size: 13px; font-weight: 700; line-height: 1.1; border-radius: 10px; border: 1px solid #c8d2e4; box-shadow: 0 3px 0 #bfc9db, 0 5px 8px -3px rgba(16,24,40,.3), inset 0 1px 0 #fff; transition: transform .06s ease, box-shadow .06s ease, filter .12s ease; }
+.mp4-actions .btn:hover:not(:disabled) { filter: brightness(1.04); }
+.mp4-actions .btn:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 #bfc9db, inset 0 2px 5px rgba(16,24,40,.32); filter: brightness(.97); }
+.mp4-actions .btn.ok { border-color: #0b5c3a; background: linear-gradient(180deg, #158555 0%, #0f7348 100%); color: #fff; box-shadow: 0 3px 0 #094a2f, 0 5px 8px -3px rgba(9,74,47,.45), inset 0 1px 0 rgba(255,255,255,.25); }
+.mp4-actions .btn.ok:active:not(:disabled) { box-shadow: 0 0 0 #094a2f, inset 0 2px 5px rgba(0,0,0,.38); }
+.mp4-actions .btn.warn { border-color: #6f4005; background: linear-gradient(180deg, #a8630a 0%, #8c5207 100%); color: #fff; box-shadow: 0 3px 0 #553003, 0 5px 8px -3px rgba(85,48,3,.45), inset 0 1px 0 rgba(255,255,255,.25); }
+.mp4-actions .btn.warn:active:not(:disabled) { box-shadow: 0 0 0 #553003, inset 0 2px 5px rgba(0,0,0,.38); }
+.mp4-actions .btn[data-mp4-act="hold"], .mp4-actions .btn[data-sns-act="hold"] { border-color: #3a4658; background: linear-gradient(180deg, #5d6d84 0%, #44536a 100%); color: #fff; box-shadow: 0 3px 0 #2c3646, 0 5px 8px -3px rgba(44,54,70,.45), inset 0 1px 0 rgba(255,255,255,.22); }
+.mp4-actions .btn[data-mp4-act="hold"]:active:not(:disabled), .mp4-actions .btn[data-sns-act="hold"]:active:not(:disabled) { box-shadow: 0 0 0 #2c3646, inset 0 2px 5px rgba(0,0,0,.38); }
+.mp4-actions .btn[data-mp4-act="discarded"], .mp4-actions .btn[data-sns-act="reject"] { border-color: #7d1e30; background: linear-gradient(180deg, #c53a52 0%, #a22a41 100%); color: #fff; box-shadow: 0 3px 0 #5d1424, 0 5px 8px -3px rgba(93,20,36,.45), inset 0 1px 0 rgba(255,255,255,.22); }
+.mp4-actions .btn[data-mp4-act="discarded"]:active:not(:disabled), .mp4-actions .btn[data-sns-act="reject"]:active:not(:disabled) { box-shadow: 0 0 0 #5d1424, inset 0 2px 5px rgba(0,0,0,.38); }
+.mp4-actions .btn:disabled, .mp4-actions .btn[disabled] { border-color: var(--line); background: var(--dim-bg); color: var(--dim-ink); box-shadow: none; transform: none; filter: grayscale(1); opacity: .7; cursor: not-allowed; pointer-events: none; }
 .mp4-reviewed { margin-left: auto; font-size: 11px; color: var(--muted); }
 .mp4-toast { position: fixed; left: 50%; bottom: 24px; z-index: 140; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 999px; background: #101a30; color: #fff; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transform: translate(-50%, 16px); transition: opacity .2s, transform .2s; }
 .mp4-toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -844,7 +855,7 @@
 .mp4-rbox:focus-visible + .mp4-rbox-mark { outline: 2px solid var(--brand, #2f5ad7); outline-offset: 2px; }
 [data-theme="dark"] .mp4-rcheck:not(.on) { border-color: #3a4a66; background: linear-gradient(180deg, #2a3854 0%, #1c2940 100%); color: #dfe7f7; box-shadow: 0 2px 0 #0c1424, inset 0 1px 0 rgba(255,255,255,.12); }
 [data-theme="dark"] .mp4-rcheck:not(.on) .mp4-rbox-mark { border-color: #56698f; background: #0f1b30; box-shadow: inset 0 1px 2px rgba(0,0,0,.45); }
-[data-theme='dark'] .btn:not(.primary):not(.danger):not(.ok):not(.warn):not(:disabled) { border-color:#3a4a66; background:linear-gradient(180deg,#2a3854 0%,#1c2940 100%); color:#dfe7f7; box-shadow:0 2px 0 #0c1424,inset 0 1px 0 rgba(255,255,255,.12); }
+[data-theme='dark'] .btn:not(.primary):not(.danger):not(.ok):not(.warn):not([data-mp4-act="hold"]):not([data-mp4-act="discarded"]):not([data-sns-act="hold"]):not(:disabled) { border-color:#3a4a66; background:linear-gradient(180deg,#2a3854 0%,#1c2940 100%); color:#dfe7f7; box-shadow:0 2px 0 #0c1424,inset 0 1px 0 rgba(255,255,255,.12); }
 [data-theme='dark'] .btn:active:not(:disabled) { box-shadow:0 0 0 #0c1424,inset 0 2px 5px rgba(0,0,0,.5); }
 .set-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; box-shadow: var(--sh-1); }
 .set-card h3 { margin: 0 0 6px; font-size: 15px; }
