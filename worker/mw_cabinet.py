@@ -1,0 +1,246 @@
+"""뮤즈 상품 캐비넷 — 노션 캐비넷 조회·상태 쓰기·파서·이미지 내려받기·가격/품절 재확인·checkout.
+2026-12-22 뮤즈 캐비넷 전환 P1 — P1-1a-1(상수·조회·상태 쓰기) → P1-1a-2(파서·row_to_job_fields, 하단 추가) → P1-1b(하단 추가) → P1-1c(하단 추가).
+"""
+import datetime
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+CABINET_DB_ID = "43e670c1-3c75-8102-b358-f0e362d8523d"
+CABINET_SOURCE_ID = "43e670c1-3c75-816f-9f12-000b9afc0802"
+STATUS_READY = "대기"; STATUS_USED = "사용완료"; STATUS_REJECTED = "탈락"
+CHANNEL_LABELS = {"comma": "국내(쉼표의자리)", "commafinds": "직구(쉼표 직구템)"}
+LABEL_CHANNELS = {v: k for k, v in CHANNEL_LABELS.items()}
+MIN_IMAGES = 2; MAX_IMAGES = 4; PREFERRED_IMAGES = 4
+DUPLICATE_DAYS = 30
+PRICE_TOLERANCE_PCT = 10
+MIN_MARGIN_PCT = 25        # 재확인 가격 기준 마진율이 이 아래면 탈락
+STOCK_OUT_MARKERS = ("품절", "판매 종료", "판매종료", "판매 중지", "판매중지", "일시 품절", "out of stock", "sold out")
+# 단 "품절 임박"은 제외(오탐 방지)
+_URL_RE = re.compile(r"""https?://[^\s<>"']+""")   # URL 추출 안전 정규식 — `r"..."` 안에 `"`를 쓰지 않는다
+
+def cabinet_mode() -> bool:
+    """CABINET_MODE 미설정=False. `1/true/yes/on`만 True"""
+    val = os.getenv("CABINET_MODE", "").lower()
+    return val in ("1", "true", "yes", "on")
+
+def db_id() -> str:
+    """env NOTION_CABINET_DB_ID 우선, 없으면 CABINET_DB_ID"""
+    return os.getenv("NOTION_CABINET_DB_ID") or CABINET_DB_ID
+
+def notion_call(method, path, body=None) -> dict:
+    """mw_moa_trigger._notion_call 지연 위임"""
+    from mw_moa_trigger import _notion_call
+    return _notion_call(method, path, body)
+
+def _plain(prop) -> str:
+    """Notion property JSON 안전 추출(없으면 "")"""
+    if not prop or not prop.get("rich_text"):
+        return ""
+    return "".join(t.get("plain_text", "") for t in prop["rich_text"])
+
+def _rich(prop) -> list[dict]:
+    """Notion rich_text property 안전 추출(없으면 [])"""
+    return prop.get("rich_text", []) if prop else []
+
+def _select(prop) -> str:
+    """Notion select property 안전 추출(없으면 "")"""
+    return prop.get("select", {}).get("name", "") if prop else ""
+
+def _number(prop) -> float | None:
+    """Notion number property 안전 추출(없으면 None)"""
+    return prop.get("number") if prop else None
+
+def _url(prop) -> str:
+    """Notion url property 안전 추출(없으면 "")"""
+    return prop.get("url", "") if prop else ""
+
+def _date_start(prop) -> str:
+    """Notion date property start 안전 추출(없으면 "")"""
+    if not prop or not prop.get("date"):
+        return ""
+    return prop["date"].get("start", "")
+
+def _urls_from_rich(prop) -> list[str]:
+    """plain_text·href·text.link.url에서 _URL_RE.findall(...)로 https?:// 추출, 중복 제거, 순서 유지"""
+    if not prop:
+        return []
+    
+    urls = set()
+    result = []
+    for item in _rich(prop):
+        text = item.get("plain_text", "")
+        href = item.get("href", "")
+        if item.get("text") and item["text"].get("link") and item["text"]["link"].get("url"):
+            href = item["text"]["link"]["url"]
+        
+        for source in [text, href]:
+            for url in _URL_RE.findall(source):
+                if url not in urls:
+                    urls.add(url)
+                    result.append(url)
+    return result
+
+def parse_page(page: dict) -> dict:
+    """21키로 정규화(원문 표기 그대로)"""
+    props = page.get("properties", {})
+    return {
+        "page_id": page["id"],
+        "url": page.get("url", ""),
+        "created_time": _date_start(props.get("생성일시")),
+        "last_edited_time": _date_start(props.get("최종수정일시")),
+        "title": _plain(props.get("제목")),
+        "channel": LABEL_CHANNELS.get(_select(props.get("구분")), ""),
+        "channel_label": _select(props.get("구분")),
+        "summary": _plain(props.get("요약")),
+        "demand": _plain(props.get("요구사항")),
+        "link": _url(props.get("링크")),
+        "price": _number(props.get("가격")),
+        "cost": _number(props.get("원가")),
+        "margin_rate": _number(props.get("마진율")),
+        "shipping_raw": _plain(props.get("배송비")),
+        "detail_raw": _plain(props.get("상세설명")),
+        "images_raw": _plain(props.get("이미지")),
+        "image_urls": _urls_from_rich(props.get("이미지")),
+        "hook": _plain(props.get("후크")),
+        "valid_until": _date_start(props.get("유효기간")),
+        "status": _select(props.get("상태")),
+        "reject_reason": _plain(props.get("탈락 사유"))
+    }
+
+def query(filter_body=None, sorts=None, page_size=100, max_pages=5) -> list[dict]:
+    """POST /v1/databases/{db_id()}/query, has_more+next_cursor 이어 조회(최대 max_pages), 각 결과 parse_page"""
+    results = []
+    cursor = None
+    for _ in range(max_pages):
+        body = {"page_size": page_size}
+        if filter_body:
+            body["filter"] = filter_body
+        if sorts:
+            body["sorts"] = sorts
+        if cursor:
+            body["start_cursor"] = cursor
+        
+        resp = notion_call("POST", f"/v1/databases/{db_id()}/query", body)
+        results.extend(parse_page(p) for p in resp.get("results", []))
+        
+        if not resp.get("has_more"):
+            break
+        cursor = resp.get("next_cursor")
+    return results
+
+def ready_filter(channel, today) -> dict:
+    """필터 그대로"""
+    return {
+        "and": [
+            {"property": "상태", "select": {"equals": STATUS_READY}},
+            {"property": "구분", "select": {"equals": CHANNEL_LABELS.get(channel, "")}},
+            {"property": "유효기간", "date": {"on_or_after": today}}
+        ]
+    }
+
+def query_ready(channel, today=None) -> list[dict]:
+    """필터 조회 후 클라이언트 재확인"""
+    today = today or datetime.date.today().isoformat()
+    rows = query(
+        filter_body=ready_filter(channel, today),
+        sorts=[{"property": "유효기간", "direction": "ascending"}]
+    )
+    return [
+        row for row in rows
+        if row["status"] == STATUS_READY 
+        and row["channel"] == channel 
+        and row["valid_until"] 
+        and row["valid_until"] >= today
+    ]
+
+def title_key(text) -> str:
+    """소문자화 + 공백·기호 제거 정규화"""
+    return re.sub(r"[^\w]", "", text.lower()) if text else ""
+
+def link_key(url) -> str:
+    """소문자 host(www. 제거) + path(끝 슬래시 제거), 쿼리스트링 버림"""
+    if not url:
+        return ""
+    parts = urllib.parse.urlsplit(url)
+    netloc = parts.netloc.lower().removeprefix("www.")
+    path = parts.path.rstrip("/")
+    return f"{netloc}{path}"
+
+def recent_duplicates(today=None, days=DUPLICATE_DAYS) -> tuple[set, set]:
+    """(title_keys, link_keys) — 최근 30일 사용완료/탈락 행"""
+    today = today or datetime.date.today().isoformat()
+    start = (datetime.date.fromisoformat(today) - datetime.timedelta(days=days)).isoformat()
+    filter_body = {
+        "and": [
+            {"or": [
+                {"property": "상태", "select": {"equals": STATUS_USED}},
+                {"property": "상태", "select": {"equals": STATUS_REJECTED}}
+            ]},
+            {"timestamp": "created_time", "created_time": {"on_or_after": start}}
+        ]
+    }
+    rows = query(filter_body=filter_body)
+    title_keys = set()
+    link_keys = set()
+    for row in rows:
+        if row["title"]:
+            title_keys.add(title_key(row["title"]))
+        if row["link"]:
+            link_keys.add(link_key(row["link"]))
+    return (title_keys, link_keys)
+
+def is_duplicate(row, dups) -> bool:
+    """title_key(row["title"]) in title_keys 또는 link_key(row["link"]) in link_keys"""
+    if not dups:
+        return False
+    title_keys, link_keys = dups
+    return (
+        (row["title"] and title_key(row["title"]) in title_keys) or
+        (row["link"] and link_key(row["link"]) in link_keys)
+    )
+
+def pick_ready(channel, today=None, dups=None, exclude_ids=None) -> dict | None:
+    """query_ready에서 만료·중복·제외 id를 걸러 첫 1건"""
+    today = today or datetime.date.today().isoformat()
+    if dups is None:
+        dups = recent_duplicates(today)
+    exclude_ids = exclude_ids or set()
+    
+    for row in query_ready(channel, today):
+        if (
+            row["page_id"] not in exclude_ids and
+            not is_duplicate(row, dups)
+        ):
+            return row
+    return None
+
+def get_row(page_id) -> dict:
+    """GET /v1/pages/{page_id} → parse_page"""
+    resp = notion_call("GET", f"/v1/pages/{page_id}")
+    return parse_page(resp)
+
+def mark_used(page_id) -> dict:
+    """PATCH /v1/pages/{page_id} 상태를 사용완료로"""
+    body = {
+        "properties": {
+            "상태": {"select": {"name": STATUS_USED}}
+        }
+    }
+    return notion_call("PATCH", f"/v1/pages/{page_id}", body)
+
+def mark_rejected(page_id, reason="") -> dict:
+    """PATCH /v1/pages/{page_id} 상태를 탈락으로"""
+    reason = (reason or "대표 폐기").strip()[:2000]
+    body = {
+        "properties": {
+            "상태": {"select": {"name": STATUS_REJECTED}},
+            "탈락 사유": {"rich_text": [{"type": "text", "text": {"content": reason}}]}
+        }
+    }
+    return notion_call("PATCH", f"/v1/pages/{page_id}", body)
