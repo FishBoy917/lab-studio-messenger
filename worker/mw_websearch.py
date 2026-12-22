@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from worker.mw_web_lookup import web_lookup  # 다중 통로 체인 검색
 import html as _html
 import re
 import urllib.parse
@@ -209,8 +210,8 @@ def fetch_page_text(url: str, max_chars: int = 2500, timeout: int = 20) -> str:
 
 def search_and_fetch(query: str, max_results: int = 6, fetch_top: int = 2,
                      max_chars: int = 2500) -> tuple[list[dict], list[tuple[str, str]]]:
-    """검색 + 상위 fetch_top건 본문 확인 → (결과 목록, [(url, 본문텍스트)])."""
-    results = web_search(query, max_results=max_results)
+    """검색(다중 통로 체인) + 상위 fetch_top건 본문 확인 → (결과 목록, [(url, 본문텍스트)])."""
+    results = web_lookup(query, max_results=max_results)["results"]
     pages: list[tuple[str, str]] = []
     for r in results[:fetch_top]:
         text = fetch_page_text(r["url"], max_chars=max_chars)
@@ -229,7 +230,9 @@ def format_search_context(query: str, results: list[dict],
     for i, r in enumerate(results, 1):
         lines.append(f"{i}. {r.get('title', '')}")
         lines.append(f"   URL: {r.get('url', '')}")
-        if r.get("snippet"):
+        if r.get("text"):  # Gemini 그라운딩 답변 텍스트
+            lines.append(f"   검색 답변: {str(r.get('text'))[:1200]}")
+        elif r.get("snippet"):
             lines.append(f"   요약: {str(r.get('snippet'))[:300]}")
     if pages:
         lines.append("")
