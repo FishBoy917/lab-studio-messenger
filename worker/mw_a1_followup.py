@@ -240,6 +240,15 @@ def _run_discards(db) -> int:
             except Exception as error:  # noqa: BLE001
                 log("WARN", f"폐기 슬롯 정리 실패 {rid[:8]}: {str(error)[:160]}")
                 slot_result = {"error": str(error)[:300]}
+            # 2026-12-22: 검수 통과(pending) 때 만든 시간표 대기 슬롯(mp4-wait-<rid8>)도 함께 비운다
+            try:
+                wkey = "mp4-wait-" + rid[:8]
+                wres = db.q("update public.schedule_plan set enabled = false, updated_at = now() "
+                            f"where slot_key = {lit(wkey)} and enabled returning slot_key")
+                if isinstance(wres, list) and wres:
+                    slot_result["mp4_wait_disabled"] = wkey
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"폐기 대기 슬롯 정리 실패 {rid[:8]}: {str(error)[:160]}")
 
             db.q(
                 "update public.mp4_reviews set followup_state = 'discarded', updated_at = now(), "

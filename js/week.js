@@ -36,9 +36,10 @@ const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개·홍보', 
 /* ---------- 영상제작 전용 필터 (2026-12-19 · 대표 지시 #56635 · 모아 #6af0edbd · 마크 #28fa703f 합의) ----------
    이 탭은 '영상제작 스케줄 관리 전용'이다. schedule_plan/schedule_runs 행은 서버 worker/mw_routines.py 가
    그대로 읽어 실행하므로 DB 는 한 줄도 건드리지 않고, 화면 표시만 아래 카테고리(화이트리스트)로 거른다.
-   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개·홍보(dyn-pub-* · dyn-promo-* 동적 슬롯) · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
+   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개·홍보(dyn-pub-* · dyn-promo-* 동적 슬롯) · 업로드(mp4-wait-* 검수 통과 대기) · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
    - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽·제휴 등 비제작 루틴 */
-const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '뉴스']);
+   // 2026-12-22: '업로드'(검수 통과 mp4-wait-*)·'홍보'(dyn-promo-*) 표시 누락 보완
+const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '업로드', '뉴스']);
 function isZeroPublish(r) { return !!r && r.kind === 'publish' && Number(r.end_min != null ? r.end_min : r.start_min) === Number(r.start_min); }
 function isOpenForEmergency(items) { return items.length > 0 && items.every(function (it) { return isZeroPublish(it.row); }); }
 function isVideoRow(r) {
@@ -303,6 +304,8 @@ function itemsForAlways(dateStr) {
 function slotVisual(it) {
   const r = it.row;
   if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
+  // 2026-12-22: 검수 통과 대기 슬롯(mp4-wait-* · detail.role='mp4_pending') — 업로드·승인 대기 표시
+  if (it.plan && (it.plan.detail || {}).role === 'mp4_pending') return { icon: '📤', label: '업로드 대기', cls: 'pending' };
   
   // 2026-12-19: mp4_reviews 상태는 loadWeek 에서 한 번에 읽어 둔 map 에서 바로 꺼낸다(셀마다 await 조회 제거)
   const mp4Status = (r.state === 'done' && it.run?.evidence?.mp4_review_id)

@@ -425,6 +425,17 @@ def channel_name(key: str) -> str:
     return CHANNEL_CONFIG[channel_key(key)]["name"]
 
 
+# 2026-12-22 대표님 지시 — 주간시간표·#mp4 카드용 짧은 채널 이름(약칭). 좁은 칸에 맞춘 표기 한곳 관리.
+CHANNEL_SHORT_NAME = {"comma": "쉼표", "commafinds": "직구", "vector": "벡터",
+                      "lighthouse": "등대", "gakkeum": "상추", "nyunkkambbak": "눈깜빡"}
+
+
+def short_name(key_or_name: str = "") -> str:
+    """채널 짧은 이름(약칭) — vector→벡터 · lighthouse→등대 · commafinds→직구. 모르면 정식 이름."""
+    key = channel_key(key_or_name)
+    return CHANNEL_SHORT_NAME.get(key) or CHANNEL_CONFIG[key]["name"]
+
+
 def image_policy(key_or_name: str = "") -> dict:
     """채널 이미지 정책 복사본(모르면 DEFAULT_CHANNEL)."""
     cfg = CHANNEL_CONFIG[channel_key(key_or_name)]

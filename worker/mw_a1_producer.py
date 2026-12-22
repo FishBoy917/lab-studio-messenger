@@ -32,9 +32,9 @@ from datetime import datetime
 from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
-from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, DEFAULT_BGM_VOLUME, NAME_TO_KEY,
-                               QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, get_channel,
-                               script_rules as channel_script_rules, channel_audit_template)
+from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, CHANNEL_SHORT_NAME, DEFAULT_BGM_VOLUME,
+                               NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, get_channel,
+                               short_name, script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
 DRAFT_DIR = VIDEO_ROOT / "01_draft"
@@ -944,8 +944,8 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
 
 # ====================================================================== mp4_reviews insert
 # #mp4 카드 슬롯 표기는 좁은 칸에 맞춘 짧은 약칭 — `HH:MM 눈깜빡` (2026-12-22 대표님 지시)
-SLOT_CHANNEL_SHORT = {"nyunkkambbak": "눈깜빡", "comma": "쉼표", "commafinds": "직구템",
-                      "vector": "벡터", "lighthouse": "등대", "gakkeum": "상추"}
+# 2026-12-22 18:15: 약칭 맵은 mw_channel_config.CHANNEL_SHORT_NAME 한곳에서 관리(시간표·dyn 슬롯과 공용)
+SLOT_CHANNEL_SHORT = CHANNEL_SHORT_NAME
 
 
 def slot_card_title(job: dict, conf: dict | None = None) -> str:
@@ -961,6 +961,50 @@ def slot_card_title(job: dict, conf: dict | None = None) -> str:
     key = str(job.get("channel") or (conf or {}).get("key") or "")
     name = SLOT_CHANNEL_SHORT.get(key) or str(job.get("channel_name") or (conf or {}).get("name") or "").strip()
     return f"{clock} {name}" if name else str(job.get("slot_title") or "")
+
+
+def register_pending_slot(db, review_id: str, job: dict, conf: dict | None = None) -> dict:
+    """MP4 검수 통과(mp4_reviews pending 적재) → public.schedule_plan 에 짧은 채널명 대기 슬롯 등록.
+
+    2026-12-22 대표님 확정 — 이슈(news) 등 사전 슬롯 없이 pending 으로 올라온 영상을
+    주간시간표에 바로 보이게 한다(`mp4-wait-<review8>` · 제목=짧은 채널명 · category='업로드').
+    · 같은 review_id 로 만든 대기 슬롯이 이미 있으면 다시 만들지 않는다(slot_key·mp4_review_id).
+    · 긴급(emg-*)·당일 계획(plan-*) 1회성 슬롯이 켜져 있으면 그 슬롯이 곧 이 영상의 자리라 중복 등록하지 않는다.
+    · 실패해도 제작·검수·결재 흐름은 깨지지 않는다(호출부에서 try/except + WARN).
+    """
+    rid = str(review_id or "").strip()
+    if not rid:
+        return {"skipped": "no_review_id"}
+    wait_key = "mp4-wait-" + rid[:8]
+    ch_key = str((conf or {}).get("key") or job.get("channel") or "")
+    src_slot = str(job.get("slot_key") or "")
+    # ① 이 리뷰에 이미 연결된 슬롯(slot_key 또는 detail.mp4_review_id) → 중복 방지
+    exists = _one(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                      "select slot_key, enabled from public.schedule_plan "
+                      f"where slot_key = {lit(wait_key)} or detail->>'mp4_review_id' = {lit(rid)} limit 1) t")
+    if exists:
+        return {"skipped": "exists", "slot_key": exists.get("slot_key") or wait_key}
+    # ② 긴급(emg-*)·당일 계획(plan-*) 1회성 슬롯이 이미 켜져 있으면 그 슬롯이 이 영상의 자리다
+    if src_slot and not src_slot.startswith("mp4-wait-"):
+        src_row = _one(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                            "select slot_key, enabled, once_date from public.schedule_plan "
+                            f"where slot_key = {lit(src_slot)} limit 1) t")
+        if src_row and src_row.get("enabled") and src_row.get("once_date") is not None:
+            return {"skipped": "source_slot", "slot_key": src_slot}
+    now = datetime.now(KST)
+    mins = now.hour * 60 + now.minute
+    title = short_name(ch_key)
+    detail = {"role": "mp4_pending", "mp4_review_id": rid, "channel": ch_key,
+              "source_task_id": str(job.get("task_id") or ""), "source_slot_key": src_slot,
+              "run_date": str(job.get("run_date") or ""), "note": "검수 통과 — 업로드·승인 대기"}
+    db.q(
+        "insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
+        "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
+        + lit(wait_key) + ", 'slot', 'work', '{" + str(now.isoweekday()) + "}', " + str(mins) + ", " + str(mins) + ", "
+        + lit(title[:150]) + ", " + _jsonb(detail) + ", '업로드', '—', '', 0, false, 53, true, "
+        + lit(now.date().isoformat()) + "::date, '{}') on conflict (slot_key) do nothing"
+    )
+    return {"slot_key": wait_key, "title": title, "start_min": mins, "once_date": now.date().isoformat()}
 
 
 def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: Path,
@@ -1047,12 +1091,24 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
             
                 # 3. Mark parent as discarded
                 db.q(f"update public.mp4_reviews set status = 'discarded' where id = {lit(parent_id)}::uuid")
+
+                # 4. 부모 리뷰의 검수 통과 대기 슬롯(mp4-wait-<parent8>)이 남아 있으면 비운다 (2026-12-22)
+                db.q(f"update public.schedule_plan set enabled = false, updated_at = now() "
+                     f"where slot_key = {lit('mp4-wait-' + parent_id[:8])} and enabled")
             
                 log("INFO", f"Cleaned up parent revision {parent_id[:8]} → {video_id[:8]}")
             except Exception as error:
                 log("ERROR", f"Failed to clean up parent revision {parent_id[:8]}: {str(error)[:200]}")
-    
-        return str(data[0].get("id") or video_id)
+
+        # 2026-12-22: 검수 통과(pending) → 주간시간표에 짧은 채널명 대기 슬롯 자동 등록
+        _rid = str(data[0].get("id") or video_id)
+        try:
+            reg = register_pending_slot(db, _rid, job, conf)
+            log("INFO", f"A1 검수 통과 대기 슬롯 {reg.get('slot_key') or '-'} ({reg.get('skipped') or 'registered'}) — {_rid[:8]}")
+        except Exception as reg_err:  # noqa: BLE001 - 슬롯 등록 실패가 검수·결재 흐름을 막지 않는다
+            log("WARN", f"검수 통과 대기 슬롯 등록 실패 {_rid[:8]}: {str(reg_err)[:160]}")
+
+        return _rid
     return video_id
 
 
