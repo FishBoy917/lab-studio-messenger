@@ -74,7 +74,7 @@ check("block_mixed_title", C.resale_exclude_match("유리컵 커피머신 세트
 # ================================================================ 2) 상품판매쇼츠(sale) / 상품안내쇼츠(guide)
 check("shorts_types", C.SHORTS_TYPES == ("sale", "guide"), str(C.SHORTS_TYPES))
 check("shorts_labels", C.SHORTS_TYPE_LABELS.get("sale") == "상품판매쇼츠" and C.SHORTS_TYPE_LABELS.get("guide") == "상품안내쇼츠")
-check("common_req", C.SHORTS_COMMON_REQ.get("min_images") == 4 and C.SHORTS_COMMON_REQ.get("require_specs") is True
+check("common_req", C.SHORTS_COMMON_REQ.get("min_images") == 2 and C.SHORTS_COMMON_REQ.get("require_specs") is True
       and C.SHORTS_COMMON_REQ.get("crop_mode") == "pad_full", str(C.SHORTS_COMMON_REQ))
 
 sale_payload = {
@@ -88,7 +88,7 @@ r = C.validate_shorts_payload("sale", sale_payload)
 check("sale_ok", r["ok"] and r["shorts_type"] == "sale" and not r["missing"], str(r))
 
 for field, patch in (
-    ("images", {"images": ["a", "b", "c"]}),
+    ("images", {"images": ["a"]}),
     ("specs", {"specs": ["무게 1.2kg", "배터리 60분"]}),
     ("specs_placeholder", {"specs": ["무게 1.2kg", "배터리 60분", "재질 확인 필요"]}),
     ("specs_copy", {"specs": ["가격: 19000원", "무게 1.2kg", "배터리 60분"]}),
@@ -129,7 +129,7 @@ r = C.validate_shorts_payload("guide", {**guide_common, "usage_guide": [""]})
 check("guide_blank_usage_guide", (not r["ok"]) and "usage_guide" in r["missing"], str(r["missing"]))
 r = C.validate_shorts_payload("guide", {**guide_common, "usage_guide": "확인 필요"})
 check("guide_placeholder_usage_guide", (not r["ok"]) and any(m.startswith("usage_guide:placeholder:") for m in r["missing"]), str(r["missing"]))
-r = C.validate_shorts_payload("guide", {**guide_common, "images": ["a", "b", "c"], "usage_guide": "주방에서 사용"})
+r = C.validate_shorts_payload("guide", {**guide_common, "images": ["a"], "usage_guide": "주방에서 사용"})
 check("guide_missing_images", (not r["ok"]) and "images" in r["missing"], str(r["missing"]))
 r = C.validate_shorts_payload("guide", {**guide_common, "specs": ["무게 1.2kg", "배터리 60분"], "usage_guide": "주방에서 사용"})
 check("guide_missing_specs", (not r["ok"]) and "specs" in r["missing"], str(r["missing"]))
@@ -158,8 +158,10 @@ if res["ok"]:
     check("store_sale_default_type", res["normalized"]["shorts_type"] == "sale", res["normalized"].get("shorts_type"))
     check("store_sale_evidence", res["normalized"]["sourcing_evidence"].get("shorts_type") == "sale",
           json.dumps(res["normalized"]["sourcing_evidence"], ensure_ascii=False))
-res = S.validate_product({**store_base, "images": ["hub-img/x1.jpg", "hub-img/x2.jpg", "hub-img/x3.jpg"]})
-check("store_sale_3images_fail", (not res["ok"]) and "images" in res["missing"], str(res["missing"]))
+res = S.validate_product({**store_base, "images": ["hub-img/x1.jpg", "hub-img/x2.jpg"]})
+check("store_sale_2images_ok", res["ok"] and not res["missing"], str(res["missing"]))
+res = S.validate_product({**store_base, "images": ["hub-img/x1.jpg"]})
+check("store_sale_1image_fail", (not res["ok"]) and "images" in res["missing"], str(res["missing"]))
 res = S.validate_product({**store_base, "title": "카라멜 팝콘 과자"})
 check("store_sale_food_fail", (not res["ok"]) and any(m.startswith("resale_excluded:") for m in res["missing"]), str(res["missing"]))
 res = S.validate_product({**store_base, "shorts_type": "sale", "title": "강아지 간식"})
