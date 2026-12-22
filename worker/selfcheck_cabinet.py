@@ -4,6 +4,7 @@
 통과 → SELFCHECK OK 12/12 · exit 0, 실패 → FAIL (n건 ...) · exit 1
 """
 import json
+import re
 import os
 import sys
 import tempfile
@@ -40,8 +41,11 @@ def test_ready_filter_query():
     """1. ready_filter/query_ready가 보낸 query body에 상태 대기, 구분 라벨, 유효기간 on_or_after 오늘 포함"""
     today = "2026-12-22"
     mock_notion_call = []
-    
-    with patch.object(C, 'notion_call', side_effect=lambda m, p, b=None: mock_notion_call.append((m, p, b))):
+        
+    def fake_notion(m, p, b=None):
+        mock_notion_call.append((m, p, b))
+        return {"results": [], "has_more": False}
+    with patch.object(C, 'notion_call', side_effect=fake_notion):
         C.query_ready("comma", today)
     
     ok = len(mock_notion_call) == 1 and mock_notion_call[0][0] == "POST"
@@ -109,11 +113,14 @@ def test_parse_page():
 def test_valid_until_filter():
     """3. valid_until < 오늘 제외, == 오늘 포함, > 오늘 포함"""
     today = "2026-12-22"
-    mock_pages = [
-        {"properties": {"유효기간": {"date": {"start": "2026-12-21"}}}},  # 과거
-        {"properties": {"유효기간": {"date": {"start": "2026-12-22"}}}},  # 오늘
-        {"properties": {"유효기간": {"date": {"start": "2026-12-23"}}}}   # 미래
-    ]
+        
+    def _p(pid, date):
+        return {"id": pid, "properties": {
+            "상품명": {"title": [{"text": {"content": pid}}]},
+            "구분": {"select": {"name": "국내(쉼표의자리)"}},
+            "상태": {"select": {"name": "대기"}},
+            "유효기간": {"date": {"start": date}}}}
+    mock_pages = [_p("p-past", "2026-12-21"), _p("p-today", "2026-12-22"), _p("p-future", "2026-12-23")]
     
     with patch.object(C, 'notion_call', return_value={"results": mock_pages}):
         rows = C.query_ready("comma", today)
@@ -126,13 +133,13 @@ def test_valid_until_filter():
 def test_recent_duplicates():
     """4. 30일 중복 검사: 최근 30일 내 사용완료/탈락 행과 상품명·주소 일치 제외"""
     today = "2026-12-22"
-    start = "2026-11-22"  # 30일 전
-    
+        
     mock_pages = [
         {
             "id": "used1", 
             "properties": {
                 "상품명": {"title": [{"text": {"content": "중복 상품"}}]},
+                "구분": {"select": {"name": "국내(쉼표의자리)"}},
                 "판매처 주소": {"url": "https://example.com/dupe"},
                 "상태": {"select": {"name": "사용완료"}},
                 "created_time": "2026-11-23T00:00:00Z"  # 30일 내
@@ -142,14 +149,22 @@ def test_recent_duplicates():
             "id": "rejected1",
             "properties": {
                 "상품명": {"title": [{"text": {"content": "중복 상품2"}}]},
+                "구분": {"select": {"name": "국내(쉼표의자리)"}},
                 "판매처 주소": {"url": "https://example.com/dupe2"},
                 "상태": {"select": {"name": "탈락"}},
                 "created_time": "2026-11-21T00:00:00Z"  # 31일 전 (제외 안 됨)
             }
         }
     ]
-    
-    with patch.object(C, 'notion_call', return_value={"results": mock_pages}):
+        
+    def fake_notion(m, p, b=None):
+        flt = json.dumps((b or {}).get("filter") or {}, ensure_ascii=False)
+        mo = re.search(r'"on_or_after"\s*:\s*"([0-9-]{10})"', flt)
+        onset = mo.group(1) if mo else ""
+        return {"results": [pg for pg in mock_pages
+                          if not onset or str(pg.get("created_time") or "")[:10] >= onset],
+                "has_more": False}
+    with patch.object(C, 'notion_call', side_effect=fake_notion):
         title_keys, link_keys = C.recent_duplicates(today)
     
     new_row = {
@@ -168,8 +183,10 @@ def test_recent_duplicates():
     no_dup = not C.is_duplicate({"title": "새 상품", "link": "https://new.com"}, (title_keys, link_keys))
     
     check("recent_duplicates", 
-          "중복 상품" in title_keys and 
+          "중복상품" in title_keys and 
           "example.com/dupe" in link_keys and
+          "중복상품2" not in title_keys and
+          "example.com/dupe2" not in link_keys and
           dup1 and dup2 and no_dup,
           f"title_keys={title_keys} link_keys={link_keys}")
 
