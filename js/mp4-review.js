@@ -154,18 +154,28 @@ export function initMp4Review() {
           return;
         }
 
-        const ta = card.querySelector('.mp4-comment');
-        if (!ta) return;
+        const id = card.dataset.mp4Id;
+        const findTa = () => {
+          const c = document.getElementById('mp4-card-' + id);
+          return c ? c.querySelector('.mp4-comment') : null;
+        };
+        const setMicText = (text) => {
+          const c = document.getElementById('mp4-card-' + id);
+          const b = c ? c.querySelector('[data-mp4-act="mic"]') : null;
+          if (b) b.textContent = text;
+        };
 
-        // Reuse existing recognition instance or create new one
-        if (!card._micRecog) {
-          card._micRecog = new SR();
-          card._micRecog.lang = 'ko-KR';
-          card._micRecog.interimResults = true;
-          card._micRecog.continuous = true;
+        // 인식 객체는 카드 DOM 이 아니라 state 에 보관한다 — 새로고침 재렌더에도 녹음이 이어진다
+        if (!state.recogs[id]) {
+          const rec = new SR();
+          rec.lang = 'ko-KR';
+          rec.interimResults = true;
+          rec.continuous = true;
 
-          card._micRecog.onresult = (e) => {
-            const base = ta.dataset.recogBase || '';
+          rec.onresult = (e) => {
+            const ta = findTa();
+            if (!ta) return;
+            const base = rec._base || '';
             let finalText = '';
             let interim = '';
 
@@ -175,33 +185,38 @@ export function initMp4Review() {
               else interim += transcript;
             }
             ta.value = (base + ' ' + finalText + ' ' + interim).trim();
-            state.drafts[card.dataset.mp4Id] = ta.value;
+            state.drafts[id] = ta.value;
           };
 
-          card._micRecog.onstart = () => {
-            ta.dataset.recogBase = ta.value; // Store initial text
-            btn.textContent = "⏹ 정지";
-            card._micRecog.recording = true;
+          rec.onstart = () => {
+            const ta = findTa();
+            rec._base = ta ? ta.value : ''; // Store initial text
+            rec.recording = true;
+            state.recordingId = id;
+            setMicText('⏹ 정지');
           };
 
-          card._micRecog.onend = () => {
-            btn.textContent = "🎤 말로 입력";
-            card._micRecog.recording = false;
+          rec.onend = () => {
+            rec.recording = false;
+            if (state.recordingId === id) state.recordingId = '';
+            setMicText('🎤 말로 입력');
           };
 
-          card._micRecog.onerror = (e) => {
+          rec.onerror = (e) => {
             if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
               toast('마이크 권한이 없습니다. 주소창 왼쪽 마이크 아이콘에서 허용해 주세요.', true);
             }
-            card._micRecog.recording = false;
-            card._micRecog.onend();
+            rec.recording = false;
+            rec.onend();
           };
+          state.recogs[id] = rec;
         }
 
-        if (card._micRecog.recording) {
-          card._micRecog.stop();
+        const rec = state.recogs[id];
+        if (rec.recording) {
+          rec.stop();
         } else {
-          card._micRecog.start();
+          rec.start();
         }
         return;
       }
