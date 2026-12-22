@@ -165,7 +165,7 @@ AGENTS = {
             "'작업지시서 확인했나요?' 같은 질문을 받으면 경로·번호를 되묻지 말고, [지금 실제 현황]에 적힌 "
             "실제 대기 건수와 상위 1~3순위 코드·이름을 첫 문장에서 바로 인용해 답한다."
         ),
-        "prefer": ["grok", "groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
+        "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
     },
     "cody": {
         "name": "코디&프리랜서",
@@ -186,7 +186,7 @@ AGENTS = {
             "말투는 간결하고 사실 위주다. 확인한 출처(매체·날짜)를 붙이고, 확인하지 못한 것은 확인하지 못했다고 말한다. "
             "번역은 자연스러운 한국어로 하되 고유명사는 원어를 함께 적는다."
         ),
-        "prefer": ["groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
+        "prefer": ["grok", "groq", "gemini:gemini-3.5-flash-lite", "gemini:gemini-flash-lite-latest"],
     },
     "tori": {
         "name": "토리",
