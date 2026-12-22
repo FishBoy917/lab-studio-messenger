@@ -328,6 +328,9 @@ def _assign_pool_product(db, slot_key: str, plan: dict, ch: str) -> dict:
 
 def _request_moa_sourcing(db, plan: dict, slot_key: str, ch: str, now: datetime) -> dict:
     """긴급 편성 쇼핑 슬롯 — 합격 상품 풀이 비어 있으면 모아에게 소싱 태스크 1건 등록(같은 슬롯 중복 등록 안 함)."""
+    from mw_cabinet import cabinet_mode
+    if cabinet_mode():
+        return {"ok": False, "memo": "", "link": "", "model": "cabinet_mode", "reason": "cabinet_mode"}
     title = ("[" + "소싱] " + ch + " 긴급 편성 풀 보충 — " + slot_key)[:180]
     exists = db.q("select 1 from public.tasks where assignee = '모아' and description like "
                   + lit("%" + slot_key + "%")
