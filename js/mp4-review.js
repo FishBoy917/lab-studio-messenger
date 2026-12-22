@@ -515,13 +515,29 @@ function uploadBlock(r) {
   if (r.status !== 'approved') {
     return '<div class="mp4-gate off">🔒 승인 후 업로드 가능</div>';
   }
+  const upHm = r.uploaded_at ? hm(r.uploaded_at) : '';
+  const m = r.meta || {};
+  const pa = m.publish_at || '';
+  const pubMs = pa ? Date.parse(pa) : NaN;
   let bits = [];
-  if (r.upload_status === 'uploaded') bits.push('📤 업로드 완료 · ' + (r.upload_video_id ? '<code>' + esc(r.upload_video_id) + '</code>' : ''));
-  else if (r.upload_status === 'dry_run') bits.push('🧪 업로드 검증(dry-run) 완료 · <code>' + esc(r.upload_video_id || '') + '</code>');
-  else if (r.upload_status === 'failed') bits.push('⚠️ 업로드 실패 · ' + esc((r.meta && r.meta.upload_error) || ''));
+  if (r.upload_status === 'uploaded') bits.push('📤 업로드 완료' + (upHm ? '(' + upHm + ')' : ''));
+  else if (r.upload_status === 'dry_run') bits.push('🧪 업로드 검증 완료' + (upHm ? '(' + upHm + ')' : ''));
+  else if (r.upload_status === 'failed') bits.push('⚠️ 업로드 실패 — 다시 확인이 필요합니다');
   else bits.push('⏳ 업로드 대기');
   if (r.upload_url) bits.push('<a class="drawer-link" href="' + esc(r.upload_url) + '" target="_blank" rel="noopener">유튜브 링크</a>');
-  if (r.promo_task_id) bits.push('📣 홍보 후속 task <code>#' + esc(String(r.promo_task_id).slice(0, 8)) + '</code>');
+  if (r.upload_status === 'uploaded' || r.upload_status === 'dry_run') {
+    if (!isFinite(pubMs)) {
+      bits.push('공개·홍보 시각 확인 불가');
+    } else {
+      bits.push((pubMs > Date.now() ? '공개 예정 ' : '공개 완료 ') + hm(pa));
+      if (m.pinned_status === 'posted' || m.pinned_at) {
+        const pinHm = hm(m.pinned_at || '');
+        bits.push('홍보 완료' + (pinHm ? ' ' + pinHm : ''));
+      } else {
+        bits.push('홍보 예정 ' + hm(new Date(pubMs + 60000).toISOString()));
+      }
+    }
+  }
   return '<div class="mp4-gate on">🔓 업로드 가능 — ' + bits.join(' · ') + '</div>';
 }
 
