@@ -281,15 +281,22 @@ def parse_shipping(text) -> dict:
             result["delivery_days"] = match.group(1)
             break
     
-    # Parse origin
+    # Parse origin - only use last part if it looks like a country name
+    origin_found = False
     for part in parts:
         if "원산지" in part:
             match = re.search(r"원산지\s*[:：]?\s*([^\n/·,|]+)", part)
             if match:
                 result["origin"] = match.group(1).strip()
+                origin_found = True
                 break
-        elif not result["origin"] and part not in ("배송비", "배송기간"):
-            result["origin"] = part.strip()
+    
+    if not origin_found and parts:
+        last_part = parts[-1]
+        # Only accept last part if it looks like a country name (1-8 chars, no spaces)
+        if (len(last_part) <= 8 and not re.search(r"\s", last_part) and 
+            not any(word in last_part for word in ["배송비", "배송기간", "무료"])):
+            result["origin"] = last_part
     
     return result
 
@@ -313,30 +320,46 @@ def parse_detail(text) -> dict:
         line = line.strip()
         if not line:
             continue
-            
-        # Detect section headers
-        if re.search(r"(스펙|상세\s*스펙|핵심\s*스펙|스펙\s*정보)", line):
+        
+        # Extract label by removing bullet/number prefix
+        label = line
+        if line.startswith(("-", "•", "·", "*")):
+            label = re.sub(r"^[-•·*]\s*", "", line)
+        elif re.match(r"^\d+[.)]\s*", line):
+            label = re.sub(r"^\d+[.)]\s*", "", line)
+        
+        # Check for section headers (exact match after colon/strip)
+        header_part = label.split(":", 1)[0].strip() if ":" in label else label.strip()
+        if header_part in ["스펙", "상세 스펙", "핵심 스펙", "스펙 정보"]:
             current_section = "specs"
             continue
-        elif re.search(r"(장점|소구점|핵심\s*포인트|특징)", line):
+        elif header_part in ["장점", "소구점", "핵심 포인트", "특징"]:
             current_section = "selling_points"
             continue
-        elif re.search(r"(주의|주의사항|단점|유의)", line):
+        elif header_part in ["주의", "주의사항", "단점", "유의"]:
             current_section = "cautions"
             continue
+        
+        # Skip placeholders
+        if any(ph in line for ph in ["확인 필요", "확인필요", "미확인", "N/A", "없음"]):
+            continue
             
-        # Parse bullet points
-        if line.startswith(("-", "•", "·", "*")) or re.match(r"\d+\.", line):
-            item = re.sub(r"^[-•·*\d.\s]+", "", line).strip()
-            if not item or "확인 필요" in item:
+        # Handle bullet points or regular lines
+        if line.startswith(("-", "•", "·", "*")) or re.match(r"^\d+[.)]\s*", line):
+            item = label.strip()
+            if not item:
                 continue
                 
             if current_section:
                 sections[current_section].append(item)
+            elif re.search(r"(주의|단점|유의)", line):
+                sections["cautions"].append(item)
             else:
                 sections["specs"].append(item)
         elif current_section:
             sections[current_section].append(line)
+        elif re.search(r"(주의|단점|유의)", line):
+            sections["cautions"].append(line)
         else:
             sections["specs"].append(line)
     
