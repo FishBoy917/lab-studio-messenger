@@ -845,6 +845,9 @@
 .drawer-actions .btn.primary:not(:disabled) { box-shadow:0 2px 0 #1f3f9e,0 4px 10px -3px rgba(47,90,215,.55),inset 0 1px 0 rgba(255,255,255,.35); }
 .drawer-actions .btn.danger:not(:disabled) { box-shadow:0 2px 0 #e3a7ad,inset 0 1px 0 #fff; }
 .mp4-reasons { display:flex; flex-wrap:wrap; gap:8px 18px; margin:6px 0 10px; }
+/* 2026-12-22: 쇼핑 카드 사유 2묶음 — 묶음 제목·묶음 간격 */
+.mp4-rgroup { margin:2px 0 8px; padding-left:10px; border-left:2px solid var(--line); }
+.mp4-rgroup-t { margin:8px 0 2px; font-size:12px; font-weight:700; color:var(--ink-2); }
 /* 2026-12-22 — 수정 요청 사유: 버튼 테두리 없는 일반 인라인 체크박스 (체크 시 ✓ + 라벨 밝게) */
 .mp4-rcheck { position: relative; display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; color: var(--ink-2); border-radius: 0; padding: 2px 0; min-height: 0; font-size: 13px; font-weight: 500; line-height: 1.3; cursor: pointer; box-shadow: none; user-select: none; }
 .mp4-rcheck:hover { color: var(--ink); }
