@@ -135,26 +135,18 @@ def test_recent_duplicates():
     today = "2026-12-22"
         
     mock_pages = [
-        {
-            "id": "used1", 
-            "properties": {
-                "상품명": {"title": [{"text": {"content": "중복 상품"}}]},
-                "구분": {"select": {"name": "국내(쉼표의자리)"}},
-                "판매처 주소": {"url": "https://example.com/dupe"},
-                "상태": {"select": {"name": "사용완료"}},
-                "created_time": "2026-11-23T00:00:00Z"  # 30일 내
-            }
-        },
-        {
-            "id": "rejected1",
-            "properties": {
-                "상품명": {"title": [{"text": {"content": "중복 상품2"}}]},
-                "구분": {"select": {"name": "국내(쉼표의자리)"}},
-                "판매처 주소": {"url": "https://example.com/dupe2"},
-                "상태": {"select": {"name": "탈락"}},
-                "created_time": "2026-11-21T00:00:00Z"  # 31일 전 (제외 안 됨)
-            }
-        }
+        {"id": "used1", "created_time": "2026-11-23T00:00:00Z",
+         "properties": {
+             "상품명": {"title": [{"text": {"content": "중복 상품"}}]},
+             "구분": {"select": {"name": "국내(쉼표의자리)"}},
+             "판매처 주소": {"url": "https://example.com/dupe"},
+             "상태": {"select": {"name": "사용완료"}}}},
+        {"id": "rejected1", "created_time": "2026-11-21T00:00:00Z",
+         "properties": {
+             "상품명": {"title": [{"text": {"content": "중복 상품2"}}]},
+             "구분": {"select": {"name": "국내(쉼표의자리)"}},
+             "판매처 주소": {"url": "https://example.com/dupe2"},
+             "상태": {"select": {"name": "탈락"}}}}
     ]
         
     def fake_notion(m, p, b=None):
@@ -190,35 +182,38 @@ def test_recent_duplicates():
           dup1 and dup2 and no_dup,
           f"title_keys={title_keys} link_keys={link_keys}")
 
-def test_mark_used_rejected():
-    """5. mark_used PATCH 경로/body 확인 + 6. mark_rejected PATCH body 상태 탈락 + 사유"""
-    mock_notion_call = []
-    
-    with patch.object(C, 'notion_call', side_effect=lambda m, p, b=None: mock_notion_call.append((m, p, b))):
+def test_mark_used():
+    """5. mark_used PATCH 경로/body 확인"""
+    calls = []
+    def fn(m, p, b=None):
+        calls.append((m, p, b))
+        return {"results": [], "has_more": False}
+    with patch.object(C, 'notion_call', side_effect=fn):
         C.mark_used("pid12345")
+    check("mark_used",
+          len(calls) == 1 and calls[0][0] == "PATCH"
+          and calls[0][1] == "/v1/pages/pid12345"
+          and calls[0][2] == {"properties": {"상태": {"select": {"name": "사용완료"}}}},
+          f"calls={calls}")
+
+def test_mark_rejected():
+    """6. mark_rejected PATCH body 상태 탈락 + 사유"""
+    calls = []
+    def fn(m, p, b=None):
+        calls.append((m, p, b))
+        return {"results": [], "has_more": False}
+    with patch.object(C, 'notion_call', side_effect=fn):
         C.mark_rejected("pid12345", "테스트 사유")
-        C.mark_rejected("pid12345", "")  # 빈 사유 → "대표 폐기"
-    
-    used_ok = (
-        len(mock_notion_call) >= 1 and
-        mock_notion_call[0][0] == "PATCH" and
-        mock_notion_call[0][1].endswith("/pid12345") and
-        mock_notion_call[0][2] == {"properties": {"상태": {"select": {"name": "사용완료"}}}}
-    )
-    
-    rejected_ok = (
-        len(mock_notion_call) >= 2 and
-        mock_notion_call[1][2] == {
-            "properties": {
-                "상태": {"select": {"name": "탈락"}},
-                "탈락 사유": {"rich_text": [{"type": "text", "text": {"content": "테스트 사유"}}]}
-            }
-        } and
-        mock_notion_call[2][2]["properties"]["탈락 사유"]["rich_text"][0]["text"]["content"] == "대표 폐기"
-    )
-    
-    check("mark_used/mark_rejected", used_ok and rejected_ok,
-          f"calls={mock_notion_call}")
+        C.mark_rejected("pid12345", "")
+        C.mark_rejected("pid12345", "  사유  ")
+        C.mark_rejected("pid12345", "가" * 2500)
+    def content(i):
+        return calls[i][2]["properties"]["탈락 사유"]["rich_text"][0]["text"]["content"]
+    ok = (len(calls) == 4
+          and calls[0][2] == {"properties": {"상태": {"select": {"name": "탈락"}},
+                                             "탈락 사유": {"rich_text": [{"type": "text", "text": {"content": "테스트 사유"}}]}}}
+          and content(1) == "대표 폐기" and content(2) == "사유" and len(content(3)) == 2000)
+    check("mark_rejected", ok, f"calls={calls}")
 
 def test_parse_shipping_detail():
     """7. parse_shipping/parse_detail: 여러 표기 + 뮤즈 입고 서식 정확 파싱"""
@@ -338,6 +333,13 @@ def test_recheck_price_stock():
         "cost": 6000,
         "channel": "comma"
     }
+    row_low = {
+        "title": "테스트 상품",
+        "link": "https://example.com/product",
+        "price": 10000,
+        "cost": 8200,
+        "channel": "comma"
+    }
     
     # 정상 케이스
     def tool_ok(name, params):
@@ -376,13 +378,13 @@ def test_recheck_price_stock():
                 "results": [{
                     "title": "테스트 상품",
                     "link": "https://example.com/product",
-                    "price": 8000,  # 20% 감소 (마진율 (8000-6000)/8000=25%)
+                    "price": 9500,  # 5% 감소 (마진율 (9500-8200)/9500=13.7%)
                     "stock_status": "판매중"
                 }]
             }
         return None
     
-    result3 = C.recheck_price_stock(row, tool=tool_low_margin)
+    result3 = C.recheck_price_stock(row_low, tool=tool_low_margin)
     
     # 품절
     def tool_out_of_stock(name, params):
@@ -414,14 +416,54 @@ def test_recheck_price_stock():
     
     result5 = C.recheck_price_stock(row, tool=tool_uncertain)
     
+    # ±10% 이내, 마진율 36.8%
+    def tool_price_9500(name, params):
+        if name == "naver_shopping_search":
+            return {
+                "results": [{
+                    "title": "테스트 상품",
+                    "link": "https://example.com/product",
+                    "price": 9500,
+                    "stock_status": "판매중"
+                }]
+            }
+        return None
+    
+    result6 = C.recheck_price_stock(row, tool=tool_price_9500)
+    
+    # 타임아웃
+    def tool_raise(name, params):
+        raise TimeoutError("timeout")
+    
+    result7 = C.recheck_price_stock(row, tool=tool_raise)
+    
+    # 품절 임박
+    def tool_impending(name, params):
+        if name == "naver_shopping_search":
+            return {
+                "results": [{
+                    "title": "테스트 상품",
+                    "link": "https://example.com/product",
+                    "price": 10000,
+                    "stock_status": "품절 임박"
+                }]
+            }
+        return None
+    
+    result8 = C.recheck_price_stock(row, tool=tool_impending)
+    
     ok1 = result1["ok"] and result1["verdict"] == "ok"
     ok2 = result2["verdict"] == "price_changed" and "가격 변동" in result2["reason"]
     ok3 = result3["verdict"] == "price_changed" and "마진율" in result3["reason"]
     ok4 = result4["verdict"] == "out_of_stock" and "품절" in result4["reason"]
-    ok5 = result5["match_confidence"] == "uncertain"
+    ok5 = result5["match_confidence"] == "uncertain" and result5["verdict"] == "transient" and not result5["ok"]
+    ok6 = (result6["verdict"] == "ok" and result6["ok"] and result6["observed_price"] == 9500 
+           and abs(result6["margin_rate_new"] - 36.8) < 0.1)
+    ok7 = result7["verdict"] == "transient"
+    ok8 = result8["verdict"] == "ok"
     
-    check("recheck_price_stock", ok1 and ok2 and ok3 and ok4 and ok5,
-          f"results={[result1, result2, result3, result4, result5]}")
+    check("recheck_price_stock", ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8,
+          f"results={[result1, result2, result3, result4, result5, result6, result7, result8]}")
 
 def test_checkout():
     """11. checkout: 품절→reject, 정상→fields, transient, exclude_ids, _CHECKOUT_LOCK"""
@@ -545,7 +587,8 @@ def main():
         test_parse_page,
         test_valid_until_filter,
         test_recent_duplicates,
-        test_mark_used_rejected,
+        test_mark_used,
+        test_mark_rejected,
         test_parse_shipping_detail,
         test_row_to_job_fields,
         test_download_images,
