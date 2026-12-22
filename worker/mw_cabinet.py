@@ -18,6 +18,7 @@ CHANNEL_LABELS = {"comma": "국내(쉼표의자리)", "commafinds": "직구(쉼�
 LABEL_CHANNELS = {v: k for k, v in CHANNEL_LABELS.items()}
 MIN_IMAGES = 2; MAX_IMAGES = 4; PREFERRED_IMAGES = 4
 DUPLICATE_DAYS = 30
+EXPIRE_REJECT_REASON = "유효기간 만료(7일 경과)"   # 2026-12-23 C-dup: 만료 스윕 탈락 사유 상수(문구 고정)
 PRICE_TOLERANCE_PCT = 10
 MIN_MARGIN_PCT = 25        # 재확인 가격 기준 마진율이 이 아래면 탈락
 STOCK_OUT_MARKERS = ("품절", "판매 종료", "판매종료", "판매 중지", "판매중지", "일시 품절", "out of stock", "sold out")
@@ -192,6 +193,9 @@ def recent_duplicates(today=None, days=DUPLICATE_DAYS) -> tuple[set, set]:
     title_keys = set()
     link_keys = set()
     for row in rows:
+        # 2026-12-23 C-dup: 유효기간 만료로 탈락한 행은 상품 문제가 아니다 — 30일 중복에서 제외
+        if row.get("status") == STATUS_REJECTED and str(row.get("reject_reason") or "").startswith(EXPIRE_REJECT_REASON):
+            continue
         if row["title"]:
             title_keys.add(title_key(row["title"]))
         if row["link"]:
@@ -1215,7 +1219,7 @@ def expire_stale(today=None) -> dict:
     expired, errors = [], []
     for row in rows:
         try:
-            mark_rejected(row["page_id"], "유효기간 만료(7일 경과)")
+            mark_rejected(row["page_id"], EXPIRE_REJECT_REASON)
             expired.append({"page_id": row["page_id"], "title": row.get("title") or "",
                             "channel": row.get("channel") or "", "valid_until": row.get("valid_until") or ""})
         except Exception as error:  # noqa: BLE001 — 한 건 실패가 나머지 정리를 막지 않는다
