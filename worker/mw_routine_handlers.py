@@ -1501,6 +1501,9 @@ def handle_shop23(ctx: dict) -> dict:
 # ================================================================ ⑨ 사전 소싱 루프
 def _ensure_top5_shortage_task(db, now) -> dict:
     """채널별 합격 상품이 SOURCING_TOP_N(5)개 미만이면 모아 보충 태스크 1건(채널별) 등록 — 2026-12-21 채널 합계 기준."""
+    from mw_cabinet import cabinet_mode
+    if cabinet_mode():
+        return {}
     from mw_channel_config import SOURCING_TOP_N
     from mw_sourcing_agent import categories_from_settings, top5_pool
     out = {}
@@ -1538,6 +1541,10 @@ def _ensure_top5_shortage_task(db, now) -> dict:
 
 def handle_pre_source(ctx: dict) -> dict:
     """pre-source-2100 — 내일 01:00 쇼핑 4편(comma 2 + commafinds 2) 사전 소싱↔제작회의 핑퐁(최대 3R)."""
+    from mw_cabinet import cabinet_mode
+    if cabinet_mode():
+        return {"status": "done", "note": "캐비넷 전환 완료 — 사전 소싱 비활성(변경 없음)", "link": "",
+                "evidence": {"disabled": True, "cabinet_mode": True}}
     db, now = ctx["db"], ctx["now"]
     targets = {"comma": 2, "commafinds": 2}
     approved = {ch: [] for ch in targets}
@@ -1607,6 +1614,7 @@ def _pre_source_meeting(db, now, ch: str, row: dict) -> dict:
 
 
 def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_log: list, rounds: int) -> dict:
+    from mw_cabinet import cabinet_mode
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ins = "insert into public.tasks (title, description, status, assignee, created_by) values ("
     who = ", (select representative_user_id from app_private.settings where singleton))"
@@ -1638,6 +1646,7 @@ def _pre_source_finish(db, targets: dict, approved: dict, rejected: set, round_l
     sourcing_task_id = None
     if total < 4:
         parts.append("미달 " + str(4 - total) + "건")
+    if total < 4 and not cabinet_mode():
         try:
             short_channels = [c for c in targets if len(approved[c]) < targets[c]]
             slugs = [r.get("slug") for c in targets for r in approved[c] if r.get("slug")]
