@@ -176,8 +176,8 @@ CHANNEL_CONFIG = {
 
 # 2026-12-19 눈깜빡 이미지 정책 분리 — 채널별 이미지(SVG·AI·재사용)·BGM 볼륨·대본 검증 규칙
 _IMAGE_POLICY_BASE = {
-    "comma":        {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
-    "commafinds":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "comma":        {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad_full"},
+    "commafinds":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad_full"},
     "vector":       {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
     "lighthouse":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
     "gakkeum":      {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
@@ -235,6 +235,52 @@ SOURCING_CATEGORY_BLOCK = {
 SOURCING_CATEGORY_FREE = True                 # 2026-12-21 대표님 완화: 품목 카테고리 제한 해제(트래픽·판매지표 위주)
 SOURCING_GRADES_PASS = ("최상", "좋음", "보통")
 SOURCING_MIN_SEARCH = 300                     # 월간 검색수 하한
+
+# ---------------------------------------------------------------- 2026-12-22 SH-2: 사입 최상단 기준 — 사입 불가 품목 하드 제외 (SOURCING_CATEGORY_FREE 여부와 무관)
+RESALE_EXCLUDE_KEYWORDS = {
+    "신선·냉동식품": (
+        "과메기", "김치", "깍두기", "냉동", "냉장", "신선식품", "신선물", "수산물", "해산물", "어패류",
+        "생선", "육회", "물회", "참치회", "회덮밥", "연어", "새우", "게장", "조개", "명란", "젓갈", "건어물",
+        "멸치", "황태", "오징어", "낙지", "문어", "고등어", "갈치", "삼겹살", "목살", "소고기", "돼지고기",
+        "닭고기", "한우", "정육", "계란", "달걀", "과일", "딸기", "포도", "수박", "참외", "채소", "야채",
+        "상추", "배추", "반찬", "밀키트", "도시락", "유통기한", "아이스크림", "떡볶이",
+    ),
+    "의약품·건기식": (
+        "의약품", "의약외품", "약국", "처방", "감기약", "해열제", "진통제", "소화제", "수면제", "연고",
+        "안약", "점안액", "영양제", "건강기능식품", "건기식", "비타민", "유산균", "프로바이오틱스",
+        "콜라겐", "오메가3", "홍삼", "한약", "다이어트 보조제", "의료기기", "혈압계", "혈당계", "체온계",
+        "치료", "효능",
+    ),
+    "주류·담배": (
+        "와인", "소주", "맥주", "위스키", "고량주", "막걸리", "전통주", "사케", "보드카", "칵테일",
+        "담배", "전자담배", "시가",
+    ),
+    "통관금지·위험물": (
+        "모조품", "짝퉁", "레플리카", "가품", "총기", "도검", "마약", "대마", "화약", "폭죽",
+        "인화성", "부탄", "가스통", "리튬배터리", "보조배터리",
+    ),
+}
+# 오탐 방지 — 이 문구들은 매칭 전에 지운다(예: 와인잔·김치냉장고·냉동실 정리함)
+RESALE_EXCLUDE_ALLOW = (
+    "와인잔", "와인오프너", "와인거치대", "와인랙", "와인스토퍼", "소주잔", "맥주잔", "위스키잔",
+    "병따개", "김치냉장고", "냉장고", "냉동실", "냉동고",
+)
+
+
+def resale_exclude_match(text: str = "") -> str:
+    """사입 불가 품목 키워드 매칭 — '분류:키워드' 반환, 없으면 ''. (소문자·공백 제거 후 부분 문자열 매칭)"""
+    t = str(text or "").lower()
+    for _allow in RESALE_EXCLUDE_ALLOW:
+        t = t.replace(str(_allow).lower(), "")
+    t = t.replace(" ", "")
+    if not t:
+        return ""
+    for _cat, _kws in RESALE_EXCLUDE_KEYWORDS.items():
+        for _kw in _kws:
+            _k = str(_kw).lower().replace(" ", "")
+            if _k and _k in t:
+                return _cat + ":" + _kw
+    return ""
 SOURCING_CATEGORY_DATALAB = {                 # 네이버 데이터랩 분야별 인기검색어 분야 cid
     "올리브영 뷰티": "50000002",              # 화장품/미용
     "캠핑/아웃도어": "50000007",              # 스포츠/레저
@@ -488,3 +534,15 @@ CHANNEL_CONFIG["vector"]["qm"]["notes"] = [
     "⑧ 주제 3트랙: A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰 중 하나여야 한다. 채널 성장·구독자·유튜버 메타 주제는 fail.",
     "⑨ 이미지: 9:16 실사·한국 도시 거리·헬멧 쓴 라이더·한글 간판이어야 하며 그림체(일러스트·만화·3D)는 fail. 첫 컷(첫 이미지)에 인물(헬멧 쓴 라이더)이 없으면 fail.",
 ]
+
+# 2026-12-22 SH-2: 쇼핑 2채널(쉼표의자리·쉼표 직구템) QM ⑩ — 상품 전체 보이기(pad_full) 기준 + 보충 노트
+SHOP_PRODUCT_ITEM10 = ("⑩ 상품 구도(전체 보이기): 9:16 세로 화면에서 상품 전체가 잘리지 않고 한눈에 보여야 한다(좌우/상하 크롭 금지). "
+                       "상품 일부가 프레임 밖으로 잘렸거나 확대 크롭돼 일부만 보이면 fail. "
+                       "비율 유지 축소한 상품이 흐린 배경·여백 위 중앙에 온전히 보이면 정상이다(화면 상·하단의 배경 여백은 fail 사유가 아니다).")
+for _shop_key in ("comma", "commafinds"):
+    CHANNEL_CONFIG[_shop_key]["qm"]["items"]["item10"] = SHOP_PRODUCT_ITEM10
+    CHANNEL_CONFIG[_shop_key]["qm"]["notes"] = [
+        "⑩ 상품 사진은 pad_full(전체 보이기) 구성이다 — 상품이 좌우/상하로 잘리거나 일부만 확대돼 보이면 fail. 흐린 배경·여백 위에 상품 전체가 중앙에 온전히 보이면 정상.",
+        "⑨ pad_full 상품 컷은 상·하단에 흐린 배경 여백이 생기지만 상품이 온전히 보이므로 '배경만 있는 장면'으로 fail 하지 않는다(상품이 실제로 보이는 장면만).",
+        "⑧ 스펙·가격은 상품 정보와 일치해야 하며, 대본·자막·설명에 '확인 필요'·'AI에 의해 생성' 같은 빈칸·면책 문구가 나오면 fail.",
+    ]
