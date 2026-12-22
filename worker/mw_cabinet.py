@@ -328,16 +328,15 @@ def parse_detail(text) -> dict:
         elif re.match(r"^\d+[.)]\s*", line):
             label = re.sub(r"^\d+[.)]\s*", "", line)
         
-        # Check for section headers (exact match after colon/strip)
-        header_part = label.split(":", 1)[0].strip() if ":" in label else label.strip()
-        if header_part in ["스펙", "상세 스펙", "핵심 스펙", "스펙 정보"]:
-            current_section = "specs"
-            continue
-        elif header_part in ["장점", "소구점", "핵심 포인트", "특징"]:
-            current_section = "selling_points"
-            continue
-        elif header_part in ["주의", "주의사항", "단점", "유의"]:
-            current_section = "cautions"
+        # Check for section headers (exact match only)
+        stripped_label = label.strip()
+        if re.match(r"^(스펙|상세 스펙|핵심 스펙|스펙 정보|장점|소구점|핵심 포인트|특징|주의사항|주의|단점|유의)\s*[:：]?\s*$", stripped_label):
+            if stripped_label.startswith(("스펙", "상세 스펙", "핵심 스펙", "스펙 정보")):
+                current_section = "specs"
+            elif stripped_label.startswith(("장점", "소구점", "핵심 포인트", "특징")):
+                current_section = "selling_points"
+            elif stripped_label.startswith(("주의", "주의사항", "단점", "유의")):
+                current_section = "cautions"
             continue
         
         # Skip placeholders
@@ -353,7 +352,7 @@ def parse_detail(text) -> dict:
             if current_section:
                 sections[current_section].append(item)
             elif re.search(r"(주의|단점|유의)", line):
-                sections["cautions"].append(item)
+                sections["cautions"].append(line)  # Keep original line for caution notes
             else:
                 sections["specs"].append(item)
         elif current_section:
