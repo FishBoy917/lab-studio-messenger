@@ -84,8 +84,11 @@ GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
 # Grok via OpenRouter constants
 GROK_DEFAULT_MODEL = "x-ai/grok-4.3"
-GROK_MONTH_BUDGET_USD = float(os.environ.get("GROK_MONTH_BUDGET_USD") or 3.0)
-GROK_MIN_BALANCE_USD = float(os.environ.get("GROK_MIN_BALANCE_USD") or 0.35)
+def _grok_env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "").strip() or default)
+    except (TypeError, ValueError):
+        return default
 
 def grok_model() -> str:
     """Get Grok model name from env or default."""
@@ -124,15 +127,17 @@ def call_openrouter(model: str, persona: str, user_text: str, max_tokens: int = 
     month_key = time.strftime("%Y-%m", time.gmtime())
 
     # Check monthly budget
-    if GROK_MONTH_BUDGET_USD > 0:
+    budget = _grok_env_float("GROK_MONTH_BUDGET_USD", 3.0)
+    if budget > 0:
         month_usd = spend.get(month_key, {}).get("usd", 0.0)
-        if month_usd >= GROK_MONTH_BUDGET_USD:
+        if month_usd >= budget:
             raise RuntimeError(
-                f"그록 월 예산 상한 도달 ${month_usd:.4f} >= ${GROK_MONTH_BUDGET_USD:.2f}")
+                f"그록 월 예산 상한 도달 ${month_usd:.4f} >= ${budget:.2f}")
 
     # Check balance (cached for 10 minutes)
     balance = None
-    if GROK_MIN_BALANCE_USD > 0:
+    min_balance = _grok_env_float("GROK_MIN_BALANCE_USD", 0.35)
+    if min_balance > 0:
         last_check = spend.get("balance_checked_at", 0)
         if now - last_check < 600:  # 10 minute cache
             balance = spend.get("balance_remaining")
@@ -154,9 +159,9 @@ def call_openrouter(model: str, persona: str, user_text: str, max_tokens: int = 
                 log("WARN", f"OpenRouter 잔액 조회 실패: {e}")
                 balance = None
 
-        if balance is not None and balance < GROK_MIN_BALANCE_USD:
+        if balance is not None and balance < min_balance:
             raise RuntimeError(
-                f"OpenRouter 잔액 부족 ${balance:.2f} < ${GROK_MIN_BALANCE_USD:.2f}")
+                f"OpenRouter 잔액 부족 ${balance:.2f} < ${min_balance:.2f}")
 
     # Call API
     url = "https://openrouter.ai/api/v1/chat/completions"
@@ -193,10 +198,12 @@ def call_openrouter(model: str, persona: str, user_text: str, max_tokens: int = 
         spend["balance_remaining"] = max(0, round(balance - cost, 4))
     _grok_save(spend)
 
+    bal = spend.get("balance_remaining")
+    bal_txt = f"${bal:.2f}" if isinstance(bal, (int, float)) else "?"
     log("INFO", 
         f"그록 호출 openrouter:{model} in={prompt_tokens} out={completion_tokens} "
         f"cost=${cost:.5f} month=${month_data['usd']:.4f} "
-        f"balance=${spend.get('balance_remaining', '?')}")
+        f"balance={bal_txt}")
 
     return text.strip()
 
