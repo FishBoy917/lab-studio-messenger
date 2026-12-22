@@ -433,6 +433,31 @@ BLINK_CHART_BRIEFS = {
 }
 
 
+def _cabinet_facts(job: dict) -> str:
+    """캐비넷 job의 대본 사실 근거 — 판매가·원가·배송·스펙·장점 합쳐 500자 이내."""
+    try:
+        pi = job.get("product_info") or {}
+        parts = []
+        if job.get("price") not in (None, ""):
+            parts.append(f"판매가 {int(job['price']):,}원")
+        cost = job.get("cost") if job.get("cost") not in (None, "") else pi.get("cost")
+        if cost not in (None, ""):
+            parts.append(f"원가 {int(cost):,}원(배송 포함)")
+        if job.get("delivery_days") or pi.get("delivery_days"):
+            parts.append(f"배송 {job.get('delivery_days') or pi.get('delivery_days')}")
+        if job.get("origin") or pi.get("origin"):
+            parts.append(f"원산지 {job.get('origin') or pi.get('origin')}")
+        specs = [str(x).strip() for x in (pi.get("specs") or []) if str(x).strip()]
+        points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
+        if specs:
+            parts.append("스펙: " + " / ".join(specs))
+        if points:
+            parts.append("장점: " + " / ".join(points))
+        return " / ".join(parts)[:500]
+    except Exception:
+        return ""
+
+
 def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_hint: str = "") -> tuple[dict, str]:
     """LLM(Gemini 무료 텍스트)로 대본 JSON 을 만들고, 검증 실패 시 템플릿으로 폴백한다."""
     if target_sec is None:
@@ -447,17 +472,22 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         extra_hint = (extra_hint + " / " if extra_hint else "") + "상품 쇼츠다. 마지막 1~2장면은 상품 정보 안내 컷이다 — 메모의 상품 효과·스펙을 사실만 골라 쓰고 가격·할인·구매 유도 문구는 넣지 마라."
     _cust = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
     if _cust:
-        try:
-            _pi = job.get("product_info") or {}
-            _facts = " / ".join(str(x) for x in ((_pi.get("specs") or []) + (_pi.get("selling_points") or [])) if str(x).strip())[:300]
-        except Exception:
-            _facts = ""
+        _facts = _cabinet_facts(job) if job.get("cabinet_page_id") else ""
+        if not _facts:
+            try:
+                _pi = job.get("product_info") or {}
+                _facts = " / ".join(str(x) for x in ((_pi.get("specs") or []) + (_pi.get("selling_points") or [])) if str(x).strip())[:300]
+            except Exception:
+                _facts = ""
         extra_hint = ((extra_hint + " / ") if extra_hint else "") + (
             f"이 영상은 실물 상품 상세 실사 사진 {len(_cust)}장(순서: " + ", ".join(Path(p).stem for p in _cust) + ")을 그대로 장면에 쓴다. "
             "각 장면의 text·tts·image_prompt는 그 상품의 실제 특징·스펙·구성·사용법만 다뤄라(사진에 나올 상품 본체·포장·구성). "
             "사진에 없는 야외·건조장·계절 배경·풍경을 지어내지 마라. image_prompt는 실물 상품 사진(상품 본체와 포장·구성)을 묘사하라."
             + (f" 상품 정보: {_facts}." if _facts else "")
         )
+    _hook = str(job.get("hook") or "").strip()
+    if _hook:
+        extra_hint = ((extra_hint + " / ") if extra_hint else "") + f"첫 3초 훅(그대로 또는 살려서): {_hook}"
     common = (
         f"채널: {conf['name']} — 타겟: {conf['target']}\n"
         f"주제: {topic}\n"
@@ -524,7 +554,9 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             "- 각 장면의 text(24자 이내)·tts(40자 이내)는 그 순번 사진에 실제로 보이는 상품 모습·구성 + 상품 정보의 스펙만으로 써라. 사진에 없는 부품·배경·계절을 지어내지 마라.\n"
             "- 각 장면의 image_prompt는 그 순번 사진에 보이는 것을 영어 실사 사진 묘사로 적어라(세로 9:16, 글자·로고·워터마크 없음, 160자 이내).\n"
             + f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라.\n"
-            "- 첫 장면 text·tts 에는 내용상 실제 숫자만 쓰고 회차 번호는 쓰지 마라.\n"
+            + (f"- 첫 장면은 다음 3초 훅으로 시작하라: {_hook}\n" if _hook else "")
+            + (f"- 상품 사실: {_facts}\n" if _facts else "")
+            + "- 첫 장면 text·tts 에는 내용상 실제 숫자만 쓰고 회차 번호는 쓰지 마라.\n"
             "- 마지막 장면에는 시청자 질문과 '구독' 안내를 화면 자막(text)과 음성(tts) 모두에 넣어라.\n"
             "- 제목(\"title\")은 자연스러운 한국어 한 문장으로 써라.\n"
             "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"...\", \"tts\": \"...\", \"image_query\": \"...\", \"image_prompt\": \"...\"}]}"
