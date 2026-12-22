@@ -11,6 +11,16 @@ from mw_core import DB, lit
 from mw_config import AGENTS, KEYWORDS, TORI_HINT_RE, TASK_MARKER_RE
 from mw_youtube import extract_youtube_urls
 
+# 2026-12-22 G-4: 조사 의도 메시지 → 모아 우선 라우팅(개발 실행동사가 없을 때만)
+RESEARCH_INTENT_RE = re.compile(
+    r"조사|리서치|검색|알아\s*봐|알아봐|찾아\s*봐|찾아봐|무엇인지|무엇인가|무엇이고|"
+    r"무슨\s*(?:제품|물건|기능|서비스|회사|앱)|어디에\s*(?:쓰|사용|쓸)|어떻게\s*(?:쓰|사용)|"
+    r"용도|정체|뭐(?:야|인지|임|하는)|뭔지"
+)
+DEV_ACTION_RE = re.compile(
+    r"수정|고쳐|고치|구현|개발해|개발하|커밋|배포|리팩터|디버그|버그|오류|에러|만들어|만들"
+)
+
 
 def pick_agent(body: str) -> tuple[str, str]:
     text = body.lower()
@@ -20,6 +30,12 @@ def pick_agent(body: str) -> tuple[str, str]:
             return agent, f"이름 언급({key})"
     if urls:  # 링크만 있으면 영상 분석 담당(마크)으로 — 모아는 영상을 볼 수 없다
         return "mark", f"유튜브 링크 {len(urls)}건"
+    # 2026-12-22 G-4: 조사 의도 우선 — '조사·리서치·무엇인지·어디에 쓰는지·알아봐·검색' 질문은
+    # '탭/배달/프로그램' 같은 부수 단어가 있어도 개발(로기)이 아니라 조사 담당(모아)으로 보낸다.
+    # 개발 실행동사(수정·고쳐·구현·커밋·배포·버그·오류 등)가 함께 있으면 기존 점수 라우팅을 쓴다.
+    research = RESEARCH_INTENT_RE.search(text)
+    if research and not DEV_ACTION_RE.search(text):
+        return "moa", f"조사 의도({research.group(0)[:20]}) → 조사 담당 우선"
     scores = []
     for agent, pattern in KEYWORDS:
         hits = len(set(re.findall(pattern, text)))
