@@ -1199,3 +1199,49 @@ def _cli_main() -> int:
 if __name__ == "__main__":
     sys.exit(_cli_main())
 
+# ---- 2026-12-23: 입고·만료 1회 자동 점검 (C1) -------------------------------
+def expire_stale(today=None) -> dict:
+    """유효기간이 지난 '대기' 행 → '탈락' + '유효기간 만료(7일 경과)' (만료 스윕, 멱등)."""
+    from mw_core import log
+    today = today or datetime.date.today().isoformat()
+    flt = {"and": [
+        {"property": "상태", "select": {"equals": STATUS_READY}},
+        {"property": "유효기간", "date": {"before": today}},
+    ]}
+    raw = query(filter_body=flt)
+    rows = [r for r in raw
+            if r.get("status") == STATUS_READY and r.get("valid_until") and r["valid_until"] < today]
+    rows.sort(key=lambda r: (r.get("valid_until") or "", r.get("page_id") or ""))
+    expired, errors = [], []
+    for row in rows:
+        try:
+            mark_rejected(row["page_id"], "유효기간 만료(7일 경과)")
+            expired.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                            "channel": row.get("channel") or "", "valid_until": row.get("valid_until") or ""})
+        except Exception as error:  # noqa: BLE001 — 한 건 실패가 나머지 정리를 막지 않는다
+            log("WARN", f"만료 탈락 처리 실패 {row.get('page_id')}: {str(error)[:140]}")
+            errors.append({"page_id": row["page_id"], "error": str(error)[:200]})
+    return {"ok": not errors, "date": today, "expired": expired,
+            "expired_count": len(expired), "errors": errors, "queried": len(raw)}
+
+
+def stock_counts(today=None) -> dict:
+    """국내(comma)·직구(commafinds) 사용 가능 대기 재고 — 30일 중복은 usable에서 제외,
+    유효기간이 빈 '대기' 행은 no_date로 따로 센다."""
+    today = today or datetime.date.today().isoformat()
+    dups = recent_duplicates(today)
+    channels = {}
+    for ch in ("comma", "commafinds"):
+        rows = query_ready(ch, today)
+        usable = [r for r in rows if not is_duplicate(r, dups)]
+        all_ready = query(filter_body={"and": [
+            {"property": "상태", "select": {"equals": STATUS_READY}},
+            {"property": "구분", "select": {"equals": CHANNEL_LABELS.get(ch, "")}},
+        ]})
+        no_date = [r for r in all_ready
+                   if r.get("status") == STATUS_READY and r.get("channel") == ch and not r.get("valid_until")]
+        channels[ch] = {"ready": len(rows), "usable": len(usable),
+                        "duplicate": len(rows) - len(usable), "no_date": len(no_date),
+                        "queried": len(all_ready)}
+    return {"date": today, "channels": channels}
+
