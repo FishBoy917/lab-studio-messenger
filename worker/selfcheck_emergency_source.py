@@ -141,6 +141,21 @@ try:
     check("start_loop emergency thread", "_emergency_loop" in src_r and "emergency_source" in src_r)
     src_p = inspect.getsource(P.run_production)
     check("run_production auto source hook", "mw_emergency_source" in src_p and "ensure_sourced" in src_p and "needs_source" in src_p)
+
+    # ⑧ CABINET_MODE=1이면 _request_moa_sourcing은 DB insert 없이 reason=cabinet_mode
+    old_cab = os.environ.pop("CABINET_MODE", None)
+    os.environ["CABINET_MODE"] = "1"
+    try:
+        db4 = FakeDB()
+        r4 = E._request_moa_sourcing(db4, {"emergency": True}, "emg-20261223-0330", "comma", NOW)
+        check("cabinet_mode=1 _request_moa_sourcing reason",
+              r4.get("reason") == "cabinet_mode" and r4.get("ok") is False, str(r4)[:200])
+        check("cabinet_mode=1 DB insert 없음",
+              not any("insert into public.tasks" in s.lower() for s in db4.sqls))
+    finally:
+        os.environ.pop("CABINET_MODE", None)
+        if old_cab is not None:
+            os.environ["CABINET_MODE"] = old_cab
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
 
