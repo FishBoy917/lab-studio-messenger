@@ -33,7 +33,8 @@ from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
 from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, CHANNEL_SHORT_NAME, DEFAULT_BGM_VOLUME,
-                               NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, get_channel,
+                               NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, SHOPPING_CHANNELS,
+                               get_channel,
                                short_name, script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
@@ -226,6 +227,12 @@ def _english_channel(conf: dict) -> bool:
     return bool(conf.get("english")) or str(conf.get("language") or "ko").strip().lower().startswith("en")
 
 
+def cabinet_checkout(channel: str, today: str | None = None, exclude_page_ids=None) -> dict:
+    """mw_cabinet.checkout 위임 래퍼 — selfcheck에서 monkeypatch 하기 쉽게 둔다."""
+    from mw_cabinet import checkout
+    return checkout(channel, today=today, exclude_page_ids=exclude_page_ids)
+
+
 def _channel(channel_key: str) -> dict:
     return get_channel(channel_key or "")
 
@@ -246,7 +253,9 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     "official_image", "official_image_url", "image_kind", "valid_until",
                     "product_info", "specs", "spec", "selling_points", "cautions", "cost",
                     "shipping_fee", "delivery_days", "certification", "origin",
-                    "pre_images", "mandatory_line", "extra_hint"):
+                    "pre_images", "mandatory_line", "extra_hint",
+                    "hook", "price", "cabinet_page_id", "shorts_type", "cabinet",
+                    "sourcing_evidence", "margin_rate", "cabinet_used_at", "cabinet_edit_retry"):
             if d.get(key) not in (None, "", []):
                 extra[key] = d.get(key)
         if not extra.get("valid_until"):
@@ -1763,8 +1772,10 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                 _src = ensure_sourced(db, {**slot, "slot_key": slot_key, "detail": detail}, str(run_date or ""))
                 if _src.get("ok"):
                     detail = dict(detail)
-                    detail["memo"] = _src.get("memo") or ""
-                    detail["link"] = _src.get("link") or ""
+                    detail["memo"] = _src.get("memo") or detail.get("memo") or ""
+                    detail["link"] = _src.get("link") or detail.get("link") or ""
+                    if isinstance(_src.get("fields"), dict):
+                        detail.update(_src["fields"])
                     slot = {**slot, "detail": detail}
         except Exception as error:  # noqa: BLE001 - 소싱 실패해도 기존 흐름(제작회의)으로 간다
             log("WARN", f"긴급 편성 자동 1차 소싱 건너뜀 {slot_key}: {str(error)[:160]}")
