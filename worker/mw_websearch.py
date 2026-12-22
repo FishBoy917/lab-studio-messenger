@@ -43,6 +43,62 @@ _QUESTION_CUT_RE = re.compile(
 )
 _PARTICLE_TAIL_RE = re.compile(r"(?:이|가|은|는|을|를|의|에|에서|으로|로|과|와|도|만)$")
 
+# 2026-12-22: 직전 대화를 가리키는 후속 글("이건·그거·방금·위 내용"…) — 새 검색어를 만들지 말고
+# 같은 방의 직전 대표님 글에서 주제어(예: 보이스탭)를 이어받는다.
+#   · ANAPHORA_RE  — 대명사·지시어(스스로 주제를 못 됨. 무조건 직전 주제를 이어받는다)
+#   · RECENT_MARK_RE — 시점 표시("방금·아까"). 자기 주제어가 있으면 그대로 쓰고, 없을 때만 이어받는다.
+ANAPHORA_RE = re.compile(
+    r"(?:^|[\s(\[\]'\"])"
+    r"(?:이건|이거|이것|그건|그거|그것|저건|저거|저것|"
+    r"이\s*제품|이\s*상품|이\s*주제|이\s*내용|이\s*채널|그\s*제품|그\s*상품|그\s*주제|그\s*채널|"
+    r"위\s*내용|위\s*글|위\s*건|해당)"
+    r"(?:은|는|도|만|이|가|을|를|의|에|에서|으로|로|과|와)?(?=[\s,.;:!?)\]\"'…]|$)"
+)
+RECENT_MARK_RE = re.compile(r"(?:^|[\s(\[\]'\"])(?:방금|아까|앞서|위에서|조금\s*전|전에\s*말한)")
+# 검색어에서 주제어가 못 되는 업무·요청·지시어 단어 — 이것만 있으면 '주제어 없음'으로 본다.
+_GENERIC_TOPIC_RE = re.compile(
+    r"^(?:수시로|소싱|제작|사전|조사|리서치|검색|재조사|의뢰|상품\s*안내|상품안내|상품|안내|쇼츠|대본|채널|"
+    r"분석|기획|정리|확인|검토|진행|부탁|요청|해줘|해주세요|알려줘|찾아봐|알아봐|봐줘|"
+    r"이건|이거|이것|그건|그거|그것|저건|저거|저것|그|이|저|위|대상|아닌|위한|대한|관련|이런|그런|어떤|"
+    r"무엇|등|것|수|때|건|용|방금|아까|앞서|해당|주제|제품|채널|내용|글)"
+)
+
+
+def has_own_topic(query: str) -> bool:
+    """검색어 안에 문맥 없이도 통하는 주제어(고유명사류)가 있는지.
+
+    '보이스탭' → True · '조사해줘'·'이건 소싱 대상이 아닌 쇼츠 제작 사전' → False.
+    """
+    for token in re.split(r"\s+", str(query or "").strip()):
+        tok = _PARTICLE_TAIL_RE.sub("", token).strip(" -—·:,")
+        if len(tok) >= 2 and not _GENERIC_TOPIC_RE.match(tok):
+            return True
+    return False
+
+
+def contextual_query(body: str, history: list[dict] | None = None, limit: int = 50) -> str:
+    """현재 글 → 웹 검색어. 글이 직전 대화를 가리키거나('이건·그거·방금·위 내용'…) 주제어 없이
+    업무 단어만 있으면 같은 방의 직전 대표님 글에서 검색어를 이어받는다.
+
+    예: '보이스탭이 무엇이고…' 다음의 '이건 소싱 대상이 아닌 … 사전 조사 의뢰 예요' → '보이스탭'.
+    """
+    text = str(body or "")
+    q = query_from_text(text, limit)
+    if not (ANAPHORA_RE.search(text) or RECENT_MARK_RE.search(text) or not has_own_topic(q)):
+        return q
+    if RECENT_MARK_RE.search(text) and not ANAPHORA_RE.search(text) and has_own_topic(q):
+        return q  # '방금 보이스탭 찾아봐' — 자기 주제어가 있으니 그대로 검색
+    for item in reversed(history or []):
+        if item.get("sender_type") != "representative":
+            continue
+        prev = str(item.get("body") or "").strip()
+        if not prev or prev.startswith("[💎"):
+            continue
+        prev_q = query_from_text(prev, limit)
+        if prev_q and not ANAPHORA_RE.search(prev) and has_own_topic(prev_q):
+            return prev_q
+    return q
+
 
 def _get(url: str, data: bytes | None = None, timeout: int = 20) -> str:
     req = urllib.request.Request(url, data=data, headers={

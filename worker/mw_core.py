@@ -36,7 +36,7 @@ DEFAULT_DEPLOY_SYNC = 15
 KST = timezone(timedelta(hours=9))
 UA = "lab-studio-messenger-worker/1.0 (+https://fishboy917.github.io/lab-studio-messenger/)"
 MAX_BODY = 900          # 모델에 넘길 대표 글 길이
-HISTORY_MESSAGES = 8    # 함께 보여 줄 최근 대화 수
+HISTORY_MESSAGES = 6    # 같은 방에서 함께 보여 줄 최근 대화 수(2026-12-22: 방 필터 기준 4~6줄)
 PROCESSED_KEEP = 300    # 중복 방지용 id 보관 개수
 LOG_MAX_BYTES = 2_000_000
 

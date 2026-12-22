@@ -29,7 +29,9 @@ from mw_messages import claim_and_touch, fetch_history, insert_reply_and_touch, 
 from mw_prompts import build_prompt, generate, generate_mark
 from mw_relay import launch_relay
 from mw_youtube import extract_youtube_urls, find_previous_analysis, format_prev_reply
-from mw_websearch import format_search_context, needs_web_lookup, query_from_text, search_and_fetch
+from mw_websearch import (
+    contextual_query, format_search_context, needs_web_lookup, query_from_text, search_and_fetch,
+)
 from mw_gdrive import list_files, DriveError
 
 
@@ -74,7 +76,10 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
             log("WARN", f"Drive 목록 조회 실패: {error}")
 
     def _load_history():
-        return [] if message.get("_no_history") else fetch_history(db, message["created_at"])
+        # 2026-12-22: 같은 방(task_id 일치, 없으면 전체 채널 · Gems 는 같은 머리표끼리)의 직전 대화만.
+        if message.get("_no_history"):
+            return []
+        return fetch_history(db, message["created_at"], task_id=message.get("task_id"), gem=gem)
 
     def _load_ctx():
         if not use_live:
@@ -103,13 +108,19 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
     prev_analysis = find_previous_analysis(db, video_urls) if video_urls else None
     # 2026-12-22 G-6: 사실·조사 질문이면 실제 웹 검색 결과를 프롬프트에 붙인다(추측 차단)
     web_ctx = ""
+    context_topic = ""
     if (not gem and agent_key in ("moa", "mark", "grok") and not video_urls and not prev_analysis
             and needs_web_lookup(body)):
         try:
-            wq = query_from_text(body)
+            # 2026-12-22: '이건·그거·방금·위 내용' 처럼 직전 대화를 가리키거나 주제어가 없으면
+            # 같은 방의 직전 대표님 글에서 검색어를 이어받는다(보이스탭 → '이건 …' 후속 글 버그).
+            wq = contextual_query(body, history)
+            if wq != query_from_text(body):
+                context_topic = wq
             wres, wpages = search_and_fetch(wq, max_results=5, fetch_top=1, max_chars=1500)
             web_ctx = format_search_context(wq, wres, wpages)
-            log("INFO", f"메신저 웹 검색 {agent_key}: {wq!r} → {len(wres)}건")
+            log("INFO", f"메신저 웹 검색 {agent_key}: {wq!r} → {len(wres)}건"
+                        + (f" (직전 대화 주제 '{context_topic}' 이어받음)" if context_topic else ""))
         except Exception as error:  # noqa: BLE001
             log("WARN", f"메신저 웹 검색 실패 {agent_key}: {str(error)[:120]}")
     # 드라이브 파일 목록·웹 검색 결과가 있으면 프롬프트에 추가
@@ -118,6 +129,8 @@ def handle(db: DB, message: dict, state: dict, dry_run: bool) -> bool:
         extra["drive_files"] = drive_files
     if web_ctx:
         extra["web_search"] = web_ctx
+    if context_topic:
+        extra["context_topic"] = context_topic
     extra = extra or None
     try:
         prompt = build_prompt(agent_key, message, history, live, video_urls or None, extra)

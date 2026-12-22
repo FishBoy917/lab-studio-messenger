@@ -22,11 +22,16 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
     lines.append(f"지금 시각: {now.strftime('%Y-%m-%d %H:%M')} (KST)")
     lines.append("")
     if history:
-        lines.append("[사내 메신저 최근 대화]")
+        lines.append("[사내 메신저 최근 대화 — 같은 방의 직전 대화]")
         for item in history:
             who = "대표님" if item.get("sender_type") == "representative" else item.get("sender_name") or "직원"
             body = (item.get("body") or "").replace("\n", " ")
             lines.append(f"- {who}: {body[:300]}")
+        lines.append("- 지금 글이 '이건·그거·방금·위 내용'처럼 직전 대화를 가리키면 위 대화의 주제를 그대로 "
+                     "이어받아 해석한다. 직전 대화를 무시하고 다른 주제·다른 채널로 받아치지 않는다.")
+        topic = (extra or {}).get("context_topic") or ""
+        if topic:
+            lines.append(f"- 직전 대화에서 이어받은 주제: {topic}")
         lines.append("")
     lines.append("[확인된 사실]")
     lines.append("- 2026-12-17 밤부터 이 사내 메신저에서 모아·로기·그록·토리 방이 프로그램 워커로 연결되어, "
@@ -96,13 +101,17 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
                      "할 수 있는 일은 '하겠다', 확인이 필요한 일은 '무엇을 확인해야 하는지' 1가지만 쓴다. "
                      "진행·지시·대기 건수를 물으면 위 현황 목록의 #번호·제목·순위로 답한다 "
                      "('확인하지 않았다'·'기록에서 확인해 알려드리겠다'·'무엇을 확인해 드릴까요'는 답하지 않는다). "
-                     "'확인된 사실'과 '지금 실제 현황' 밖의 내용은 쓰지 않는다.")
+                     "'확인된 사실'·'지금 실제 현황'·'웹 검색 결과'·'사내 메신저 최근 대화' 밖의 내용은 쓰지 않는다.")
         if not live:
             lines.append("이번 글에는 [지금 실제 현황] 블록이 없다(일반 대화) — 현황 숫자·#번호를 말하지 않는다.")
         if web_ctx:  # 2026-12-22 G-5: 웹 검색 결과가 붙은 사실·조사 질문은 근거 안의 내용만 답하게
             lines.append("이번 글은 사실·조사 질문이다 — 위 [웹 검색 결과]에 실제로 있는 내용만 쓰고, "
                          "거기에 없는 사실·숫자·URL·스펙은 지어내지 말라. 확인하지 못했으면 그 이유와 함께 "
                          "'직접 확인 불가'라고 답한다.")
+            ctx_topic = (extra or {}).get("context_topic") or ""
+            if ctx_topic:  # 2026-12-22: 후속 글 — 검색어를 직전 대화 주제에서 이어받았다
+                lines.append(f"이번 글은 직전 대화의 주제('{ctx_topic}')를 이어받은 후속 글이다 — 위 [웹 검색 결과]도 "
+                             "그 주제로 찾은 것이다. 직전 대화와 이어서 답하고, 다른 상품·다른 채널로 방향을 틀지 않는다.")
         if agent_key == "rogi":
             lines.append("로기 답장은 경로·번호를 되묻지 않는다. 작업지시서는 이미 "
                          "D:\\LabStudio\\projects\\lab-studio-messenger\\dev-status.json 으로 정해져 있고, "

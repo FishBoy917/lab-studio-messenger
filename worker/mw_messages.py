@@ -75,7 +75,22 @@ def fetch_one(db: DB, message_id: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
-def fetch_history(db: DB, before: str, limit: int = HISTORY_MESSAGES) -> list[dict]:
+def fetch_history(db: DB, before: str, limit: int = HISTORY_MESSAGES,
+                  task_id: str | None = None, gem: str = "") -> list[dict]:
+    """같은 방의 직전 대화를 시간순으로 — 답장 프롬프트의 [사내 메신저 최근 대화].
+
+    2026-12-22 방 필터 누락 보완: 예전에는 방 구분 없이 전체 최근 8건을 읽어서, 바쁜 시간에는
+    다른 지시 방·Gems 메시지가 밀려 들어와 직전 대화가 잘렸다(보이스탭 1차 질문 → '이건 …' 후속 글).
+      · task_id 있음  → 그 지시 방(task_id 일치)만
+      · task_id 없음  → 전체 채널(task_id is null)만, 💎 Gems 문답은 제외
+      · gem(💎 이름표) → 같은 Gems 문답(같은 머리표)만
+    """
+    if gem:
+        room = f"and msg.task_id is null and msg.body like {lit(gem + '%')}"
+    elif task_id:
+        room = f"and msg.task_id = {lit(task_id)}::uuid"
+    else:
+        room = "and msg.task_id is null and msg.body !~ '^\\s*\\[💎'"
     sql = f"""
     select coalesce(json_agg(row_to_json(m) order by m.created_at), '[]'::json) as rows from (
       select msg.sender_type, left(msg.body, 400) as body,
@@ -83,8 +98,9 @@ def fetch_history(db: DB, before: str, limit: int = HISTORY_MESSAGES) -> list[di
       from public.messages as msg
       left join public.agents as ag on ag.id = msg.sender_id
       where msg.created_at < {lit(before)}::timestamptz
-      order by msg.created_at desc
-      limit {limit}
+        {room}
+      order by msg.created_at desc, msg.id desc
+      limit {int(limit)}
     ) as m
     """
     rows = db.q(sql)
