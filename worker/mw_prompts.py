@@ -65,6 +65,10 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
         lines.append("[구글 드라이브 최근 파일 목록]")
         for item in drive_files[:30]:
             lines.append("- " + str(item.get("name") or "(이름 없음)") + " (수정 " + str(item.get("modifiedTime") or "")[:10] + ")")
+    web_ctx = (extra or {}).get("web_search") or ""
+    if web_ctx:  # 2026-12-22 G-5: 메신저 사실·조사 질문 — 실시간 웹 검색 결과 블록
+        lines.append("")
+        lines.append(web_ctx)
     if video_urls:
         lines.append("")
         lines.append("[영상 분석 지시 — 마크]")
@@ -95,6 +99,10 @@ def build_prompt(agent_key: str, message: dict, history: list[dict],
                      "'확인된 사실'과 '지금 실제 현황' 밖의 내용은 쓰지 않는다.")
         if not live:
             lines.append("이번 글에는 [지금 실제 현황] 블록이 없다(일반 대화) — 현황 숫자·#번호를 말하지 않는다.")
+        if web_ctx:  # 2026-12-22 G-5: 웹 검색 결과가 붙은 사실·조사 질문은 근거 안의 내용만 답하게
+            lines.append("이번 글은 사실·조사 질문이다 — 위 [웹 검색 결과]에 실제로 있는 내용만 쓰고, "
+                         "거기에 없는 사실·숫자·URL·스펙은 지어내지 말라. 확인하지 못했으면 그 이유와 함께 "
+                         "'직접 확인 불가'라고 답한다.")
         if agent_key == "rogi":
             lines.append("로기 답장은 경로·번호를 되묻지 않는다. 작업지시서는 이미 "
                          "D:\\LabStudio\\projects\\lab-studio-messenger\\dev-status.json 으로 정해져 있고, "
