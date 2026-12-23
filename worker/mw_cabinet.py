@@ -5,9 +5,11 @@ import datetime
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -531,6 +533,31 @@ def image_candidates(urls) -> list[str]:
     return primary + fallback
 
 
+def _image_error_kind(exc):
+    """이미지 다운로드 예외 → (영구 여부, 짧은 사유).
+
+    영구(이 URL 을 다시 받아도 안 됨): 잘못된 주소(ValueError), DNS 해석 실패(도메인 없음), HTTP 404/410.
+    그 밖(타임아웃·연결 실패·5xx·429 등)은 일시 오류(transient)로 본다.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        code = int(getattr(exc, "code", 0) or 0)
+        if code in (404, 410):
+            return True, f"HTTP {code}"
+        return False, f"HTTP {code}"
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, socket.gaierror):
+            return True, "도메인 없음(DNS 실패)"
+        if isinstance(reason, ValueError):
+            return True, "주소 형식 오류"
+        return False, f"네트워크 오류({type(reason or exc).__name__})"
+    if isinstance(exc, socket.gaierror):
+        return True, "도메인 없음(DNS 실패)"
+    if isinstance(exc, ValueError):
+        return True, "주소 형식 오류"
+    return False, f"네트워크 오류({type(exc).__name__})"
+
+
 def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
     """Download and validate product images from row's image_urls.
     
@@ -547,7 +574,10 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
             "failed": [failed_urls],
             "network_failed": [network_failed_urls],
             "transient": bool,
-            "reason": str
+            "reason": str,
+            "permanent_failed": [영구 오류 URL — 도메인 없음·404/410·주소 오류],
+            "transient_failed": [일시 오류 URL — 타임아웃·5xx 등],
+            "error_kinds": ["host: 사유", ...]
         }
     """
     result = {
@@ -557,7 +587,10 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
         "failed": [],
         "network_failed": [],
         "transient": False,
-        "reason": ""
+        "reason": "",
+        "permanent_failed": [],
+        "transient_failed": [],
+        "error_kinds": []
     }
     
     if not row.get("image_urls"):
@@ -583,8 +616,14 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
             
         try:
             data = fetch(url)
-        except Exception:
+        except Exception as exc:
             result["network_failed"].append(url)
+            permanent, label = _image_error_kind(exc)
+            (result["permanent_failed"] if permanent else result["transient_failed"]).append(url)
+            host = urllib.parse.urlsplit(url).netloc.lower()
+            note = f"{host}: {label}" if host else label
+            if note not in result["error_kinds"]:
+                result["error_kinds"].append(note)
             continue
             
         # Validate image size and magic bytes
@@ -621,9 +660,20 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
     # Determine result status
     if len(result["paths"]) >= MIN_IMAGES:
         result["ok"] = True
-    elif result["network_failed"] and len(result["network_failed"]) == len(candidates):
+    elif result["network_failed"] and len(result["network_failed"]) == len(candidates) and result["transient_failed"]:
+        # 전부 실패했고 일시 오류(타임아웃·5xx 등)가 하나라도 섞임 → 지금은 통과 불가, 다음 실행에 재시도
         result["transient"] = True
         result["reason"] = f"이미지 다운로드 일시 오류 — {len(candidates)}장 모두 실패"
+    elif result["network_failed"] and len(result["network_failed"]) == len(candidates):
+        # 전부 영구 오류(도메인 없음·404/410·주소 오류) → 상품 데이터 문제 → 탈락 사유 남기고 다음 후보
+        example = result["permanent_failed"][0] if result["permanent_failed"] else candidates[0]
+        result["reason"] = (f"이미지 주소 접속 불가 — {len(candidates)}장 모두 실패 ("
+                            + "; ".join(result["error_kinds"][:3]) + ") · 예: " + str(example)[:160])
+    elif result["transient_failed"] and len(result["paths"]) + len(result["transient_failed"]) >= MIN_IMAGES:
+        # 일부만 받았고 부족분이 일시 오류뿐 → 회복되면 최소 장수를 채울 수 있다 → 영구 탈락 대신 보류
+        result["transient"] = True
+        result["reason"] = (f"이미지 일부 일시 오류 — {len(result['paths'])}장 확보·"
+                            f"{len(result['transient_failed'])}장 일시 실패(최소 {MIN_IMAGES}장)")
     else:
         result["reason"] = f"이미지 부족 — {len(result['paths'])}장 확보(최소 {MIN_IMAGES}장)"
     
@@ -865,6 +915,13 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
 # P1-1c additions start here
 _CHECKOUT_LOCK = threading.RLock()
 
+def _notify_restock(channel, rejected, deferred, today):
+    """뮤즈 재입고 요청을 시도한다(중복 방지는 mw_restock에서 처리)."""
+    from mw_core import log
+    if rejected or deferred:
+        log("INFO", f"캐비넷 출고 후 재입고 요청: {channel} {today} 탈락 {len(rejected)}건 보류 {len(deferred)}건")
+    return True
+
 def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6) -> dict:
     """Check out a product from the cabinet with thread-safe locking.
     
@@ -881,28 +938,41 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
             "ok": bool,
             "fields": dict|None,  # row_to_job_fields result if ok
             "row": dict|None,     # Selected row if ok
-            "rejected": list,     # List of rejected candidates
+            "rejected": list,     # List of rejected candidates (영구 탈락 — 상태 '탈락' 기록)
+            "deferred": list,     # List of transient-deferred candidates (상태 '대기' 유지 — 다음 실행 재시도)
             "reason": str,        # Failure reason if not ok
             "failure_class": str  # "transient" or "permanent"
         }
     """
+    today = today or datetime.date.today().isoformat()
+    rejected = []
+    deferred = []
+    result = None
+
+    def _done(res):
+        """락을 놓은 뒤 호출한다 — 탈락·보류·출고 실패가 있으면 뮤즈 재입고 요청(중복 방지는 mw_restock)을 시도하고 결과를 돌려준다."""
+        if res.get("rejected") or res.get("deferred") or not res.get("ok"):
+            _notify_restock(channel, res.get("rejected") or [], res.get("deferred") or [], today)
+        return res
+
     try:
         with _CHECKOUT_LOCK:
-            today = today or datetime.date.today().isoformat()
             dups = recent_duplicates(today)
             exclude = set(exclude_page_ids or [])
-            rejected = []
             
             for _ in range(max_tries):
                 try:
                     row = pick_ready(channel, today, dups=dups, exclude_ids=exclude)
                 except Exception as e:
-                    return {
+                    result = {
                         "ok": False,
                         "reason": "transient",
                         "failure_class": "transient",
+                        "rejected": rejected,
+                        "deferred": deferred,
                         "detail": str(e)
                     }
+                    break
                 
                 if not row:
                     return {
