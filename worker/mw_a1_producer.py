@@ -255,7 +255,9 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     "shipping_fee", "delivery_days", "certification", "origin",
                     "pre_images", "mandatory_line", "extra_hint",
                     "hook", "price", "cabinet_page_id", "shorts_type", "cabinet",
-                    "sourcing_evidence", "margin_rate", "cabinet_used_at", "cabinet_edit_retry"):
+                    "sourcing_evidence", "margin_rate", "cabinet_used_at", "cabinet_edit_retry",
+                    "muse_prepared", "news_issue", "news_infographic", "news_source_name",
+                    "news_source_date", "article_url", "meeting"):
             if d.get(key) not in (None, "", []):
                 extra[key] = d.get(key)
         if not extra.get("valid_until"):
@@ -316,7 +318,7 @@ def _draft_scripts() -> list[Path]:
 
 
 # ====================================================================== 대본
-def _validate_script(data: dict, english: bool = False, conf: dict | None = None) -> bool:
+def _validate_script(data: dict, english: bool = False, conf: dict | None = None, news: bool = False) -> bool:
     if not isinstance(data, dict):
         return False
     rules = dict((conf or {}).get("script_rules") or {})
@@ -374,12 +376,71 @@ def _validate_script(data: dict, english: bool = False, conf: dict | None = None
     
     comma = _comma_conf(conf)
     if not comma and not any(k in tail_text.lower() for k in subscribe_keywords):
-        return False     # 비쉼표 채널: 기존 그대로(화면 자막 text 에 구독 필요)
+        if not (news and any(k in tail.lower() for k in subscribe_keywords)):
+            return False     # 비쉼표 채널: 기존 그대로(화면 자막 text 에 구독 필요) — 뉴스(news=True)는 낭독 tts 구독 안내도 인정
     if not any(m in tail for m in question_markers):
         return False
     if comma and not _comma_validate(data, conf):
         return False
     return True
+
+
+def script_from_muse(payload: dict) -> dict:
+    """뮤즈 결과 JSON(§3-3) → 대본 dict. 뉴스 경로는 이 대본만 쓴다(서버 대체 대본 없음)."""
+    payload = payload if isinstance(payload, dict) else {}
+    scenes = []
+    for sc in (payload.get("scenes") or []):
+        if not isinstance(sc, dict):
+            continue
+        text = str(sc.get("text") or "").strip()
+        iq = str(sc.get("image_query") or "").strip() or str(sc.get("must_show") or "").strip() or "news scene"
+        scenes.append({
+            "text": text, "tts": str(sc.get("tts") or text).strip(), "image_query": iq[:80],
+            "image_prompt": str(sc.get("image_prompt") or "").strip()[:220],
+            "shot": str(sc.get("shot") or "person").strip() or "person",
+            "image_mode": str(sc.get("image_mode") or "").strip(),
+            "pool_tag": str(sc.get("pool_tag") or "").strip(),
+            "reuse_of": int(sc.get("reuse_of") or 0),
+            "must_show": str(sc.get("must_show") or "").strip()[:120],
+            "must_not_show": str(sc.get("must_not_show") or "").strip()[:120],
+        })
+    script = {"title": str(payload.get("title") or "").strip(), "scenes": scenes}
+    if str(payload.get("channel") or "") == "vector" and payload.get("track"):
+        script["track"] = str(payload.get("track"))
+    if payload.get("card_facts"):
+        script["card_facts"] = [str(x) for x in (payload.get("card_facts") or []) if str(x).strip()]
+    return script
+
+
+def _news_muse_script(job: dict, payload: dict) -> dict:
+    """뉴스 job용 뮤즈 대본 + scene_shots(shot·image_mode·reuse_of·pool_tag) + news_source 연결."""
+    script = script_from_muse(payload)
+    script["news_source"] = {"name": str(job.get("news_source_name") or ""),
+                             "date": str(job.get("news_source_date") or job.get("run_date") or ""),
+                             "url": str(job.get("article_url") or "")}
+    shots = []
+    for i, sc in enumerate(payload.get("scenes") or []):
+        if not isinstance(sc, dict):
+            continue
+        shots.append({"scene": i + 1, "shot": str(sc.get("shot") or "person"),
+                      "image_mode": str(sc.get("image_mode") or ""), "reuse_of": int(sc.get("reuse_of") or 0),
+                      "pool_tag": str(sc.get("pool_tag") or ""), "image_url": str(sc.get("image_url") or ""),
+                      "image_credit": str(sc.get("image_credit") or ""),
+                      "must_show": str(sc.get("must_show") or ""), "must_not_show": str(sc.get("must_not_show") or "")})
+    script["scene_shots"] = shots
+    script["card_facts"] = [str(x) for x in (payload.get("card_facts") or []) if str(x).strip()]
+    script["card_required"] = any(s.get("shot") in ("card", "official") for s in shots)
+    return script
+
+
+def _news_compose_blocked(job: dict, where: str = "") -> dict:
+    """뉴스 경로 compose_script 금지(v4 확정 — 폴백 폐지): 대체 대본 대신 deterministic 실패를 돌려준다."""
+    log("WARN", f"A1 뉴스 경로 compose_script 금지({where}) — {job.get('channel_name') or job.get('channel')} · {str(job.get('topic') or '')[:40]}")
+    return {"ok": False, "reason": "muse_script_invalid", "failure_class": "deterministic", "fail_cause": "muse_script_invalid",
+            "verdict": {"overall": "fail", "summary": "뮤즈 대본이 없거나 규칙에 맞지 않아 제작하지 않습니다(muse_script_invalid)",
+                        "items": {}, "fatal_defects": ["muse_script_invalid"], "model": "precheck:muse_script_invalid", "duration_probe": 0},
+            "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+            "title": str(job.get("topic") or "")[:120]}
 
 
 CONCRETE_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:원|만원|천원|억원|%|퍼센트|개월|일|년|세|명|회|시간|분|개)")
