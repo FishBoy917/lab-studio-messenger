@@ -2447,6 +2447,9 @@ def process_once(db, now=None, dry=False):
                         row = find_row_by_key(table_rows, key)
                         if row and not block_id:
                             entry["block_id"] = _row_id(row)
+                if entry.get("kind") == "news":
+                    _news_open_tick(db, key, entry, row, now, result, dry)
+                    continue
                 if row is not None:
                     texts = _row_texts(row)
                     status = texts[2].strip() if len(texts) > 2 else ""
@@ -2526,6 +2529,21 @@ def process_once(db, now=None, dry=False):
                     result["evict_swept"] = swept
             except Exception as err:  # noqa: BLE001
                 log("WARN", f"퇴출 미감지 sweep 실패: {str(err)[:120]}")
+        if not dry and _on_news():
+            try:
+                _check_news_late_replies(db, seen, now, result)
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"뉴스 늦은 답 확인 실패: {str(err)[:120]}")
+            try:
+                swept = sweep_undetected(db, now)
+                if swept:
+                    result["news_swept"] = swept
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"뉴스 미감지 sweep 실패: {str(err)[:120]}")
+            try:
+                _sweep_news_stale_slots(db, seen, now, result)
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"뉴스 스테일 슬롯 정리 실패: {str(err)[:120]}")
         has_sent = any(isinstance(v, dict) and v.get("state") == "sent" for v in seen.values())
         if state.get("queue_owner") and not has_sent:
             if dry:
