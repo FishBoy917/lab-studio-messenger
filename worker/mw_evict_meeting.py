@@ -207,3 +207,125 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
         "per_video": per_video,
         "new_actions": new_actions
     }
+
+# ---------------------------------------------------------------- 2026-12-23: 퇴출 영상 뮤즈 평가 인계 ([MUSE_EVICT])
+_EVICT_TASK_TAG = "[MUSE_EVICT]"
+
+
+def _evict_diag_map(review: dict) -> dict:
+    """review(moa·mark per_video) → {video_id: {"moa":..., "mark":...}}."""
+    out: dict = {}
+    if not isinstance(review, dict):
+        return out
+    for who in ("moa", "mark"):
+        agent = review.get(who) if isinstance(review.get(who), dict) else {}
+        for pv in (agent.get("per_video") or []):
+            if not isinstance(pv, dict):
+                continue
+            vid = str(pv.get("id") or pv.get("video_id") or "")
+            if not vid:
+                continue
+            slot = out.setdefault(vid, {"moa": "", "mark": ""})
+            slot[who] = str(pv.get("diagnosis") or "")[:300]
+    return out
+
+
+def _evict_ok_map(evicted: list) -> dict:
+    out = {}
+    for e in evicted or []:
+        if isinstance(e, dict) and e.get("id"):
+            out[str(e.get("id"))] = bool(e.get("ok"))
+    return out
+
+
+def enqueue_evict_eval(db, now, run_date: str, *, evict: list, evicted: list, review: dict | None = None) -> dict:
+    """[MUSE_EVICT] 퇴출 평가 태스크 1행 — 퇴출 ≥1 & EVICT_FEEDBACK_ENABLED=1 · run_date 멱등(상태 무관).
+
+    - 멱등: 같은 run_date 의 [MUSE_EVICT] 행이 이미 있으면(상태와 무관) 다시 넣지 않는다(description 공백 없는 JSON).
+    - 실패(DB 오류)는 호출자(handle_ledger)가 try/except 로 잡아 WARN — 정리 흐름은 정상 완료.
+    """
+    try:
+        import mw_channel_guidance as G
+    except Exception:  # noqa: BLE001
+        G = None
+    if G is not None:
+        try:
+            on = G.enabled()
+        except Exception:  # noqa: BLE001
+            on = False
+    else:
+        on = str(os.environ.get("EVICT_FEEDBACK_ENABLED", "0") or "").strip().lower() in ("1", "true", "yes", "on")
+    if not on:
+        return {"ok": False, "skipped": "disabled"}
+    evict = list(evict or [])
+    if not evict:
+        return {"ok": False, "skipped": "no_evict"}
+    rd = str(run_date or "")
+    # 멱등 — 상태 조건 없음(pending·in_progress·completed·rejected 전부) · 공백 없는 JSON 검색
+    try:
+        ex = db.q("select id::text as id from public.tasks where assignee='모아' and description like '%[MUSE_EVICT]%' "
+                  "and description like " + lit('%"run_date":"' + rd + '"%') + " limit 1")
+    except Exception:  # noqa: BLE001
+        ex = []
+    if isinstance(ex, list) and ex and isinstance(ex[0], dict) and ex[0].get("id"):
+        return {"ok": True, "skipped": "exists", "task_id": str(ex[0]["id"])}
+
+    targets = evict[:5]
+    joined = _join_assets(db, targets)
+    ok_map = _evict_ok_map(evicted)
+    diag = _evict_diag_map(review or {})
+    evicted_payload, channels = [], []
+    for v in targets:
+        vid = str(v.get("id") or "")
+        ch_key = str(v.get("channel_key") or v.get("channel") or "")
+        ch_name = str(v.get("channel") or v.get("channel_key") or "")
+        if ch_key and ch_key not in channels:
+            channels.append(ch_key)
+        d = diag.get(vid) or {}
+        evicted_payload.append({
+            "video_id": vid, "channel": ch_key, "channel_name": ch_name,
+            "title": str(v.get("title") or "")[:120], "views": int(v.get("views") or 0),
+            "duration_sec": int(v.get("duration_sec") or 0),
+            "published": str(v.get("published") or ""), "d3": str(v.get("d3") or ""),
+            "evicted_ok": bool(ok_map.get(vid)),
+            "joined": joined.get(vid) or {},
+            "diagnosis": {"moa": str(d.get("moa") or ""), "mark": str(d.get("mark") or "")},
+        })
+    candidates = [str(x) for x in ((review or {}).get("merged") or [])][:3]
+    active_guidance = {}
+    for ch_key in channels:
+        row = None
+        if G is not None:
+            try:
+                row = G.active(db, ch_key)
+            except Exception:  # noqa: BLE001
+                row = None
+        if isinstance(row, dict) and row:
+            active_guidance[ch_key] = {
+                "version": int(row.get("version") or 0),
+                "applied_at": str(row.get("applied_at") or "")[:10],
+                "items": [{"scope": str(it.get("scope") or ""), "action": str(it.get("action") or "")[:120]}
+                          for it in (row.get("items") or []) if isinstance(it, dict)],
+            }
+        else:
+            active_guidance[ch_key] = {"version": 0, "items": []}
+    payload = {"run_date": rd, "evicted": evicted_payload, "candidates": candidates, "active_guidance": active_guidance}
+    payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))   # 공백 없는 직렬화(멱등 LIKE 의존)
+    names = list(dict.fromkeys([e["channel_name"] for e in evicted_payload if e.get("channel_name")]))
+    title = f"[퇴출 평가] {rd} — D+3 퇴출 {len(evicted_payload)}편 ({', '.join(names)[:60]})"[:180]
+    desc = ("[퇴출 영상 뮤즈 평가 — " + rd + " D+3 자동 정리 (집 서버 워커)]\n"
+            "[MUSE_EVICT] " + payload_json)
+    rows = db.q(
+        "insert into public.tasks (title, description, status, assignee, created_by) values ("
+        + lit(title) + ", " + lit(desc) + ", 'pending', '모아', "
+        "(select representative_user_id from app_private.settings where singleton)) returning id::text as id")
+    task_id = str(rows[0]["id"]) if isinstance(rows, list) and rows and isinstance(rows[0], dict) else ""
+    if task_id:
+        try:
+            db.q("insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, details) values ("
+                 + lit(task_id) + "::uuid, 'created', null, 'pending', 'system', "
+                 + lit(json.dumps({"source": "handle_ledger", "mode": "muse_evict", "run_date": rd},
+                                  ensure_ascii=False)) + "::jsonb)")
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"퇴출 평가 task_events 기록 실패: {str(error)[:120]}")
+    return {"ok": True, "task_id": task_id, "run_date": rd, "channels": channels}
