@@ -517,13 +517,15 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
         if sourcing.get("required") and not sourcing.get("pass"):
             reasons.append(sourcing.get("reason") or "소싱 규칙 미충족")
 
-    # ②-c 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 하드 게이트. 최근 편과 같은 종류면 차단.
+    # ②-c 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 하드 게이트(2026-12-24: 전체 공개 이력 기준으로 확대).
+    #   전 종 소진 뒤의 LRU 재사용 1종은 produce_video가 job["recent_chart_types"]에서 빼고 넘긴다(job.get("chart_reuse")=True) — 그 경우만 같은 종류라도 통과.
     if channel_key == "nyunkkambbak" and str(job.get("chart_type") or "").strip():
         _ct = str(job.get("chart_type")).strip()
         _recent = [str(x) for x in (job.get("recent_chart_types") or []) if str(x).strip()]
-        checks["chart_type"] = {"pass": _ct not in _recent, "chart_type": _ct, "recent": _recent}
+        checks["chart_type"] = {"pass": _ct not in _recent, "chart_type": _ct, "recent": _recent,
+                                "reuse": bool(job.get("chart_reuse"))}
         if _ct in _recent:
-            reasons.append(f"착시 도표 종류 중복 — 최근 편과 같은 chart_type({_ct}) · 최근 {', '.join(_recent)}")
+            reasons.append(f"착시 도표 종류 중복 — 이전에 이미 쓴 chart_type({_ct}) · 사용 이력 {', '.join(_recent)}")
 
     base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
             "topic": str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:150],
