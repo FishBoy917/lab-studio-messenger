@@ -501,7 +501,7 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     rid8 = review_id[:8]
     ch_short = short_name(ch_key or meta.get("key") or "vector")   # 2026-12-22 대표님 지시: 짧은 채널명(등대/벡터/…)
     try:
-        # 2026-12-22: 검수 통과(pending) 때 만든 대기 슬롯(mp4-wait-<rid8>) 정리 — 승인·업로드 뒤 dyn-pub/dyn-promo 로 이어진다
+        # 2026-12-22: 검수 통과(pending) 때 만든 대기 슬롯(mp4-wait-<rid8>) 정리 — 승인·업로드 뒤 dyn-promo 로 이어진다
         db.q("update public.schedule_plan set enabled = false, updated_at = now() "
              "where slot_key = " + lit("mp4-wait-" + rid8) + " and enabled")
         if pub_dt:
@@ -524,10 +524,9 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
                     "detail = excluded.detail, category = excluded.category, enabled = true, updated_at = now()"
                 )
 
-            _dyn_row("dyn-pub-" + rid8, pub_dt, "공개", ch_short, {"role": "publish"})
             if promo_dt:
                 _dyn_row("dyn-promo-" + rid8, promo_dt, "홍보", ch_short + "(홍보)", {"role": "promo"})
-            slot_key = "dyn-pub-" + rid8
+            slot_key = ("dyn-promo-" + rid8) if promo_dt else ""
             src_slot = str(row.get("slot_key") or "")
             src_date = str(row.get("run_date") or run_date)
             if src_slot and src_date and src_date != "None":
@@ -535,8 +534,7 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
                     "update public.schedule_runs set evidence = coalesce(evidence, '{}'::jsonb) || "
                     + _jsonb({"mp4_review_id": review_id, "upload_video_id": video_id, "youtube_id": video_id,
                               "upload_url": upload.get("url") or "", "publish_at": upload.get("publish_at") or "",
-                              "dyn_publish_slot": slot_key,
-                              "dyn_promo_slot": ("dyn-promo-" + rid8) if promo_dt else ""})
+                              "dyn_promo_slot": slot_key})
                     + ", updated_at = now() where slot_key = " + lit(src_slot) + " and run_date = " + lit(src_date)
                     + "::date and attempt = 1"
                 )
