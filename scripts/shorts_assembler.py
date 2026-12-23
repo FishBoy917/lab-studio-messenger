@@ -192,6 +192,8 @@ class Scene:
     sub: str = ""
     head: str = ""
     deal: str = ""
+    crop_mode: str = ""          # 2026-12-24 N10 — 장면별 크롭(pad | center | pad_full), 빈 값이면 CLI 기본
+    no_subtitle: bool = False    # 카드·공식 장면 자막 끄기(카드 출처와 겹침 방지)
     # 채워지는 값
     audio: Path | None = None
     audio_len: float = 0.0
@@ -220,6 +222,9 @@ class Project:
     motion_zoom: float | None = None
     footer: dict | None = None
     cta: dict | None = None
+    sub_max_lines: int = 3       # 2026-12-24 N10 — 자막 최대 줄 수(등대·벡터 2줄)
+    sub_min_font: int = 48       # 이 크기 밑으로는 자동 축소하지 않고 검증 실패로 반환
+    sub_max_chars: int = 0       # 한 줄 최대 글자 수(0 = 제한 없음 · 등대 16 · 벡터 18)
     scenes: list[Scene] = field(default_factory=list)
 
 
@@ -252,6 +257,9 @@ def load_project(args: argparse.Namespace) -> Project:
         motion_zoom=(float(raw["motion_zoom"]) if raw.get("motion_zoom") is not None else None),
         footer=(raw.get("footer") if isinstance(raw.get("footer"), dict) else None),
         cta=(raw.get("cta") if isinstance(raw.get("cta"), dict) else None),
+        sub_max_lines=int(raw.get("sub_max_lines") or 3),
+        sub_min_font=int(raw.get("sub_min_font") or 48),
+        sub_max_chars=int(raw.get("sub_max_chars") or 0),
     )
     base = Path(args.script).resolve().parent
     for i, s in enumerate(raw.get("scenes") or []):
@@ -275,6 +283,8 @@ def load_project(args: argparse.Namespace) -> Project:
             sub=str(s.get("sub") or ""),
             head=str(s.get("head") or ""),
             deal=str(s.get("deal") or ""),
+            crop_mode=str(s.get("crop_mode") or ""),
+            no_subtitle=bool(s.get("no_subtitle")),
         ))
     if not p.scenes:
         die("scenes 가 비어 있습니다.")
@@ -431,21 +441,26 @@ def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDr
 
 
 def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[int, int, int],
-                    max_lines: int = 3) -> None:
+                    max_lines: int = 3, min_font: int = 48, max_chars: int = 0) -> bool:
+    """자막 블록 — 2026-12-24 N10: min_font 밑으로 자동 축소하지 않는다. 줄 수·한 줄 글자 수에 안 맞으면 False(검증 실패)."""
     if not text.strip():
-        return
+        return True
     w, h = img.size
     max_w = w - SAFE_LEFT - SAFE_RIGHT
     draw = ImageDraw.Draw(img)
     size = 84
     lines: list[str] = []
     font: ImageFont.FreeTypeFont | None = None
-    while size >= 48:
+    fits = False
+    while size >= int(min_font):
         font = ImageFont.truetype(font_path, size)
         lines = wrap_text(text, font, max_w, draw)
-        if len(lines) <= max_lines:
+        if len(lines) <= max_lines and (not max_chars or all(len(x) <= int(max_chars) for x in lines)):
+            fits = True
             break
         size -= 4
+    if not fits:
+        return False
     assert font is not None
     line_h = int(size * 1.28)
     block_h = line_h * len(lines)
@@ -471,6 +486,7 @@ def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[i
         y += line_h
 
     # 2026-12-20(대표님): 자막 아래 노란 강조 밑줄 제거
+    return True
 
 
 def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
@@ -487,7 +503,7 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
     for i, sc in enumerate(scenes):
         if sc.image:
             src = Image.open(sc.image).convert("RGB")
-            bg = cover(src, width, height)
+            bg = cover(src, width, height, sc.crop_mode or "pad")
             if src.size[0] < width or src.size[1] < height:
                 bg = bg.filter(ImageFilter.GaussianBlur(1.2))
             veil = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -517,7 +533,9 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
             d.text((tx + 1, ty + 2), channel, font=f, fill=(0, 0, 0, 70))
             d.text((tx, ty), channel, font=f, fill=(255, 255, 255, 252))
 
-        draw_text_block(img, sc.text, font_path, accent)
+        if not sc.no_subtitle and not draw_text_block(img, sc.text, font_path, accent, p.sub_max_lines,
+                                                     p.sub_min_font, p.sub_max_chars):
+            die(f"자막 검증 실패 — 장면 {i + 1} 자막이 {p.sub_max_lines}줄·{p.sub_min_font}px·한 줄 {p.sub_max_chars}자 안에 안 들어갑니다: {sc.text[:40]!r}")
         frame = work / f"frame_{i:02d}.png"
         img.convert("RGB").save(frame, "PNG")
         sc.frame = frame
@@ -638,6 +656,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--srt", action="store_true", help="옆에 .srt 자막도 남긴다")
     ap.add_argument("--motion", action="store_true", help="약한 줌(움직임)을 넣는다(F6 정지 화면 방지)")
     ap.add_argument("--lufs", type=float, default=None, help="라우드니스 목표 LUFS (단일 패스 loudnorm, TP -1.5/LRA 10)")
+    ap.add_argument("--crop-mode", dest="crop_mode", default=None, choices=["pad", "center", "pad_full"],
+                    help="장면 기본 크롭 모드(장면별 crop_mode 가 있으면 그쪽 우선)")
+    ap.add_argument("--sub-max-lines", dest="sub_max_lines", type=int, default=None, help="자막 최대 줄 수")
+    ap.add_argument("--sub-min-font", dest="sub_min_font", type=int, default=None, help="자막 최소 글자 크기(미달이면 검증 실패)")
+    ap.add_argument("--sub-max-chars", dest="sub_max_chars", type=int, default=None, help="자막 한 줄 최대 글자 수(0=제한 없음)")
+    ap.add_argument("--no-motion", action="store_true", help="줌 모션 끄기(카드·공식 장면 중심 영상)")
     args = ap.parse_args(argv)
 
     need_tool("ffmpeg")
@@ -646,6 +670,15 @@ def main(argv: list[str] | None = None) -> int:
     font_path = pick_font(args.font)
 
     p = load_project(args)
+    if args.crop_mode:
+        for sc in p.scenes:
+            sc.crop_mode = sc.crop_mode or args.crop_mode
+    if args.sub_max_lines is not None:
+        p.sub_max_lines = max(1, int(args.sub_max_lines))
+    if args.sub_min_font is not None:
+        p.sub_min_font = max(16, int(args.sub_min_font))
+    if args.sub_max_chars is not None:
+        p.sub_max_chars = max(0, int(args.sub_max_chars))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -664,7 +697,8 @@ def main(argv: list[str] | None = None) -> int:
     render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
-    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, motion=args.motion, motion_zoom=p.motion_zoom)
+    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume,
+                motion=(args.motion and not args.no_motion), motion_zoom=p.motion_zoom)
 
     if args.lufs is not None:
         ff = need_tool("ffmpeg")
