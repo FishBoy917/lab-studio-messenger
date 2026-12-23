@@ -16,6 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.chdir(HERE)
+os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"   # 기존 골든(인물 실사 혼합) 검증은 photo_mixed 모드로
 
 import mw_news_handoff as M  # noqa: E402
 
@@ -290,6 +291,34 @@ try:
     check("sweep_undetected: skipped(undetected_expired) 기록", any("undetected_expired" in x for x in sdb.sqls))
 except Exception as err:  # noqa: BLE001
     check("sweep_undetected 실행", False, str(err)[:160])
+
+# 15) 2026-12-24 A안 — card_only 모드(기본): 인물 실사 없이 전 장면 card 로 정리 · card_facts 필수 · official 조건
+os.environ["NEWS_VISUAL_MODE"] = "card_only"
+co_lh = json.loads(LH_EXAMPLE)
+cv, co = M.validate_and_fix(co_lh, {"key": "lighthouse"}, None, _handoff(LH_EXAMPLE))
+check("card_only 등대: 전 장면 card 정리", cv == "ok" and [s["shot"] for s in co["scenes"]] == ["card"] * 4, str(co)[:120])
+check("card_only 등대: reuse_of 전부 0", cv == "ok" and [s["reuse_of"] for s in co["scenes"]] == [0, 0, 0, 0])
+co_vt = json.loads(VT_EXAMPLE)
+co_vt["card_facts"] = ["수수료 100원 인상", "정산 격주 단위 변경", "배민·쿠팡이츠 동일 기준"]
+vv, vo = M.validate_and_fix(co_vt, {"key": "vector"}, None, _handoff(VT_EXAMPLE))
+check("card_only 벡터: 전 장면 card 정리", vv == "ok" and [s["shot"] for s in vo["scenes"]] == ["card"] * 3, str(vo)[:120])
+nf = json.loads(VT_EXAMPLE)
+nf["card_facts"] = []
+nv, no = M.validate_and_fix(nf, {"key": "vector"}, None, _handoff(VT_EXAMPLE))
+check("card_only: card_facts 없음 → skip", nv == "skip" and "card_facts" in str(no), str(no)[:80])
+offc = json.loads(LH_EXAMPLE)
+offc["scenes"][1]["shot"] = "official"
+offc["scenes"][1]["image_url"] = "https://www.mohw.go.kr/img/poster.jpg"
+offc_h = _handoff(LH_EXAMPLE)
+offc_h["source"] = {**(offc_h.get("source") or {}), "official_image_url": "https://www.mohw.go.kr/img/poster.jpg"}
+ov2, oo2 = M.validate_and_fix(offc, {"key": "lighthouse"}, None, offc_h)
+check("card_only: official_image_url 있으면 ② official 유지", ov2 == "ok" and [s["shot"] for s in oo2["scenes"]] == ["card", "official", "card", "card"], str(oo2)[:120])
+offc2 = json.loads(LH_EXAMPLE)
+offc2["scenes"][1]["shot"] = "official"
+offc2["scenes"][1]["image_url"] = "https://www.mohw.go.kr/img/poster.jpg"
+ov3, oo3 = M.validate_and_fix(offc2, {"key": "lighthouse"}, None, _handoff(LH_EXAMPLE))
+check("card_only: official_image_url 없으면 card 로 정리", ov3 == "ok" and oo3["scenes"][1]["shot"] == "card", str(oo3)[:120])
+os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"
 
 if fails:
     print("FAIL")
