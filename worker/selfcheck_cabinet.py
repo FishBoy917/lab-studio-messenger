@@ -324,6 +324,81 @@ def test_download_images():
     check("download_images", ok1 and ok2 and ok3,
           f"result1={result1} result2={result2} result3={result3}")
 
+def test_image_error_kinds():
+    """9b. download_images 이미지 오류 영구/일시 분류 — DNS·404 영구 / 503·타임아웃 일시 / 부분 일시 보류"""
+    import socket
+    import urllib.error
+    temp_dir = tempfile.mkdtemp()
+    temp_hub = Path(temp_dir) / "hub-img"
+    temp_hub.mkdir()
+    row = {"page_id": "pidkind-0000-0000-0000-000000000000",
+           "image_urls": ["https://www.hdbucket.com/a.jpg", "https://exp.enuri.com/b.jpg"]}
+    good_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 5000
+
+    def run(fetch_fn):
+        with patch.object(C, "__file__", str(Path(temp_dir) / "worker" / "mw_cabinet.py")):
+            return C.download_images(row, fetch=fetch_fn)
+
+    # ① DNS 실패(도메인 없음) 2장 → 영구 오류 · transient=False
+    def dns_fetch(url):
+        raise urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+    r1 = run(dns_fetch)
+    ok1 = (r1["transient"] is False and "이미지 주소 접속 불가" in r1["reason"]
+           and len(r1["permanent_failed"]) == 2 and "도메인 없음(DNS 실패)" in r1["reason"])
+
+    # ② HTTP 404 → 영구 오류
+    def fetch_404(url):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+    r2 = run(fetch_404)
+    ok2 = (r2["transient"] is False and "HTTP 404" in r2["reason"])
+
+    # ③ HTTP 503 → 일시 오류
+    def fetch_503(url):
+        raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+    r3 = run(fetch_503)
+    ok3 = (r3["transient"] is True and "일시 오류" in r3["reason"])
+
+    # ④ 타임아웃 → 일시 오류
+    def fetch_timeout(url):
+        raise urllib.error.URLError(socket.timeout("timed out"))
+    r4 = run(fetch_timeout)
+    ok4 = (r4["transient"] is True)
+
+    # ⑤ DNS + 503 혼합 → 일시 오류(하나라도 있으면 다음 실행 재시도)
+    def fetch_mixed(url):
+        if "hdbucket" in url:
+            raise urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+        raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+    r5 = run(fetch_mixed)
+    ok5 = (r5["transient"] is True and len(r5["permanent_failed"]) == 1 and len(r5["transient_failed"]) == 1)
+
+    # ⑥ 1장 성공 + 1장 503 → 일부 일시 오류(보류) / 1장 성공 + 1장 DNS → 이미지 부족(영구 탈락)
+    def fetch_partial_503(url):
+        if "hdbucket" in url:
+            return good_jpg
+        raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+    r6 = run(fetch_partial_503)
+    ok6a = (r6["transient"] is True and "일부 일시 오류" in r6["reason"]
+            and len(r6["paths"]) == 1 and len(r6["transient_failed"]) == 1)
+
+    def fetch_partial_dns(url):
+        if "hdbucket" in url:
+            return good_jpg
+        raise urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+    r7 = run(fetch_partial_dns)
+    ok6b = (r7["transient"] is False and "이미지 부족" in r7["reason"])
+
+    # ⑦ 기존 ConnectionError → 일시 오류 유지
+    def fetch_conn(url):
+        raise ConnectionError("Network failed")
+    r8 = run(fetch_conn)
+    ok7 = (r8["transient"] is True)
+
+    check("image_error_kinds", ok1 and ok2 and ok3 and ok4 and ok5 and ok6a and ok6b and ok7,
+          f"r1={r1.get('reason')} r2={r2.get('reason')} r3={r3.get('reason')} r4={r4.get('transient')} "
+          f"r5={r5.get('transient')} r6={r6.get('reason')} r7={r7.get('reason')}")
+
+
 def test_recheck_price_stock():
     """10. recheck_price_stock: ok/가격 변동/품절/uncertain/transient (실제 래퍼 모양)"""
     row = {
@@ -467,45 +542,49 @@ def test_checkout():
 
     def _run(cands, recheck=None, download=None, exclude=None):
         rejected = []
+        notified = []
         def mark_rej(page_id, reason=""):
             rejected.append((page_id, reason))
+        def fake_notify(ch, rej=None, dfr=None, td=None):
+            notified.append((ch, list(rej or []), list(dfr or [])))
         with patch.object(C, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
              patch.object(C, "pick_ready", _pick(cands)), \
              patch.object(C, "recheck_price_stock", recheck or _ok_recheck), \
              patch.object(C, "download_images", download or (lambda row, limit=4, fetch=None: DL_OK)), \
              patch.object(C, "mark_rejected", mark_rej), \
+             patch.object(C, "_notify_restock", fake_notify), \
              patch.object(C, "mark_used") as mk_used:
             res = C.checkout("comma", today, exclude_page_ids=exclude)
-            return res, rejected, mk_used.called
+            return res, rejected, mk_used.called, notified
 
     # A) 후보1 품절(certain) → mark_rejected · 후보2 정상 → fields 반환 · mark_used 미호출
     def rej_p1(row, tool=None, tolerance_pct=10):
         if row["page_id"] == "p1":
             return {"ok": False, "verdict": "out_of_stock", "reason": "품절 — 판매처 페이지에서 품절 확인"}
         return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
-    resA, rejA, muA = _run([_row("p1", "품절 상품"), _row("p2", "정상 상품")], recheck=rej_p1)
+    resA, rejA, muA, nA = _run([_row("p1", "품절 상품"), _row("p2", "정상 상품")], recheck=rej_p1)
     okA = (resA["ok"] is True and resA["row"]["page_id"] == "p2"
            and len(rejA) == 1 and rejA[0][0] == "p1"
            and len(resA["rejected"]) == 1 and muA is False
            and resA["fields"]["cabinet_page_id"] == "p2")
 
     # B) ±10% 안 가격 변동 → fields["price"]·row["price"]가 재확인 가격으로 갱신
-    resB, _, _ = _run([_row("p2", "정상 상품")],
+    resB, _, _, _ = _run([_row("p2", "정상 상품")],
                       recheck=lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": 10500})
     okB = (resB["ok"] is True and resB["fields"]["price"] == 10500 and resB["row"]["price"] == 10500)
 
     # B2) 국내 uncertain 통과(observed_price=None) → ok·row 가격 불변 (checkout L881 truthy 가드)
-    resB2, rejB2, _ = _run([_row("p2", "정상 상품")],
+    resB2, rejB2, _, _ = _run([_row("p2", "정상 상품")],
                            recheck=lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": None, "match_confidence": "uncertain"})
     okB2 = (resB2["ok"] is True and resB2["row"]["price"] == 10000 and resB2["fields"]["price"] == 10000 and rejB2 == [])
 
     # C) recheck transient → mark_rejected 없이 ok=False reason="transient"
-    resC, rejC, _ = _run([_row("p1", "x")],
+    resC, rejC, _, nC = _run([_row("p1", "x")],
                          recheck=lambda row, tool=None, tolerance_pct=10: {"ok": False, "verdict": "transient", "reason": "가격·재고 확인 실패"})
     okC = (resC["ok"] is False and resC["reason"] == "transient" and resC["failure_class"] == "transient" and rejC == [])
 
     # D) 이미지 전부 네트워크 실패 → mark_rejected 없이 transient
-    resD, rejD, _ = _run([_row("p1", "x")],
+    resD, rejD, _, nD = _run([_row("p1", "x")],
                          download=lambda row, limit=4, fetch=None: {"ok": False, "transient": True, "reason": "이미지 다운로드 일시 오류 — 2장 모두 실패", "paths": []})
     okD = (resD["ok"] is False and resD["reason"] == "transient" and rejD == [])
 
@@ -514,15 +593,15 @@ def test_checkout():
         if row["page_id"] == "p1":
             return {"ok": False, "transient": False, "reason": "이미지 부족 — 1장 확보(최소 2장)", "paths": []}
         return DL_OK
-    resE, rejE, _ = _run([_row("p1", "x"), _row("p2", "y")], download=dl_short)
+    resE, rejE, _, _ = _run([_row("p1", "x"), _row("p2", "y")], download=dl_short)
     okE = (resE["ok"] is True and resE["row"]["page_id"] == "p2" and len(rejE) == 1 and rejE[0][0] == "p1")
 
     # F) 후보 없음 → cabinet_empty
-    resF, _, _ = _run([])
+    resF, _, _, _ = _run([])
     okF = (resF["ok"] is False and resF["reason"] == "cabinet_empty" and resF["failure_class"] == "permanent")
 
     # G) exclude_page_ids로 넘긴 id는 다시 꺼내지 않음
-    resG, _, _ = _run([_row("p1", "x"), _row("p2", "y")], exclude=["p1"])
+    resG, _, _, _ = _run([_row("p1", "x"), _row("p2", "y")], exclude=["p1"])
     okG = (resG["ok"] is True and resG["row"]["page_id"] == "p2")
 
     # H) _CHECKOUT_LOCK 직렬성 — 스레드 2개 동시 호출 시 한 번에 하나만 진입
@@ -537,7 +616,8 @@ def test_checkout():
          patch.object(C, "pick_ready", _pick([_row("p2", "y")])), \
          patch.object(C, "recheck_price_stock", slow), \
          patch.object(C, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
-         patch.object(C, "mark_rejected"):
+         patch.object(C, "mark_rejected"), \
+         patch.object(C, "_notify_restock", lambda *a, **k: {}):
         ths = [threading.Thread(target=lambda: C.checkout("comma", today)) for _ in range(2)]
         for t in ths:
             t.start()
@@ -966,6 +1046,7 @@ def main():
         test_parse_shipping_detail,
         test_row_to_job_fields,
         test_download_images,
+        test_image_error_kinds,
         test_recheck_price_stock,
         test_tool_payload_unit,
         test_checkout,
