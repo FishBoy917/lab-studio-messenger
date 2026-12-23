@@ -915,13 +915,6 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
 # P1-1c additions start here
 _CHECKOUT_LOCK = threading.RLock()
 
-def _notify_restock(channel, rejected, deferred, today):
-    """뮤즈 재입고 요청을 시도한다(중복 방지는 mw_restock에서 처리)."""
-    from mw_core import log
-    if rejected or deferred:
-        log("INFO", f"캐비넷 출고 후 재입고 요청: {channel} {today} 탈락 {len(rejected)}건 보류 {len(deferred)}건")
-    return True
-
 def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6) -> dict:
     """Check out a product from the cabinet with thread-safe locking.
     
@@ -950,9 +943,7 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
     result = None
 
     def _done(res):
-        """락을 놓은 뒤 호출한다 — 탈락·보류·출고 실패가 있으면 뮤즈 재입고 요청(중복 방지는 mw_restock)을 시도하고 결과를 돌려준다."""
-        if res.get("rejected") or res.get("deferred") or not res.get("ok"):
-            _notify_restock(channel, res.get("rejected") or [], res.get("deferred") or [], today)
+        """락을 놓은 뒤 호출한다 — 탈락·보류·출고 실패가 있으면 결과를 돌려준다."""
         return res
 
     try:
