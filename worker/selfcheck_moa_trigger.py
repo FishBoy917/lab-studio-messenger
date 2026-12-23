@@ -815,6 +815,68 @@ def test_news_hash_stable():
     check("hash 안정: 본문 변동 → False + 해시 갱신", s4 is False and e.get("hash_at") == M._iso(now + timedelta(seconds=25)))
 
 
+
+def test_news_recall_20min():
+    """N5b. 20분 무응답 → 노션 댓글 1회 + 큐 0일 때만 재신호 · recalled=true · 중복 없음"""
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"news:task:7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b": _news_entry(now, sent_min=25, deadline_min=35)}}
+    ps = _news_patches(state)
+    with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7], ps[8], ps[9], \
+         patch.object(M, "_notion_comment") as mc, patch.object(M, "github_get_queue", return_value="0"), \
+         patch.object(M, "github_put_queue") as mp:
+        res = M.process_once(NewsDB(), now=now, dry=False)
+        e = state["seen"]["news:task:7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b"]
+        check("news 20분: 댓글 1회", mc.call_count == 1 and mc.call_args[0][0] == "blk-n1")
+        check("news 20분: queue 0→1 재신호", mp.call_count == 1 and mp.call_args[0][0] == "1")
+        check("news 20분: recalled 플래그·결과", e.get("recalled") is True and res.get("news_recalled") == [e["key"]])
+        M.process_once(NewsDB(), now=now + timedelta(minutes=1), dry=False)
+        check("news 20분: 재호출 중복 없음", mc.call_count == 1)
+
+
+def test_news_timeout_skip():
+    """N5b. ready_at 없이 마감 경과 → timeout skipped(mark_skipped 1회) · 상태 skipped"""
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=M.KST)
+    key = "news:task:7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b"
+    state = {"baseline_done": True, "seen": {key: _news_entry(now, sent_min=61, deadline_min=-1)}}
+    ps = _news_patches(state)
+    with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7], ps[8], ps[9], \
+         patch.object(M, "_notion_comment"), patch("mw_news_handoff.mark_skipped") as mskip:
+        res = M.process_once(NewsDB(), now=now, dry=False)
+        e = state["seen"][key]
+        check("news timeout: mark_skipped('timeout') 1회", mskip.call_count == 1 and mskip.call_args[0][2] == "timeout",
+              str(mskip.call_args)[:160] if mskip.call_count else "")
+        check("news timeout: state=skipped · 결과 목록", e.get("state") == "skipped" and e["key"] in (res.get("news_skipped") or []))
+        check("news timeout: timeouts 목록에도 기록", e["key"] in (res.get("timeouts") or []))
+
+
+def test_news_stale_slot():
+    """N5b. slot 상태인데 슬롯 날짜가 지나고 schedule_runs 행 0 → slot_not_run skipped 1회"""
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=M.KST)
+    key = "news:task:7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b"
+    ent = _news_entry(now, state="slot", news_slot_key="muse-news-7f3a9c2e", slot_date="2026-12-23", notified=True)
+    state = {"baseline_done": True, "seen": {key: ent}}
+    ps = _news_patches(state)
+    with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7], ps[8], ps[9], \
+         patch.object(M, "_notion_comment"), patch("mw_news_handoff.mark_skipped") as mskip:
+        M.process_once(NewsDB(), now=now, dry=False)
+        check("news 스테일 슬롯: slot_not_run 마감", mskip.call_count == 1 and mskip.call_args[0][2] == "slot_not_run"
+              and ent.get("state") == "skipped" and ent.get("slot_settled") is True,
+              str(mskip.call_args)[:120] if mskip.call_count else str(ent)[:120])
+
+
+def test_news_state_atomic():
+    """N5a. 상태 파일 원자적 쓰기(.bak 보존) · 본 파일이 깨지면 .bak 복구"""
+    p = _tmp_state()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with patch.object(M, "_state_path", return_value=p):
+        M._save_state({"seen": {"a": 1}})
+        M._save_state({"seen": {"a": 2}})
+        check("state: .bak 생존", p.with_name(p.name + ".bak").exists())
+        p.write_text("{broken", encoding="utf-8")
+        recovered = M._load_state()
+        check("state: 깨진 본 파일 → .bak 복구", isinstance(recovered, dict) and recovered.get("seen") == {"a": 1}, str(recovered)[:80])
+
+
 def main():
     tests = [
         test_allocate_task_no,
@@ -845,6 +907,12 @@ def main():
         test_evict_timeout_60,
         test_evict_late_reply,
         test_evict_sweep_undetected,
+        test_news_payload_and_instruction,
+        test_news_hash_stable,
+        test_news_recall_20min,
+        test_news_timeout_skip,
+        test_news_stale_slot,
+        test_news_state_atomic,
     ]
 
     for test in tests:
