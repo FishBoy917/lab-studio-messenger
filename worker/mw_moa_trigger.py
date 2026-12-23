@@ -51,6 +51,13 @@ _REVIEW_SQL = (
     "and created_at>now()-interval '15 minutes' "
     "order by created_at limit 20"
 )
+_RESTOCK_SQL = (
+    "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
+    "from public.tasks where assignee='모아' and status in ('pending','in_progress') "
+    "and description like '%[CABINET_RESTOCK]%' "
+    "and created_at>now()-interval '24 hours' "
+    "order by created_at limit 20"
+)
 
 _EVICT_SQL = (
     "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
@@ -476,6 +483,10 @@ def fetch_review_tasks(db):
     return _q_rows(db, _REVIEW_SQL)
 
 
+def fetch_restock_tasks(db):
+    return _q_rows(db, _RESTOCK_SQL)
+
+
 def fetch_evict_tasks(db):
     return _q_rows(db, _EVICT_SQL)
 
@@ -577,6 +588,10 @@ def _on_sourcing():
 
 def _on_review():
     return _env("MOA_TRIGGER_ON_REVIEW", "1").lower() not in ("0", "false", "no", "off")
+
+
+def _on_restock():
+    return _env("MOA_TRIGGER_ON_RESTOCK", "1").lower() not in ("0", "false", "no", "off")
 
 
 # ---------------------------------------------------------------- 증거 첨부 (2026-12-22)
