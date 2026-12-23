@@ -943,7 +943,9 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
     result = None
 
     def _done(res):
-        """락을 놓은 뒤 호출한다 — 탈락·보류·출고 실패가 있으면 결과를 돌려준다."""
+        """락을 놓은 뒤 호출한다 — 탈락·보류·출고 실패가 있으면 뮤즈 재입고 요청(중복 방지는 mw_restock)을 시도하고 결과를 돌려준다."""
+        if res.get("rejected") or res.get("deferred") or not res.get("ok"):
+            _notify_restock(channel, res.get("rejected") or [], res.get("deferred") or [], today)
         return res
 
     try:
@@ -966,12 +968,24 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                     break
                 
                 if not row:
-                    return {
-                        "ok": False,
-                        "reason": "cabinet_empty",
-                        "rejected": rejected,
-                        "failure_class": "permanent"
-                    }
+                    if deferred:      # 남은 후보가 일시 오류로 보류됐을 뿐 → 다음 실행에서 재시도(transient)
+                        result = {
+                            "ok": False,
+                            "reason": "transient",
+                            "failure_class": "transient",
+                            "rejected": rejected,
+                            "deferred": deferred,
+                            "detail": {"deferred": deferred}
+                        }
+                    else:
+                        result = {
+                            "ok": False,
+                            "reason": "cabinet_empty",
+                            "rejected": rejected,
+                            "deferred": deferred,
+                            "failure_class": "permanent"
+                        }
+                    break
                 
                 exclude.add(row["page_id"])
                 
@@ -983,15 +997,16 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                             mark_rejected(row["page_id"], price_check["reason"])
                         except Exception as e:
                             print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
-                        rejected.append({"page_id": row["page_id"], "reason": price_check["reason"]})
+                        rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                         "link": row.get("link") or "", "reason": price_check["reason"]})
                         continue
                     elif price_check["verdict"] == "transient":
-                        return {
-                            "ok": False,
-                            "reason": "transient",
-                            "failure_class": "transient",
-                            "detail": price_check
-                        }
+                        # 일시 오류(타임아웃·5xx 등) → 이 후보는 상태 '대기' 유지(보류)하고 다음 후보로
+                        reason = price_check.get("reason") or "가격·재고 확인 일시 오류"
+                        deferred.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                         "link": row.get("link") or "", "stage": "recheck", "reason": reason})
+                        print(f"WARN: 캐비넷 출고 보류 — {row.get('title') or row['page_id']} · recheck · {str(reason)[:120]}")
+                        continue
                 
                 # Update price if recheck found a valid different price
                 if price_check["ok"] and price_check["observed_price"] and price_check["observed_price"] != row["price"]:
@@ -1001,23 +1016,24 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                 img_result = download_images(row, fetch=fetch)
                 if not img_result["ok"]:
                     if img_result["transient"]:
-                        return {
-                            "ok": False,
-                            "reason": "transient",
-                            "failure_class": "transient",
-                            "detail": img_result
-                        }
+                        # 일시 오류(타임아웃·5xx 등) → 보류(상태 '대기' 유지)하고 다음 후보로
+                        reason = img_result.get("reason") or "이미지 다운로드 일시 오류"
+                        deferred.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                         "link": row.get("link") or "", "stage": "images", "reason": reason})
+                        print(f"WARN: 캐비넷 출고 보류 — {row.get('title') or row['page_id']} · images · {str(reason)[:120]}")
+                        continue
                     else:
                         try:
                             mark_rejected(row["page_id"], img_result["reason"])
                         except Exception as e:
                             print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
-                        rejected.append({"page_id": row["page_id"], "reason": img_result["reason"]})
+                        rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                         "link": row.get("link") or "", "reason": img_result["reason"]})
                         continue
                 
                 # Convert to job fields
                 fields = row_to_job_fields(row, img_result["paths"])
-                return {
+                result = {
                     "ok": True,
                     "fields": fields,
                     "row": {
@@ -1030,23 +1046,56 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                         "valid_until": row["valid_until"]
                     },
                     "rejected": rejected,
+                    "deferred": deferred,
                     "reason": ""
                 }
+                break
             
-            return {
-                "ok": False,
-                "reason": "max_tries_reached",
-                "rejected": rejected,
-                "failure_class": "permanent"
-            }
+            else:                 # max_tries 전부 시도(전부 탈락·보류) 또는 후보 없음 → break 없이 끝남
+                if deferred:          # 시도 상한(기본 6건)까지 모두 일시 오류로 보류 → 다음 실행에서 재시도
+                    result = {
+                        "ok": False,
+                        "reason": "transient",
+                        "failure_class": "transient",
+                        "rejected": rejected,
+                        "deferred": deferred,
+                        "detail": {"deferred": deferred}
+                    }
+                else:
+                    result = {
+                        "ok": False,
+                        "reason": "max_tries_reached",
+                        "rejected": rejected,
+                        "deferred": deferred,
+                        "failure_class": "permanent"
+                    }
     
     except Exception as e:
-        return {
+        result = {
             "ok": False,
             "reason": "transient",
             "failure_class": "transient",
+            "rejected": rejected,
+            "deferred": deferred,
             "detail": str(e)
         }
+
+    return _done(result)
+
+def _notify_restock(channel, rejected, deferred, today=None) -> dict:
+    """출고 탈락·보류·실패를 뮤즈 캐비넷 재입고 요청(mw_restock.request_restock)에 넘긴다.
+
+    판단(대기 5건 미만·같은 날 같은 채널 1회·하루 상한·08:00~09:30 조용한 시간)은 mw_restock 이 한다.
+    무슨 일이 있어도 checkout 결과를 막지 않는다(예외는 WARN 만).
+    """
+    try:
+        from mw_restock import request_restock
+        return request_restock(channel, rejected=rejected or [], deferred=deferred or [],
+                               source="checkout", today=today)
+    except Exception as error:  # noqa: BLE001
+        print(f"WARN: 캐비넷 재입고 요청 실패: {type(error).__name__}: {str(error)[:120]}")
+        return {}
+
 
 def _cli_main() -> int:
     """Handle --check CLI command."""
