@@ -17,6 +17,7 @@ from pathlib import Path
 
 from mw_core import KST, lit, log
 from mw_gemini import call_gemini_report, call_groq
+from mw_channel_config import commerce_mode
 
 SOURCE_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
 SOURCE_RETRY_MIN = 10          # 소싱 실패 후 같은 슬롯 재시도 간격(분)
@@ -393,6 +394,7 @@ def _assign_cabinet_product(db, slot_key: str, plan: dict, ch: str, today: str) 
             "shorts_type": fields.get("shorts_type") or "sale",
             "sourcing_evidence": fields.get("sourcing_evidence") or "",
             "margin_rate": fields.get("margin_rate"),
+            "commerce_mode": fields.get("commerce_mode") or commerce_mode(),   # 2026-12-24 CF: 출고 시점 기준 스냅샷
             "assign_source": "cabinet",
             "assigned_at": datetime.now(KST).isoformat(timespec="seconds"),
         }
