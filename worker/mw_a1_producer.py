@@ -783,7 +783,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     _cust_v = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
     _cust_v = [p for p in _cust_v if Path(p).is_file()]
     if _cust_v and not english:
-        vprompt = (
+        vprompt = _comma_vprompt(job, conf, target_sec, _hook, _cust_v, common) if _is_comma else (
             common + "\n조건:\n"
             + f"- 첨부한 실물 상품 실사 사진 {len(_cust_v)}장을 순서대로 1장씩 장면으로 쓴다(사진 {len(_cust_v)}장 ↔ 장면 {len(_cust_v)}개).\n"
             "- 각 장면의 text(24자 이내)·tts(40자 이내)는 그 순번 사진에 실제로 보이는 상품 모습·구성 + 상품 정보의 스펙만으로 써라. 사진에 없는 부품·배경·계절을 지어내지 마라.\n"
@@ -804,7 +804,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                     mv = re.search(r"\{.*\}", raw_v, re.S)
                     dv = json.loads(mv.group(0)) if mv else None
                     if (isinstance(dv, dict) and _validate_script(dv, english=english, conf=conf)
-                            and len(dv.get("scenes") or []) == len(_cust_v)):
+                            and len(dv.get("scenes") or []) == (4 if _is_comma else len(_cust_v))):
                         dv = {"title": str(dv.get("title") or topic)[:90], "scenes": dv["scenes"]}
                         if _has_hangul(dv["title"]):
                             return dv, f"gemini-vision:{vmodel}"
@@ -842,7 +842,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                     return {"title": title_val, "scenes": data["scenes"]}, "groq"
     except Exception as error:  # noqa: BLE001
         log("WARN", f"A1 대본 LLM 실패 → 템플릿 폴백: {str(error)[:160]}")
-    return _fallback_script(job, conf, target_sec), "template"
+    return (_comma_fallback_script(job, conf) if _is_comma else _fallback_script(job, conf, target_sec)), "template"
 
 
 def call_groq_safe(persona: str, prompt: str) -> str:
