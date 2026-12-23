@@ -39,6 +39,17 @@ SCENE_VISUAL = {"kind": "scene", "label": "장면 시각 자료(확보 이미지
 PRODUCT_VISUAL = {"kind": "product", "label": "실물 상품 사진/샘플",
                   "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"}
 
+# 2026-12-23 쉼표 2채널 원조 포맷 복원(4구간·리뷰어 화법·카드 레이아웃·+3Hz) — comma/commafinds 전용
+COMMA_FORMAT_CHANNELS = ("comma", "commafinds")
+_COMMON_COMMA_FORMAT = {
+    "style": "comma", "scenes": 4, "cues_per_scene": 2, "max_cue_chars": 12,
+    "pad": 0.16, "tail": 0.30, "motion_zoom": 1.045,
+    "card": 940, "card_x": 70, "card_y": 270, "badge_y": 92,
+    "footer_y": 1256, "cap_bottom": 1570, "cap_l": 62, "cap_r": 920, "cap_size": 84, "cap_min": 54,
+    "cta_affiliate": {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"},
+    "cta_resale": {"label": "구매 링크", "sub": "고정댓글", "chip": "구매 링크는 고정댓글"},
+}
+
 CHANNEL_CONFIG = {
     "comma": {
         "key": "comma", "name": "쉼표의자리", "name_en": "쉼표의자리", "label": "쉼표의자리",
@@ -46,6 +57,8 @@ CHANNEL_CONFIG = {
         "target": "요즘 검색·판매가 많은 인기 상품을 찾는 20~40대 — 품목 카테고리 제한 없음",
         "tone": "일상에 쓸모 있고 검색량·판매 지표가 검증된 인기 상품이며 실물 이미지로 상품이 확인돼야 pass.",
         "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
+        "pitch": "+3Hz",
+        "comma_format": {**_COMMON_COMMA_FORMAT, "footer_channel": "쉼표의자리 · 원룸 살림꿀템"},
         "bgm": "comma", "min_s": 16, "max_s": 20, "lufs": -15,
         "hashtags": ["#쉼표의자리", "#생활꿀템", "#자취꿀템", "#원룸살림"], "tags": [],
         "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": SHOP_COMMENT, "visual": PRODUCT_VISUAL,
@@ -64,6 +77,8 @@ CHANNEL_CONFIG = {
         "target": "가성비 좋은 직구 실용템을 찾는 20~40대 — 품목 카테고리 제한 없음",
         "tone": "일상에 쓸모 있고 검색량·판매 지표가 검증된 인기 상품이며 실물 이미지로 상품이 확인돼야 pass.",
         "voice": "ko-KR-SunHiNeural", "rate": "+12%", "accent": "#FFCE3C",
+        "pitch": "+3Hz",
+        "comma_format": {**_COMMON_COMMA_FORMAT, "footer_channel": "쉼표 직구템 · 중국 직구 살림템"},
         "bgm": "jikgu", "min_s": 16, "max_s": 20, "lufs": -15,
         "hashtags": ["#쉼표직구템", "#알리직구", "#직구꿀템", "#가성비템"], "tags": [],
         "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": SHOP_COMMENT, "visual": PRODUCT_VISUAL,
@@ -596,6 +611,12 @@ def short_name(key_or_name: str = "") -> str:
     return CHANNEL_SHORT_NAME.get(key) or CHANNEL_CONFIG[key]["name"]
 
 
+def comma_format(key_or_name: str = "") -> dict:
+    """쉼표 2채널 전용 포맷 설정 복사본(다른 채널·미지정은 {})."""
+    cfg = CHANNEL_CONFIG[channel_key(key_or_name)]
+    return dict(cfg.get("comma_format") or {})
+
+
 def image_policy(key_or_name: str = "") -> dict:
     """채널 이미지 정책 복사본(모르면 DEFAULT_CHANNEL)."""
     cfg = CHANNEL_CONFIG[channel_key(key_or_name)]
@@ -652,6 +673,26 @@ QM_TAIL = """[채널 QM 톤 기준] {qm_tone}
 {{"overall":"pass"|"fail","summary":"한두 문장 요약","items":{{"item1_playback":{{"pass":true,"evidence":"..","timestamps":[]}},"item2_duration":{{"pass":true,"observed_seconds":0,"evidence":".."}},"item3_subtitles":{{"pass":true,"evidence":".."}},"item4_voice":{{"pass":true,"evidence":".."}},"item5_first2s":{{"pass":true,"evidence":".."}},"item6_ending":{{"pass":true,"evidence":".."}},"item7_motion":{{"pass":true,"evidence":".."}},"item8_relevance":{{"pass":true,"evidence":".."}},"item9_visual_objects":{{"pass":true,"evidence":"..","timestamps":[]}},"item9b_scene_match":{{"pass":true,"evidence":"..","scenes":[{{"scene":1,"saw":"화면에 보인 것"}}]}},"item10_framing":{{"pass":true,"evidence":".."}},"item11_channel_tone":{{"pass":true,"evidence":".."}}}},"fatal_defects":[]}}
 """
 
+COMMA_QM_BLOCK = (
+    "\n[쉼표 2채널 전용 항목 — ⑫~⑰ · 위 [판정 규칙]의 ①~⑪ 에 더해 ⑫~⑰ 도 모두 pass 여야 overall=\"pass\" 이며, "
+    "아래 키를 items 객체 안에 추가해 판정하세요]\n"
+    "⑫ 첫 2초 가격+개수 훅: 첫 2초 안에 개수(또는 규격 수치)와 가격 숫자(예 '2개 12,370원')가 화면 자막과 첫 음성에 함께 나오는가? "
+    "상품 정보에 정가·할인 근거가 있을 때만 절약액·할인율도 첫 2초에 보이는가? 숫자 하나라도 빠지면 fail.\n"
+    "⑬ 딱 하나 아쉬운 점: ⚠️ '딱 하나 아쉬운 점' 구간이 1개 있고 단점을 딱 1개만 말하는가? 없거나 2개 이상이면 fail.\n"
+    "⑭ 리뷰어 말투: '~끝'·'~금지'·'~아꼈어요'·'~마세요' 같은 리뷰어 화법인가? '~구성되어 있습니다'·'~입니다'·'~합니다' 같은 공식몰·홈쇼핑 안내체면 fail. "
+    "BGM 이 보이스를 덮지 않고 무음 구간이 없는가.\n"
+    "⑮ 구체 질문+구독: 마지막 2초에 대상 맞춤 구체 질문(예 '옷장에 뭐가 쌓였나요?')과 '구독과 좋아요'가 음성(화면 문구 있으면 가점)에 함께 있는가? "
+    "'지금 바로 준비하세요' 같은 일반 문구면 fail.\n"
+    "⑯ 카드·배지·자막박스·푸터 레이아웃: 다크네이비 배경 + 흰 카드 940×940(상품 전체 보임 — 확대 크롭이면 fail) + 상단 앰버 배지 캡슐 + "
+    "노란 테두리 라운드 자막박스(2줄: 흰/노랑, 한 줄 9자 안팎, 총 7~9큐) + 하단 고정 푸터(채널명)인가? 이 틀이 아니면 fail.\n"
+    "⑰ F6 구도·짜임새: ① 카드(940×940) 안 흰 빈 영역 25% 초과 금지(pad_full 의 흐린 배경·다크네이비 브랜드 배경은 빈 여백으로 세지 않음) "
+    "② 같은 카드 레이아웃·같은 사진 2장면 연속 금지 ③ 정지 화면 없이 완만한 움직임(줌) ④ 카드 안 사진 주변 텅 빈 흰 여백 금지 — 하나라도 어긋나면 fail.\n"
+    "출력 JSON 의 items 안에 추가할 키: \"item12_first2s_price_count\":{{\"pass\":true,\"evidence\":\"..\"}}, "
+    "\"item13_one_weakness\":{{\"pass\":true,\"evidence\":\"..\"}}, \"item14_reviewer_tone\":{{\"pass\":true,\"evidence\":\"..\"}}, "
+    "\"item15_question_subscribe\":{{\"pass\":true,\"evidence\":\"..\"}}, \"item16_comma_layout\":{{\"pass\":true,\"evidence\":\"..\"}}, "
+    "\"item17_f6_composition\":{{\"pass\":true,\"evidence\":\"..\"}}\n"
+)
+
 def channel_audit_template(key_or_name: str = "") -> str:
     """채널별 마크 QM 프롬프트 템플릿 — 공통 뼈대(①~⑧) + 채널 qm 아이템(⑨·⑨-b·⑩·⑪) + 꼬리."""
     cfg = CHANNEL_CONFIG.get(channel_key(key_or_name)) or {}
@@ -668,6 +709,8 @@ def channel_audit_template(key_or_name: str = "") -> str:
     if forb:
         parts.append("\n[채널 금기 — 하나라도 어기면 fail]\n" + "\n".join(forb) + "\n")
     parts.append(QM_TAIL)
+    if channel_key(key_or_name) in COMMA_FORMAT_CHANNELS:
+        parts.append(COMMA_QM_BLOCK)
     return "".join(parts)
 
 MEETING_FIT_TEXT = fit_criteria_text()
