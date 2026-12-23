@@ -294,3 +294,169 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
     payload["scenes"] = scenes
     payload["version"] = TEMPLATE_VERSION
     return ("ok", payload)
+
+
+# ============================================================ N6b — 제작 1회성 슬롯 등록 · skipped 마감 · 늦은 답
+from datetime import datetime as _dt
+
+from mw_core import KST as _KST, lit as _lit, log as _log
+
+
+def _iso(dt) -> str:
+    return dt.astimezone(_KST).isoformat(timespec="seconds")
+
+
+def _slot_key_for(entry) -> str:
+    task_id = str(entry.get("task_id") or (str(entry.get("key") or "").split(":")[-1]) or "").strip()
+    return "muse-news-" + task_id[:8]
+
+
+def _complete_news_task(db, task_id, details):
+    """원 public.tasks 행 completed + task_events 기록(pending/in_progress 만)."""
+    if not task_id:
+        return None
+    sql = (
+        "with before as (select id, status from public.tasks where id = " + _lit(task_id) + "::uuid "
+        "and status in ('pending','in_progress'))"
+        ", upd as (update public.tasks set status = 'completed', updated_at = now() "
+        "where id in (select id from before) returning id)"
+        ", ev as (insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, actor_id, details) "
+        "select b.id, 'status_changed', b.status, 'completed', 'agent', "
+        "(select id from public.agents where agent_key = 'moa'), "
+        + _lit(json.dumps(details, ensure_ascii=False)) + "::jsonb "
+        "from before b join upd u on u.id = b.id returning task_id"
+        ") select task_id::text as id from ev"
+    )
+    try:
+        return db.q(sql)
+    except Exception as err:  # noqa: BLE001
+        _log("WARN", f"뉴스 태스크 완료 기록 실패 {str(task_id)[:8]}: {str(err)[:140]}")
+        return None
+
+
+def _notify_once(db, entry, kind, body) -> bool:
+    """알림 1회 — lab_settings 중복 방지 키(news_skip:<task_id> · news_slot:<task_id>)를 먼저 넣은 쪽만 보낸다."""
+    task_id = str(entry.get("task_id") or "").strip()
+    if not task_id:
+        return False
+    key = f"{kind}:{task_id}"
+    try:
+        rows = db.q("insert into public.lab_settings (key, value) values (" + _lit(key) + ", 'true'::jsonb) "
+                    "on conflict (key) do nothing returning key")
+        if not (isinstance(rows, list) and rows):
+            return False
+    except Exception as err:  # noqa: BLE001
+        _log("WARN", f"뉴스 알림 중복 키 기록 실패 {key}: {str(err)[:120]}")
+        return False
+    try:
+        from mw_messages import insert_reply
+        insert_reply(db, "ruda", str(body)[:3500], task_id or None)
+    except Exception as err:  # noqa: BLE001
+        _log("WARN", f"뉴스 알림 저장 실패 {key}: {str(err)[:120]}")
+    return True
+
+
+def register_produce_slot(db, entry, payload, now=None) -> str:
+    """뮤즈 자료 확정 → 제작 1회성 슬롯(schedule_plan) 자동 등록. 멱등 slot_key=muse-news-<task8>. 반환 slot_key."""
+    now = now or _dt.now(_KST)
+    task_id = str(entry.get("task_id") or "").strip()
+    slot_key = _slot_key_for(entry)
+    handoff = entry.get("handoff") if isinstance(entry.get("handoff"), dict) else {}
+    src = handoff.get("source") if isinstance(handoff.get("source"), dict) else {}
+    topic = str(payload.get("topic") or handoff.get("topic") or entry.get("topic") or "").strip()
+    channel = str(payload.get("channel") or entry.get("channel") or handoff.get("channel") or "").strip()
+    channel_name = str(handoff.get("channel_name") or ("등대지기" if channel == "lighthouse" else "벡터 라이더 랩"))
+    start_min = now.hour * 60 + now.minute
+    end_min = min(start_min + 60, 1439)
+    today = now.date().isoformat()
+    title = f"[뉴스] {channel_name} · {topic}"[:120]
+    memo = " / ".join(str(x) for x in (handoff.get("facts") or []))[:500] or topic
+    link = str(src.get("official_url") or src.get("url") or "").strip()[:400] or "https://news.google.com/"
+    detail = {
+        "emergency": True, "runner": "server", "handler": "produce",
+        "channel": channel, "channel_name": channel_name, "topic": topic,
+        "memo": memo, "link": link,
+        "task_id": task_id, "news_issue": True,
+        "news_source_name": str(src.get("name") or ""), "news_source_date": str(src.get("date") or ""),
+        "article_url": str(src.get("url") or ""), "news_infographic": False,
+        "muse_prepared": payload, "meeting": entry.get("meeting") or handoff.get("meeting") or {},
+        "date": today, "no_deadline_alert": True,
+        "moa_trigger": {"state": "news", "task_no": str(entry.get("task_no") or ""),
+                        "block_id": str(entry.get("block_id") or "")},
+    }
+    sql = (
+        "insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
+        "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
+        + _lit(slot_key) + ", 'slot', 'work', '{" + str(now.isoweekday()) + "}', " + str(start_min) + ", " + str(end_min) + ", "
+        + _lit(title) + ", " + _lit(json.dumps(detail, ensure_ascii=False)) + "::jsonb, "
+        "'제작', '루다', '', 90, true, " + str(1000 + now.hour) + ", true, " + _lit(today) + "::date, '{}') "
+        "on conflict (slot_key) do nothing returning slot_key"
+    )
+    try:
+        db.q(sql)
+    except Exception as err:  # noqa: BLE001
+        _log("WARN", f"뉴스 제작 슬롯 등록 실패 {slot_key}: {str(err)[:140]}")
+        raise
+    return slot_key
+
+
+def handle_result(db, entry, payload, url, now=None):
+    """뮤즈 결과 1건 검증 → ok 면 제작 슬롯 등록·완료 기록·알림 1회. 반환 ("ok", slot_key) | ("skip", reason)."""
+    now = now or _dt.now(_KST)
+    handoff = entry.get("handoff") if isinstance(entry.get("handoff"), dict) else {}
+    ch = str(payload.get("channel") or entry.get("channel") or handoff.get("channel") or "").strip()
+    verdict, out = validate_and_fix(payload, {"key": ch}, None, handoff)
+    if verdict != "ok":
+        return ("skip", str(out))
+    payload = out
+    slot_key = register_produce_slot(db, entry, payload, now)
+    _complete_news_task(db, str(entry.get("task_id") or ""),
+                        {"source": "moa_trigger", "mode": "news_handoff", "result": "slot",
+                         "slot_key": slot_key, "result_url": str(url or ""), "at": _iso(now)})
+    _notify_once(db, entry, "news_slot",
+                 f"✅ [뉴스 자료 완료] {entry.get('task_no') or ''} · {entry.get('title') or ''} — 검증 통과 → 제작 슬롯 {slot_key} 등록")
+    return ("ok", slot_key)
+
+
+def mark_skipped(db, entry, reason, now=None):
+    """제작 슬롯 없이 회차 마감. 순서 고정: ① 원 태스크 completed + task_events + news_topics skipped ② 알림 1회 ③ state=skipped·notified=true."""
+    now = now or _dt.now(_KST)
+    task_id = str(entry.get("task_id") or (str(entry.get("key") or "").split(":")[-1]) or "").strip()
+    details = {"source": "moa_trigger", "mode": "news_handoff", "result": "skipped", "reason": str(reason)[:200],
+               "notion_task_no": str(entry.get("task_no") or ""), "at": _iso(now)}
+    _complete_news_task(db, task_id, details)
+    try:   # news_topics(로컬 routines 파일)에 skipped 기록 — 채널 차단 해제
+        import mw_routine_handlers as H
+        state = H._load_news_topics(now)
+        topic = str(entry.get("topic") or "")
+        if topic:
+            H._news_record_topic(state, topic, str(entry.get("channel") or ""), "skipped",
+                                 str(entry.get("run_date") or now.date().isoformat()))
+        H._save_news_topics(state)
+    except Exception as err:  # noqa: BLE001
+        _log("WARN", f"뉴스 skipped topics 기록 실패: {str(err)[:120]}")
+    _notify_once(db, entry, "news_skip",
+                 f"⏹️ [뉴스 인계 건너뜀] {entry.get('task_no') or ''} · {entry.get('title') or ''} — 사유: {str(reason)[:120]}")
+    entry["state"] = "skipped"
+    entry["notified"] = True
+    entry["skip_reason"] = str(reason)[:200]
+    entry["finished_at"] = _iso(now)
+    return True
+
+
+def record_late_reply(db, entry, url, now=None):
+    """이미 skipped 마감된 회차에 늦게 도착한 완료 — 기록만(알림 0 · 슬롯 0)."""
+    now = now or _dt.now(_KST)
+    task_id = str(entry.get("task_id") or "").strip()
+    details = {"source": "moa_trigger", "mode": "news_handoff", "result": "late_reply",
+               "result_url": str(url or ""), "at": _iso(now)}
+    if task_id:
+        try:
+            db.q("insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, details) values ("
+                 + _lit(task_id) + "::uuid, 'commented', null, null, 'agent', "
+                 + _lit(json.dumps(details, ensure_ascii=False)) + "::jsonb)")
+        except Exception as err:  # noqa: BLE001
+            _log("WARN", f"뉴스 늦은 답 기록 실패 {task_id[:8]}: {str(err)[:120]}")
+    entry["late_url"] = str(url or "")
+    entry["late_at"] = _iso(now)
+    return True
