@@ -673,6 +673,8 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
     if not row.get("link"):
         return result
     
+    is_affiliate = row.get("channel") == "commafinds"  # 2026-12-23 B5: 직구 제휴 — 사입 마진 기준 적용 안 함
+
     def check_price(observed_price, match_confidence, source):
         """Common price check logic for all sources"""
         if not observed_price or match_confidence != "certain":
@@ -686,8 +688,8 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
         result["match_confidence"] = match_confidence
         result["source"] = source
         
-        # Check margin first
-        if margin < MIN_MARGIN_PCT:
+        # Check margin first — 2026-12-23 B5: 직구(commafinds) 제휴 상품은 마진 25% 검사를 건너뛴다
+        if not is_affiliate and margin < MIN_MARGIN_PCT:
             result["verdict"] = "price_changed"
             result["reason"] = f"마진율 25% 미만 — 재확인가 {observed_price:,}원·원가 {cost:,}원 (마진 {margin}%)"
             return
