@@ -13,9 +13,10 @@
 """
 import inspect
 import json
+import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,6 +25,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import mw_evict_meeting as M
 import mw_routine_handlers as H
+
+KST = timezone(timedelta(hours=9))
+
 
 def test_yt_set_private():
     """_yt_set_private 모의 테스트 - privacyStatus 변경 확인"""
@@ -44,7 +48,7 @@ def test_yt_set_private():
         assert call_args.method == "PUT"
         assert "privacyStatus" in json.loads(call_args.data)["status"]
         assert json.loads(call_args.data)["status"]["privacyStatus"] == "private"
-        print("PASS 1/4 - _yt_set_private privacyStatus 변경 확인")
+        print("PASS 1/9 - _yt_set_private privacyStatus 변경 확인")
 
 def test_handle_ledger_source():
     """handle_ledger 소스 코드 검증"""
@@ -52,17 +56,19 @@ def test_handle_ledger_source():
     assert "evict[:5]" in source, "퇴출 영상 5편 제한 확인"
     assert "skip_not_public" in source, "비공개 상태 스킵 확인"
     assert "videos?part=status" in inspect.getsource(H._yt_video_status), "YouTube 상태 API 호출 확인"
-    print("PASS 2/4 - handle_ledger 소스 코드 검증")
+    print("PASS 2/9 - handle_ledger 소스 코드 검증")
 
 def test_run_evict_review():
-    """run_evict_review 모의 테스트 - 보고서 생성 확인"""
+    """run_evict_review 모의 테스트 - 보고서 생성 확인 (2026-12-21 v2 형식: per_video·new_actions)"""
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch('mw_evict_meeting.ROUTINE_DIR', Path(tmpdir)):
             with patch('mw_evict_meeting._gemini') as mock_gemini:
                 mock_gemini.return_value = {
-                    "causes": [{"type": "훅·대본 문제", "pct": 70}],
-                    "main_cause": "훅·대본 문제 (70%)",
-                    "improvements": ["첫 3초 훅 강화", "대본 호흡 단축", "호감형 톤 적용"]
+                    "per_video": [{"id": "test123", "title": "테스트 영상", "views": 250,
+                                   "duration_sec": 30, "diagnosis": "도입부가 약함"}],
+                    "new_actions": [{"channel_or_scope": "쉼표의자리", "action": "커버 문구를 질문형으로 바꾸기",
+                                     "why_new": "새 액션", "evidence": "250회"}],
+                    "already_applied_skipped": ["첫 3초 훅"]
                 }
                 
                 # 테스트 데이터
@@ -103,16 +109,15 @@ def test_run_evict_review():
                 
                 content = report_path.read_text(encoding="utf-8")
                 assert "## ① 결과 (수집·비공개 처리 현황)" in content
-                assert "## ② 원인 — 퇴출 영상 원인 분석 및 내부 전략 회의" in content
-                assert "## ③ 다음 액션" in content
+                assert "## ② 영상별 진단 (모아·마크)" in content
+                assert "## ③ 공통 신규 액션" in content
                 assert "| 채널 | 제목 | 영상ID | 게시일 | 조회수 | 비공개 처리 | 원인 분류 | 개선 방향 |" in content
                 assert " | | |" not in content, "빈칸 없어야 함"
                 # 테스트 데이터에서 예상되는 라벨 값
-                expected_main = "훅·대본 문제 (70%)"
-                expected_improve = "첫 3초 훅 강화"
-                assert expected_main in content and expected_improve in content, "원인 분류·개선 방향 채워져야 함"
+                assert "도입부가 약함" in content, "영상별 진단 채워져야 함"
+                assert "커버 문구를 질문형으로 바꾸기" in content, "공통 신규 액션 채워져야 함"
                 
-                print("PASS 3/4 - run_evict_review 보고서 생성 확인")
+                print("PASS 3/9 - run_evict_review 보고서 생성 확인")
 
 def test_empty_evict():
     """퇴출 0건 시 run_evict_review 호출 안 함 확인"""
@@ -129,7 +134,7 @@ def test_empty_evict():
                 
                 # handle_ledger에서 호출하지 않음 확인
                 assert not mock_run.called, "퇴출 0건 시 run_evict_review 호출 안 함"
-                print("PASS 4/4 - 퇴출 0건 시 보고서 생성 안 함 확인")
+                print("PASS 4/9 - 퇴출 0건 시 보고서 생성 안 함 확인")
 
 if __name__ == "__main__":
     try:
