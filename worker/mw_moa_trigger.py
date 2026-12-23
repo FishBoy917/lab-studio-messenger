@@ -1444,6 +1444,98 @@ def _finish_evict(db, entry, key, state_name, verdict, now, result, *, url="", e
         result["evict_invalid"].append(key)
 
 
+def _evict_open_tick(db, key, entry, now, result, dry):
+    """evict 미완료 엔트리 1건 — 20분 재호출(댓글 1회 + 큐 0일 때만 1) → 60분 마감 타임아웃."""
+    if not entry.get("recalled") and _evict_recall_due(entry, now):
+        if dry:
+            result["actions"].append({"type": "evict_recall_plan", "key": key})
+        else:
+            try:
+                _notion_comment(entry.get("block_id"),
+                                f"⏰ 리마인드 — {entry.get('task_no')} 아직 대기 중입니다. 60분 마감까지 40분 남았습니다.")
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"퇴출 평가 리마인드 댓글 실패: {str(err)[:120]}")
+            try:
+                if github_get_queue() == "0":          # 1이면 no-op — 1→0→1 토글 금지
+                    github_put_queue("1")
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"퇴출 평가 리마인드 큐 푸시 실패: {str(err)[:120]}")
+            entry["recalled"] = True
+            result["evict_recalled"].append(key)
+            result["actions"].append({"type": "evict_recall", "key": key})
+    if _deadline_passed(entry, now):
+        if dry:
+            result["timeouts"].append(key)
+            result["actions"].append({"type": "timeout_plan", "key": key})
+        else:
+            _finish_evict(db, entry, key, "timeout", "timeout", now, result)
+
+
+def _check_evict_late_replies(db, seen, now, result):
+    """타임아웃 마감된 evict 엔트리의 늦은 완료 — 기록만(late) · 새 버전 0 · 알림 0."""
+    pending = [(k, v) for k, v in (seen or {}).items()
+               if isinstance(v, dict) and v.get("kind") == "evict"
+               and v.get("state") == "timeout" and not v.get("late_recorded")]
+    if not pending:
+        return
+    try:
+        table_rows = notion_list_rows()
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"퇴출 평가 늦은 답 표 조회 실패: {str(err)[:120]}")
+        return
+    for key, entry in pending:
+        row = None
+        block_id = str(entry.get("block_id") or "")
+        if block_id:
+            row = next((c for c in table_rows if _row_id(c) == block_id), None)
+        if row is None:
+            row = find_row_by_key(table_rows, key)
+        if row is None:
+            continue
+        texts = _row_texts(row)
+        status = texts[2].strip() if len(texts) > 2 else ""
+        if status != "완료":
+            continue
+        url = _extract_url(texts[5].strip() if len(texts) > 5 else "")
+        _patch_ledger_evidence_late(db, str(entry.get("run_date") or ""), url, now)
+        entry["late_recorded"] = True
+        entry["late_url"] = url
+        entry["late_at"] = _iso(now)
+        result["evict_late"].append(key)
+        result["actions"].append({"type": "evict_late_reply", "key": key, "url": url})
+
+
+def sweep_evict_undetected(db, now):
+    """180분 넘긴 미감지 [MUSE_EVICT] 행 정리 — completed(undetected_expired) + 알림 1회."""
+    now = _now_kst(now)
+    cutoff = now - timedelta(minutes=_EVICT_SWEEP_MIN)
+    try:
+        rows = _q_rows(db, "select id::text as id,title,coalesce(description,'') as description,status,"
+                           "created_at::text as created_at from public.tasks where assignee='모아' "
+                           "and status in ('pending','in_progress') and description like '%[MUSE_EVICT]%' "
+                           "order by created_at limit 20")
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"퇴출 미감지 sweep 조회 실패: {str(err)[:120]}")
+        return []
+    swept = []
+    for row in rows or []:
+        created = _parse_dt(row.get("created_at"))
+        if created and created > cutoff:
+            continue
+        task_uuid = str(row.get("id") or "").strip()
+        if not task_uuid:
+            continue
+        details = {"source": "moa_trigger", "mode": "muse_evict", "result": "undetected_expired", "at": _iso(now)}
+        _complete_evict_task(db, task_uuid, details)
+        insert_reply(db, "ruda",
+                     f"⌛ [뮤즈 퇴출 평가 미감지] {str(row.get('title') or '')[:100]} — 등록 후 {_EVICT_SWEEP_MIN}분이 지나도록 "
+                     "트리거가 감지하지 못해 태스크를 종료 처리했습니다(새 버전 0).", task_uuid)
+        swept.append(task_uuid)
+    if swept:
+        log("INFO", f"퇴출 평가 미감지 sweep {len(swept)}건 정리")
+    return swept
+
+
 def _task_no(rows, reserved):
     number = allocate_task_no(rows, reserved)
     return number, f"TASK-{number:03d}"
