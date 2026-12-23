@@ -29,6 +29,9 @@ import mw_sns as S  # noqa: E402
 import shorts_assembler as A  # noqa: E402
 import comma_shorts_layout as L  # noqa: E402
 
+# 2026-12-24 CF: 이 파일의 B13~B15(사입 문구·분기) 단언은 사입(resale) 기준 전제다 — 서버 env COMMERCE_MODE=affiliate 와 무관하게 고정한다(제휴 검증은 selfcheck_commerce_mode.py).
+os.environ["COMMERCE_MODE"] = "resale"
+
 fails = []
 total = 0
 OTHER_CH = ("vector", "lighthouse", "gakkeum", "nyunkkambbak")
