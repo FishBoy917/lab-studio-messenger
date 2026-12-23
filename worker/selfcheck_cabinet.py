@@ -25,6 +25,9 @@ except Exception:  # noqa: BLE001
 
 import mw_cabinet as C  # noqa: E402
 
+# 2026-12-24 CF: 이 파일의 기존 단언은 사입(resale) 기준 전제다 — 서버 env COMMERCE_MODE=affiliate 와 무관하게 고정한다(제휴 검증은 selfcheck_commerce_mode.py).
+os.environ["COMMERCE_MODE"] = "resale"
+
 fails = []
 passed = 0
 total = 0
@@ -259,12 +262,13 @@ def test_row_to_job_fields():
         'channel', 'channel_name', 'topic', 'memo', 'link', 'price', 'cost',
         'hook', 'valid_until', 'cabinet_page_id', 'shorts_type', 'shipping_fee',
         'delivery_days', 'origin', 'product_info', 'pre_images', 'images',
-        'image_kind', 'sourcing_evidence', 'margin_rate'
+        'image_kind', 'sourcing_evidence', 'margin_rate', 'commerce_mode'
     }
     values_ok = (
         fields["channel"] == "comma" and
         fields["shipping_fee"] == 3000 and
-        fields["images"][0]["src"] == "/path/to/image1.jpg"
+        fields["images"][0]["src"] == "/path/to/image1.jpg" and
+        fields["commerce_mode"] == "resale"      # 2026-12-24 CF: 출고 시점 기준 스냅샷(환경 고정 resale)
     )
     
     check("row_to_job_fields", keys_ok and values_ok,
@@ -1167,6 +1171,49 @@ def test_p4_produce_edit_retry():
           f"m0={str(m0)[:120]} m1={str(m1)[:120]} mn={str(mn)[:120]} rej={rej}")
 
 
+def test_commerce_mode_affiliate():
+    """14. 2026-12-24 CF — COMMERCE_MODE=affiliate: 국내(comma) 마진 25% 검사 skip·가격 변동은 유지·스냅샷 기록"""
+    row = {"title": "제휴 테스트 상품", "link": "https://www.coupang.com/vp/products/1",
+           "price": 10000, "cost": 10000, "channel": "comma"}     # 제휴 행: 원가 칸=배송비 포함 실제 구매가
+    row_resale = {"title": "사입 테스트 상품", "link": "https://example.com/product",
+                  "price": 10000, "cost": 8200, "channel": "comma"}
+
+    def wrap(tool, data):
+        return {"ok": True, "tool": tool, "data": data, "error": None, "needs_login": False, "elapsed_s": 0.1}
+
+    def nav(price, items=None, title="제휴 테스트 상품", link="https://www.coupang.com/vp/products/1"):
+        def _tool(name, params):
+            if name == "naver_shopping_search":
+                its = items if items is not None else [
+                    {"title": title, "link": link, "price": price,
+                     "prices": [price], "shipping_fee": 0, "rating": None, "review_count": None,
+                     "purchase_count": None, "image_url": ""}]
+                return wrap(name, {"keyword": title, "items": its, "checked_at": "2026-12-24T04:00:00"})
+            return None
+        return _tool
+
+    with patch.dict(os.environ, {"COMMERCE_MODE": "affiliate"}):
+        f = C.row_to_job_fields({**row, "page_id": "pid-aff", "channel_label": "국내(쉼표의자리)",
+                                 "summary": "", "demand": "", "margin_rate": 3.0, "shipping_raw": "",
+                                 "detail_raw": "", "hook": "", "valid_until": "2026-12-31"}, ["/x/1.jpg"])
+        ok_snap = f.get("commerce_mode") == "affiliate"
+        r_ok = C.recheck_price_stock(row, tool=nav(9500))          # 가격 -5% · 마진 0% → 제휴는 마진 검사 skip → ok
+        r_up = C.recheck_price_stock(row, tool=nav(12000))         # 가격 +20% → 가격 변동 탈락 유지
+        r_unc = C.recheck_price_stock(row, tool=nav(0, items=[]))  # 매칭 0 → 국내 uncertain 통과 유지
+        r_resale_row = C.recheck_price_stock(row_resale, tool=nav(9500, title="사입 테스트 상품", link="https://example.com/product"))
+
+    r_resale_mode = C.recheck_price_stock(row_resale, tool=nav(9500, title="사입 테스트 상품", link="https://example.com/product"))   # env resale(고정) → 마진 13.7% → 탈락(기존)
+    ok = (ok_snap
+          and r_ok.get("ok") is True and r_ok.get("verdict") == "ok" and r_ok.get("observed_price") == 9500
+          and r_up.get("verdict") == "price_changed" and "가격 변동" in (r_up.get("reason") or "")
+          and r_unc.get("ok") is True and r_unc.get("match_confidence") == "uncertain"
+          and r_resale_row.get("ok") is True and r_resale_row.get("verdict") == "ok"
+          and r_resale_row.get("match_confidence") == "certain" and abs((r_resale_row.get("margin_rate_new") or 0) - 13.7) < 0.2
+          and r_resale_mode.get("verdict") == "price_changed" and "마진율" in (r_resale_mode.get("reason") or ""))
+    check("commerce_mode_affiliate", ok,
+          f"snap={ok_snap} ok={r_ok.get('verdict')} up={r_up.get('verdict')} unc={r_unc.get('verdict')}/{r_unc.get('match_confidence')} resale={r_resale_mode.get('verdict')}")
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -1188,6 +1235,7 @@ def main():
         test_p4_meeting_cabinet_and_fit,
         test_p4_producer_prompt_and_gate,
         test_p4_produce_edit_retry,
+        test_commerce_mode_affiliate,
     ]
 
     for test in tests:
