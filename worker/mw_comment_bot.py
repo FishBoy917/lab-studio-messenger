@@ -396,3 +396,200 @@ def validate_reply(channel: str, comment_text: str, reply: str) -> str:
         if HANGUL_RE.search(text) or not LATIN_RE.search(text):
             return "language_mismatch: 영어 댓글에는 영어 답글"
     return ""
+# ---------------------------------------------------------------- 상한·알림
+def _daily_counts(db, day_start: datetime) -> tuple[int, dict]:
+    """(오늘 replied 전체 수, {채널: n}) — status='replied' and replied_at >= 오늘 0시 KST."""
+    rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                     "select channel, count(*)::int as n from public.yt_comment_bot "
+                     "where status = 'replied' and replied_at >= " + lit(_iso(day_start)) + "::timestamptz "
+                     "group by channel) t")
+    total, out = 0, {}
+    for row in rows:
+        n = int(row.get("n") or 0)
+        out[str(row.get("channel") or "")] = n
+        total += n
+    return total, out
+
+
+def _daily_llm_used(db, day_start: datetime) -> int:
+    """오늘(KST) LLM 분류한 행 수 — llm_used_at >= 오늘 0시."""
+    rows = db.q("select count(*)::int as n from public.yt_comment_bot where llm_used_at >= "
+                + lit(_iso(day_start)) + "::timestamptz")
+    if isinstance(rows, list) and rows:
+        return int(rows[0].get("n") or 0)
+    return 0
+
+
+def _cap_reason(counters: dict, ch: str) -> str:
+    if (counters["replies_today_total"] >= DAILY_CAP_TOTAL
+            or counters["replies_today_ch"].get(ch, 0) >= DAILY_CAP_CHANNEL):
+        return "daily_cap"
+    if (counters["replies_this_poll"] >= MAX_REPLIES_PER_POLL
+            or counters["replies_this_poll_ch"].get(ch, 0) >= MAX_REPLIES_PER_CHANNEL_POLL):
+        return "cooldown"
+    return ""
+
+
+def notify_held(db, rows=None) -> int:
+    """held & notified_at null → created_at 순 최대 5건 1건 알림·notified_at 갱신. 반환: 알린 건수."""
+    if rows is None:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t) order by t.created_at asc), '[]'::json) as rows "
+                         "from (select * from public.yt_comment_bot where status = 'held' and notified_at is null "
+                         "order by created_at asc limit 5) t")
+    rows = [r for r in (rows or []) if isinstance(r, dict)]
+    if not rows:
+        return 0
+    lines = []
+    for row in rows:
+        ch = str(row.get("channel") or "")
+        name = CHANNEL_NAMES.get(ch, ch)
+        author = str(row.get("author_name") or "").strip() or "시청자"
+        text = re.sub(r"\s+", " ", str(row.get("comment_text") or "")).strip()[:90]
+        lines.append(f"· [{name}] {author} — {text} (사유: {row.get('reason') or ''})")
+    body = f"💬 [댓글 봇] 확인 필요 댓글 {len(rows)}건 — 대표님 확인이 필요해요.\n" + "\n".join(lines)
+    try:
+        insert_message(db, "ruda", body[:850], None)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] 보류 알림 전송 실패 — 다음 폴에 다시: {str(error)[:120]}")
+        return 0
+    stamp = _iso(datetime.now(KST))
+    for row in rows:
+        _update(db, row.get("id"), notified_at=stamp)
+    return len(rows)
+
+
+# ---------------------------------------------------------------- 게시(단일 관문)
+def _auto_outcome(db, row, reply, counters, now_dt, today_start, api_key, channel_id) -> str:
+    """auto 후보 1건 — 게시 전 검증 → 상한 확인 → 게시. 반환: replied/held/new/failed/skipped."""
+    ch = str(row.get("channel") or "")
+    problem = validate_reply(ch, str(row.get("comment_text") or ""), reply)
+    if problem:
+        _update(db, row["id"], status="held", verdict="auto", reason="validate_fail",
+                reply_text=reply, error=problem[:160])
+        return "held"
+    cap = _cap_reason(counters, ch)
+    if cap:
+        fields = {"verdict": "auto", "reply_text": reply, "reason": cap}
+        if row.get("status") == "failed":
+            fields["status"] = "new"
+        _update(db, row["id"], **fields)
+        return "new"
+    return _post_reply(db, row, reply, counters, now_dt, today_start, api_key, channel_id)
+
+
+def _post_reply(db, row, reply_text, counters, now_dt, today_start, api_key, channel_id) -> str:
+    """모든 게시 경로의 단일 관문 — ①검증 ②중복 확인(fail-closed) ③상한 재확인 ④게시·오류 분기."""
+    ch = str(row.get("channel") or "")
+    thread_id = str(row.get("thread_id") or "")
+    text = str(reply_text or "").strip()
+    row_id = row.get("id")
+    attempts = int(row.get("attempts") or 0)
+
+    # ① 게시 직전 재검증
+    problem = validate_reply(ch, str(row.get("comment_text") or ""), text)
+    if problem:
+        _update(db, row_id, status="held", verdict="auto", reason="validate_fail", reply_text=text, error=problem[:160])
+        return "held"
+
+    # ② 이미 우리 답글이 있는지 — 모든 경로 공통, 확인 자체가 실패하면 게시 금지(fail-closed)
+    try:
+        if not api_key or not channel_id:
+            raise RuntimeError("api_key 또는 channel_id 없음")
+        found_id, found_at = _thread_has_our_reply(api_key, channel_id, thread_id)
+    except Exception as error:  # noqa: BLE001
+        attempts += 1
+        err = ("reply_check_failed: " + type(error).__name__ + ": " + str(error))[:200]
+        if attempts >= 3:
+            _update(db, row_id, status="held", verdict="auto", reason="reply_check_failed",
+                    attempts=attempts, error=err, reply_text=text)
+            return "held"
+        _update(db, row_id, verdict="auto", attempts=attempts, error=err, reply_text=text)
+        return "failed"
+    if found_id:
+        rep_at = found_at or _iso(now_dt)
+        _update(db, row_id, status="replied", verdict="auto", reply_comment_id=found_id, replied_at=rep_at,
+                reply_text=text, error="")
+        rep_dt = _parse_ts(found_at)
+        if rep_dt is None or rep_dt.astimezone(KST) >= today_start:
+            counters["replies_today_total"] += 1
+            counters["replies_today_ch"][ch] = counters["replies_today_ch"].get(ch, 0) + 1
+        return "replied"
+
+    # ③ 일일 상한·폴 카운터 재확인
+    cap = _cap_reason(counters, ch)
+    if cap:
+        fields = {"verdict": "auto", "reply_text": text, "reason": cap}
+        if row.get("status") == "failed":
+            fields["status"] = "new"
+        _update(db, row_id, **fields)
+        return "new"
+
+    # ④ 게시 — HTTP 오류 코드·reason 구조화 분기
+    try:
+        acc = account_for_channel(ch)
+        token = get_access_token(acc, channel=ch)
+        check = verify_channel(ch, token)
+        if not (isinstance(check, dict) and check.get("ok")):
+            detail = str(check.get("reason") if isinstance(check, dict) else "")[:120]
+            attempts += 1
+            err = ("verify_failed: " + detail)[:200]
+            if attempts >= 3:
+                _update(db, row_id, status="held", verdict="auto", reason="reply_failed",
+                        attempts=attempts, error=err, reply_text=text)
+                return "held"
+            _update(db, row_id, status="failed", verdict="auto", attempts=attempts, error=err, reply_text=text)
+            return "failed"
+        new_id = insert_reply(token, thread_id, text)
+    except YouTubeOAuthError as error:
+        code = int(getattr(error, "code", 0) or 0)
+        why = str(getattr(error, "reason", "") or "")
+        err = ("insert_reply: " + str(error))[:200]
+        attempts += 1
+        if code == 403 and why in ("commentsDisabled", "forbidden"):
+            _update(db, row_id, status="skipped", verdict="auto", reply_text=text, error=err,
+                    reason=("comments_disabled" if why == "commentsDisabled" else "forbidden"))
+            return "skipped"
+        if code == 404:
+            _update(db, row_id, status="skipped", verdict="auto", reason="comment_gone", reply_text=text, error=err)
+            return "skipped"
+        if code == 400:
+            _update(db, row_id, status="skipped", verdict="auto", reason="invalid_parent", reply_text=text, error=err)
+            return "skipped"
+        if code == 401:
+            try:
+                invalidate_token_cache(ch)
+            except Exception:  # noqa: BLE001
+                pass
+            if attempts >= 3:
+                _update(db, row_id, status="held", verdict="auto", reason="auth_error",
+                        attempts=attempts, error=err, reply_text=text)
+                return "held"
+            _update(db, row_id, status="failed", verdict="auto", attempts=attempts, error=err, reply_text=text)
+            return "failed"
+        if (code == 429 or code >= 500 or code == 0
+                or (code == 403 and why in ("quotaExceeded", "rateLimitExceeded", "userRateLimitExceeded"))):
+            if attempts >= 3:
+                _update(db, row_id, status="held", verdict="auto", reason="reply_failed",
+                        attempts=attempts, error=err, reply_text=text)
+                return "held"
+            _update(db, row_id, status="failed", verdict="auto", attempts=attempts, error=err, reply_text=text)
+            return "failed"
+        _update(db, row_id, status="skipped", verdict="auto", reason=f"http_{code}", reply_text=text, error=err)
+        return "skipped"
+    except Exception as error:  # noqa: BLE001
+        attempts += 1
+        err = ("insert_reply_exc: " + type(error).__name__ + ": " + str(error))[:200]
+        if attempts >= 3:
+            _update(db, row_id, status="held", verdict="auto", reason="reply_failed",
+                    attempts=attempts, error=err, reply_text=text)
+            return "held"
+        _update(db, row_id, status="failed", verdict="auto", attempts=attempts, error=err, reply_text=text)
+        return "failed"
+
+    counters["replies_this_poll"] += 1
+    counters["replies_this_poll_ch"][ch] = counters["replies_this_poll_ch"].get(ch, 0) + 1
+    counters["replies_today_total"] += 1
+    counters["replies_today_ch"][ch] = counters["replies_today_ch"].get(ch, 0) + 1
+    _update(db, row_id, status="replied", verdict="auto", reply_comment_id=str(new_id or ""),
+            replied_at=_iso(now_dt), reply_text=text, error="")
+    return "replied"
