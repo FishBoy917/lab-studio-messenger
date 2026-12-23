@@ -561,3 +561,158 @@ def t20_expired():
           and old.get("reason") == "expired" and old_pending.get("status") == "held"
           and old_pending.get("reason") == "expired" and not calls["insert"] and not calls["llm"],
           f"{old.get('status')}/{old.get('reason')} {old_pending.get('status')}/{old_pending.get('reason')}")
+
+# ================================================================ ㉑~㉚
+def t21_response_lost_dup_found():
+    row = _row("lost", status="failed", verdict="auto", attempts=1, reply_text=GOOD_KO,
+               created_at="2026-12-22T10:00:00+09:00")
+    db = FakeDB(settings=_enabled(), rows=[row])
+    out, calls = run_tick(db, has_reply=("rc-found", "2026-12-23T01:00:00Z"))
+    check("㉑ 응답 유실 failed — 중복 확인이 우리 답글 찾으면 게시 없이 replied",
+          row.get("status") == "replied" and row.get("reply_comment_id") == "rc-found"
+          and row.get("replied_at") == "2026-12-23T01:00:00Z" and not calls["insert"], str(row)[:160])
+
+
+def t22_waiting_validate_fail():
+    row = _row("bad", status="new", verdict="auto", reply_text="여기서 확인하세요 https://x.com",
+               created_at="2026-12-23T13:00:00+09:00")
+    db = FakeDB(settings=_enabled(), rows=[row])
+    out, calls = run_tick(db)
+    check("㉒ 대기분 답글 검증 실패 → 게시 없이 held(validate_fail)", row.get("status") == "held"
+          and row.get("reason") == "validate_fail" and not calls["insert"], str(row)[:160])
+
+
+def t23_daily_19_4():
+    rows = _replied_rows(4, "vector") + _replied_rows(5, "comma") + _replied_rows(5, "lighthouse") + _replied_rows(5, "gakkeum")
+    db = FakeDB(settings=_enabled(), rows=rows)
+    fetch = {"UC_vector": [_thread("t-a", "UC_visitor", "감사합니다!"), _thread("t-b", "UC_visitor", "감사합니다!")]}
+    out, calls = run_tick(db, fetch=fetch)
+    replied_today = [r for r in db.rows if r.get("status") == "replied" and str(r.get("replied_at") or "").startswith("2026-12-23")]
+    second = next(r for r in db.rows if r.get("thread_id") == "t-b")
+    check("㉓ 일일 19·채널 4에서 공용 카운터로 전체 20·채널 5 넘지 않음",
+          len(calls["insert"]) == 1 and len(replied_today) == 20 and second.get("reason") == "daily_cap",
+          f"insert={len(calls['insert'])} today={len(replied_today)} {second.get('reason')}")
+
+
+def t24_new_auto_dup_found_published_at():
+    row = _row("na", status="new", verdict="auto", reply_text=GOOD_KO, created_at="2026-12-23T13:00:00+09:00")
+    db = FakeDB(settings=_enabled(), rows=[row])
+    out, calls = run_tick(db, has_reply=("rc-x", "2026-12-23T06:30:00Z"))
+    check("㉔ new(auto) 이미 답글 있음 → 중복 게시 없이 replied·replied_at=publishedAt",
+          row.get("status") == "replied" and row.get("reply_comment_id") == "rc-x"
+          and row.get("replied_at") == "2026-12-23T06:30:00Z" and not calls["insert"], str(row)[:160])
+
+
+def t25_reply_check_fail_closed():
+    row = _row("cf", status="new", verdict="auto", reply_text=GOOD_KO, created_at="2026-12-23T13:00:00+09:00")
+    db = FakeDB(settings=_enabled(), rows=[row])
+
+    def boom(api_key, channel_id, thread_id):
+        raise RuntimeError("network down")
+
+    out1, c1 = run_tick(db, has_reply=boom)
+    ok1 = row.get("status") == "new" and int(row.get("attempts") or 0) == 1 \
+        and str(row.get("error") or "").startswith("reply_check_failed") and not c1["insert"]
+    out2, c2 = run_tick(db, now=NOW + HOUR, has_reply=boom)
+    out3, c3 = run_tick(db, now=NOW + 2 * HOUR, has_reply=boom)
+    ok3 = row.get("status") == "held" and row.get("reason") == "reply_check_failed" \
+        and int(row.get("attempts") or 0) == 3 and not c1["insert"] and not c2["insert"] and not c3["insert"]
+    check("㉕ 중복 확인 실패 → 게시 0(fail-closed)·attempts+1 → 3회 held(reply_check_failed)", ok1 and ok3,
+          f"{ok1} {ok3} {str(row)[:140]}")
+
+
+def t26_new_llm_row_records_llm_used_at():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-l1", "UC_visitor", "이거 어디서 봤어요?")]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_KO})
+    row = db.rows[0] if db.rows else {}
+    used_today = C._daily_llm_used(db, datetime(2026, 12, 23, 0, 0, tzinfo=KST))
+    check("㉖ [B] 신규 LLM 분류 행도 llm_used_at 기록 → 오늘 카운트에 들어감",
+          row.get("llm_used_at") == "2026-12-23T15:00:00+09:00" and used_today == 1,
+          f"{row.get('llm_used_at')} {used_today}")
+
+
+def t27_llm_59_then_one():
+    rows = [_row(f"m{i}", status="skipped", verdict="hold", thread_id=f"t-m{i}",
+                 llm_used_at="2026-12-23T09:00:00+09:00") for i in range(59)]
+    db = FakeDB(settings=_enabled(), rows=rows)
+    fetch = {"UC_vector": [_thread(f"t-q{i}", "UC_visitor", "이거 어디서 봤어요?") for i in range(5)]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "hold", "reason": "llm_hold", "reply": ""})
+    used = C._daily_llm_used(db, datetime(2026, 12, 23, 0, 0, tzinfo=KST))
+    pending = [r for r in db.rows if r.get("reason") == "pending" or r.get("verdict") == "pending"]
+    check("㉗ 하루 59건에서 한 폴 LLM 분류가 60건을 넘지 않음", len(calls["llm"]) == 1 and used == 60
+          and len(pending) == 4, f"llm={len(calls['llm'])} used={used} pending={len(pending)}")
+
+
+def t28_dup_found_counter_counts():
+    rows = _replied_rows(4, "vector") + _replied_rows(5, "comma") + _replied_rows(5, "lighthouse") + _replied_rows(5, "gakkeum")
+    row = _row("df", status="new", verdict="auto", reply_text=GOOD_KO, created_at="2026-12-23T13:00:00+09:00")
+    db = FakeDB(settings=_enabled(), rows=rows + [row])
+    fetch = {"UC_vector": [_thread("t-after", "UC_visitor", "감사합니다!")]}
+    out, calls = run_tick(db, fetch=fetch, has_reply=("rc-dup", "2026-12-23T06:30:00Z"))
+    after = next(r for r in db.rows if r.get("thread_id") == "t-after")
+    check("㉘ 중복 확인으로 replied 정리 시 일일 카운터 +1 → 같은 폴 상한 초과 없음",
+          row.get("status") == "replied" and after.get("reason") == "daily_cap"
+          and after.get("status") == "new" and not calls["insert"],
+          f"{row.get('status')} {after.get('status')}/{after.get('reason')}")
+
+
+def t29_failed_capped_to_new():
+    rows = _replied_rows(20)
+    row = _row("fc", status="failed", verdict="auto", attempts=1, reply_text=GOOD_KO,
+               created_at="2026-12-22T10:00:00+09:00")
+    db = FakeDB(settings=_enabled(), rows=rows + [row])
+    out, calls = run_tick(db)
+    check("㉙ 상한에 걸린 failed → new(daily_cap)·attempts 유지 → 24시간 만료 대상",
+          row.get("status") == "new" and row.get("reason") == "daily_cap"
+          and int(row.get("attempts") or 0) == 1 and not calls["insert"], str(row)[:160])
+
+
+def t30_pending_auto_wait_then_no_llm():
+    rows = _replied_rows(20)
+    row = _row("pa", status="new", verdict="pending", reason="llm_cap", comment_text="이거 어디서 봤어요?",
+               created_at="2026-12-23T13:00:00+09:00", reply_text="")
+    db = FakeDB(settings=_enabled(), rows=rows + [row])
+    out1, c1 = run_tick(db, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_KO})
+    ok1 = row.get("verdict") == "auto" and row.get("reply_text") == GOOD_KO \
+        and row.get("reason") == "daily_cap" and row.get("status") == "new"
+    for r in rows:  # 상한 풀림
+        r["replied_at"] = "2026-12-22T01:00:00+09:00"
+    out2, c2 = run_tick(db, now=NOW + HOUR)
+    ok2 = row.get("status") == "replied" and len(c2["llm"]) == 0 and len(c2["insert"]) == 1
+    check("㉚ pending auto 상한 대기 시 verdict·reply_text·reason 저장 → 다음 폴 LLM 재호출 없이 게시",
+          ok1 and ok2, f"{ok1} {ok2} {str(row)[:140]}")
+
+
+def main():
+    tests = [
+        t01_optin, t02_gap, t03_own_channel, t04_already_answered, t05_sensitive_before_spam,
+        t06_spam, t07_thanks_auto, t08_llm_parse_fail, t09_thread_unique,
+        t10_daily_cap_then_next_poll, t11_cooldown_per_channel, t12_language_match,
+        t13_notify_held_batch_and_retry, t14_failed_retry_success, t15_failed_three_times,
+        t16_http_branches, t17_llm_cap_then_reclassify, t18_pending_reclassify_and_poll_cap,
+        t19_combined_poll_cap, t20_expired, t21_response_lost_dup_found, t22_waiting_validate_fail,
+        t23_daily_19_4, t24_new_auto_dup_found_published_at, t25_reply_check_fail_closed,
+        t26_new_llm_row_records_llm_used_at, t27_llm_59_then_one, t28_dup_found_counter_counts,
+        t29_failed_capped_to_new, t30_pending_auto_wait_then_no_llm,
+    ]
+    for fn in tests:
+        try:
+            fn()
+        except Exception as error:  # noqa: BLE001
+            check(fn.__name__ + " 예외", False, f"{type(error).__name__}: {str(error)[:200]}")
+    print(f"checks: {passed}/{total}")
+    if fails:
+        print("FAIL (" + str(len(fails)) + "건)")
+        for item in fails:
+            print(" - " + item)
+        return 1
+    if total != 30:
+        print(f"FAIL — 항목 수가 30이 아님({total})")
+        return 1
+    print("SELFCHECK OK 30/30")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
