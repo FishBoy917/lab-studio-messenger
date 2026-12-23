@@ -96,7 +96,7 @@ CHANNEL_CONFIG = {
     "vector": {
         "key": "vector", "name": "벡터 라이더 랩", "name_en": "벡터 라이더 랩", "label": "벡터 라이더 랩",
         "language": "ko", "english": False, "shopping": False, "category_id": "27",
-        "target": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더",
+        "target": "수익·생존·현장 뉴스·공감(3트랙)에 관심 있는 배달 라이더",
         "tone": ("주제 3트랙 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰 중 하나에 속해야 pass. "
                  "뉴스 헤드라인 요약만 있으면 fail. 그 이슈가 배달 노동자의 생계·현장에 미치는 영향 "
                  "(단가·수수료·배달료·사고·안전·세무·정산 등)을 여러 방면으로 확인·검증한 내용이어야 pass. "
@@ -110,7 +110,7 @@ CHANNEL_CONFIG = {
         "account": "fishboy917", "shop23": True,
         "publish": {"times": ("10:00",), "weekdays": (1, 4), "promo_slot": "",
                     "slot_key": "publish-1000-vector", "slot_title": "벡터 라이더 랩 공개"},
-        "sns": {"handle": "@VectorRider3", "label": "벡터 라이더 랩", "audience": "배달 플랫폼 구조·세무·정산에 관심 있는 배달 라이더"},
+        "sns": {"handle": "@VectorRider3", "label": "벡터 라이더 랩", "audience": "수익·생존·현장 뉴스·공감(3트랙)에 관심 있는 배달 라이더"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
         "qm_tone": "배달 현장의 실제 목소리. 현장감 있는 동료 말투(짧고 직설, 공감 먼저). 라이더가 오토바이 위·쉬는 시간에 듣는 현장감 있는 정보 어조로, 배달 노동자의 생계·현장에 미치는 영향을 사실 중심으로 짚는다. BGM은 힘 있고 리드미컬한 라이더 분위기. 뉴스 헤드라인 요약·선정적 자극·상품 광고 톤은 금지. 20~25초(절대 35초 초과 금지), 공백 포함 200~260자, 장면 이미지는 9:16 실사·한국 도시 거리·헬멧 쓴 라이더·한글 간판이며 첫 컷에 인물 이미지가 반드시 있고 그림체(일러스트·만화·3D)는 금지.",
     },
