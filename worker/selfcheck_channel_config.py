@@ -35,6 +35,8 @@ GOLD["consts"]["channel_theme"]["comma"] = "clean minimalist beauty products and
 GOLD["consts"]["channel_theme"]["commafinds"] = "rugged outdoor camping gear and modern car bike accessories, bright realistic photo"
 GOLD["consts"]["channel_queries"]["comma"] = ["olive young beauty product flatlay", "k-beauty skincare texture", "pet supplies product shot", "happy dog toy lifestyle"]
 GOLD["consts"]["channel_queries"]["commafinds"] = ["ultralight camping gear setup", "portable outdoor stove equipment", "motorcycle phone mount waterproof", "car interior accessory"]
+# 2026-12-24 N1b — 벡터 소개 문구 3트랙 정리(N1) 반영: GOLD 한 줄 리터럴은 그대로 두고 항목만 덮어쓴다
+GOLD["consts"]["sns_channel_sns"]["vector"]["audience"] = "수익·생존·현장 뉴스·공감(3트랙)에 관심 있는 배달 라이더"
 HANGUL = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 CH = ["comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak"]
 fails = []
