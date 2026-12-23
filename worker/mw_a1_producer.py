@@ -615,6 +615,64 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
     )
 
 
+def _comma_fallback_script(job: dict, conf: dict) -> dict:
+    """LLM 전 경로 실패 시 쉼표 4구간 골격 — 상품 사실에서만 채운다(지어내기 금지).
+    _comma_validate(구조 하드검증)를 통과하도록 만든다 — 품질(QM ⑬~⑰)은 보장하지 않는다."""
+    pi = job.get("product_info") or {}
+    topic = str(job.get("topic") or job.get("title") or "").strip()
+    price = job.get("price")
+    m_cnt = re.search(r"\d+\s*(?:개|세트|입|매|장|롤|팩)", topic)
+    count = m_cnt.group(0).replace(" ", "") if m_cnt else ""
+    p_txt = f"{int(price):,}원" if price not in (None, "") else ""
+    first = f"{count} {p_txt}".strip() if (count and p_txt) else (p_txt or topic[:10] or "오늘의 꿀템")
+    points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
+    specs = [str(x).strip() for x in (pi.get("specs") or []) if str(x).strip()]
+    cautions = [str(x).strip() for x in (pi.get("cautions") or []) if str(x).strip()]
+    feature = (points or specs or [topic or "특징"])[0][:10] or "특징"
+    weak = (cautions or specs or ["사용 전 확인"])[0][:10] or "사용 전 확인"
+    question = "뭐가 궁금하세요?"          # 9자 완성형 — _comma_validate 질문 마커('?','요') 통과
+    if _comma_title_ok(topic[:80]):
+        title = topic[:80]
+    elif COMMA_NUM_UNIT_RE.search(topic) and p_txt:
+        title = f"{topic[:60]} {p_txt}".strip()          # 예: "무선 청소기 2개" + "19,900원" → "무선 청소기 2개 19,900원"
+    else:
+        title = f"{topic[:40]} {first}".strip()
+    if not _comma_title_ok(title):
+        title = f"{first} {topic[:40]}".strip()
+    return {"title": title[:90], "scenes": [
+        {"text": f"{first[:12]}\n{topic[:10] or '꿀템 정리'}", "tts": f"{first}. {topic}.",
+         "image_query": "product photo", "image_prompt": "product photo",
+         "badge": (topic[:8] or "오늘의 꿀템"), "sub": count, "head": (topic[:12] or "꿀템 정리")},
+        {"text": f"특징 하나\n{feature}", "tts": f"{feature} — 이걸로 고른 이유예요. 스펙표 말고 딱 하나만 봤어요.",
+         "image_query": "product detail", "image_prompt": "product detail", "head": feature[:12]},
+        {"text": f"딱 하나 아쉬움\n{weak}", "tts": f"딱 하나 아쉬운 점은 {weak} 쪽이에요. 주문 전에 한 번 봐 주세요.",
+         "image_query": "product check", "image_prompt": "product check", "head": weak[:12], "sub": weak[:14]},
+        {"text": f"핵심만 정리\n{question}", "tts": f"핵심만 정리하면 {first}. {question} 구독과 좋아요 부탁드립니다.",
+         "image_query": "product photo", "image_prompt": "product photo", "head": "핵심만 정리"},
+    ]}
+
+
+def _comma_vprompt(job: dict, conf: dict, target_sec: int, hook: str, cust_v: list, common: str) -> str:
+    """쉼표 4구간 사진 대본 프롬프트 — 실물 사진 N장을 4구간에 순환 배분(비전 대본)."""
+    _cfacts = _comma_facts(job)
+    return (
+            common + "\n조건:\n"
+            + f"- 첨부한 실물 상품 실사 사진 {len(cust_v)}장을 아래 4구간에 배분한다(사진 {len(cust_v)}장 → 장면 4개). "
+            "사진이 4장 이상이면 순서대로 1:1, 3장이면 1·2·3·1, 2장이면 1·2·1·2 순환 배치다.\n"
+            + "- 각 장면의 text(두 줄, 한 줄 9자 안팎·최대 12자)·tts(장면당 3~5초)는 그 순번 사진에 실제로 보이는 상품 모습·구성 + "
+            "상품 사실의 스펙만으로 써라. 사진에 없는 부품·배경·계절을 지어내지 마라.\n"
+            + "- 각 장면의 image_query(영문 2~4단어 검색어)와 image_prompt(그 순번 사진에 보이는 것을 영어 실사 사진 묘사로, "
+            "세로 9:16, 글자·로고·워터마크 없음, 160자 이내)를 함께 넣어라.\n"
+            + f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라.\n"
+            + (f"- 첫 장면은 다음 3초 훅으로 시작하라: {hook}\n" if hook else "")
+            + (f"- 상품 사실: {_cfacts}\n" if _cfacts else "")
+            + comma_script_rules_text(job, conf)
+            + "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"첫째 줄\\n둘째 줄\", \"tts\": \"...\", "
+              "\"image_query\": \"...\", \"image_prompt\": \"...\", \"badge\": \"...\", \"sub\": \"...\", "
+              "\"head\": \"...\", \"deal\": \"\"}]}"
+    )
+
+
 def _comma_verdict_backstop(verdict: dict, conf: dict | None = None) -> dict:
     """쉼표 QM 응답 백스톱 — ⑫~⑰(COMMA_QM_KEYS) 중 빠졌거나 pass 가 True 가 아니면 강제 fail."""
     if not isinstance(verdict, dict):
