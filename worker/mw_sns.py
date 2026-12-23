@@ -37,7 +37,7 @@ from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log
 from mw_gemini import call_gemini, call_groq
-from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPING_CHANNELS
+from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPING_CHANNELS, affiliate_disclosure
 
 # ---------------------------------------------------------------- 상수
 HUB_BASE = (os.environ.get("LAB_HUB_BASE") or
@@ -108,8 +108,8 @@ PINNED_PERSONA = (
     "1) 실제로 겪지 않은 일을 겪은 것처럼 쓰지 않는다(허위 체험담 금지). 과장·최상급·효과 보장·근거 없는 수치 금지. "
     "2) 첫 줄은 '📌 ' 로 시작해 영상 제목을 자연스럽게 다듬은 한 줄, 그 아래 핵심 내용을 담백한 존댓말 단문 2~3줄로 요약하고, "
     "마지막에 공감을 부르는 질문 한 줄로 끝낸다. "
-    "3) 쇼핑(쇼핑 2채널·상품 쇼츠)은 상품·가격·혜택을 주어진 사실만 쓰고 대가성 고지 문구를 반드시 포함한다"
-    "('※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.' 또는 '※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.'). "
+    "3) 쇼핑(쇼핑 2채널·상품 쇼츠)은 상품·가격·혜택을 주어진 사실만 쓰고 대가성 고지 문구를 반드시 포함한다 "
+    "(지시에 준 대가성 고지 문구를 글자 그대로 한 줄 넣는다 — 다른 플랫폼 문구로 바꾸지 않는다). "
     "4) 정보성 채널은 공감·구독 유도 톤으로 쓴다. "
     "5) 링크 주소는 쓰지 않는다(링크는 시스템이 붙인다). 6) 400자 이내. "
     "7) 결과는 고정댓글 본문 하나만 출력한다(설명·따옴표·코드블록 없이)."
@@ -148,7 +148,8 @@ def build_pinned_prompt(data: dict) -> str:
     if kind == "english":
         lines.append(hint or "Write in English only. No Korean characters at all.")
     elif kind == "shopping":
-        lines.append("쇼핑 채널 — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.")
+        # 2026-12-24 CF: 플랫폼별 공정위 고지 문구 — 판매처 주소(link)로 고른다(쿠팡·알리·그 외 제휴)
+        lines.append("쇼핑 채널 — 대가성 고지 문구를 반드시 한 줄 포함하세요(이 문구 그대로): " + affiliate_disclosure(link))
     elif kind == "shop23":
         lines.append("상품 쇼츠(23:00 공개) — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스·알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.")
     elif kind == "resale":
@@ -183,8 +184,8 @@ def generate_pinned_comment(data: dict, template: str) -> dict:
         return _fallback("빈 응답")
     if kind == "english" and PINNED_HANGUL_RE.search(text):
         return _fallback("영어 채널에 한글 포함")
-    if kind in ("shopping", "shop23") and not any(w in text for w in ("쿠팡", "파트너스", "어필리에이트", "제휴", "수수료")):
-        return _fallback("쇼핑 대가성 문구 누락")
+    if kind in ("shopping", "shop23") and not ("수수료" in text and any(w in text for w in ("쿠팡", "파트너스", "어필리에이트", "제휴"))):
+        return _fallback("쇼핑 대가성 문구 누락")   # 2026-12-24 CF: '수수료' + 제휴 표현이 함께 있어야 통과
     link = str(data.get("link") or "").strip()
     if link and link not in text:
         text = (text + "\n" + link)[:500]
