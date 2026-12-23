@@ -1705,6 +1705,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                                       "url": str(job.get("article_url") or "")}
     # 2026-12-20 품질 규칙 — 등대지기 구체 수치 명시(하드): 숫자+단위가 없으면 힌트 1회 재생성 → 그래도 없으면 차단
     if conf["key"] in QUALITY_CONCRETE_NUMBER_CHANNELS and not _has_concrete_number(script):
+        if job.get("news_issue"):
+            return {**_news_compose_blocked(job, "no_concrete_number"), "channel": conf["key"], "topic": topic}
         script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
                                             "금액·기간·대상 등 구체적인 숫자를 대본에 반드시 넣어라(예: 기초연금 40만원, 신청 12월 24일까지). '어느 정도' 같은 두루뭉술한 표현 금지.")
         script = _apply_mandatory_line(script, mandatory_line)
@@ -1719,6 +1721,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     if conf["key"] == "vector":
         _vt_chars = sum(len(str(s.get("tts") or s.get("text") or "")) for s in (script.get("scenes") or []))
         if _vt_chars < 200 or _vt_chars > 260:
+            if job.get("news_issue"):
+                return {**_news_compose_blocked(job, "vector_chars"), "channel": conf["key"], "topic": topic}
             script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
                                                 f"전체 tts 글자 수(공백 포함)가 {_vt_chars}자다. 20~25초(절대 35초 초과 금지)에 맞게 공백 포함 200~260자로 다시 맞춰라.")
             script = _apply_mandatory_line(script, mandatory_line)
@@ -1820,6 +1824,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 duration = ffprobe_duration(mp4)
                 log("INFO", f"A1 렌더 재시도 {video_id[:8]} · 속도 {rate_pct:+d}% · {duration:.2f}초")
                 continue
+        if job.get("news_issue"):
+            break   # 뉴스는 뮤즈 대본 재작성(compose_script) 금지 — 말 속도 보정 1회 뒤에도 범위 밖이면 그대로 마크 검수로 넘긴다
         chars = int(round(target * _char_rate(conf)))
         prev_chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or ""))) for s in (script.get("scenes") or []))
         verb = "늘려라" if duration < conf["min_s"] else "줄여라"
