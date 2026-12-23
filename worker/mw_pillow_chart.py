@@ -402,6 +402,226 @@ def _draw_result_ponzo(params):
     return img
 
 
+# ============================================================ 체감형 착시 신규 6종 (2026-12-24 v4 · 8→14종)
+
+PUBLISHED_LEGACY_CHARTS = ("ebbinghaus", "checker_shadow", "cafe_wall")
+"""mp4_reviews 에 기록이 없는 12-19 이전 공개 이력 — EP.01 ebbinghaus(MxfnqSFkvKM · 12-13) ·
+EP.03 checker_shadow(TlqcZ75bPo4 · 12-16) · EP.05 cafe_wall(1BrMGG3UYiM · 12-17).
+(EP.02 MWm6ans7eGM 은 숫자 찾기라 도표 아님 · EP.04 frazer_spiral=VPTFT9imBFw 는 비활성 레거시.)
+항상 '이미 쓴 종류'로 취급하고, LRU 순환에서는 가장 오래 쓴 것(맨 앞 순번)으로 본다."""
+
+
+def _draw_hermann_grid(rng, p):
+    """허먼 격자 — 검은 사각형 사이 흰 길이 교차하는 곳에 회색 점이 떠 보인다(실제로는 없는 착시)."""
+    img, d = _new_canvas((16, 16, 20))
+    s = int(p["square"]); gap = int(p["gap"]); cols = int(p["cols"]); rows = int(p["rows"])
+    gw = cols * s + (cols + 1) * gap
+    gh = rows * s + (rows + 1) * gap
+    x0 = (W - gw) // 2
+    y0 = int(p["top_y"])
+    d.rectangle((x0, y0, x0 + gw, y0 + gh), fill=LIGHT)
+    for r in range(rows):
+        for c in range(cols):
+            bx = x0 + gap + c * (s + gap)
+            by = y0 + gap + r * (s + gap)
+            d.rectangle((bx, by, bx + s - 1, by + s - 1), fill=(16, 16, 20))
+    _fixation(d, r=p.get("fix_r", 22))
+    return img
+
+
+def _draw_result_hermann_grid(params):
+    """3컷 결과 화면(허먼 격자) — 교차점 하나를 확대한 흰 십자뿐, 회색 점은 없다."""
+    img, d = _new_canvas((0, 0, 0))
+    w = int(params["gap"]) * 3
+    d.rectangle((FIX_X - 460, FIX_Y - w // 2, FIX_X + 460, FIX_Y + w // 2), fill=LIGHT)
+    d.rectangle((FIX_X - w // 2, FIX_Y - 460, FIX_X + w // 2, FIX_Y + 460), fill=LIGHT)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_scintillating_grid(rng, p):
+    """섬광 격자 — 검은 사각형·회색 선·교차점마다 흰 점. 교차점에 까만 점이 반짝이는 듯 보인다."""
+    img, d = _new_canvas((18, 18, 22))
+    s = int(p["square"]); lw = int(p["line_w"]); cols = int(p["cols"]); rows = int(p["rows"])
+    gw = cols * s + (cols + 1) * lw
+    gh = rows * s + (rows + 1) * lw
+    x0 = (W - gw) // 2
+    y0 = int(p["top_y"])
+    d.rectangle((x0, y0, x0 + gw, y0 + gh), fill=(120, 124, 134))
+    for r in range(rows):
+        for c in range(cols):
+            bx = x0 + lw + c * (s + lw)
+            by = y0 + lw + r * (s + lw)
+            d.rectangle((bx, by, bx + s - 1, by + s - 1), fill=(14, 14, 18))
+    dr = int(p["dot_r"])
+    for r in range(rows + 1):
+        cyy = y0 + lw // 2 + r * (s + lw)
+        for c in range(cols + 1):
+            cxx = x0 + lw // 2 + c * (s + lw)
+            d.ellipse((cxx - dr, cyy - dr, cxx + dr, cyy + dr), fill=(250, 250, 250))
+    _fixation(d, r=p.get("fix_r", 22))
+    return img
+
+
+def _draw_result_scintillating_grid(params):
+    """3컷 결과 화면(섬광 격자) — 교차점 하나를 확대: 흰 점은 처음부터 흰 점이었다."""
+    img, d = _new_canvas(BG)
+    gray = (120, 124, 134)
+    d.rectangle((150, FIX_Y - 70, W - 150, FIX_Y + 70), fill=gray)
+    d.rectangle((FIX_X - 70, FIX_Y - 430, FIX_X + 70, FIX_Y + 430), fill=gray)
+    rr = int(params["dot_r"]) * 4
+    d.ellipse((FIX_X - rr, FIX_Y - rr, FIX_X + rr, FIX_Y + rr), fill=(250, 250, 250))
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_zollner(rng, p):
+    """촐너 착시 — 빗금 방향이 행마다 번갈아 다는 가로선들(실제로는 모두 수평 평행선)."""
+    img, d = _new_canvas()
+    rows = int(p["rows"]); x0 = int(p["x0"]); x1 = int(p["x1"])
+    gapx = int(p["hatch_gap"]); hl = p["hatch_len"] / 2.0
+    ang = math.radians(p["hatch_angle_deg"])
+    dx, dy = hl * math.cos(ang), hl * math.sin(ang)
+    for r in range(rows):
+        y = int(p["top_y"]) + r * int(p["row_gap"])
+        d.line((x0, y, x1, y), fill=INK, width=int(p["line_w"]))
+        sign = 1 if r % 2 == 0 else -1
+        for x in range(x0 + 20, x1 - 10, gapx):
+            d.line((x - dx * sign, y - dy, x + dx * sign, y + dy), fill=ACCENT2, width=6)
+    _fixation(d, r=p.get("fix_r", 22))
+    return img
+
+
+def _draw_result_zollner(params):
+    """3컷 결과 화면(촐너) — 빗금을 걷어 낸 곧은 평행 가로선들 + 양 끝 세로 정렬선."""
+    img, d = _new_canvas(BG)
+    x0, x1 = int(params["x0"]), int(params["x1"])
+    top = int(params["top_y"])
+    bottom = top + (int(params["rows"]) - 1) * int(params["row_gap"])
+    for r in range(int(params["rows"])):
+        y = top + r * int(params["row_gap"])
+        d.line((x0, y, x1, y), fill=INK, width=int(params["line_w"]))
+    for x in (x0, x1):
+        d.line((x, top - 40, x, bottom + 40), fill=(160, 164, 174), width=5)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _draw_poggendorff(rng, p):
+    """포겐도르프 착시 — 세로 막대에 가린 사선 두 토막(실제로는 똑바로 이어진 한 직선)."""
+    img, d = _new_canvas()
+    bx0, bx1, by0, by1 = p["band_x0"], p["band_x1"], p["band_y0"], p["band_y1"]
+    lx0, ly0, lx1, ly1 = p["line_x0"], p["line_y0"], p["line_x1"], p["line_y1"]
+    slope = (ly1 - ly0) / float(lx1 - lx0)
+    y_at = lambda x: ly0 + slope * (x - lx0)
+    d.rectangle((bx0, by0, bx1, by1), fill=(92, 96, 110), outline=INK, width=6)
+    d.line((lx0, ly0, bx0, y_at(bx0)), fill=INK, width=int(p["line_w"]))
+    d.line((bx1, y_at(bx1), lx1, ly1), fill=INK, width=int(p["line_w"]))
+    _fixation(d, r=p.get("fix_r", 22))
+    return img
+
+
+def _draw_result_poggendorff(params):
+    """3컷 결과 화면(포겐도르프) — 막대 위를 지나 한 줄로 곧게 이어진 직선."""
+    img, d = _new_canvas(BG)
+    bx0, bx1, by0, by1 = params["band_x0"], params["band_x1"], params["band_y0"], params["band_y1"]
+    d.rectangle((bx0, by0, bx1, by1), fill=LIGHT, outline=(160, 164, 174), width=6)
+    d.line((params["line_x0"], params["line_y0"], params["line_x1"], params["line_y1"]),
+           fill=INK, width=int(params["line_w"]))
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _kanizsa_verts(p):
+    return [tuple(p["top"]), tuple(p["left"]), tuple(p["right"])]
+
+
+def _draw_kanizsa_triangle(rng, p):
+    """카니자 삼각형 — 60도씩 잘린 검은 원 세 개. 그려지지 않은 밝은 삼각형이 떠 보인다."""
+    img, d = _new_canvas()
+    r = int(p["disc_r"]); half = float(p["cut_half_deg"])
+    verts = _kanizsa_verts(p)
+    cx = sum(v[0] for v in verts) / 3.0
+    cy = sum(v[1] for v in verts) / 3.0
+    for vx, vy in verts:
+        ang = math.degrees(math.atan2(cy - vy, cx - vx))   # 잘린 입구가 무게중심을 향한다
+        d.pieslice((vx - r, vy - r, vx + r, vy + r), start=ang + half, end=ang + 360.0 - half, fill=INK)
+    _fixation(d, r=p.get("fix_r", 22))
+    return img
+
+
+def _dashed_line(d, a, b, fill, width=5, dash=22, gap=16):
+    x1, y1 = a; x2, y2 = b
+    length = math.hypot(x2 - x1, y2 - y1)
+    if length <= 0:
+        return
+    ux, uy = (x2 - x1) / length, (y2 - y1) / length
+    pos = 0.0
+    while pos < length:
+        end = min(length, pos + dash)
+        d.line((x1 + ux * pos, y1 + uy * pos, x1 + ux * end, y1 + uy * end), fill=fill, width=width)
+        pos = end + gap
+
+
+def _draw_result_kanizsa_triangle(params):
+    """3컷 결과 화면(카니자) — 잘린 원 세 개의 테두리와 점선 삼각형만, 그려진 삼각형은 없다."""
+    img, d = _new_canvas(BG)
+    r = int(params["disc_r"]); half = float(params["cut_half_deg"])
+    verts = _kanizsa_verts(params)
+    cx = sum(v[0] for v in verts) / 3.0
+    cy = sum(v[1] for v in verts) / 3.0
+    mouths = []
+    for vx, vy in verts:
+        ang = math.degrees(math.atan2(cy - vy, cx - vx))
+        mouths.append((vx + r * 0.45 * math.cos(math.radians(ang)), vy + r * 0.45 * math.sin(math.radians(ang))))
+    for i in range(3):
+        _dashed_line(d, mouths[i], mouths[(i + 1) % 3], ACCENT2, width=5)
+    for vx, vy in verts:
+        ang = math.degrees(math.atan2(cy - vy, cx - vx))
+        d.arc((vx - r, vy - r, vx + r, vy + r), start=ang + half, end=ang + 360.0 - half, fill=INK, width=10)
+        for a in (ang + half, ang - half):
+            d.line((vx, vy, vx + r * math.cos(math.radians(a)), vy + r * math.sin(math.radians(a))),
+                   fill=INK, width=10)
+    _cross(d, arm=58, width=9, color=(70, 70, 70), dot=(24, 24, 24))
+    return img
+
+
+def _sector_points(cx, cy, r_in, r_out, span_deg, n=40):
+    """위가 둥글고 아래(무게중심 쪽)가 벌어진 고리 조각 다각형 꼭짓점 — 세로축 대칭."""
+    a0 = 90.0 - span_deg / 2.0
+    outer, inner = [], []
+    for i in range(n + 1):
+        th = math.radians(a0 + span_deg * i / n)
+        outer.append((cx + r_out * math.cos(th), cy + r_out * math.sin(th)))
+    for i in range(n, -1, -1):
+        th = math.radians(a0 + span_deg * i / n)
+        inner.append((cx + r_in * math.cos(th), cy + r_in * math.sin(th)))
+    return outer + inner
+
+
+def _draw_jastrow(rng, p):
+    """야스트로우 착시 — 같은 크기의 곡면 조각 두 개를 위아래로 이었다. 아래 조각이 더 커 보인다."""
+    img, d = _new_canvas()
+    r_in = int(p["r_in"]); r_out = int(p["r_out"]); span = float(p["span_deg"])
+    y1 = int(p["center_y_top"]); y2 = y1 + r_out + int(p["gap"])
+    for cy in (y1, y2):
+        d.polygon(_sector_points(FIX_X, cy, r_in, r_out, span), fill=INK)
+    _fixation(d, r=p.get("fix_r", 22))
+    return img
+
+
+def _draw_result_jastrow(params):
+    """3컷 결과 화면(야스트로우) — 두 조각을 같은 자리에 겹쳐 크기가 같음을 보여 준다."""
+    img, d = _new_canvas(BG)
+    r_in = int(params["r_in"]); r_out = int(params["r_out"]); span = float(params["span_deg"])
+    cy = FIX_Y - r_out // 2
+    pts = _sector_points(FIX_X, cy, r_in, r_out, span)
+    d.polygon(pts, fill=INK)
+    d.line(pts + [pts[0]], fill=ACCENT, width=8)
+    _cross(d, arm=58, width=9, color=(250, 250, 250), dot=(255, 255, 255))
+    return img
+
+
 CHARTS = {
     "ebbinghaus": {
         "defaults": {"center_radius": 90, "left_surround_radius": 100, "left_surround_count": 6,
