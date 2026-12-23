@@ -624,6 +624,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[백그라운드 홍보] 실행 오류: {str(error)[:200]}")
 
+    # 2026-12-23: 유튜브 6채널 댓글 봇 — 1시간 간격 게이트(내부 POLL_GAP_SEC)로 자동 답글·보류 알림
+    try:
+        from mw_comment_bot import tick_comment_bot
+        tick_comment_bot(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] 실행 오류: {str(error)[:200]}")
+
     # 2026-12-20: SNS 자동 게시 서버 이관 (#9db7cc80)
     try:
         from mw_sns_post import post_pending_sns
