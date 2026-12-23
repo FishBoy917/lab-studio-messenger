@@ -2247,6 +2247,81 @@ def _news_open_tick(db, key, entry, row, now, result, dry):
             _news_skip(db, entry, "invalid_result: unstable_page", now, result, url=url)
 
 
+def _check_news_late_replies(db, seen, now, result):
+    """skipped 마감된 뉴스 엔트리의 늦은 완료 — 기록만(late_reply) · 슬롯 0 · 알림 0."""
+    pending = [(k, v) for k, v in (seen or {}).items()
+               if isinstance(v, dict) and v.get("kind") == "news"
+               and v.get("state") in ("skipped", "timeout") and not v.get("late_recorded")]
+    if not pending:
+        return
+    try:
+        table_rows = notion_list_rows()
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"뉴스 늦은 답 표 조회 실패: {str(err)[:120]}")
+        return
+    for key, entry in pending:
+        row = None
+        block_id = str(entry.get("block_id") or "")
+        if block_id:
+            row = next((c for c in table_rows if _row_id(c) == block_id), None)
+        if row is None:
+            row = find_row_by_key(table_rows, key)
+        if row is None:
+            continue
+        texts = _row_texts(row)
+        status = texts[2].strip() if len(texts) > 2 else ""
+        if status != "완료":
+            continue
+        url = _extract_url(texts[5].strip() if len(texts) > 5 else "")
+        try:
+            from mw_news_handoff import record_late_reply
+            record_late_reply(db, entry, url, now)
+        except Exception as err:  # noqa: BLE001
+            log("WARN", f"뉴스 늦은 답 기록 실패 {key}: {str(err)[:120]}")
+            continue
+        entry["late_recorded"] = True
+        entry["late_url"] = url
+        entry["late_at"] = _iso(now)
+        result["news_late"].append(key)
+        result["actions"].append({"type": "news_late_reply", "key": key, "url": url})
+
+
+def _sweep_news_stale_slots(db, seen, now, result):
+    """state=="slot" 인데 슬롯 날짜가 지났고 schedule_runs 행이 없으면(개발 모드 등) → skipped(slot_not_run) + 알림 1회."""
+    today = now.date().isoformat()
+    for key, entry in (seen or {}).items():
+        if not (isinstance(entry, dict) and entry.get("kind") == "news" and entry.get("state") == "slot"):
+            continue
+        if entry.get("slot_settled"):
+            continue
+        slot_key = str(entry.get("news_slot_key") or "")
+        if not slot_key:
+            continue
+        slot_date = str(entry.get("slot_date") or entry.get("done_at") or "")[:10]
+        if not slot_date or slot_date >= today:
+            continue
+        try:
+            rows = _q_rows(db, "select 1 as x from public.schedule_runs where slot_key = " + lit(slot_key)
+                           + " and run_date = " + lit(slot_date) + "::date limit 1")
+        except Exception as err:  # noqa: BLE001
+            log("WARN", f"뉴스 스테일 슬롯 조회 실패 {slot_key}: {str(err)[:120]}")
+            continue
+        if rows:
+            entry["slot_settled"] = True
+            continue
+        try:
+            from mw_news_handoff import mark_skipped
+            mark_skipped(db, entry, "slot_not_run", now)
+        except Exception as err:  # noqa: BLE001
+            log("WARN", f"뉴스 스테일 슬롯 마감 실패 {slot_key}: {str(err)[:120]}")
+            continue
+        entry["state"] = "skipped"
+        entry["slot_settled"] = True
+        entry["skip_reason"] = "slot_not_run"
+        result["news_skipped"].append(key)
+        result["actions"].append({"type": "news_stale_slot", "key": key, "slot_key": slot_key})
+
+
 def process_once(db, now=None, dry=False):
     if not _notion_token():
         return {"disabled": True, "dry": bool(dry)}
