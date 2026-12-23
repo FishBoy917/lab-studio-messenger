@@ -531,6 +531,12 @@ BLINK_CHART_BRIEFS = {
     "ebbinghaus": "에빙하우스(Ebbinghaus) 기하 착시: 2컷 = 큰 원과 작은 원 사이 두 가운데 원(실제 같은 크기)의 정중앙 점을 15초 응시. 3컷 = 주변 원을 걷어낸 두 원만 나란히 놓은 같은 크기 확인 화면 — 'Are the two circles the same size?' 처럼 결과를 확인시키고 질문·Subscribe.",
     "checker_shadow": "체커 그림자(Checker Shadow) 명도 착시: 2컷 = 체커판 파란 테두리 A 칸과 그림자 속 주황 테두리 B 칸 사이 정중앙 점을 15초 응시(A와 B는 실제 같은 회색). 3컷 = A·B 가 같은 회색임을 연결 띠로 보여 주는 확인 화면 — 'Are A and B the same shade of gray?' 처럼 결과를 확인시키고 질문·Subscribe.",
     "ponzo": "폰조(Ponzo) 기하 착시: 2컷 = 수렴하는 기찻길 위 같은 길이 두 파란 막대 사이 정중앙 점을 15초 응시. 3컷 = 철로를 걷어낸 같은 길이 두 막대 확인 화면 — 'Are both bars the same length?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "hermann_grid": "허먼 격자(Hermann Grid) 명도 착시: 2컷 = 검은 사각형 사이 흰 길이 교차하는 격자의 정중앙 점을 15초 응시 — 교차점마다 회색 점이 보이다 사라진다. 3컷 = 교차점 하나를 확대한 흰 십자 결과 화면(회색 점은 없다) — 'Did you see gray dots at the corners?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "scintillating_grid": "섬광 격자(Scintillating Grid) 명도 착시: 2컷 = 검은 사각형·회색 선·교차점마다 흰 점이 있는 격자의 정중앙 점을 15초 응시 — 교차점에 까만 점이 반짝이는 듯 보인다. 3컷 = 교차점 하나를 확대한 흰 점 결과 화면 — 'Did the dots really turn black?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "zollner": "촐너(Zöllner) 기하 착시: 2컷 = 빗금 방향이 행마다 번갈아 다른 가로선 다섯(실제로는 모두 평행)의 정중앙 점을 15초 응시 — 선이 기울어 보인다. 3컷 = 빗금을 걷어 낸 곧은 평행 가로선 확인 화면 — 'Are these lines really parallel?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "poggendorff": "포겐도르프(Poggendorff) 기하 착시: 2컷 = 세로 막대에 가린 사선(실제로는 똑바로 이어진 한 직선)의 정중앙 점을 15초 응시 — 양쪽 사선이 어긋나 보인다. 3컷 = 막대 위를 지나 한 줄로 이어진 직선 확인 화면 — 'Do those two lines really line up?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "kanizsa_triangle": "카니자 삼각형(Kanizsa Triangle) 착시: 2컷 = 60도씩 잘린 검은 원 세 개의 정중앙 점을 15초 응시 — 가운데 밝은 삼각형이 떠 보인다. 3컷 = 잘린 원 세 개의 테두리와 점선 삼각형만 있는 확인 화면(그려진 삼각형은 없다) — 'Did you see a bright triangle?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "jastrow": "야스트로우(Jastrow) 크기 착시: 2컷 = 같은 크기의 곡면 조각 두 개를 위아래로 이어 놓은 정중앙 점을 15초 응시 — 아래 조각이 더 커 보인다. 3컷 = 두 조각을 같은 자리에 겹쳐 놓은 같은 크기 확인 화면 — 'Which one is bigger?' 처럼 결과를 확인시키고 질문·Subscribe.",
 }
 
 
@@ -1241,7 +1247,10 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
             keys = ("fix_x", "fix_y", "fix_r", "heart_size", "inner_size", "turns", "band", "gap_per_turn", "r_start",
                     "rows", "pitch", "brick_h", "brick_w", "mortar", "zoom", "cut", "stage",
                     "line_x", "line_length", "radial_count", "shaft_length", "center_radius", "square_px", "grid",
-                    "a_index", "b_index", "shadow_alpha", "bar_length", "bar_y_top", "bar_y_bottom")
+                    "a_index", "b_index", "shadow_alpha", "bar_length", "bar_y_top", "bar_y_bottom",
+                    "cols", "square", "line_w", "dot_r", "row_gap", "hatch_angle_deg", "hatch_gap", "band_x0", "band_x1",
+                    "line_x0", "line_y0", "line_x1", "line_y1", "disc_r", "cut_half_deg", "r_in", "r_out", "span_deg",
+                    "top_y", "gap", "hatch_len", "band_y0", "band_y1", "center_y_top", "x0", "x1")
             pv = ", ".join(f"{k}={cparams.get(k)}" for k in keys if k in cparams)
             chart_note = f" | 생성기록: {chart.get('type') or ''} ({pv}) · 정답: {str(chart.get('answer') or '')[:80]}"
         _exp = (scene.get('image_prompt') or img.get('prompt') or '')
