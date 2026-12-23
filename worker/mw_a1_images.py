@@ -592,6 +592,99 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
             
     return images
 
+# ============================================================ 비쇼핑 뉴스 2채널(등대·벡터) 장면 이미지 (2026-12-24 N8a)
+NEWS_POOL_CREDIT_PREFIX = "AI 생성 이미지(가상 인물) · "
+
+
+def _pool_apply(channel: str, wanted_tag: str, out: Path, used_tags: set, log_fn=None) -> dict | None:
+    """자동 승인 사진 풀에서 1장 — pool_tag(또는 LRU 회전) → out 으로 저장. 없으면 인라인 보충 1회. 실패 None."""
+    try:
+        from mw_photo_pool import pick as _ppick, mark_used as _pused, ensure_one as _pensure
+    except Exception as err:  # noqa: BLE001
+        _log(log_fn, "WARN", f"A1 사진 풀 모듈 불러오기 실패: {str(err)[:120]}")
+        return None
+    item = None
+    try:
+        item = _ppick(channel, wanted_tag=wanted_tag, taken=used_tags)
+        if item is None and not wanted_tag:
+            item = _pensure(channel, log_fn=log_fn)   # 인라인 보충 1회(생성 → 크롭·1080×1920 업스케일 → Vision → 풀 저장)
+            if item is not None:
+                item = _ppick(channel, wanted_tag=str(item.get("tag") or ""), taken=used_tags) or item
+    except Exception as err:  # noqa: BLE001
+        _log(log_fn, "WARN", f"A1 사진 풀 처리 실패: {str(err)[:140]}")
+        item = None
+    if not item:
+        return None
+    src = Path(str(item.get("path") or ""))
+    if not src.is_file():
+        return None
+    try:
+        im = Image.open(src).convert("RGB")
+        if im.size != (W, H):
+            im = _to_vertical(im, "pad")
+        im.save(out, "JPEG", quality=92, optimize=True)
+    except Exception:  # noqa: BLE001
+        try:
+            out.write_bytes(src.read_bytes())
+        except Exception:  # noqa: BLE001
+            return None
+    if not _valid_image(out):
+        return None
+    tag = str(item.get("tag") or "")
+    if tag:
+        used_tags.add(tag)
+    try:
+        _pused(channel, tag)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"path": str(out), "source": "pool", "match": "verified", "pool_verified": True,
+            "pool_tag": tag, "credit": str(item.get("credit") or (NEWS_POOL_CREDIT_PREFIX + tag))}
+
+
+def _official_image_download(img_url: str, out: Path, timeout: int = 20) -> bool:
+    """공식 이미지 직접 주소 → out 저장(성공 시 True)."""
+    img_url = str(img_url or "").strip()
+    if not img_url.startswith("http"):
+        return False
+    try:
+        req = urllib.request.Request(img_url, headers=UA)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+        if len(raw) < 2000:
+            return False
+        tmp = out.with_suffix(".raw")
+        tmp.write_bytes(raw)
+        im = Image.open(tmp).convert("RGB")
+        im = _to_vertical(im, "pad")
+        im.save(out, "JPEG", quality=92, optimize=True)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return _valid_image(out)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _news_card_image(script, conf, sc, out: Path, src_name: str, src_date: str, card_facts, index: int, total: int,
+                     log_fn=None) -> dict:
+    """등대 카드 장면 — card_facts 만 넘겨 generate_news_infographic 로 자체 요약 카드(Pillow)."""
+    try:
+        import mw_pillow_chart as _pc
+        facts = [str(x).strip() for x in (card_facts or []) if str(x).strip()][:3]
+        if not facts:
+            facts = [str(sc.get("text") or sc.get("tts") or "")[:28]]
+        ev = _pc.generate_news_infographic(str(script.get("title") or ""), facts, src_name, src_date, out,
+                                           index=index, total=total)
+        ok = out.exists() and out.stat().st_size >= 4000
+        return {"path": str(out) if ok else "", "source": "chart", "match": "verified" if ok else "mismatch",
+                "credit": ("자체 카드 — 출처 " + " · ".join(x for x in (src_name, src_date) if x)).strip(),
+                "chart": {k: ev.get(k) for k in ("type", "parameters", "answer", "prompt_hint", "template_version", "seed", "sha256")},
+                "card_facts": facts}
+    except Exception as err:  # noqa: BLE001
+        _log(log_fn, "WARN", f"A1 뉴스 카드 생성 실패: {str(err)[:140]}")
+        return {"path": "", "source": "chart", "match": "mismatch"}
+
 def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
                         force: bool = False, pre_images: list | None = None, alt: bool = False) -> list[dict]:
     """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도).
