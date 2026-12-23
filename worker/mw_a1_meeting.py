@@ -347,7 +347,7 @@ def _parse_verdict(raw: str) -> dict | None:
             "reasons": reasons}
 
 
-def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict | None, str]:
+def _llm_judge(job: dict, conf: dict, today: date, visual: dict, guidance: str = "") -> tuple[dict | None, str]:
     from mw_gemini import call_gemini, call_groq
     images_desc = ", ".join(f"{i['kind']}:{str(i['src'])[:80]}" for i in (visual.get("found") or []) if i.get("valid"))[:400]
     if visual.get("auto_scene") and not images_desc:
@@ -380,6 +380,8 @@ def _llm_judge(job: dict, conf: dict, today: date, visual: dict) -> tuple[dict |
         prompt += ("\n\n[벡터 라이더 랩 판독 기준] 주제 3트랙 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰 중 하나여야 한다. "
                    "채널 성장·구독자·유튜버 메타 주제는 즉시 탈락. 길이 20~25초(절대 35초 초과 금지)·공백 포함 200~260자, 현장감 있는 동료 말투(짧고 직설, 공감 먼저), "
                    "장면 이미지는 9:16 실사·한국 도시 거리·헬멧 쓴 라이더·한글 간판(그림체 금지)이며 첫 컷에 인물 이미지가 반드시 있어야 한다. fit 은 이 기준으로 판정하라.")
+    if guidance:   # 2026-12-23: 최신 활성 채널 지침(topic·meeting) — 비어 있으면 프롬프트 원문 그대로
+        prompt += "\n\n[채널 지침 — 최신 활성]\n" + guidance
     errors: list[str] = []
     for model in MEETING_MODELS:
         try:
@@ -428,6 +430,15 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
     today = today or datetime.now(KST).date()
     checks: dict = {}
+    # 2026-12-23: 최신 활성 채널 지침(topic·meeting) — 스위치 OFF·지침 없으면 ""(프롬프트 원문 그대로)
+    _guidance_text, _guidance_version = "", 0
+    try:
+        from mw_channel_guidance import active as _cg_active, hint as _cg_hint
+        _guidance_version = int((_cg_active(db, channel_key) or {}).get("version") or 0)
+        _guidance_text = _cg_hint(db, channel_key, ("topic", "meeting"))
+    except Exception:  # noqa: BLE001
+        _guidance_text, _guidance_version = "", 0
+    checks["guidance_version"] = _guidance_version
     reasons: list[str] = []
     is_cabinet = bool(str(job.get("cabinet_page_id") or "").strip())
 
@@ -516,7 +527,7 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
     base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
             "topic": str(job.get("topic") or job.get("title") or job.get("slot_title") or "")[:150],
             "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text(),
-            "today": today.isoformat()}
+            "today": today.isoformat(), "guidance_version": _guidance_version}
 
     if reasons:      # 하드 규칙에서 이미 차단 — LLM 호출 없이 끝낸다(토큰·비용 절약)
         log("INFO", f"제작회의 차단(하드 규칙): {base['channel_name']} · {base['topic'][:50]} — {reasons[0][:120]}")
@@ -528,7 +539,10 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
                 "model": "cabinet_rules", "stage": "rules"}
 
     # ③ 시기·유행·시의성 + 채널 타겟·수익/조회 적합성 — LLM 판독
-    verdict, model = _llm_judge(job, conf, today, visual)
+    if _guidance_text:
+        verdict, model = _llm_judge(job, conf, today, visual, guidance=_guidance_text)
+    else:   # 지침 없으면 기존 호출 그대로(기존 호출부·테스트 호환)
+        verdict, model = _llm_judge(job, conf, today, visual)
     if verdict is None:
         reason = "제작회의 판독 불가(모델 호출 실패) — 보수적 차단: " + model[:200]
         checks["timeliness"] = {"pass": False, "reason": reason}
