@@ -1698,6 +1698,68 @@ _NEWS_RULES_VECTOR = (
     "· 마지막 장면은 질문 + 구독 안내"
 )
 
+# 2026-12-24 A안 — card_only 모드(기본) 규칙: 인물 실사 없이 전 장면 자체 뉴스 카드·인포그래픽
+_NEWS_RULES_LIGHTHOUSE_CARD = (
+    "· 4장면 고정. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
+    "· 공식 이미지 주소(official_image_url)가 인계에 있을 때만 그 장면(②)을 shot=\"official\" 허용 — 없으면 card\n"
+    "· card_facts 필수: ≤3줄·각 28자 이하 (facts 의 의미상 부분집합). 카드 불릿은 장면 text 줄 + card_facts 로 채워진다\n"
+    "· 낭독(tts) 공백 제외 238~276자(50~58초), 장면당 40~85자 가이드. 해요체·짧은 단문\n"
+    "· 첫 2초 안에 숫자 훅(첫 장면 text·tts 에 숫자). 마지막 장면은 질문 + 구독 안내\n"
+    "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 16자(상한). title 최대 40자\n"
+)
+_NEWS_RULES_VECTOR_CARD = (
+    "· 3~4장면. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
+    "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
+    "· card_facts 필수: ≤3줄·각 28자 이하 (facts 의 의미상 부분집합)\n"
+    "· 낭독(tts) 공백 포함 200~260자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
+    "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 18자(상한). title 최대 40자\n"
+    "· 마지막 장면은 질문 + 구독 안내\n"
+)
+_NEWS_EXAMPLE_LIGHTHOUSE_CARD = r'''{
+  "version": 4,
+  "status": "ok",
+  "reject_reason": "",
+  "task_id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b",
+  "slot_key": "news-0900",
+  "run_date": "2026-12-23",
+  "channel": "lighthouse",
+  "track": "",
+  "topic": "기초연금 인상 — 월 최대 34만 원",
+  "keywords": ["기초연금", "인상", "2026"],
+  "facts": ["2026년 기초연금은 만 65세 이상 어르신에게 월 최대 34만 원까지 지급된다.", "부부 두 분이 함께 받으면 합산 월 최대 54만 4천 원이다.", "신청은 주소지 읍·면·동 주민센터나 국민연금공단 지사에서 할 수 있다.", "소득인정액이 기준 중위소득의 32% 이하인 단독가구가 대상이다."],
+  "source": {"name": "보건복지부", "date": "2026-12-23", "time": "09:10", "url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_image_url": ""},
+  "title": "기초연금 최대 34만 원 신청 조건 한눈에",
+  "card_facts": ["대상: 만 65세 이상", "월 최대 34만 원", "주민센터에 신청"],
+  "scenes": [
+    {"text": "기초연금 34만 원\n받으실 수 있어요", "tts": "2026년 기초연금, 최대 월 34만 원까지 받으실 수 있어요. 대상부터 신청 방법까지 차근차근 알려 드릴게요. 지금 바로 확인해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "첫 숫자 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "만 65세 이상\n월 최대 34만 원", "tts": "대상은 만 65세 이상 어르신이에요. 월 최대 34만 원, 부부는 합쳐서 54만 4천 원까지 받으실 수 있어요. 소득인정액이 기준 중위소득의 32% 이하이면 받으실 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "신청은 주민센터에서\n하시면 돼요", "tts": "신청은 주소지 주민센터나 국민연금공단 지사에서 하시면 돼요. 소득인정액이 기준 중위소득의 32% 이하면 받으실 수 있어요. 어렵지 않으니까 꼭 신청해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "신청 방법", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "부모님께도\n꼭 알려 드려요", "tts": "부모님께도 꼭 알려 드리세요. 부모님이 지금 받고 계신가요? 헷갈리는 부분은 댓글로 남겨 주시고, 구독도 눌러 주세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+  ],
+  "notes": ""
+}'''
+_NEWS_EXAMPLE_VECTOR_CARD = r'''{
+  "version": 4,
+  "status": "ok",
+  "reject_reason": "",
+  "task_id": "3c9e5b1a-7d2f-4a8c-b6e0-9f1d3a5c7e2b",
+  "slot_key": "news-1300",
+  "run_date": "2026-12-23",
+  "channel": "vector",
+  "track": "B",
+  "topic": "배달 수수료 인상 — 라이더 정산 변화",
+  "keywords": ["배달", "수수료", "정산"],
+  "facts": ["배달 앱 수수료가 내년 1월부터 건당 100원 인상된다.", "라이더 정산 주기가 주 단위에서 격주 단위로 바뀐다.", "배달의민족과 쿠팡이츠 모두 같은 기준을 적용한다."],
+  "source": {"name": "한국경제", "date": "2026-12-23", "time": "11:40", "url": "https://www.hankyung.com/article/2026122312345", "official_url": "", "official_image_url": ""},
+  "title": "배달 수수료 인상 — 라이더 정산 달라진다",
+  "card_facts": ["수수료 100원 인상", "정산 격주 단위 변경", "배민·쿠팡이츠 동일 기준"],
+  "scenes": [
+    {"text": "수수료 100원 인상", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 이거 모르면 손해 보는 거야. 내 정산은 어떻게 바뀌는지 지금부터 한 번 보자.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "핵심 수치", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까. 다음 달부터는 급여명세서 꼼꼼히 챙겨 봐야 할 듯.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "정산 주기", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "너네 회사는 어때?", "tts": "너네 회사는 어때? 정산 제때 들어와? 요즘 라이더들 다 힘들다고 하던데, 너희는 좀 나아? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+  ],
+  "notes": ""
+}'''
 _NEWS_EXAMPLE_LIGHTHOUSE = r'''{
   "version": 4,
   "status": "ok",
@@ -1762,8 +1824,17 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
     ch = str(handoff.get("channel") or "").strip()
     name = str(handoff.get("channel_name") or _NEWS_CHANNEL_LABELS.get(ch, ch))
     src = handoff.get("source") if isinstance(handoff.get("source"), dict) else {}
-    rules = _NEWS_RULES_LIGHTHOUSE if ch == "lighthouse" else _NEWS_RULES_VECTOR
-    example = _NEWS_EXAMPLE_LIGHTHOUSE if ch == "lighthouse" else _NEWS_EXAMPLE_VECTOR
+    try:   # 2026-12-24 A안 — 최상위 import 없이 지연 import(CF-7 규칙과 동일)
+        from mw_channel_config import news_visual_mode
+        card_only = news_visual_mode() == "card_only"
+    except Exception:  # noqa: BLE001
+        card_only = True
+    if card_only:
+        rules = _NEWS_RULES_LIGHTHOUSE_CARD if ch == "lighthouse" else _NEWS_RULES_VECTOR_CARD
+        example = _NEWS_EXAMPLE_LIGHTHOUSE_CARD if ch == "lighthouse" else _NEWS_EXAMPLE_VECTOR_CARD
+    else:
+        rules = _NEWS_RULES_LIGHTHOUSE if ch == "lighthouse" else _NEWS_RULES_VECTOR
+        example = _NEWS_EXAMPLE_LIGHTHOUSE if ch == "lighthouse" else _NEWS_EXAMPLE_VECTOR
     tid = str(handoff.get("task_id") or task_id or "")
     lines = [
         "[자동 트리거 — 뮤즈 뉴스 자료 준비] 집 서버 워커가 등록한 지시입니다.",
@@ -1789,7 +1860,8 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
         "",
         "[작성 규칙]",
         "- 주제·사실 범위 안에서만 작성(각도 변경 금지). 주제·facts 에 없는 숫자·날짜·금액 금지",
-        "- pool_tag 는 비워 두면 서버가 정합니다 / reuse_of 는 1부터 시작하는 앞 장면 번호, 0=새 이미지",
+        ("- 카드 모드: shot 은 전부 \"card\"(공식 이미지 주소가 있을 때만 ② official) · pool_tag 는 비워 두고 reuse_of 는 모두 0"
+         if card_only else "- pool_tag 는 비워 두면 서버가 정합니다 / reuse_of 는 1부터 시작하는 앞 장면 번호, 0=새 이미지"),
         "- official 장면은 인계에 official_image_url 이 있을 때만 — 없으면 card 로 쓰세요",
         "- 설명란·해시태그·고정댓글은 쓰지 않습니다(서버가 만듭니다)",
         "- 사실과 다르면 status=reject + reject_reason 을 적어 주세요",
