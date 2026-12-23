@@ -594,7 +594,7 @@ def validate_evidence(ev: dict, path: str = "") -> list:
 
 # ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
 NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-21.v1"
+NEWS_TEMPLATE_VERSION = "2026-12-24.v2"   # N8b — 출처 52px·불릿 2줄(28자)·출처 위치 상향(하단 베일·자막 구역 위)
 
 
 def generate_news_infographic(title: str, facts: list, source_name: str, source_date: str, out_path,
@@ -604,10 +604,10 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     font_path = next((fp for fp in NEWS_FONT_PATHS if Path(fp).is_file()), "")
     F = lambda sz: ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
 
-    def wrap(d, text, f, max_w):
+    def wrap(d, text, f, max_w, max_chars: int = 0):
         out, cur = [], ""
         for ch in str(text or ""):
-            if d.textlength(cur + ch, font=f) > max_w and cur:
+            if (d.textlength(cur + ch, font=f) > max_w or (max_chars and len(cur) + 1 > max_chars)) and cur:
                 out.append(cur); cur = ch
             else:
                 cur += ch
@@ -626,15 +626,18 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     for i, fact in enumerate(items, 1):
         d.ellipse([70, y + 16, 118, y + 64], fill=acc)
         d.text((106, y + 14), str(i), font=F(40), fill=(255, 255, 255))
-        for ln in wrap(d, fact[:90], F(60), W - 220)[:3]:
+        # 불릿은 60px 기준 한 줄 28자·최대 2줄(≈28자×2 = 56자)
+        for ln in wrap(d, str(fact)[:56], F(60), W - 220, 28)[:2]:
             d.text((140, y), ln, font=F(60), fill=ink); y += 84
         y += 40
-        if y > H - 330:
+        if y > 1010:
             break
-    d.rectangle([0, H - 190, W, H], fill=(238, 232, 220))
+    # 출처 플레이트는 편집기 하단 베일(화면 35% 아래)·자막 구역(SAFE_BOTTOM 1560) 위 — 1030~1270
+    d.rectangle([0, 1030, W, 1270], fill=(238, 232, 220))
     src = "출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상")
-    d.text((70, H - 140), src[:52], font=F(40), fill=ink)
-    d.text((70, H - 84), f"자체 인포그래픽 · 등대지기 {index}/{total}", font=F(40), fill=(110, 104, 96))
+    for k, ln in enumerate(wrap(d, src, F(52), W - 140)[:2]):
+        d.text((70, 1046 + k * 64), ln, font=F(52), fill=ink)
+    d.text((70, 1198), f"자체 인포그래픽 · 등대지기 {index}/{total}", font=F(40), fill=(110, 104, 96))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, "JPEG", quality=95)
