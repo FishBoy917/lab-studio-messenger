@@ -621,6 +621,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--voice", default=None, help=f"{VOICE_MALE} / {VOICE_FEMALE}")
     ap.add_argument("--rate", default="-5%")
     ap.add_argument("--volume", default="+0%")
+    ap.add_argument("--style", default=None, help="화면 틀 스타일(comma = 쉼표 2채널 전용 레이아웃)")
+    ap.add_argument("--pitch", default=None, help="edge-tts 피치(예 +3Hz)")
     ap.add_argument("--accent", default="#FFD400")
     ap.add_argument("--bgm", default=None)
     ap.add_argument("--bgm-volume", dest="bgm_volume", type=float, default=None)
@@ -652,16 +654,17 @@ def main(argv: list[str] | None = None) -> int:
     work.mkdir(parents=True, exist_ok=True)
 
     print(f"[1/5] 음성 합성 · {len(p.scenes)}장면 · voice={p.voice} rate={p.rate}")
-    synth(p.scenes, p.voice, p.rate, p.volume, work)
+    synth(p.scenes, p.voice, p.rate, p.volume, work, pitch=p.pitch)
 
     print("[2/5] 길이 계산")
-    measure(p.scenes, args.pad, work, args.scene_duration)
+    pad = p.pad if p.pad is not None else args.pad
+    measure(p.scenes, pad, work, args.scene_duration, tail=p.tail)
 
     print("[3/5] 프레임 렌더")
     render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
-    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, motion=args.motion)
+    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, motion=args.motion, motion_zoom=p.motion_zoom)
 
     if args.lufs is not None:
         ff = need_tool("ffmpeg")
@@ -672,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
         os.replace(str(norm), str(out))
 
     if args.srt:
-        write_srt(p.scenes, out.with_suffix(".srt"))
+        write_srt(p.scenes, out.with_suffix(".srt"), comma=(p.style == "comma"))
 
     dur = ffprobe_duration(out)
     summary = {
