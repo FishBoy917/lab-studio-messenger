@@ -1073,6 +1073,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         "publish_track": str(job.get("publish_track") or ""),
         "chart_type": str(job.get("chart_type") or ""),   # 2026-12-22: 눈깜빡 착시 종류 교차 편 중복 검사용
         "format_version": FORMAT_VERSION,
+        "guidance_version": int(job.get("guidance_version") or 0),   # 2026-12-23: 대본에 주입한 채널 지침 버전(0=없음)
         "bgm": job.get("bgm_used") or "", "lufs": conf.get("lufs"),
         "images": [
             {"scene": r.get("scene"), "source": r.get("source"), "credit": str(r.get("credit") or "")[:120],
@@ -1337,6 +1338,17 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         extra_hint = ((extra_hint + " / ") if extra_hint else "") + \
             "이전 시도 실패 — 같은 주제·대본은 유지하고 장면 image_query 는 다른 검색어로 보강하라(주제·소재 교체 금지)"
 
+    # 2026-12-23: 신규 제작만 — 채널의 최신 활성 지침(script)을 extra_hint에 합쳐 대본 프롬프트에 주입
+    if int(revision_round or 0) == 0:
+        try:
+            from mw_channel_guidance import active as _guidance_active, hint as _guidance_hint
+            _ga = _guidance_active(db, conf["key"])
+            _g = _guidance_hint(db, conf["key"], ("script",))
+        except Exception:  # noqa: BLE001
+            _ga, _g = None, ""
+        job["guidance_version"] = int((_ga or {}).get("version") or 0)
+        if _g:
+            extra_hint = ((extra_hint + " / ") if extra_hint else "") + _g
     script, script_src = compose_script(job, conf, extra_hint=extra_hint)
     script = _apply_mandatory_line(script, mandatory_line)
     # 2026-12-22: 캐비넷 상품은 대본 뒤 1회 라이트 판정(대본·3초 훅·사진 배치) — 차단은 '편집 문제'(재제작 1회)
