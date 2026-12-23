@@ -685,6 +685,67 @@ def _news_card_image(script, conf, sc, out: Path, src_name: str, src_date: str, 
         _log(log_fn, "WARN", f"A1 뉴스 카드 생성 실패: {str(err)[:140]}")
         return {"path": "", "source": "chart", "match": "mismatch"}
 
+def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: str, outdir: Path,
+                              manifest_path: Path, log_fn=None) -> list[dict]:
+    """뉴스 2채널 장면 이미지 — scene_shots[].shot 별 분기(등대 ①person→②card/official→③person→④person · 벡터 첫 컷 person).
+    card → card_facts 만의 자체 요약 카드 / person → 자동 승인 사진 풀 우선(서버 pool_tag 배정·reuse_of 재사용·LRU 회전)
+    → 없으면 인라인 보충 1회 → 실패면 match="pool_empty"(호출부가 그 회차를 skipped 로 마감).
+    official → 인계 official_image_url 있을 때만 내려받고 실패하면 card 로 대체.
+    """
+    channel = str((conf or {}).get("key") or "")
+    shots = script.get("scene_shots") or []
+    scenes = script.get("scenes") or []
+    news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else {}
+    src_name = str(news_src.get("name") or "")
+    src_date = str(news_src.get("date") or "")
+    card_facts = [str(x).strip() for x in (script.get("card_facts") or []) if str(x).strip()]
+    card_pos = [i for i, sh in enumerate(shots) if str((sh or {}).get("shot") or "") == "card"]
+    outdir.mkdir(parents=True, exist_ok=True)
+    results, assigned, used_tags = [], {}, set()
+    for i, sc in enumerate(scenes):
+        sh = shots[i] if i < len(shots) and isinstance(shots[i], dict) else {}
+        shot = str(sh.get("shot") or "person")
+        out = outdir / f"scene_{i + 1:02d}.jpg"
+        rec = {"scene": i + 1, "path": "", "source": "", "prompt": build_prompt(sc, conf, str(topic or ""), i)[:240],
+               "credit": "", "match": "", "shot": shot}
+        if shot == "card" or (shot == "official" and not str(sh.get("image_url") or "").strip()):
+            idx = (card_pos.index(i) + 1) if i in card_pos else 1
+            rec.update(_news_card_image(script, conf, sc, out, src_name, src_date, card_facts, idx,
+                                        max(1, len(card_pos)), log_fn))
+            results.append(rec)
+            continue
+        if shot == "official":
+            if _official_image_download(str(sh.get("image_url") or ""), out):
+                rec.update({"path": str(out), "source": "official", "match": "verified",
+                            "credit": str(sh.get("image_credit") or "") or ("공식 이미지 — " + src_name)})
+            else:
+                rec.update(_news_card_image(script, conf, sc, out, src_name, src_date, card_facts, 1,
+                                            max(1, len(card_pos) or 1), log_fn))
+            results.append(rec)
+            continue
+        # person — 자동 승인 사진 풀 우선 · reuse_of 는 앞 person 장면의 pool_tag 재사용
+        reuse_of = int(sh.get("reuse_of") or 0)
+        tag = assigned.get(reuse_of) if reuse_of else str(sh.get("pool_tag") or "")
+        got = _pool_apply(channel, tag, out, used_tags, log_fn)
+        if got is None and not tag:
+            got = _pool_apply(channel, "", out, used_tags, log_fn)
+        if got:
+            rec.update(got)
+            rec["reuse_of"] = reuse_of
+            if not reuse_of and got.get("pool_tag"):
+                assigned[i + 1] = got["pool_tag"]
+            _log(log_fn, "INFO", f"A1 뉴스 장면 이미지 {video_id[:8]} #{i + 1} ← pool {got.get('pool_tag')} (reuse_of {reuse_of})")
+        else:
+            rec.update({"source": "pool", "match": "pool_empty"})
+            _log(log_fn, "WARN", f"A1 뉴스 인물 이미지 없음 {video_id[:8]} #{i + 1} — pool_empty(그 회차 skipped)")
+        results.append(rec)
+    try:
+        manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return results
+
+
 def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
                         force: bool = False, pre_images: list | None = None, alt: bool = False) -> list[dict]:
     """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도).
