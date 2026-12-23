@@ -85,7 +85,7 @@ def _install_mocks(query_map):
         return [{"title": e["title"], "link": f"https://news.google.com/rss/articles/test-{e['idx']}",
                  "published": e["pub"], "summary": "", "source_url": ""} for e in query_map.get(query, [])]
 
-    def fake_llm(persona, prompt):
+    def fake_llm(persona, prompt, key=None, max_tokens=None):
         PROMPTS.append(prompt)
         return ("[등대지기] 겨울철 난방비 지원 확대 — 한파 대비 지원\n"
                 "[벡터 라이더 랩] 배달 수수료 개편 논의 — 라이더 영향", "mock:llm")
@@ -96,6 +96,8 @@ def _install_mocks(query_map):
     H._rss_items = fake_rss
     H._llm = fake_llm
     H._news_traffic = fake_traffic
+    H._decode_gnews_url = lambda link, timeout=15: ""      # N3: 원문 링크 해제·요약 보강은 실 네트워크 — 테스트에선 끈다
+    H._news_article_text = lambda url, timeout=15: ""
     if not _STATE["patched"]:
         H.insert_reply = lambda *a, **k: None
         _STATE["patched"] = True
@@ -107,7 +109,7 @@ def _use_dir(path: Path):
 
 
 def _listing_lines(prompt):
-    m = re.search(r"오늘 수집한 뉴스 제목:\n(.*?)\n\n이 중", prompt, re.S)
+    m = re.search(r"오늘 수집한 뉴스 제목·원문 요약:\n(.*?)\n\n이 중", prompt, re.S)
     return [ln for ln in m.group(1).splitlines() if ln.strip()] if m else []
 
 
@@ -153,8 +155,8 @@ QMAP_A1 = _build_query_map(lh_entries_a + [OLD_ENTRY], vec_entries_a)
 _install_mocks(QMAP_A1)
 
 r1 = H.handle_news(_ctx(NOW))
-check("A run1: 제작 대기열 0건 → status skipped", r1.get("status") == "skipped", str(r1.get("status")))
-check("A run1: note 건너뜀 표시", "제작 대기열 0건" in r1.get("note", ""), str(r1.get("note"))[-60:])
+check("A run1: 뮤즈 인계 0건 → status skipped", r1.get("status") == "skipped", str(r1.get("status")))
+check("A run1: note 건너뜀 표시", "뮤즈 인계 0건" in r1.get("note", ""), str(r1.get("note"))[-60:])
 items1 = r1.get("evidence", {}).get("items", [])
 seen_a1 = _read_json(TMP_A / "news_seen.json")
 lh1, vec1 = _group_marks(_listing_lines(PROMPTS[-1]))
@@ -302,7 +304,13 @@ check("E: last_run_at 20h 전 → 12h 기본 창 폴백(11h 전만 통과)",
 
 # ================================================================ 8) 시나리오 F — 회차별 고정 시간 창(KST, 당일)
 # F0) 고정 창 정의
-check("F0: NEWS_SLOT_WINDOWS 3개 창", set(H.NEWS_SLOT_WINDOWS) == {"news-0915", "news-1300", "news-2015"}
+check("F0: NEWS_SLOT_WINDOWS 새 키 3개(0900·1300·1800) + 전환기 옛 키 2개(0915·2015) 호환", set(H.NEWS_SLOT_WINDOWS) == {"news-0900", "news-1300", "news-1800", "news-0915", "news-2015"}
+      and H._news_slot_window("news-0900", "2026-12-22") == (datetime(2026, 12, 22, 1, 0, 0, tzinfo=KST),
+                                                             datetime(2026, 12, 22, 8, 59, 59, tzinfo=KST))
+      and H._news_slot_window("news-1800", "2026-12-22") == (datetime(2026, 12, 22, 13, 0, 0, tzinfo=KST),
+                                                             datetime(2026, 12, 22, 19, 59, 59, tzinfo=KST))
+      and H._news_slot_window("news-0915", "2026-12-22") == (datetime(2026, 12, 22, 1, 0, 0, tzinfo=KST),
+                                                             datetime(2026, 12, 22, 8, 59, 59, tzinfo=KST))
       and H._news_slot_window("news-0915", "2026-12-22") == (datetime(2026, 12, 22, 1, 0, 0, tzinfo=KST),
                                                              datetime(2026, 12, 22, 8, 59, 59, tzinfo=KST))
       and H._news_slot_window("news-1300", "2026-12-22") == (datetime(2026, 12, 22, 9, 0, 0, tzinfo=KST),
@@ -398,16 +406,55 @@ check("F4 news-2015: last_run_at(19:00) 있어도 고정 창 13:00~19:59:59 기�
       rf4.get("evidence", {}).get("new") == 1 and len(items_f4) == 1 and "F4-1500" in items_f4[0]["title"],
       f"new={rf4.get('evidence', {}).get('new')} items={[it['title'] for it in items_f4]}")
 
-# ================================================================ 9) 시나리오 G — 제작 대기열 등록(passed≥1)이면 status done
+# ================================================================ 9) 시나리오 G — N4: [MUSE_NEWS] 뮤즈 인계 태스크 생성 → status done
 TMP_G = Path(tempfile.mkdtemp(prefix="news_balance_g_"))
 _use_dir(TMP_G)
 _install_mocks(_build_query_map([_ent("기초연금 인상 논의 G1 복지 정책 변경 안내", _kt(11, 30), 501)], []))
 H._news_traffic = lambda db, cand, conf, now, mentions=0: {"passed": True, "channel": cand.get("channel")}
 import mw_a1_meeting as M  # noqa: E402
 M.run_production_meeting = lambda db, job, conf, day: {"result": "pass", "reasons": []}
-rg = H.handle_news(_ctx(_kt(12, 30), "news-1300"))
-check("G: 제작 대기열 등록 → status done", rg.get("status") == "done", str(rg.get("status")))
+_G_SQL = []
+
+
+class _GDB:
+    def q(self, sql):
+        _G_SQL.append(sql)
+        if "insert into public.tasks" in sql:
+            return [{"id": "11111111-2222-3333-4444-555555555555"}]
+        return []
+
+
+os.environ["NEWS_HANDOFF_ENABLED"] = "1"
+_ctxg = _ctx(_kt(12, 30), "news-1300")
+_ctxg["db"] = _GDB()
+rg = H.handle_news(_ctxg)
+os.environ.pop("NEWS_HANDOFF_ENABLED", None)
+check("G: [MUSE_NEWS] 뮤즈 인계 → status done", rg.get("status") == "done", str(rg.get("status")))
 check("G: 선정 주제 evidence 있음", bool(rg.get("evidence", {}).get("selected")), str(rg.get("evidence", {}).get("selected")))
+check("G: [MUSE_NEWS] 태스크 insert + assignee 모아", any("[MUSE_NEWS]" in x and "'모아'" in x for x in _G_SQL), str(_G_SQL[-1])[:200] if _G_SQL else "")
+check("G: 인계 JSON 에 task_id·template_version·deadline_at", any("template_version" in x and "notion_row_sent_at+60" in x for x in _G_SQL))
+
+# G2) 기능 스위치 OFF — [MUSE_NEWS] 태스크 0 · note flag_off
+TMP_G2 = Path(tempfile.mkdtemp(prefix="news_balance_g2_"))
+_use_dir(TMP_G2)
+_install_mocks(_build_query_map([_ent("기초연금 인상 논의 G2 복지 정책 바뀐 안내", _kt(11, 40), 502)], []))
+H._news_traffic = lambda db, cand, conf, now, mentions=0: {"passed": True, "channel": cand.get("channel")}
+_G2_SQL = []
+
+
+class _G2DB:
+    def q(self, sql):
+        _G2_SQL.append(sql)
+        return []
+
+
+os.environ["NEWS_HANDOFF_ENABLED"] = "0"
+_ctxg2 = _ctx(_kt(12, 30), "news-1300")
+_ctxg2["db"] = _G2DB()
+rg2 = H.handle_news(_ctxg2)
+os.environ.pop("NEWS_HANDOFF_ENABLED", None)
+check("G2: 스위치 OFF → status skipped · note flag_off", rg2.get("status") == "skipped" and "flag_off" in rg2.get("note", ""), str(rg2.get("note"))[-80:])
+check("G2: 스위치 OFF → [MUSE_NEWS] insert 0", not any("insert into public.tasks" in x for x in _G2_SQL), str(_G2_SQL)[:200])
 
 # ================================================================ 10) 시나리오 H — 필터 뒤 0건(전부 제외) → status skipped
 TMP_H = Path(tempfile.mkdtemp(prefix="news_balance_h_"))
