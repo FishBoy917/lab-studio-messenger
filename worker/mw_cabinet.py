@@ -13,6 +13,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from mw_channel_config import commerce_mode
+
 CABINET_DB_ID = "43e670c1-3c75-8102-b358-f0e362d8523d"
 CABINET_SOURCE_ID = "43e670c1-3c75-816f-9f12-000b9afc0802"
 STATUS_READY = "대기"; STATUS_USED = "사용완료"; STATUS_REJECTED = "탈락"
@@ -474,6 +476,7 @@ def row_to_job_fields(row, image_paths) -> dict:
         "valid_until": row["valid_until"],
         "cabinet_page_id": row["page_id"],
         "shorts_type": "sale",
+        "commerce_mode": commerce_mode(),   # 2026-12-24 CF: 출고 시점의 상품 기준 스냅샷(제작·업로드 문구가 나중에 바뀌지 않게)
         "shipping_fee": shipping["shipping_fee"],
         "delivery_days": shipping["delivery_days"],
         "origin": shipping["origin"],
@@ -760,7 +763,9 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
         return result
 
     attempts = []  # 2026-12-23 TASK-076: 시도 기록(국내 comma uncertain 통과 근거)
-    is_affiliate = row.get("channel") == "commafinds"  # 2026-12-23 B5: 직구 제휴 — 사입 마진 기준 적용 안 함
+    # 2026-12-24 CF: 직구 제휴(commafinds) 또는 제휴 모드(COMMERCE_MODE=affiliate)면 사입 마진 기준(25%)을 적용하지 않는다
+    # (제휴 캐비넷 행은 원가 칸=배송비 포함 실제 구매가, 마진율 칸=제휴 수수료율이라 사입 마진 계산이 성립하지 않는다)
+    is_affiliate = row.get("channel") == "commafinds" or commerce_mode() == "affiliate"
 
     def check_price(observed_price, match_confidence, source):
         """Common price check logic for all sources"""
