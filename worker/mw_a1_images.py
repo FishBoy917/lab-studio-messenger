@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
-from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME, IMAGE_POLICY
+from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME, IMAGE_POLICY, news_visual_mode
 
 try:
     from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -599,7 +599,10 @@ NEWS_POOL_CREDIT_PREFIX = "AI 생성 이미지(가상 인물) · "
 
 
 def _pool_apply(channel: str, wanted_tag: str, out: Path, used_tags: set, log_fn=None) -> dict | None:
-    """자동 승인 사진 풀에서 1장 — pool_tag(또는 LRU 회전) → out 으로 저장. 없으면 인라인 보충 1회. 실패 None."""
+    """자동 승인 사진 풀에서 1장 — pool_tag(또는 LRU 회전) → out 으로 저장. 없으면 인라인 보충 1회. 실패 None.
+    2026-12-24 A안: NEWS_VISUAL_MODE=card_only(기본)면 인물 사진 풀을 쓰지 않는다(즉시 None)."""
+    if news_visual_mode() != "photo_mixed":
+        return None
     try:
         from mw_photo_pool import pick as _ppick, mark_used as _pused, ensure_one as _pensure
     except Exception as err:  # noqa: BLE001
@@ -677,7 +680,8 @@ def _news_card_image(script, conf, sc, out: Path, src_name: str, src_date: str, 
         if not facts:
             facts = [str(sc.get("text") or sc.get("tts") or "")[:28]]
         ev = _pc.generate_news_infographic(str(script.get("title") or ""), facts, src_name, src_date, out,
-                                           index=index, total=total)
+                                           index=index, total=total,
+                                           channel=str((conf or {}).get("key") or "lighthouse"))
         ok = out.exists() and out.stat().st_size >= 4000
         return {"path": str(out) if ok else "", "source": "chart", "match": "verified" if ok else "mismatch",
                 "credit": ("자체 카드 — 출처 " + " · ".join(x for x in (src_name, src_date) if x)).strip(),
@@ -687,14 +691,34 @@ def _news_card_image(script, conf, sc, out: Path, src_name: str, src_date: str, 
         _log(log_fn, "WARN", f"A1 뉴스 카드 생성 실패: {str(err)[:140]}")
         return {"path": "", "source": "chart", "match": "mismatch"}
 
+def _news_scene_card_facts(sc, card_facts, i: int) -> list[str]:
+    """card_only 카드 불릿 — ① 그 장면 대본 text 줄(≤2) ② 남은 자리(최대 3불릿)는 card_facts 를 i번째부터 순환하며 중복 아니면 채움."""
+    lines = [ln.strip() for ln in str((sc or {}).get("text") or "").split("\n") if ln.strip()][:2]
+    facts = list(lines)
+    cf = [str(x).strip() for x in (card_facts or []) if str(x).strip()]
+    if cf:
+        k = i % len(cf)
+        for f in cf[k:] + cf[:k]:
+            if len(facts) >= 3:
+                break
+            if f not in facts:
+                facts.append(f)
+    if not facts:
+        facts = [str((sc or {}).get("text") or (sc or {}).get("tts") or "")[:28]]
+    return [f[:56] for f in facts[:3]]
+
+
 def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: str, outdir: Path,
                               manifest_path: Path, log_fn=None) -> list[dict]:
     """뉴스 2채널 장면 이미지 — scene_shots[].shot 별 분기(등대 ①person→②card/official→③person→④person · 벡터 첫 컷 person).
     card → card_facts 만의 자체 요약 카드 / person → 자동 승인 사진 풀 우선(서버 pool_tag 배정·reuse_of 재사용·LRU 회전)
     → 없으면 인라인 보충 1회 → 실패면 match="pool_empty"(호출부가 그 회차를 skipped 로 마감).
     official → 인계 official_image_url 있을 때만 내려받고 실패하면 card 로 대체.
+    2026-12-24 A안: NEWS_VISUAL_MODE=card_only(기본)면 person 장면도 자체 뉴스 카드로 생성(인물 사진 없음 ·
+    카드 불릿 = _news_scene_card_facts, index/total = 장면 번호/전체 장면 수). official(공식 이미지 URL)만 그대로 내려받는다.
     """
     channel = str((conf or {}).get("key") or "")
+    card_only = news_visual_mode() == "card_only"
     shots = script.get("scene_shots") or []
     scenes = script.get("scenes") or []
     news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else {}
@@ -702,6 +726,7 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
     src_date = str(news_src.get("date") or "")
     card_facts = [str(x).strip() for x in (script.get("card_facts") or []) if str(x).strip()]
     card_pos = [i for i, sh in enumerate(shots) if str((sh or {}).get("shot") or "") == "card"]
+    total_scenes = max(1, len(scenes))
     outdir.mkdir(parents=True, exist_ok=True)
     results, assigned, used_tags = [], {}, set()
     for i, sc in enumerate(scenes):
@@ -710,6 +735,19 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
         out = outdir / f"scene_{i + 1:02d}.jpg"
         rec = {"scene": i + 1, "path": "", "source": "", "prompt": build_prompt(sc, conf, str(topic or ""), i)[:240],
                "credit": "", "match": "", "shot": shot}
+        if card_only:
+            # 2026-12-24 A안 — 전 장면 뉴스 카드·인포그래픽(인물 실사 없음). official(공식 이미지 URL)만 예외
+            if shot == "official" and str(sh.get("image_url") or "").strip():
+                if _official_image_download(str(sh.get("image_url") or ""), out):
+                    rec.update({"path": str(out), "source": "official", "match": "verified",
+                                "credit": str(sh.get("image_credit") or "") or ("공식 이미지 — " + src_name)})
+                    results.append(rec)
+                    continue
+            rec.update(_news_card_image(script, conf, sc, out, src_name, src_date,
+                                        _news_scene_card_facts(sc, card_facts, i), i + 1, total_scenes, log_fn))
+            results.append(rec)
+            _log(log_fn, "INFO", f"A1 뉴스 카드 이미지 {video_id[:8]} #{i + 1} ← news_infographic(card_only {i + 1}/{total_scenes})")
+            continue
         if shot == "card" or (shot == "official" and not str(sh.get("image_url") or "").strip()):
             idx = (card_pos.index(i) + 1) if i in card_pos else 1
             rec.update(_news_card_image(script, conf, sc, out, src_name, src_date, card_facts, idx,
