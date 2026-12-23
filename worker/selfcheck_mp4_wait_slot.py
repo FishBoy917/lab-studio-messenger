@@ -141,15 +141,16 @@ try:
     plan_sql = [s for s in db7.executed if "insert into public.schedule_plan" in s]
     pub_sql = next((s for s in plan_sql if "'dyn-pub-abcdef12'" in s), "")
     pro_sql = next((s for s in plan_sql if "'dyn-promo-abcdef12'" in s), "")
-    check("dyn-pub created", bool(pub_sql))
-    check("dyn-pub title short 등대", "', '등대'," in pub_sql or "'등대'" in pub_sql, pub_sql[:260])
-    check("dyn-pub no old prefix", "[공개]" not in pub_sql and "등대지기" not in pub_sql)
+    check("dyn-pub not created", not pub_sql, pub_sql[:260])
+    check("only dyn-promo row created", len(plan_sql) == 1 and bool(pro_sql), str(len(plan_sql)))
     check("dyn-promo created", bool(pro_sql))
     check("dyn-promo title 등대(홍보)", "'등대(홍보)'" in pro_sql, pro_sql[:260])
     check("dyn-promo no old prefix", "[홍보]" not in pro_sql and "고정댓글+SNS" not in pro_sql)
+    check("dyn-promo kind slot", ", 'slot', 'work'," in pro_sql, pro_sql[:260])
+    check("no dyn_publish_slot evidence", not any("dyn_publish_slot" in s for s in db7.executed))
     wait_sql = [s for s in db7.executed if "update public.schedule_plan set enabled = false" in s and "'mp4-wait-abcdef12'" in s]
     check("promo_followup disables mp4-wait", len(wait_sql) >= 1)
-    check("promo return slot_key", promo.get("slot_key") == "dyn-pub-abcdef12", str(promo))
+    check("promo return slot_key", promo.get("slot_key") == "dyn-promo-abcdef12", str(promo))
 
     # nyunkkambbak 홍보 제목 → 눈깜빡(홍보)
     db8 = FakeDB()
@@ -158,6 +159,16 @@ try:
     U.promo_followup(db8, row8, upload)
     pro8 = next((s for s in db8.executed if "insert into public.schedule_plan" in s and "'dyn-promo-12345678'" in s), "")
     check("nyun promo title 눈깜빡(홍보)", "'눈깜빡(홍보)'" in pro8, pro8[:200])
+
+    # publish_at 없음(예약 공개 없음) → dyn 행 없음 · slot_key ""
+    db10 = FakeDB()
+    row10 = {"id": "abcdef12-3456-7890-abcd-ef1234567890", "channel": "lighthouse", "channel_name": "등대지기",
+             "title": "T", "slot_key": "night-nonshop-0300", "run_date": "2026-12-22", "meta": {}}
+    up10 = {"ok": True, "mode": "uploaded", "video_id": "VID123", "url": "https://youtu.be/VID123"}
+    promo10 = U.promo_followup(db10, row10, up10)
+    plan10 = [s for s in db10.executed if "insert into public.schedule_plan" in s]
+    check("no publish_at -> no dyn rows", len(plan10) == 0, str(len(plan10)))
+    check("no publish_at -> slot_key empty", promo10.get("slot_key") == "", str(promo10))
 
     # ------------------------------------------------------------ 6) 폐기 경로(_run_discards) → mp4-wait 비활성화
     db9 = FakeDB(discard_rows=[{"id": "abcdef12-3456-7890-abcd-ef1234567890", "video_url": "", "thumb_url": "",
@@ -173,11 +184,11 @@ try:
     check("week VIDEO_CATEGORIES has 홍보", "'홍보'" in week.split("VIDEO_CATEGORIES = new Set(", 1)[1].split(");", 1)[0])
     check("week mp4_pending label", "role === 'mp4_pending'" in week and "업로드 대기" in week)
     sb = (HERE.parent / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
-    check("bridge week v=13", "./week.js?v=13" in sb)
+    check("bridge week v=15", "./week.js?v=15" in sb)
     mj = (HERE.parent / "js" / "main.js").read_text(encoding="utf-8")
-    check("main bridge v=11", "./schedule-bridge.js?v=11" in mj)
+    check("main bridge v=13", "./schedule-bridge.js?v=13" in mj)
     idx = (HERE.parent / "index.html").read_text(encoding="utf-8")
-    check("index main v=65", "./js/main.js?v=65" in idx)
+    check("index main v=68", "./js/main.js?v=68" in idx)
 except Exception as exc:  # noqa: BLE001
     fails.append("EXCEPTION: " + type(exc).__name__ + ": " + str(exc))
 
