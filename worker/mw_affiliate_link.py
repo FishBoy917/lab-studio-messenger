@@ -403,3 +403,344 @@ def manual_register(source_url: str, affiliate_url: str) -> dict:
     if not item:
         return {"ok": False, "reason": "state_unreadable"}
     return {"ok": True, "item": item}
+
+
+# ---------------------------------------------------------------- 알림(하루 1회)
+def _default_db():
+    token = _env("SUPABASE_PAT")
+    if not token:
+        return None
+    try:
+        from mw_core import DB
+        return DB(_env("LAB_REF") or "odqxvjmllpmpbqgrdeyv", token)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def notify_once(db, key: str, text: str, today=None) -> bool:
+    """같은 키 알림은 하루 1회만 사내 메신저(루다 명의 1줄)로 보낸다. 보냈으면 True.
+
+    동시성: 잠금(스레드+프로세스) 안에서 '오늘 보냄' 표시를 **먼저 선점**하고(원자적) 보낸다.
+    발송이 실패하면(DB 없음·오류) 선점을 되돌려 다음 호출이 다시 시도할 수 있게 한다.
+    """
+    k = str(key or "affiliate_link")[:120]
+    day = _today(today)
+
+    def reserve(st):
+        if st["alerts"].get(k) == day:
+            return False
+        st["alerts"][k] = day
+        if len(st["alerts"]) > 100:
+            st["alerts"] = dict(list(st["alerts"].items())[-100:])
+        return True
+
+    if not _with_state(reserve):
+        return False
+    try:
+        if db is None:
+            db = _default_db()
+        if db is None:
+            raise RuntimeError("no_db")
+        from mw_messages import insert_reply
+        insert_reply(db, "ruda", str(text or "")[:3500], None)
+    except Exception as error:  # noqa: BLE001 - 알림 실패가 발급 결과를 막지 않는다
+        log("WARN", f"제휴 링크 알림 실패: {str(error)[:120]}")
+
+        def revert(st):
+            if st["alerts"].get(k) == day:
+                st["alerts"].pop(k, None)
+
+        _with_state(revert)
+        return False
+    return True
+
+
+# ---------------------------------------------------------------- browser 모드 속도 제한 (시도마다 원자적)
+def _browser_acquire(today=None):
+    """browser 모드 시도 1회분 — 잠금 안에서 하루 상한 확인 + 호출 수·예약 시각 기록을 한 번에(원자적).
+
+    반환: (허용, 사유, 대기 초). 상한이면 기록하지 않고 (False, "browser_daily_cap", 0).
+    v1.4(뮤즈 TASK-124): last_at 에 **예약된 호출 시각**(time.time() + wait)을 기록한다 —
+    resolve 가 이 wait 만큼 자고 호출하므로, 다음 호출의 대기가 직전 실제 호출 시각 기준으로 계산돼
+    연속 후보(체크아웃 최대 6건)에서도 최소 간격이 지켜진다(동시 프로세스에서는 슬롯 예약처럼 동작).
+    """
+    day = _today(today)
+
+    def fn(st):
+        b = st.get("browser") if isinstance(st.get("browser"), dict) else {}
+        last_at = float(b.get("last_at") or 0)
+        if b.get("date") != day:
+            # v1.5(뮤즈 TASK-125): 날짜가 바뀌어도 last_at 은 유지 — 자정 경계에서도 최소 간격이 끊기지 않는다
+            b = {"date": day, "count": 0, "last_at": last_at}
+        if int(b.get("count") or 0) >= browser_cap():
+            return (False, "browser_daily_cap", 0.0)
+        now = time.time()
+        wait = max(0.0, browser_min_interval() - (now - float(b.get("last_at") or 0)))
+        b["count"] = int(b.get("count") or 0) + 1
+        b["last_at"] = now + wait          # 예약된 호출 시각 — 다음 acquire 가 이 시각을 기준으로 대기를 계산
+        st["browser"] = b
+        return (True, "", wait)
+
+    out = _with_state(fn)
+    if isinstance(out, tuple):
+        return out
+    return (False, "state_unreadable", 0.0)
+
+
+# ---------------------------------------------------------------- 서명(오프라인 검증 가능)
+def ali_sign(params: dict, secret: str) -> str:
+    """알리 TOP 서명(md5) — sign·빈 값 제외 → 키 정렬 → secret+keyvalue…+secret 의 MD5 대문자."""
+    parts = sorted((str(k), str(v)) for k, v in (params or {}).items()
+                   if k != "sign" and v is not None and str(v) != "")
+    joined = "".join(k + v for k, v in parts)
+    return hashlib.md5((str(secret) + joined + str(secret)).encode("utf-8")).hexdigest().upper()
+
+
+def coupang_authorization(method: str, path: str, query: str = "", access_key: str = "",
+                          secret_key: str = "", signed_date: str = "") -> str:
+    """쿠팡 파트너스 API HMAC-SHA256 CEA 인증 헤더."""
+    message = str(signed_date) + str(method).upper() + str(path) + str(query or "")
+    signature = hmac.new(str(secret_key).encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+    return (f"CEA algorithm=HmacSHA256, access-key={access_key}, "
+            f"signed-date={signed_date}, signature={signature}")
+
+
+def _walk_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            yield from _walk_strings(value)
+    elif isinstance(obj, (list, tuple)):
+        for value in obj:
+            yield from _walk_strings(value)
+
+
+def _extract_affiliate(obj, platform: str) -> str:
+    """응답(JSON) 안의 문자열에서 제휴 추적 링크 1개를 찾는다(키 이름 변동에 견고)."""
+    pattern = S_CLICK_RE if platform == "aliexpress" else COUPANG_SHORT_RE
+    for text in _walk_strings(obj):
+        m = pattern.search(text or "")
+        if m:
+            return m.group(0).rstrip(".,;)\"'")
+    return ""
+
+
+# ---------------------------------------------------------------- 발급 경로 — 알리 공식 API(api 모드)
+def _ali_api(url: str) -> dict:
+    app_key = _env("ALIEXPRESS_APP_KEY")
+    secret = _env("ALIEXPRESS_APP_SECRET")
+    if not app_key or not secret:
+        return {"ok": False, "reason": "api_not_configured", "fatal": False}
+    params = {"method": "aliexpress.affiliate.link.generate", "app_key": app_key,
+              "timestamp": str(int(time.time() * 1000)), "sign_method": "md5", "v": "2.0", "format": "json",
+              "param": json.dumps({"source_values": [url], "tracking_id": ali_tracking_id(),
+                                   "promotion_link_type": 0}, ensure_ascii=False)}
+    params["sign"] = ali_sign(params, secret)
+    body = urllib.parse.urlencode(params).encode("utf-8")
+    req = urllib.request.Request(ALIEXPRESS_API_URL, data=body, method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded;charset=utf-8",
+                                          "User-Agent": "lab-studio-affiliate-link/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "reason": ("ali_api_error:" + type(error).__name__)[:120], "fatal": False}
+    link = _extract_affiliate(data, "aliexpress")
+    if link:
+        return {"ok": True, "affiliate_url": link}
+    return {"ok": False, "reason": ("ali_api_no_link: " + str(data)[:80])[:120], "fatal": False}
+
+
+# ---------------------------------------------------------------- 발급 경로 — 쿠팡 딥링크 API(api 모드·최종승인 뒤)
+def _coupang_api(url: str) -> dict:
+    access = _env("COUPANG_ACCESS_KEY")
+    secret = _env("COUPANG_SECRET_KEY")
+    if not access or not secret:
+        return {"ok": False, "reason": "api_not_configured", "fatal": False}
+    signed_date = datetime.now(timezone.utc).strftime("%y%m%dT%H%M%SZ")
+    auth = coupang_authorization("POST", COUPANG_DEEPLINK_PATH, "", access, secret, signed_date)
+    payload = {"coupangUrls": [url]}
+    sub_id = _env("COUPANG_SUB_ID")
+    if sub_id:
+        payload["subId"] = sub_id
+    req = urllib.request.Request(COUPANG_API_HOST + COUPANG_DEEPLINK_PATH,
+                                 data=json.dumps(payload).encode("utf-8"), method="POST",
+                                 headers={"Authorization": auth, "Content-Type": "application/json",
+                                          "User-Agent": "lab-studio-affiliate-link/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "reason": ("coupang_api_error:" + type(error).__name__)[:120], "fatal": False}
+    link = _extract_affiliate(data, "coupang")
+    if link:
+        return {"ok": True, "affiliate_url": link}
+    return {"ok": False, "reason": ("coupang_api_no_link: " + str(data)[:80])[:120], "fatal": False}
+
+
+# ---------------------------------------------------------------- 발급 경로 — 알리 포털 브라우저(browser 모드·소량)
+def _run_browser(tool: str, params: dict, timeout_s=None) -> dict:
+    """mw_affiliate_browser.py 서브프로세스 실행 → 한 줄 JSON 파싱(mw_sourcing_agent.browser_tool 과 같은 방식)."""
+    timeout_s = int(timeout_s or _int_env("AFFILIATE_BROWSER_TIMEOUT_S", 120))
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as handle:
+            temp_path = handle.name
+            json.dump({"tool": tool, "params": params or {}}, handle, ensure_ascii=False)
+        proc = subprocess.run([sys.executable, str(BROWSER_PATH), "--job", temp_path], timeout=timeout_s,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        if lines:
+            return json.loads(lines[-1])
+        return {"ok": False, "error": "empty_output"}
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "error": (type(error).__name__ + ":" + str(error))[:160]}
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
+def _browser_generate(url: str, runner=None) -> dict:
+    resp = (runner or _run_browser)("aliexpress_link", {"url": url, "tracking_id": ali_tracking_id()})
+    data = (resp or {}).get("data") if isinstance(resp, dict) else None
+    link = str((data or {}).get("affiliate_url") or "").strip() if isinstance(data, dict) else ""
+    if isinstance(resp, dict) and resp.get("ok") and is_affiliate_link(link):
+        return {"ok": True, "affiliate_url": link}
+    err = str((resp or {}).get("error") or (resp or {}).get("reason") or "browser_failed") \
+        if isinstance(resp, dict) else "browser_failed"
+    fatal = bool(isinstance(resp, dict) and (resp.get("needs_login") or err in ("needs_login", "captcha")))
+    return {"ok": False, "reason": err[:120], "fatal": fatal}
+
+
+def _generate_once(url: str, platform: str, mode: str, runner=None) -> dict:
+    if mode == "browser":
+        if platform not in BROWSER_PLATFORMS:
+            return {"ok": False, "reason": "browser_blocked_policy", "fatal": True}
+        return _browser_generate(url, runner=runner)
+    if mode == "api":
+        if platform == "aliexpress":
+            return _ali_api(url)
+        if platform == "coupang":
+            return _coupang_api(url)
+    return {"ok": False, "reason": "unsupported_platform", "fatal": True}
+
+
+# ---------------------------------------------------------------- 공개 진입점
+def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=None) -> dict:
+    """원본 판매처 URL → 제휴 추적 링크.
+
+    반환: {"ok", "affiliate_url", "platform", "method", "reason", "attempts", "skipped", "queued"}
+      · ok=True  → affiliate_url 을 링크로 쓴다.
+      · ok=False & skipped=True → 변환 대상이 아님(모드 off) — 호출부는 현행(원본 링크) 유지.
+      · ok=False → 발급 실패 — 호출부는 출고 보류(원본 비제휴 URL 로 게시하지 않는다).
+    """
+    src = str(url or "").strip()
+    day = _today(today)
+
+    def _fail(reason, platform="", attempts=0, skipped=False, queued=0):
+        return {"ok": False, "affiliate_url": "", "platform": platform, "method": "", "reason": reason,
+                "attempts": attempts, "skipped": skipped, "queued": queued}
+
+    if not src:
+        return _fail("empty_link")
+    if is_affiliate_link(src):
+        return {"ok": True, "affiliate_url": src, "platform": platform_of(src), "method": "already",
+                "reason": "", "attempts": 0, "skipped": False, "queued": 0}
+    platform = platform_of(src)
+    cached = cache_get(src)
+    if cached:
+        return {"ok": True, "affiliate_url": str(cached["affiliate_url"]), "platform": platform,
+                "method": str(cached.get("method") or "cache"), "reason": "",
+                "attempts": 0, "skipped": False, "queued": 0}
+    mode = link_mode(platform)
+    if mode == "off":
+        return _fail("mode_off", platform, skipped=True)
+
+    result = None
+    attempts = 0
+    if platform == "other":
+        result = {"ok": False, "reason": "unsupported_platform", "fatal": True}
+    elif platform == "coupang" and mode == "browser":
+        # 2026-12-22 합의: 쿠팡은 웹 자동화 금지 — browser 모드에서도 쿠팡은 발급하지 않는다
+        result = {"ok": False, "reason": "coupang_browser_blocked", "fatal": True}
+    elif mode == "api":
+        for attempt in (1, 2):                  # 1회 재시도 포함 최대 2회
+            attempts = attempt
+            result = _generate_once(src, platform, mode, runner=runner)
+            if result.get("ok") or result.get("fatal"):
+                break
+    else:                                       # browser — 시도마다 상한·간격을 다시 확인(원자적 확인+기록)
+        for attempt in (1, 2):
+            allowed, why, wait = _browser_acquire(day)
+            if not allowed:
+                result = {"ok": False, "reason": why, "fatal": True}
+                break
+            attempts = attempt
+            if wait > 0:
+                time.sleep(wait)     # 사람 속도 간격(시도마다) — v1.5(뮤즈 TASK-125): 예약 시각까지 그대로 잔다(15초 상한으로 자르지 않음)
+            result = _generate_once(src, platform, mode, runner=runner)
+            if result.get("ok") or result.get("fatal"):
+                break
+
+    if result and result.get("ok"):
+        link = str(result.get("affiliate_url") or "").strip()
+        if is_affiliate_link(link):
+            method = "browser" if mode == "browser" else "api"
+            cache_put(src, link, platform=platform, method=method)
+            return {"ok": True, "affiliate_url": link, "platform": platform, "method": method,
+                    "reason": "", "attempts": attempts, "skipped": False, "queued": 0}
+        result = {"ok": False, "reason": "invalid_affiliate_url", "fatal": False}
+
+    reason = str((result or {}).get("reason") or "unknown")[:120]
+    queued = 0
+    if platform == "coupang" or reason == "api_not_configured":
+        queued = queue_manual(src, channel=channel, platform=platform, reason=reason)
+    try:
+        label = PLATFORM_LABELS.get(platform, platform or "제휴")
+        notify_once(db, f"affiliate_link:{platform}:{reason}",
+                    f"🔗 [제휴 링크 발급 실패] {label} — {reason} · 출고 보류(원본 링크 게시 안 함)"
+                    + (f" · 수동 대기열 {queued}건" if queued else ""), today=day)
+    except Exception as error:  # noqa: BLE001 - 알림 실패가 발급 결과를 막지 않는다
+        log("WARN", f"제휴 링크 실패 알림 오류: {str(error)[:120]}")
+    return _fail(reason, platform, attempts=attempts, queued=queued)
+
+
+# ---------------------------------------------------------------- CLI
+def _cli_main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--check" in argv:
+        st = _state_keys(_load_state() or {})
+        out = {"enabled": affiliate_link_enabled(), "mode": link_mode(),
+               "aliexpress": link_mode("aliexpress"), "coupang": link_mode("coupang"),
+               "browser_cap": browser_cap(), "browser_min_interval_s": browser_min_interval(),
+               "cached_links": len(st["links"]), "manual_queue": len(st["manual_queue"]),
+               "alerts_today": sum(1 for v in st["alerts"].values() if v == _today())}
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    if "--queue" in argv:
+        print(json.dumps(_state_keys(_load_state() or {})["manual_queue"], ensure_ascii=False))
+        return 0
+    if "--manual" in argv:
+        idx = argv.index("--manual")
+        if len(argv) < idx + 3:
+            print("usage: --manual <source_url> <affiliate_url>")
+            return 2
+        print(json.dumps(manual_register(argv[idx + 1], argv[idx + 2]), ensure_ascii=False))
+        return 0
+    if "--resolve" in argv:
+        idx = argv.index("--resolve")
+        if len(argv) < idx + 2:
+            print("usage: --resolve <url>")
+            return 2
+        print(json.dumps(resolve(argv[idx + 1]), ensure_ascii=False))
+        return 0
+    print("usage: mw_affiliate_link.py [--check | --queue | --manual <src> <aff> | --resolve <url>]")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_cli_main())
