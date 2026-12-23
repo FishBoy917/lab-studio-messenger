@@ -1004,6 +1004,14 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             scenes_out[idx_last]["image"] = product_imgs[k % len(product_imgs)]
             if idx_last < len(images):
                 images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products", "match": "verified"}
+    if job and job.get("news_issue") and script.get("scene_shots"):
+        # 2026-12-24 N10b — 뉴스 2채널 장면별 편집 옵션: 인물·카드 pad 크롭 · 카드/공식 장면 자막 끄기(카드 출처와 겹침 방지)
+        for idx, sh in enumerate(script.get("scene_shots") or []):
+            if idx >= len(scenes_out) or not isinstance(sh, dict):
+                break
+            scenes_out[idx]["crop_mode"] = "pad"
+            if str(sh.get("shot") or "") in ("card", "official"):
+                scenes_out[idx]["no_subtitle"] = True
     script_json = {
         "title": script.get("title") or video_id,
         "voice": conf["voice"], "rate": rate_override or conf["rate"], "volume": "+0%",
@@ -1013,6 +1021,17 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         "lufs": conf.get("lufs"),      # 채널 LUFS 목표 (등대·벡터·눈깜빡 -16 / 쉼표·가끔 -15)
         "scenes": scenes_out,
     }
+    if job and job.get("news_issue"):
+        # 2026-12-24 N10b — 뉴스 2채널 자막 상한(등대 2줄·52px·16자 / 벡터 2줄·18자) · 카드/공식 장면이 있으면 모션 끔
+        if str(conf["key"]) == "lighthouse":
+            script_json["sub_max_lines"] = 2
+            script_json["sub_min_font"] = 52
+            script_json["sub_max_chars"] = 16
+        elif str(conf["key"]) == "vector":
+            script_json["sub_max_lines"] = 2
+            script_json["sub_max_chars"] = 18
+        if any(str((sh or {}).get("shot") or "") in ("card", "official") for sh in (script.get("scene_shots") or [])):
+            script_json["motion"] = False
     _cfmt = (conf.get("comma_format") or {}) if conf["key"] in COMMA_FORMAT_CHANNELS else {}
     if _cfmt:
         script_json["style"] = _cfmt.get("style") or "comma"
@@ -1027,6 +1046,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
     draft_mp4 = DRAFT_DIR / f"{video_id}.mp4"
     cmd = [sys.executable, "-X", "utf8", str(ASSEMBLER), "--script", str(draft_json), "--out", str(draft_mp4),
            "--channel", channel_label, "--srt", "--motion"]
+    if script_json.get("motion") is False:
+        cmd.append("--no-motion")      # 2026-12-24 N10b — 카드/공식 장면 뉴스는 줌 모션 끔
     if script_json.get("lufs"):
         cmd += ["--lufs", str(script_json["lufs"])]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
