@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 import re
 
+from mw_channel_config import news_visual_mode
+
 MARKER = "[MUSE_NEWS]"
 TEMPLATE_VERSION = 4
 
@@ -171,71 +173,98 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
         card_facts = []
     card_facts = [str(x).strip() for x in card_facts if str(x).strip()]
 
-    if channel == "lighthouse":
-        if len(scenes) != 4:
+    mode = news_visual_mode()
+    if mode == "card_only":
+        # 2026-12-24 A안 — 카드·인포그래픽 모드: 인물 실사(person) 금지 → 전 장면 card 로 정리.
+        #   official 은 인계 source.official_image_url + 장면 image_url 이 둘 다 있을 때만 유지, 아니면 card.
+        for sc in scenes:
+            shot = str(sc.get("shot") or "")
+            if shot == "official" and official_img and str(sc.get("image_url") or "").strip():
+                continue
+            sc["shot"] = "card"
+        if channel == "lighthouse" and len(scenes) != 4:
             return ("skip", f"invalid_result: 등대 장면은 4장면 고정({len(scenes)})")
-        # ①person → ②card/official → ③person → ④person (첫·마지막 person 강제 보정)
-        if str(scenes[0].get("shot") or "") != "person":
-            scenes[0]["shot"] = "person"
-        if str(scenes[1].get("shot") or "") not in ("card", "official"):
-            scenes[1]["shot"] = "card"
-        for idx in (2, 3):
-            if str(scenes[idx].get("shot") or "") != "person":
-                scenes[idx]["shot"] = "person"
-        if not any(str(s.get("shot")) == "card" for s in scenes):
-            if any(str(s.get("shot")) == "official" for s in scenes):
-                pass
-            else:
-                return ("skip", "invalid_result: 등대 카드 장면 없음")
+        if channel == "vector" and len(scenes) > 4:
+            return ("skip", f"invalid_result: 벡터 장면은 3~4({len(scenes)})")
         if not card_facts:
-            return ("skip", "invalid_result: 등대 card_facts 없음")
+            return ("skip", "invalid_result: card_facts 없음(카드 모드 필수)")
         if len(card_facts) > CARD_FACTS_MAX or any(len(x) > CARD_FACT_MAX_LEN for x in card_facts):
             return ("skip", f"invalid_result: card_facts 초과({len(card_facts)}줄·28자 상한)")
         payload["card_facts"] = card_facts
+        if channel == "vector":
+            track = str(payload.get("track") or "").strip().upper()
+            if track not in ("A", "B", "C"):
+                return ("skip", f"invalid_result: 벡터 track={payload.get('track')!r}(A/B/C)")
+            payload["track"] = track
+        for sc in scenes:
+            sc["pool_tag"] = ""
+            sc["reuse_of"] = 0
     else:
-        if len(scenes) > 4:
-            return ("skip", f"invalid_result: 벡터 장면은 3~4({len(scenes)})")
-        # 첫 장면 shot=person 강제
-        if str(scenes[0].get("shot") or "") != "person":
-            scenes[0]["shot"] = "person"
-        track = str(payload.get("track") or "").strip().upper()
-        if track not in ("A", "B", "C"):
-            return ("skip", f"invalid_result: 벡터 track={payload.get('track')!r}(A/B/C)")
-        payload["track"] = track
-
-    # official 장면은 인계에 official_image_url 이 있을 때만 — 없으면 card 로 자동 변환
-    for sc in scenes:
-        if str(sc.get("shot") or "") == "official" and not official_img:
-            sc["shot"] = "card"
+        if channel == "lighthouse":
+            if len(scenes) != 4:
+                return ("skip", f"invalid_result: 등대 장면은 4장면 고정({len(scenes)})")
+            # ①person → ②card/official → ③person → ④person (첫·마지막 person 강제 보정)
+            if str(scenes[0].get("shot") or "") != "person":
+                scenes[0]["shot"] = "person"
+            if str(scenes[1].get("shot") or "") not in ("card", "official"):
+                scenes[1]["shot"] = "card"
+            for idx in (2, 3):
+                if str(scenes[idx].get("shot") or "") != "person":
+                    scenes[idx]["shot"] = "person"
+            if not any(str(s.get("shot")) == "card" for s in scenes):
+                if any(str(s.get("shot")) == "official" for s in scenes):
+                    pass
+                else:
+                    return ("skip", "invalid_result: 등대 카드 장면 없음")
             if not card_facts:
-                return ("skip", "invalid_result: official→card 변환인데 card_facts 없음")
-        if str(sc.get("shot") or "") == "official":
-            if not str(sc.get("image_url") or "").strip():
-                return ("skip", "invalid_result: official 장면 image_url 없음")
+                return ("skip", "invalid_result: 등대 card_facts 없음")
+            if len(card_facts) > CARD_FACTS_MAX or any(len(x) > CARD_FACT_MAX_LEN for x in card_facts):
+                return ("skip", f"invalid_result: card_facts 초과({len(card_facts)}줄·28자 상한)")
+            payload["card_facts"] = card_facts
+        else:
+            if len(scenes) > 4:
+                return ("skip", f"invalid_result: 벡터 장면은 3~4({len(scenes)})")
+            # 첫 장면 shot=person 강제
+            if str(scenes[0].get("shot") or "") != "person":
+                scenes[0]["shot"] = "person"
+            track = str(payload.get("track") or "").strip().upper()
+            if track not in ("A", "B", "C"):
+                return ("skip", f"invalid_result: 벡터 track={payload.get('track')!r}(A/B/C)")
+            payload["track"] = track
 
-    # pool_tag 는 뮤즈가 비운다 — 서버(N8a)가 배정. 값이 있으면 지운다.
-    for sc in scenes:
-        sc["pool_tag"] = ""
+        # official 장면은 인계에 official_image_url 이 있을 때만 — 없으면 card 로 자동 변환
+        for sc in scenes:
+            if str(sc.get("shot") or "") == "official" and not official_img:
+                sc["shot"] = "card"
+                if not card_facts:
+                    return ("skip", "invalid_result: official→card 변환인데 card_facts 없음")
+            if str(sc.get("shot") or "") == "official":
+                if not str(sc.get("image_url") or "").strip():
+                    return ("skip", "invalid_result: official 장면 image_url 없음")
 
-    # reuse_of — 앞 번호의 shot=person 장면만 참조(자기·뒤·card·official → 0)
-    for i, sc in enumerate(scenes):
-        n = _reuse_index(sc, i)
-        if n:
-            ref = scenes[n - 1]
-            if str(ref.get("shot") or "") != "person":
-                n = 0
-        sc["reuse_of"] = n
-    # 고유 인물 이미지 ≤2 — reuse_of=0 person 장면이 3개 이상이면 뒤쪽(④→③ 순)을 1번(첫 person) 재사용으로 강제
-    first_person = next((i + 1 for i, sc in enumerate(scenes) if str(sc.get("shot")) == "person"), 0)
-    while True:
-        zero_people = [i for i, sc in enumerate(scenes)
-                       if str(sc.get("shot")) == "person" and int(sc.get("reuse_of") or 0) == 0]
-        if len(zero_people) <= 2 or not first_person:
-            break
-        target = zero_people[-1]
-        if target + 1 == first_person:
-            break
-        scenes[target]["reuse_of"] = first_person
+        # pool_tag 는 뮤즈가 비운다 — 서버(N8a)가 배정. 값이 있으면 지운다.
+        for sc in scenes:
+            sc["pool_tag"] = ""
+
+        # reuse_of — 앞 번호의 shot=person 장면만 참조(자기·뒤·card·official → 0)
+        for i, sc in enumerate(scenes):
+            n = _reuse_index(sc, i)
+            if n:
+                ref = scenes[n - 1]
+                if str(ref.get("shot") or "") != "person":
+                    n = 0
+            sc["reuse_of"] = n
+        # 고유 인물 이미지 ≤2 — reuse_of=0 person 장면이 3개 이상이면 뒤쪽(④→③ 순)을 1번(첫 person) 재사용으로 강제
+        first_person = next((i + 1 for i, sc in enumerate(scenes) if str(sc.get("shot")) == "person"), 0)
+        while True:
+            zero_people = [i for i, sc in enumerate(scenes)
+                           if str(sc.get("shot")) == "person" and int(sc.get("reuse_of") or 0) == 0]
+            if len(zero_people) <= 2 or not first_person:
+                break
+            target = zero_people[-1]
+            if target + 1 == first_person:
+                break
+            scenes[target]["reuse_of"] = first_person
 
     # ⑤ 자막·title 길이 보정(상한 초과는 잘라서 보정)
     max_line = LH_TEXT_MAX_LINE if channel == "lighthouse" else VT_TEXT_MAX_LINE
