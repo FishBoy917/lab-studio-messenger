@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 from mw_core import KST, STATE_DIR, log
+from mw_channel_config import news_visual_mode
 
 try:
     from PIL import Image
@@ -91,7 +92,9 @@ def _env(name, default=""):
 
 
 def _paused() -> bool:
-    """PHOTO_POOL_PAUSED 기본 0(켜짐) — 1이면 쉼."""
+    """PHOTO_POOL_PAUSED 기본 0(켜짐) — 1이면 쉼. 2026-12-24 A안: NEWS_VISUAL_MODE 가 photo_mixed 가 아니면(card_only 기본) 쉼."""
+    if news_visual_mode() != "photo_mixed":
+        return True
     return _env("PHOTO_POOL_PAUSED", "0").lower() in ("1", "true", "yes", "on")
 
 
@@ -473,7 +476,7 @@ def start_loop(db) -> None:
     if _LOOP.get("thread") is not None:
         return
     if _paused():
-        log("INFO", "사진 풀 루프 쉼(PHOTO_POOL_PAUSED=1)")
+        log("INFO", f"사진 풀 루프 쉼(PHOTO_POOL_PAUSED=1 또는 NEWS_VISUAL_MODE={news_visual_mode()})")
         return
     thread = threading.Thread(target=_loop, args=(db,), name="photo_pool_runner", daemon=True)
     _LOOP["thread"] = thread
