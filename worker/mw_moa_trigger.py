@@ -52,6 +52,13 @@ _REVIEW_SQL = (
     "order by created_at limit 20"
 )
 
+_EVICT_SQL = (
+    "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
+    "from public.tasks where assignee='모아' and status in ('pending','in_progress') "
+    "and description like '%[MUSE_EVICT]%' and created_at>now()-interval '180 minutes' "
+    "order by created_at limit 20"
+)
+
 
 # 2026-12-22 대표님 확정 단일 기준 — 뮤즈는 '판매 가능성'만 평가하고 고정 카테고리·사입 불가 8분류·실측 완비는 집 서버가 1차 필터링한다.
 _SOURCING_CRITERIA = (
@@ -467,6 +474,14 @@ def fetch_sourcing_tasks(db):
 
 def fetch_review_tasks(db):
     return _q_rows(db, _REVIEW_SQL)
+
+
+def fetch_evict_tasks(db):
+    return _q_rows(db, _EVICT_SQL)
+
+
+def _on_evict():
+    return _env("EVICT_FEEDBACK_ENABLED", "0").lower() in ("1", "true", "yes", "on")
 
 
 # ---------------------------------------------------------------- 상태 파일
@@ -1036,6 +1051,79 @@ def _review_payload(row, now):
     instruction = "\n\n".join(parts)
     return {"kind": "review", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
             "instruction": instruction, "slot_start": None, "source_title": origin, "task_id": task_id}
+
+
+# ---------------------------------------------------------------- 퇴출 영상 뮤즈 평가 (kind=evict, 2026-12-23 G4)
+_EVICT_MARKER = "[MUSE_EVICT]"
+_EVICT_TTL_MIN = 60
+_EVICT_RECALL_MIN = 20
+_EVICT_SWEEP_MIN = 180
+_EVICT_MAX_FAIL = 3
+_EVICT_SCOPE_LABELS = {"topic": "주제", "script": "대본", "meeting": "회의"}
+
+
+def _evict_json_from_desc(desc):
+    """[MUSE_EVICT] 뒤 JSON 객체 1개 추출 — 실패 시 None."""
+    text = str(desc or "")
+    pos = text.find(_EVICT_MARKER)
+    if pos < 0:
+        return None
+    rest = text[pos + len(_EVICT_MARKER):]
+    start = rest.find("{")
+    if start < 0:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(rest[start:])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _extract_json_block(text):
+    """결과 페이지 본문 → JSON 텍스트. ```json 코드블록 우선, 없으면 첫 { ~ 마지막 }."""
+    t = str(text or "")
+    m = re.search(r"```json\s*(.*?)```", t, re.S | re.I)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    m = re.search(r"```[^\n]*\n\s*(\{.*?\})\s*```", t, re.S)
+    if m:
+        return m.group(1).strip()
+    start, end = t.find("{"), t.rfind("}")
+    if start >= 0 and end > start:
+        return t[start:end + 1]
+    return ""
+
+
+def _notion_comment(block_id, text):
+    """노션 블록에 댓글 1개 (POST /v1/comments, parent.block_id)."""
+    block_id = str(block_id or "").strip()
+    if not block_id:
+        return None
+    body = {"parent": {"block_id": block_id},
+            "rich_text": [{"text": {"content": str(text or "")[:1900]}}]}
+    return _notion_call("POST", "/comments", body)
+
+
+def _evict_deadline(now):
+    return now + timedelta(minutes=_EVICT_TTL_MIN)
+
+
+def _evict_deadline_text(dt):
+    return dt.strftime("%Y-%m-%d %H:%M KST")
+
+
+def _evict_cell_text(dt):
+    return f"즉시 ({dt.strftime('%Y-%m-%d')} KST · 마감 {dt.strftime('%H:%M')} KST)"
+
+
+def _evict_channel_names(evicted):
+    names = []
+    for e in evicted or []:
+        e = e if isinstance(e, dict) else {}
+        nm = str(e.get("channel_name") or e.get("channel") or "").strip()
+        if nm and nm not in names:
+            names.append(nm)
+    return "/".join(names[:3])
 
 
 def _task_no(rows, reserved):
