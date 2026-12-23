@@ -284,13 +284,16 @@ def load_project(args: argparse.Namespace) -> Project:
 
 
 # ---------------------------------------------------------------- tts
-async def _tts_one(text: str, voice: str, rate: str, volume: str, out: Path) -> None:
+async def _tts_one(text: str, voice: str, rate: str, volume: str, out: Path, pitch: str = "") -> None:
     import edge_tts  # pip install edge-tts
-    com = edge_tts.Communicate(text=text, voice=voice, rate=rate, volume=volume)
+    kwargs = {"text": text, "voice": voice, "rate": rate, "volume": volume}
+    if pitch:
+        kwargs["pitch"] = pitch
+    com = edge_tts.Communicate(**kwargs)
     await com.save(str(out))
 
 
-def synth(scenes: list[Scene], voice: str, rate: str, volume: str, work: Path) -> None:
+def synth(scenes: list[Scene], voice: str, rate: str, volume: str, work: Path, pitch: str = "") -> None:
     sem = asyncio.Semaphore(4)  # 동시 TTS 합성 제한
     
     async def _one(i: int, sc: Scene) -> None:
@@ -301,7 +304,7 @@ def synth(scenes: list[Scene], voice: str, rate: str, volume: str, work: Path) -
         for attempt in range(3):          # edge-tts 는 가끔 끊긴다 → 3회 재시도
             try:
                 async with sem:
-                    await _tts_one(sc.narration, voice, rate, volume, dst)
+                    await _tts_one(sc.narration, voice, rate, volume, dst, pitch=pitch)
                 if dst.exists() and dst.stat().st_size > 800:
                     last = None
                     break
@@ -325,7 +328,7 @@ def silence(dst: Path, seconds: float) -> None:
          "-c:a", "libmp3lame", "-b:a", "48k", str(dst)], "무음 생성")
 
 
-def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float) -> None:
+def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tail: float | None = None) -> None:
     t = 0.0
     for i, sc in enumerate(scenes):
         if sc.audio:
@@ -333,7 +336,8 @@ def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float) -> 
         if sc.duration:
             sc.length = float(sc.duration)
         elif sc.audio:
-            sc.length = max(sc.min_duration, sc.audio_len + pad)
+            gap_pad = pad if i < len(scenes) - 1 else (tail if tail is not None else pad)
+            sc.length = max(sc.min_duration, sc.audio_len + gap_pad)
         else:
             sc.length = default_dur
         # 오디오가 장면보다 짧으면 무음으로 채운다.
