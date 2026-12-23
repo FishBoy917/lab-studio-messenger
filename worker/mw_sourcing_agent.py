@@ -283,7 +283,7 @@ def _match_cat(ch, text):
         return ""
 
 
-def _derive_keywords(ch, cats, titles, trend_keywords, limit=8):
+def _derive_keywords(ch, cats, titles, trend_keywords, limit=8, guidance=""):
     """수집한 실제 상품명·트렌드 키워드에서 '특징+품목' 세부 키워드를 뽑는다(무료 Gemini 1회 → 규칙 폴백)."""
     blocked = sorted({b for c in cats for b in SOURCING_CATEGORY_BLOCK.get(c, ())})[:15]
     sample_titles = [str(t)[:80] for t in titles[:30] if str(t).strip()]
@@ -296,6 +296,8 @@ def _derive_keywords(ch, cats, titles, trend_keywords, limit=8):
         + (" ⑥ 제외 단어: " + ", ".join(blocked) if blocked else "") + ".\n"
         "상품명:\n- " + "\n- ".join(sample_titles) + "\n트렌드 검색어: " + ", ".join(sample_trend)
     )
+    if guidance:   # 2026-12-23: 채널의 최신 활성 지침(topic) — 비어 있으면 프롬프트 원문 그대로
+        prompt += "\n채널 지침: " + guidance
     try:
         text = call_gemini(SOURCING_MODEL, "너는 Lab Studio 쇼핑 소싱 담당 모아다.", prompt)
         m = re.search(r"\[.*?\]", text or "", re.S)
@@ -369,7 +371,7 @@ def _collect_candidates(ch, cats, counts):
     return {"titles": titles, "trend": trend_kws, "log": log_bits}
 
 
-def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
+def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX, guidance=""):
     """대분류 문자열을 제외한 2단어 이상 세부 키워드 후보 목록(중복 제거)."""
     out = []
     free_mode = bool(_cfg("SOURCING_CATEGORY_FREE", False))
@@ -379,7 +381,7 @@ def _build_detail_keywords(ch, cats, collected, limit=SOURCING_KEYWORD_MAX):
         cat_names.update({c0, c0.replace("/", " "), c0.replace("/", "")})
     raw = [t.get("keyword") for t in (collected.get("trend") or [])]
     raw.extend(_derive_keywords(ch, cats, collected.get("titles") or [],
-                                [t.get("keyword") for t in (collected.get("trend") or [])], 8))
+                                [t.get("keyword") for t in (collected.get("trend") or [])], 8, guidance=guidance))
     blocked_words = sorted({b for c in SOURCING_CATEGORY_BLOCK for b in SOURCING_CATEGORY_BLOCK.get(c, ())})
     for kw in raw:
         k = _norm_ws(kw)
@@ -566,7 +568,13 @@ def run_sourcing_task(db, task, agent_key="moa"):
         cats = list(categories_from_settings(db).get(ch) or [])
         collected = _collect_candidates(ch, cats, counts)
         notes.extend("%s:%s" % (ch, x) for x in collected.get("log") or [])
-        keywords = _build_detail_keywords(ch, cats, collected)
+        _cg_guidance = ""
+        try:   # 2026-12-23: 채널의 최신 활성 지침(topic) — 없으면 빈 문자열
+            from mw_channel_guidance import hint as _cg_hint
+            _cg_guidance = _cg_hint(db, ch, ("topic",))
+        except Exception:  # noqa: BLE001
+            _cg_guidance = ""
+        keywords = _build_detail_keywords(ch, cats, collected, guidance=_cg_guidance)
         passed = []
         for kw in keywords:
             if len(passed) >= need + 15 or counts.get("itemscout", 0) >= 30:
