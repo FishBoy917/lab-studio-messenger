@@ -742,6 +742,79 @@ def test_evict_apply_error():
         check("evict: apply_error reply once", mock_reply.call_count == 1 and "반영 실패" in mock_reply.call_args[0][2])
         check("evict: apply_error evidence", any('"verdict": "apply_error"' in s for s in db.sqls))
 
+def _news_entry(now, sent_min=1, deadline_min=59, **kw):
+    e = {"kind": "news", "key": "news:task:7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b", "slot_key": "",
+         "task_no": "TASK-901", "block_id": "blk-n1", "title": "[뮤즈 뉴스 자료] 등대지기 — 기초연금",
+         "state": "sent", "sent_at": M._iso(now - timedelta(minutes=sent_min)),
+         "deadline_at": M._iso(now + timedelta(minutes=deadline_min)), "notified": False,
+         "ready_at": None, "recalled": False, "body_hash": "", "row_status": "",
+         "channel": "lighthouse", "topic": "기초연금", "run_date": "2026-12-24",
+         "task_id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b",
+         "handoff": {"channel": "lighthouse", "topic": "기초연금", "task_id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b",
+                     "slot_key": "news-0900", "run_date": "2026-12-24", "facts": ["기초연금 34만 원"],
+                     "source": {"url": "https://news.example/a", "name": "연합뉴스", "date": "2026-12-24"}}}
+    e.update(kw)
+    return e
+
+
+class NewsDB:
+    """process_once 뉴스 경로용 가짜 DB — 모든 select 는 빈 결과."""
+    def __init__(self):
+        self.sqls = []
+
+    def q(self, sql):
+        self.sqls.append(sql)
+        return []
+
+
+def _news_patches(state):
+    return (
+        patch.object(M, "fetch_emergency_slots", return_value=[]),
+        patch.object(M, "fetch_sourcing_tasks", return_value=[]),
+        patch.object(M, "fetch_review_tasks", return_value=[]),
+        patch.object(M, "fetch_restock_tasks", return_value=[]),
+        patch.object(M, "fetch_evict_tasks", return_value=[]),
+        patch.object(M, "fetch_news_tasks", return_value=[]),
+        patch.object(M, "_load_state", return_value=state),
+        patch.object(M, "_state_path", return_value=_tmp_state()),
+        patch.object(M, "notion_list_rows", return_value=[]),
+        patch.object(M, "sweep_evict_undetected", return_value=[]),
+    )
+
+
+def test_news_payload_and_instruction():
+    """N5a. [MUSE_NEWS] 행 → kind=news 후보 · deadline_at=now+60분 · 지시문에 완성 예시·마감·자동 키"""
+    now = datetime(2026, 12, 24, 0, 30, tzinfo=M.KST)
+    handoff = _news_entry(now)["handoff"]
+    handoff.update({"channel_name": "등대지기", "keywords": ["기초연금", "인상"],
+                    "article_summary": "기초연금이 오른다.", "meeting": {"result": "pass"}})
+    row = {"id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b", "title": "[뮤즈 뉴스] 등대지기 — 기초연금",
+           "description": "[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False)}
+    p = M._news_payload(row, now)
+    check("news payload: kind·key", bool(p) and p.get("kind") == "news"
+          and p.get("key") == "news:task:7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b", str(p)[:120])
+    check("news payload: deadline_at = now + 60분", p and p.get("deadline_at") == M._iso(now + timedelta(minutes=60)))
+    ins = (p or {}).get("instruction") or ""
+    check("news 지시문: 완성 예시·마감·자동 키·채널 규칙", all(x in ins for x in ("완성 예시", "등록 시각 + 60분", "moa-trigger:news:", "채널 규칙 요약")))
+    check("news 지시문: facts·출처·결과 JSON 템플릿", all(x in ins for x in ("기초연금 34만 원", "연합뉴스", '"version":4')))
+    check("news 지시문: 깨진 인계 JSON → None", M._news_payload({"id": "x", "description": "[MUSE_NEWS]\n{broken"}, now) is None)
+    check("_on_news: 기본 켜짐", M._on_news() is True)
+
+
+def test_news_hash_stable():
+    """N5b. 결과 페이지 해시 안정 — 같은 해시가 15초 이상 유지돼야 통과 · 본문이 바뀌면 다시 대기"""
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=M.KST)
+    e = {}
+    s1, _ = M._news_check_stable(e, now, "page-A")
+    s2, _ = M._news_check_stable(e, now + timedelta(seconds=10), "page-A")
+    s3, _ = M._news_check_stable(e, now + timedelta(seconds=20), "page-A")
+    s4, h4 = M._news_check_stable(e, now + timedelta(seconds=25), "page-B")
+    check("hash 안정: 첫 관측 False", s1 is False)
+    check("hash 안정: 10초(<15) 아직 False", s2 is False)
+    check("hash 안정: 20초(≥15) 같은 해시 True", s3 is True)
+    check("hash 안정: 본문 변동 → False + 해시 갱신", s4 is False and e.get("hash_at") == M._iso(now + timedelta(seconds=25)))
+
+
 def main():
     tests = [
         test_allocate_task_no,
