@@ -36,7 +36,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, STATE_DIR, UA, lit, log, proc_flags
-from mw_gemini import call_gemini, call_grok, call_groq, grok_model
+from mw_gemini import call_gemini, call_grok, call_groq, gemini_key, grok_model
 from mw_messages import insert_reply
 from mw_channel_config import (CHANNEL_NAMES, CHANNEL_ORDER, FALLBACK_TOPICS, NEWS_TARGET_FILTER,
                                QUALITY_META_KEYWORDS, NEWS_OFFICIAL_ONLY_KEYWORDS, TOPIC_TRAFFIC, get_channel)
@@ -77,12 +77,12 @@ def _http_get(url: str, timeout: int = 25) -> bytes:
         return resp.read()
 
 
-def _llm(persona: str, prompt: str) -> tuple[str, str]:
-    """Gemini 무료 모델 순차 → Groq 폴백. (본문, 모델 라벨)"""
+def _llm(persona: str, prompt: str, key: str | None = None, max_tokens: int | None = None) -> tuple[str, str]:
+    """Gemini 모델 순차 → Groq 폴백. (본문, 모델 라벨). key=역할별 Gemini 키(마크 판독 등), max_tokens=출력 상한."""
     errors = []
     for model in GEMINI_MODELS:
         try:
-            return call_gemini(model, persona, prompt), f"gemini:{model}"
+            return call_gemini(model, persona, prompt, key=key, max_tokens=max_tokens), f"gemini:{model}"
         except Exception as error:  # noqa: BLE001
             errors.append(f"{model}: {str(error)[:80]}")
     try:
@@ -1139,8 +1139,101 @@ def _pick_news_balanced(candidates) -> list:
     return picked
 
 
+NEWS_MARK_MAX_TOKENS = 2800
+NEWS_ARTICLE_TEXT_MAX = 1400
+NEWS_ARTICLE_FETCH_MAX = 6
+
+
+def _news_article_text(url: str, timeout: int = 15) -> str:
+    """원문 기사 URL → 제목·요약(og:description)·본문 앞 NEWS_ARTICLE_TEXT_MAX자 텍스트(실패 시 '')."""
+    url = str(url or "").strip()
+    if not url.startswith("http"):
+        return ""
+    try:
+        import html as _htmlmod
+        raw = _http_get(url, timeout=timeout).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return ""
+
+    def _meta(prop: str) -> str:
+        for pat in (r"<meta[^>]+(?:property|name)\s*=\s*[\"']" + prop + r"[\"'][^>]+content\s*=\s*[\"']([^\"']+)",
+                    r"<meta[^>]+content\s*=\s*[\"']([^\"']+)[\"'][^>]+(?:property|name)\s*=\s*[\"']" + prop + r"[\"']"):
+            m = re.search(pat, raw, re.I)
+            if m:
+                return _htmlmod.unescape(m.group(1)).strip()
+        return ""
+
+    title = _meta("og:title")
+    if not title:
+        m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.S | re.I)
+        title = _htmlmod.unescape(m.group(1)).strip() if m else ""
+    desc = _meta("og:description") or _meta("description")
+    body = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw, flags=re.S | re.I)
+    body = _htmlmod.unescape(re.sub(r"<[^>]+>", " ", body))
+    body = re.sub(r"\s+", " ", body).strip()
+    parts = [t for t in (title, desc) if t]
+    if body:
+        parts.append(body[:NEWS_ARTICLE_TEXT_MAX])
+    return " / ".join(parts)[:NEWS_ARTICLE_TEXT_MAX + 400]
+
+
+def _parse_mark_picks(text: str) -> list[dict]:
+    """마크 판독 JSON({"picks":[…]}) → picks 목록. JSON 추출 실패 시 [] (호출부가 한 줄 파서로 폴백)."""
+    t = str(text or "").strip()
+    if not t:
+        return []
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", t, re.S | re.I)
+    raw = m.group(1) if m else ""
+    if not raw:
+        s, e = t.find("{"), t.rfind("}")
+        raw = t[s:e + 1] if 0 <= s < e else ""
+    if not raw:
+        return []
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return []
+    picks = obj.get("picks") if isinstance(obj, dict) else None
+    if not isinstance(picks, list):
+        return []
+    out = []
+    for item in picks:
+        if not isinstance(item, dict):
+            continue
+        ch = str(item.get("channel") or "").strip().lower()
+        if ch in ("등대지기", "등대", "lighthouse"):
+            ch = "lighthouse"
+        elif ch in ("벡터", "벡터 라이더 랩", "vector"):
+            ch = "vector"
+        else:
+            continue
+        topic = str(item.get("topic") or "").strip()
+        if not topic:
+            continue
+        src = item.get("source") if isinstance(item.get("source"), dict) else {}
+        try:
+            urgency = int(item.get("urgency") or 1)
+        except (TypeError, ValueError):
+            urgency = 1
+        out.append({
+            "channel": ch, "topic": topic[:200], "reason": str(item.get("reason") or "").strip()[:200],
+            "keywords": [str(k).strip() for k in (item.get("keywords") or []) if str(k).strip()][:5],
+            "facts": [str(k).strip() for k in (item.get("facts") or []) if str(k).strip()][:5],
+            "urgency": urgency,
+            "source": {"name": str(src.get("name") or "").strip()[:60], "date": str(src.get("date") or "").strip()[:10],
+                       "time": str(src.get("time") or "").strip()[:5], "url": str(src.get("url") or "").strip()[:400],
+                       "official_url": str(src.get("official_url") or "").strip()[:400],
+                       "official_image_url": str(src.get("official_image_url") or "").strip()[:400]},
+            "source_name": str(src.get("name") or "").strip()[:60],
+            "source_url": str(src.get("url") or "").strip()[:400],
+            "official_link": str(src.get("official_url") or "").strip()[:400],
+            "official_image_url": str(src.get("official_image_url") or "").strip()[:400],
+        })
+    return out[:10]
+
+
 def handle_news(ctx: dict) -> dict:
-    """news-0915·1300·2015 — Google News RSS 로 당일 새 이슈 수집 → [2026-12-20 모듈 1]
+    """news-0900·1300·1800 — Google News RSS 로 당일 새 이슈 수집 → [2026-12-24 N3 마크 판독]
     타겟·메타·7일 중복 필터 → 판독(블랙리스트 30개·최근 7일 주제 주입) → 트래픽 확인 → 제작회의 → 1건 대기열 등록.
     2026-12-22: 고정 창 슬롯(news-0915/1300/2015)은 회차별 당일 KST 고정 시간 창의 기사만 수집.
     slot_key 가 없는 테스트·수동 호출만 max(now - 12h, last_run_at) 폴백."""
