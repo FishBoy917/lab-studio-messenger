@@ -34,7 +34,7 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
 from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, CHANNEL_SHORT_NAME, DEFAULT_BGM_VOLUME,
                                NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, SHOPPING_CHANNELS,
-                               get_channel,
+                               COMMA_FORMAT_CHANNELS, get_channel,
                                short_name, script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
@@ -456,6 +456,150 @@ def _cabinet_facts(job: dict) -> str:
         return " / ".join(parts)[:500]
     except Exception:
         return ""
+
+
+# ====================================================================== 쉼표 2채널 원조 포맷 (2026-12-23)
+# (COMMA_FORMAT_CHANNELS 는 mw_channel_config 에서 import)
+COMMA_PRICE_RE = re.compile(r"\d[\d,]*\s*원")
+COMMA_NUM_UNIT_RE = re.compile(
+    r"\d+\s*(?:개|세트|입|매|장|롤|팩|켤레|쌍|병|통|조|피스|포)|\d+(?:\.\d+)?\s*(?:m|M|cm|CM|mm|ml|mL|L|g|kg)")
+COMMA_BAN_PHRASES = ("구성되어 있습니다", "되어 있습니다", "판매하고 있", "제공합니다",
+                     "안내드립니다", "출시되었습니다", "소개합니다")
+COMMA_QM_KEYS = ("item12_first2s_price_count", "item13_one_weakness", "item14_reviewer_tone",
+                 "item15_question_subscribe", "item16_comma_layout", "item17_f6_composition")
+COMMA_SCENE_EXTRA_KEYS = ("badge", "sub", "head", "deal")
+
+
+def _comma_conf(conf: dict | None) -> bool:
+    return bool(conf) and str(conf.get("key") or "") in COMMA_FORMAT_CHANNELS
+
+
+def comma_is_resale(job: dict, conf: dict) -> bool:
+    """사입 = 캐비넷 국내(comma) · 그 외(commafinds 알리 제휴·일반 제휴) = 제휴."""
+    return bool(str((job or {}).get("cabinet_page_id") or "").strip()) and str((conf or {}).get("key") or "") == "comma"
+
+
+def comma_cta(job: dict, conf: dict) -> dict:
+    fmt = (conf or {}).get("comma_format") or {}
+    key = "cta_resale" if comma_is_resale(job, conf) else "cta_affiliate"
+    base = ({"label": "구매 링크", "sub": "고정댓글", "chip": "구매 링크는 고정댓글"} if key == "cta_resale"
+            else {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"})
+    return {**base, **(fmt.get(key) or {})}
+
+
+def comma_footer(job: dict, conf: dict) -> dict:
+    """고정 푸터 2줄 — 출처(판매처·확인일)/채널명."""
+    link = str((job or {}).get("link") or "").lower()
+    store = ("쿠팡" if "coupang" in link else "알리익스프레스" if ("aliexpress" in link or "s.click" in link)
+             else "도매꾹" if "domeggook" in link else "네이버 쇼핑" if "naver" in link else "상품")
+    run_date = str((job or {}).get("run_date") or "").strip()[:10]
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", run_date):
+        date_text = run_date.replace("-", ".")
+    else:
+        date_text = datetime.now(KST).strftime("%Y.%m.%d")
+    channel = ((conf or {}).get("comma_format") or {}).get("footer_channel") or ""
+    return {"source": f"정보: {store} 상품 페이지 [{date_text} 확인]", "channel": channel}
+
+
+def _comma_facts(job: dict) -> str:
+    """쉼표 대본 사실 근거 — 판매가·배송비·배송·원산지·스펙·장점·주의사항만.
+    원가(cost)·마진율은 절대 넣지 않는다(시청자 노출 금지)."""
+    try:
+        pi = job.get("product_info") or {}
+        parts = []
+        if job.get("price") not in (None, ""):
+            parts.append(f"판매가 {int(job['price']):,}원")     # 첫 항목 — selfcheck_cabinet 단언("상품 사실: 판매가 19,900원") 유지
+        if job.get("shipping_fee") not in (None, ""):
+            parts.append(f"배송비 {int(job['shipping_fee']):,}원")
+        dd = job.get("delivery_days") or pi.get("delivery_days")
+        if dd:
+            parts.append(f"배송 {dd}")
+        og = job.get("origin") or pi.get("origin")
+        if og:
+            parts.append(f"원산지 {og}")
+        specs = [str(x).strip() for x in (pi.get("specs") or []) if str(x).strip()]
+        points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
+        cautions = [str(x).strip() for x in (pi.get("cautions") or []) if str(x).strip()]
+        if specs:
+            parts.append("스펙: " + " / ".join(specs))
+        if points:
+            parts.append("장점: " + " / ".join(points))
+        if cautions:
+            parts.append("주의: " + " / ".join(cautions))
+        if job.get("topic"):
+            parts.append("상품명 " + str(job.get("topic"))[:80])
+        return " / ".join(parts)[:700]
+    except Exception:
+        return ""
+
+
+def _comma_scene_images(pre_images) -> list:
+    """쉼표 4구간 ↔ 실물 사진 2~4장 순환 배정 — 4장 [0,1,2,3] · 3장 [0,1,2,0] · 2장 [0,1,0,1]."""
+    imgs = [str(p).strip() for p in (pre_images or []) if str(p or "").strip()]
+    if not imgs:
+        return []
+    return [imgs[i % len(imgs)] for i in range(4)]
+
+
+def _comma_title_ok(title: str) -> bool:
+    t = str(title or "")
+    return bool(COMMA_PRICE_RE.search(t) and COMMA_NUM_UNIT_RE.search(t))
+
+
+def _comma_validate(data: dict, conf: dict | None = None) -> bool:
+    """쉼표 4구간 대본 하드 검증 — 4장면·2줄 자막(≤12자)·첫 장면 개수+가격·3번째 '딱 하나'·
+    마지막 구독+좋아요+질문·금지 문구(공식몰 안내체)·제목 개수+가격."""
+    if not isinstance(data, dict):
+        return False
+    scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+    if len(scenes) != 4:
+        return False
+    if not _comma_title_ok(data.get("title")):
+        return False
+    for sc in scenes:
+        if not isinstance(sc, dict):
+            return False
+        lines = [ln.strip() for ln in str(sc.get("text") or "").split("\n") if ln.strip()]
+        if len(lines) != 2:
+            return False
+        if any(len(ln) > 12 for ln in lines):
+            return False
+    s0 = scenes[0]
+    t0 = str(s0.get("text") or "") + " " + str(s0.get("tts") or "")
+    if not (COMMA_PRICE_RE.search(t0) and COMMA_NUM_UNIT_RE.search(t0)):
+        return False
+    s2 = scenes[2]
+    t2 = str(s2.get("text") or "") + " " + str(s2.get("tts") or "")
+    if "딱 하나" not in t2:
+        return False
+    s3 = scenes[3]
+    tt3 = str(s3.get("text") or "")
+    t3 = tt3 + " " + str(s3.get("tts") or "")
+    if "구독" not in t3 or "좋아요" not in t3:
+        return False
+    if not any(m in tt3 for m in ("?", "요", "나요", "까", "죠")):
+        return False
+    joined = " ".join(str(s.get("text") or "") + " " + str(s.get("tts") or "") for s in scenes)
+    if any(b in joined for b in COMMA_BAN_PHRASES):
+        return False
+    return True
+
+
+def _comma_verdict_backstop(verdict: dict, conf: dict | None = None) -> dict:
+    """쉼표 QM 응답 백스톱 — ⑫~⑰(COMMA_QM_KEYS) 중 빠졌거나 pass 가 True 가 아니면 강제 fail."""
+    if not isinstance(verdict, dict):
+        return verdict
+    items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
+    missing = [k for k in COMMA_QM_KEYS
+               if not (isinstance(items.get(k), dict) and items[k].get("pass") is True)]
+    if missing and str(verdict.get("overall") or "").lower() == "pass":
+        verdict["overall"] = "fail"
+        fatal = verdict.setdefault("fatal_defects", [])
+        if isinstance(fatal, list):
+            for k in missing:
+                if k not in fatal:
+                    fatal.append(k)
+    return verdict
 
 
 def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_hint: str = "") -> tuple[dict, str]:
