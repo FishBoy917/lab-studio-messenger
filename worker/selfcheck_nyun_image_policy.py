@@ -44,7 +44,8 @@ for ch in CH:
     conf = C.CHANNEL_CONFIG.get(ch) or {}
     pol = conf.get("image_policy") or {}
     is_ny = (ch == NY)
-    check(f"policy {ch}", pol == {"allow_svg": is_ny, "allow_pollinations": (not is_ny), "reuse_zoom_ok": is_ny})
+    check(f"policy {ch}", pol == {"allow_svg": is_ny, "allow_pollinations": (not is_ny), "reuse_zoom_ok": is_ny,
+                                  "crop_mode": ("pad_full" if ch in ("comma", "commafinds") else "pad")})
     check(f"bgm_volume {ch}", abs(float(conf.get("bgm_volume")) - 0.10) < 1e-9)
     sr = conf.get("script_rules") or {}
     if is_ny:
@@ -55,8 +56,8 @@ for ch in CH:
               and sr.get("question_markers") == ["?", "요?", "까?", "나요", "세요"])
 check("IMAGE_POLICY const", C.IMAGE_POLICY == {ch: C.CHANNEL_CONFIG[ch]["image_policy"] for ch in CH})
 check("BGM_VOLUMES const", C.BGM_VOLUMES == {ch: 0.10 for ch in CH} and C.DEFAULT_BGM_VOLUME == 0.10)
-check("helpers", C.image_policy("눈깜빡") == {"allow_svg": True, "allow_pollinations": False, "reuse_zoom_ok": True}
-      and C.image_policy("") == {"allow_svg": False, "allow_pollinations": True, "reuse_zoom_ok": False}
+check("helpers", C.image_policy("눈깜빡") == {"allow_svg": True, "allow_pollinations": False, "reuse_zoom_ok": True, "crop_mode": "pad"}
+      and C.image_policy("") == {"allow_svg": False, "allow_pollinations": True, "reuse_zoom_ok": False, "crop_mode": "pad"}
       and C.script_rules("가끔,상추").get("subscribe_keywords") == ["구독"]
       and C.script_rules("nyunkkambbak").get("forbid_hangul") is True)
 
