@@ -1180,7 +1180,7 @@ def handle_news(ctx: dict) -> dict:
     stamp = run_date
 
     if not items:
-        return {"status": "done", "note": "새 뉴스 이슈 없음(중복 제외)", "link": "",
+        return {"status": "skipped", "note": "새 뉴스 이슈 없음(중복 제외)", "link": "",
                 "evidence": {"new": 0}}
 
     # ① 프로그램 1차 필터 — 타겟 제외어 · 메타 주제 · 최근 7일 중복
@@ -1220,7 +1220,7 @@ def handle_news(ctx: dict) -> dict:
         _save_news_topics(topic_state)
         if fresh:   # 다음 회차 수집 하한 — 이번 회차 성공 시각 이후 새로 올라온 기사만 가져온다.
             _save_json(last_run_path, {"last_run_at": now.isoformat()})
-        return {"status": "done", "note": f"새 뉴스 이슈 없음(필터 뒤 0건 · 제외 {len(dropped)}건)", "link": "",
+        return {"status": "skipped", "note": f"새 뉴스 이슈 없음(필터 뒤 0건 · 제외 {len(dropped)}건)", "link": "",
                 "evidence": {"new": 0, "dropped": dropped[:12]}}
 
     # ② 판독 — 최근 7일 주제·30개 블랙리스트·타겟 제외어 주입
@@ -1369,7 +1369,11 @@ def handle_news(ctx: dict) -> dict:
         _save_json(last_run_path, {"last_run_at": now.isoformat()})
     note = (f"신규 후보 {len(fresh)}건 · 필터 제외 {len(dropped)}건 · 판독 {len(urgent_lines)}건 — "
             + " / ".join(urgent_lines)[:300])
-    return {"status": "done", "note": note, "link": "",
+    if not passed:
+        note = (note + " · 제작 대기열 0건 — 건너뜀")[:1500]
+    elif not urgent_lines and selected:
+        note = (note + " · 폴백 선정: " + str(selected.get("topic") or "")[:80])[:1500]
+    return {"status": "done" if passed else "skipped", "note": note, "link": "",
             "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
                          "meeting": meeting_results, "selected": (selected or {}).get("topic", ""),
                          "fallback": used_fallback, "model": model, "items": items}}
