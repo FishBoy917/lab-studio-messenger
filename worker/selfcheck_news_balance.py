@@ -153,6 +153,8 @@ QMAP_A1 = _build_query_map(lh_entries_a + [OLD_ENTRY], vec_entries_a)
 _install_mocks(QMAP_A1)
 
 r1 = H.handle_news(_ctx(NOW))
+check("A run1: 제작 대기열 0건 → status skipped", r1.get("status") == "skipped", str(r1.get("status")))
+check("A run1: note 건너뜀 표시", "제작 대기열 0건" in r1.get("note", ""), str(r1.get("note"))[-60:])
 items1 = r1.get("evidence", {}).get("items", [])
 seen_a1 = _read_json(TMP_A / "news_seen.json")
 lh1, vec1 = _group_marks(_listing_lines(PROMPTS[-1]))
@@ -239,6 +241,7 @@ check("B: 컷에 걸린 2건은 seen 미기록 유지", len(unseen_b) == 2, f"un
 rb2 = H.handle_news(_ctx(NOW + timedelta(hours=1)))   # 14:00 — 11:00 기사는 last_run_at(13:00) 이전
 check("B run2: 시간 컷으로 이전 기사 전부 제외 → 새 이슈 없음",
       "없음" in rb2.get("note", "") and rb2.get("evidence", {}).get("new") == 0, str(rb2.get("note"))[:80])
+check("B run2: 새 이슈 없음 → status skipped", rb2.get("status") == "skipped", str(rb2.get("status")))
 
 # ================================================================ 5) 시나리오 C — 4줄 이하 후보는 그대로(과소 선별 없음)
 TMP_C = Path(tempfile.mkdtemp(prefix="news_balance_c_"))
@@ -394,6 +397,30 @@ items_f4 = rf4.get("evidence", {}).get("items", [])
 check("F4 news-2015: last_run_at(19:00) 있어도 고정 창 13:00~19:59:59 기준으로 15:00 기사 포함",
       rf4.get("evidence", {}).get("new") == 1 and len(items_f4) == 1 and "F4-1500" in items_f4[0]["title"],
       f"new={rf4.get('evidence', {}).get('new')} items={[it['title'] for it in items_f4]}")
+
+# ================================================================ 9) 시나리오 G — 제작 대기열 등록(passed≥1)이면 status done
+TMP_G = Path(tempfile.mkdtemp(prefix="news_balance_g_"))
+_use_dir(TMP_G)
+_install_mocks(_build_query_map([_ent("기초연금 인상 논의 G1 복지 정책 변경 안내", _kt(11, 30), 501)], []))
+H._news_traffic = lambda db, cand, conf, now, mentions=0: {"passed": True, "channel": cand.get("channel")}
+import mw_a1_meeting as M  # noqa: E402
+M.run_production_meeting = lambda db, job, conf, day: {"result": "pass", "reasons": []}
+rg = H.handle_news(_ctx(_kt(12, 30), "news-1300"))
+check("G: 제작 대기열 등록 → status done", rg.get("status") == "done", str(rg.get("status")))
+check("G: 선정 주제 evidence 있음", bool(rg.get("evidence", {}).get("selected")), str(rg.get("evidence", {}).get("selected")))
+
+# ================================================================ 10) 시나리오 H — 필터 뒤 0건(전부 제외) → status skipped
+TMP_H = Path(tempfile.mkdtemp(prefix="news_balance_h_"))
+_use_dir(TMP_H)
+lh_h = [
+    _ent("서울시 기초연금 추가 지원 신청 안내", NOW - timedelta(hours=1), 601),            # target_exclude:서울시
+    _ent("기초연금 지급 대상 확대 — 유튜브 구독자 이벤트", NOW - timedelta(hours=1), 602),   # meta_topic:구독자
+]
+_install_mocks(_build_query_map(lh_h, []))
+rh = H.handle_news(_ctx(NOW))
+check("H: 필터 뒤 0건 → status skipped", rh.get("status") == "skipped", str(rh.get("status")))
+check("H: note 필터 뒤 0건 문구", "필터 뒤 0건" in rh.get("note", ""), str(rh.get("note"))[:80])
+check("H: dropped 2건", len(rh.get("evidence", {}).get("dropped", [])) == 2, str(rh.get("evidence", {}).get("dropped")))
 
 if fails:
     print("FAIL")
