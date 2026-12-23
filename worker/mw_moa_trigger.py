@@ -1159,6 +1159,11 @@ def _restock_payload(row, now):
     desc = str(row.get("description") or "")
     title = f"[뮤즈 캐비넷 재입고] {origin[:80]}"
     # [CABINET_RESTOCK] JSON 줄은 절대 자르지 않는다(앞쪽에 그대로 두고, 사람용 본문만 1600자로 줄인다)
+    try:  # 2026-12-24 CF: 기준 문구 분기용 — 이 모듈은 mw_core 외 최상위 import 를 두지 않는다(지연 import)
+        from mw_channel_config import commerce_mode
+        _mode = commerce_mode()
+    except Exception:  # noqa: BLE001
+        _mode = "resale"
     marker_at = desc.rfind("[CABINET_RESTOCK]")
     if marker_at >= 0:
         payload_line = desc[marker_at:].splitlines()[0].strip()
@@ -1169,8 +1174,12 @@ def _restock_payload(row, now):
     parts = [
         "[자동 트리거 — 뮤즈 캐비넷 재입고 요청] 집 서버 워커가 등록한 지시입니다.\n"
         f"원 태스크: {str(row.get('title') or '').strip()}\n{body_text}".rstrip(),
-        "요청: 위 탈락 내역과 현재 대기 재고를 확인해, 🗄️ 뮤즈 상품 캐비넷에 대체품을 같은 통합 소싱 기준으로 "
-        "소싱해 상태 '대기'로 입고해 주세요. 이미 탈락한 상품과 같은 상품(같은 제목·판매처 주소)은 30일 중복 규칙으로 "
+        "요청: 위 탈락 내역과 현재 대기 재고를 확인해, 🗄️ 뮤즈 상품 캐비넷에 대체품을 "
+        + ("지금 적용 중인 제휴(affiliate) 기준(제휴 링크 발급 확인된 상품만, 판매처 주소=제휴 링크 또는 발급 확인된 판매 페이지, "
+           "원가 칸=배송비 포함 실제 구매가, 마진율 칸=제휴 수수료율, 상세 정보에 수수료율·근거, 사입 불가 8분류는 제휴에서도 제외)으로 "
+           if _mode == "affiliate"
+           else "같은 통합 소싱 기준(사입: 도매꾹 원가·마진 25~30%·사입 불가 8분류 제외)으로 ")
+        + "소싱해 상태 '대기'로 입고해 주세요. 이미 탈락한 상품과 같은 상품(같은 제목·판매처 주소)은 30일 중복 규칙으로 "
         "다시 넣지 마세요.\n"
         "시작할 때 캐비넷의 대기 재고를 직접 다시 세어 주세요. 세는 기준(usable)은 상태 '대기' & 유효기간 오늘 이상 & "
         "최근 30일 중복(같은 제목·판매처 주소) 아닌 행입니다 — 5건 이상이면 입고 없이 그 사실만 결과 페이지에 적고 완료, "
