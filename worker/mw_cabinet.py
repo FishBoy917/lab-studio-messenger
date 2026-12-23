@@ -278,8 +278,17 @@ def parse_shipping(text) -> dict:
                     result["shipping_fee"] = int(match.group(1).replace(",", ""))
             break
     
-    # Parse delivery days
+    # Parse delivery days — 2026-12-23 B4: "12월 29일-1월 05일" 같은 도착 날짜(범위)는 소요일로 오인하지 않는다
     for part in parts:
+        dm = re.search(r"(\d{1,2}\s*월\s*\d{1,2}\s*일)\s*[-~–]\s*(?:(\d{1,2})\s*월\s*)?(\d{1,2}\s*일)", part)
+        if dm:
+            tail = (f"{dm.group(2)}월 " if dm.group(2) else "") + dm.group(3)
+            result["delivery_days"] = f"{dm.group(1)}~{tail}"
+            break
+        dm1 = re.search(r"\d{1,2}\s*월\s*\d{1,2}\s*일", part)
+        if dm1:
+            result["delivery_days"] = dm1.group(0)
+            break
         match = re.search(r"(당일|익일|즉시|오늘|내일|\d+\s*(?:~\s*\d+\s*)?(?:일|영업일))", part)
         if match:
             result["delivery_days"] = match.group(1)
@@ -291,7 +300,8 @@ def parse_shipping(text) -> dict:
         if "원산지" in part:
             match = re.search(r"원산지\s*[:：]?\s*([^\n/·,|]+)", part)
             if match:
-                result["origin"] = match.group(1).strip()
+                origin = re.sub(r"\s*표시(?=\s*[)）]|\s*$)", "", match.group(1)).strip()
+                result["origin"] = re.sub(r"\(\s*\)", "", origin).strip()
                 origin_found = True
                 break
     
