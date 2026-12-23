@@ -324,3 +324,226 @@ def test_no_change():
                                   run_date="2026-12-23", task_id="t1", evicted=EVICTED)
         check("t08 no_change", res["no_change"] == ["gakkeum"] and not res["channels"] and len(db.rows) == 0,
               str(res)[:160])
+def test_hint_limits():
+    """9. hint — 없음 '' · HINT_MAX 절단 + … 외 N개 · 항목 5개 120자여도 최신 항목 포함"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        check("t09 hint empty", G.hint(db, "gakkeum", ("script",)) == "")
+        a = ("대본 첫 장면에서 성장이 멈춘 이유를 온도와 수온 숫자로 먼저 말하고 마지막에 변화를 예고하세요" + "가" * 120)[:115]
+        b = ("주제는 성장 정지 원인 진단형으로 고르고 시청자가 내 텃밭과 비교할 수 있게 구성해 주세요" + "나" * 120)[:115]
+        G.apply_muse_result(db, _payload([_g(a), _g(b, scope="topic")]), run_date="2026-12-23", task_id="t1", evicted=EVICTED)
+        h = G.hint(db, "gakkeum", ("script", "topic"))
+        check("t09 hint cap <=240", 0 < len(h) <= G.HINT_MAX, f"len={len(h)}")
+        check("t09 hint overflow note", "… 외 1개" in h, h[-60:])
+        check("t09 newest first", h.index(b[:20]) < h.index(a[:20]) if (b[:20] in h and a[:20] in h) else b[:20] in h, h[:120])
+    db2 = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        first3 = [_g((("지침항목 newest-%d " % i) + "가" * 200)[:120], scope="script") for i in (1, 2, 3)]
+        res1 = G.apply_muse_result(db2, _payload(first3), run_date="2026-12-23", task_id="t1", evicted=EVICTED)
+        last2 = [_g((("지침항목 newest-%d " % i) + "가" * 200)[:120], scope="script") for i in (4, 5)]
+        last2.append(_g(("최신지침 " + "나" * 200)[:120], scope="script"))
+        res2 = G.apply_muse_result(db2, _payload(last2, run_date="2026-12-24"), run_date="2026-12-24", task_id="t2", evicted=EVICTED)
+        row = G.active(db2, "gakkeum")
+        h2 = G.hint(db2, "gakkeum", ("script",))
+        check("t09 5 items x120 stored", len(row["items"]) == 5 and all(len(it["action"]) == 120 for it in row["items"]),
+              str([len(it["action"]) for it in row["items"]]))
+        check("t09 newest included", "최신지침" in h2 and len(h2) <= G.HINT_MAX, h2[:120])
+        check("t09 applied count", res1["channels"]["gakkeum"]["applied"] == 3 and res2["channels"]["gakkeum"]["applied"] == 3
+              and res2["channels"]["gakkeum"]["version"] == 2 and res2["channels"]["gakkeum"]["dropped"] == 1, str(res2)[:200])
+
+
+def test_rollback():
+    """10. rollback(ch, 1) → v1 active · v2 비활성 · rolled_back_at · note · hint가 v1 방향"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        G.apply_muse_result(db, _payload([_g(A1)]), run_date="2026-12-23", task_id="t1", evicted=EVICTED)
+        G.apply_muse_result(db, _payload([_g(A2, scope="topic")], run_date="2026-12-24"), run_date="2026-12-24", task_id="t2", evicted=EVICTED)
+        res = G.rollback(db, "gakkeum", 1, "테스트 롤백")
+        v1 = next(r for r in db.rows if r["channel"] == "gakkeum" and r["version"] == 1)
+        v2 = next(r for r in db.rows if r["channel"] == "gakkeum" and r["version"] == 2)
+        check("t10 rollback ok", res.get("ok") is True and res.get("noop") is False
+              and res.get("from_version") == 2 and res.get("active_version") == 1, str(res))
+        check("t10 v2 inactive + rolled_back_at + note", v2["active"] is False and bool(v2["rolled_back_at"])
+              and v2["note"] == "테스트 롤백")
+        check("t10 v1 reactivated clean", v1["active"] is True and v1["superseded_at"] is None and v1["rolled_back_at"] is None
+              and "롤백 복원: 테스트 롤백" in v1["note"])
+        h = G.hint(db, "gakkeum", ("script",))
+        check("t10 hint v1 direction", "[채널 지침 v1" in h and "(대본)" in h and "(주제)" not in h, h[:160])
+        check("t10 rows kept", len([r for r in db.rows if r["channel"] == "gakkeum"]) == 2)
+
+
+def test_rollback_edge():
+    """11. rollback(현재 활성) → noop · 없는 버전 → version_not_found"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        G.apply_muse_result(db, _payload([_g(A1)]), run_date="2026-12-23", task_id="t1", evicted=EVICTED)
+        res = G.rollback(db, "gakkeum", 1, "")
+        v1 = db.rows[0]
+        check("t11 noop current", res.get("ok") is True and res.get("noop") is True and v1["rolled_back_at"] is None, str(res))
+        res2 = G.rollback(db, "gakkeum", 99, "없는 버전")
+        check("t11 version_not_found", res2.get("ok") is False and res2.get("error") == "version_not_found", str(res2))
+
+
+def test_switch_off():
+    """12. EVICT_FEEDBACK_ENABLED=0 → hint '' · active None"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        G.apply_muse_result(db, _payload([_g(A1)]), run_date="2026-12-23", task_id="t1", evicted=EVICTED)
+        check("t12 on → hint exists", G.hint(db, "gakkeum", ("script",)) != "")
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "0"}):
+        G.clear_cache()
+        check("t12 off → hint ''", G.hint(db, "gakkeum", ("script",)) == "" and G.active(db, "gakkeum") is None)
+        check("t12 enabled() parsing", G.enabled() is False)
+    for v in ("1", "true", "yes", "on", "TRUE"):
+        with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": v}):
+            check("t12 enabled on " + v, G.enabled() is True)
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": ""}):
+        check("t12 enabled default off", G.enabled() is False)
+
+
+def test_failure_units():
+    """13. 실패 단위 구분 — ⓐ payload 전체 invalid ⓑ 항목 단위 drop"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        # ⓐ task_id 불일치 · run_date 불일치 · channels 비객체
+        v = G.validate_result(_payload([_g(A1)], task_id="evict-2026-12-22"), ["gakkeum"], ["IICfjoV94vQ"], {},
+                              expected_task_id="evict-2026-12-23", expected_run_date="2026-12-23")
+        check("t13 invalid task_id", v["invalid"] is True and v["error"] == "task_id_mismatch")
+        v = G.validate_result(_payload([_g(A1)], run_date="2026-12-22", task_id="evict-2026-12-23"), ["gakkeum"], ["IICfjoV94vQ"], {},
+                              expected_task_id="evict-2026-12-23", expected_run_date="2026-12-23")
+        check("t13 invalid run_date", v["invalid"] is True and v["error"] == "run_date_mismatch")
+        v = G.validate_result({"task_id": "evict-2026-12-23", "run_date": "2026-12-23", "channels": []},
+                              ["gakkeum"], ["IICfjoV94vQ"], {}, expected_task_id="evict-2026-12-23", expected_run_date="2026-12-23")
+        check("t13 invalid channels not object", v["invalid"] is True and v["error"] == "channels_not_object")
+        # JSON 없음 · 파싱 실패 → InvalidResult
+        try:
+            G.parse_result_text("JSON 없는 본문입니다.")
+            check("t13 no_json raises", False)
+        except G.InvalidResult as err:
+            check("t13 no_json raises", err.code == "no_json")
+        try:
+            G.parse_result_text("```json\n{bad json}\n```")
+            check("t13 parse_error raises", False)
+        except G.InvalidResult as err:
+            check("t13 parse_error raises", err.code == "parse_error")
+        # apply: task_id 불일치 → InvalidResult · 새 버전 0
+        try:
+            G.apply_muse_result(db, _payload([_g(A1)], task_id="evict-2026-12-22"), run_date="2026-12-23",
+                                task_id="uuid-1", evicted=EVICTED)
+            check("t13 apply invalid raises", False)
+        except G.InvalidResult:
+            check("t13 apply invalid raises", len(db.rows) == 0)
+        # ⓑ 항목 단위 drop — video_id가 퇴출 목록 밖
+        payload = _payload([_g(A1), _g("다른 영상 근거로 쓴 지침 문장입니다.", scope="topic", video_id="OTHERVID1")],
+                           diagnosis=[{"video_id": "NOPE000000", "diagnosis": "잘못된 진단"},
+                                      {"video_id": "IICfjoV94vQ", "diagnosis": "정상 진단"}])
+        res = G.apply_muse_result(db, payload, run_date="2026-12-23", task_id="uuid-1", evicted=EVICTED)
+        row = G.active(db, "gakkeum")
+        reasons = [d["reason"] for d in res["dropped"]]
+        check("t13 item drop keeps valid version", res["channels"].get("gakkeum", {}).get("version") == 1
+              and len(row["items"]) == 1 and row["items"][0]["action"] == A1, str(res)[:200])
+        check("t13 bad_video_id dropped", reasons.count("bad_video_id") == 2, str(reasons))
+        check("t13 diagnosis kept valid", len(row["evidence"]["muse_diagnosis"]) == 1
+              and row["evidence"]["muse_diagnosis"][0]["diagnosis"] == "정상 진단")
+
+
+def test_apply_db_error_propagates():
+    """14. apply_muse_result DB 예외는 잡아 숨기지 않고 전파"""
+    db = FakeGuidanceDB()
+    db.fail_new = True
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        try:
+            G.apply_muse_result(db, _payload([_g(A1)]), run_date="2026-12-23", task_id="uuid-1", evicted=EVICTED)
+            check("t14 db error propagates", False, "no exception")
+        except RuntimeError as err:
+            check("t14 db error propagates", "DB down" in str(err) and len(db.rows) == 0)
+
+
+def test_truncate_and_scope():
+    """15. why_new·evidence 120자 절단 · scope 라벨 필터"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        res = G.apply_muse_result(db, _payload([_g(A1, why="이" * 200, evidence="증" * 200)]),
+                                  run_date="2026-12-23", task_id="uuid-1", evicted=EVICTED)
+        it = G.active(db, "gakkeum")["items"][0]
+        check("t15 why/evidence truncated", len(it["why_new"]) == 120 and len(it["evidence"]) == 120,
+              f"{len(it['why_new'])}/{len(it['evidence'])}")
+        G.apply_muse_result(db, _payload([_g(A2, scope="topic")], run_date="2026-12-24"), run_date="2026-12-24", task_id="uuid-2", evicted=EVICTED)
+        hs = G.hint(db, "gakkeum", ("script",))
+        ht = G.hint(db, "gakkeum", ("topic",))
+        check("t15 scope filter script", "(대본)" in hs and "(주제)" not in hs, hs[:120])
+        check("t15 scope filter topic", "(주제)" in ht and "(대본)" not in ht, ht[:120])
+        check("t15 missing scope → ''", G.hint(db, "gakkeum", ("meeting",)) == "")
+
+
+def test_edit_candidates_and_shape():
+    """16. payload edit[] 수집 · validate_result 정상 모양 · already_applied 보존"""
+    db = FakeGuidanceDB()
+    with patch.dict(os.environ, ON):
+        G.clear_cache()
+        payload = _payload([_g(A1)], edit=[{"action": "사진 4장 전환 속도 1초 단축", "why_new": "정지 화면", "evidence": "20초"}],
+                           diagnosis=[{"video_id": "IICfjoV94vQ", "diagnosis": "진단"}])
+        res = G.apply_muse_result(db, payload, run_date="2026-12-23", task_id="uuid-1", evicted=EVICTED,
+                                  task_no="TASK-200", result_url="https://n/result")
+        check("t16 edit candidates collected", len(res["edit_candidates"]) == 1
+              and res["edit_candidates"][0]["channel"] == "gakkeum"
+              and "전환 속도 1초" in res["edit_candidates"][0]["action"], str(res["edit_candidates"])[:200])
+        check("t16 channel edit count", res["channels"]["gakkeum"]["edit"] == 1)
+        row = G.active(db, "gakkeum")
+        check("t16 evidence edit+url", len(row["evidence"]["edit_candidates"]) == 1
+              and row["evidence"]["result_url"] == "https://n/result")
+        v = G.validate_result(payload, ["gakkeum"], ["IICfjoV94vQ"], {},
+                              expected_task_id="evict-2026-12-23", expected_run_date="2026-12-23")
+        ch = v["channels"]["gakkeum"]
+        check("t16 validate shape", v["invalid"] is False and len(ch["guidance"]) == 1
+              and ch["already_applied_skipped"] == ["첫 3초 훅"] and ch["guidance"][0]["video_id"] == "IICfjoV94vQ")
+
+
+def main():
+    tests = [
+        test_apply_v1_and_hint,
+        test_v2_accumulate,
+        test_channel_isolation,
+        test_max_items_evict,
+        test_validation_rules,
+        test_edit_vocab,
+        test_conflict_rule,
+        test_no_change,
+        test_hint_limits,
+        test_rollback,
+        test_rollback_edge,
+        test_switch_off,
+        test_failure_units,
+        test_apply_db_error_propagates,
+        test_truncate_and_scope,
+        test_edit_candidates_and_shape,
+    ]
+    base_env = os.environ.get("EVICT_FEEDBACK_ENABLED")
+    for test in tests:
+        try:
+            test()
+        except Exception as e:  # noqa: BLE001
+            check(f"{test.__doc__}", False, f"{type(e).__name__}: {e}")
+    if base_env is None:
+        os.environ.pop("EVICT_FEEDBACK_ENABLED", None)
+    else:
+        os.environ["EVICT_FEEDBACK_ENABLED"] = base_env
+    if fails:
+        print(f"FAIL ({len(fails)}건, 통과 {passed}/{total})")
+        for f in fails:
+            print(" -", f)
+        sys.exit(1)
+    print(f"SELFCHECK OK {passed}/{total}")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
