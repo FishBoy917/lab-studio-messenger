@@ -630,14 +630,50 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
     return result
 
 
+def _tool_payload(resp):
+    """browser_tool 래퍼({ok, tool, data, error, needs_login, elapsed_s})에서 data(dict)만 꺼낸다.
+
+    - 래퍼 모양('ok'와 'data' 키가 함께 있음): ok=False·needs_login=True 또는 data가 dict가 아니면(None·비dict) {}.
+    - 래퍼 모양이 아니면(모의·구형 도구가 알맹이를 바로 준 경우): ok=False·needs_login만 거르고 그대로 돌려준다.
+    """
+    if not isinstance(resp, dict):
+        return {}
+    if resp.get("ok") is False or resp.get("needs_login"):
+        return {}
+    if "ok" in resp and "data" in resp:
+        payload = resp.get("data")
+        return payload if isinstance(payload, dict) else {}
+    return resp
+
+
+def _stock_out_hit(text):
+    """STOCK_OUT_MARKERS 부분일치 검사. '반품절차'의 '품절'은 오탐이므로 앞 글자가 '반'이면 제외하고, '품절 임박'·'품절임박'은 제거한다."""
+    if not text:
+        return None
+    s = str(text).lower().replace("품절 임박", "").replace("품절임박", "")
+    for m in STOCK_OUT_MARKERS:
+        if m == "품절":
+            pos = 0
+            while True:
+                i = s.find("품절", pos)
+                if i < 0:
+                    break
+                if i == 0 or s[i - 1] != "반":
+                    return m
+                pos = i + 1
+        elif m in s:
+            return m
+    return None
+
+
 def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> dict:
     """Recheck product price and stock status from source.
-    
+
     Args:
         row: Parsed cabinet row with title, link, price, cost, channel
         tool: Optional tool function (name, params) -> dict, defaults to mw_sourcing_agent.browser_tool
         tolerance_pct: Price tolerance percentage (default PRICE_TOLERANCE_PCT)
-        
+
     Returns:
         dict: {
             "ok": bool,
@@ -652,12 +688,12 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
         }
     """
     from mw_sourcing_agent import browser_tool  # Lazy import
-    
+
     if tool is None:
         tool = browser_tool
-    
+
     from datetime import timedelta, timezone
-    
+
     result = {
         "ok": False,
         "verdict": "transient",
@@ -669,17 +705,18 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
         "reason": "가격·재고 확인 실패",
         "checked_at": datetime.datetime.now(timezone(timedelta(hours=9))).isoformat()
     }
-    
+
     if not row.get("link"):
         return result
-    
+
+    attempts = []  # 2026-12-23 TASK-076: 시도 기록(국내 comma uncertain 통과 근거)
     is_affiliate = row.get("channel") == "commafinds"  # 2026-12-23 B5: 직구 제휴 — 사입 마진 기준 적용 안 함
 
     def check_price(observed_price, match_confidence, source):
         """Common price check logic for all sources"""
         if not observed_price or match_confidence != "certain":
             return
-            
+
         # Calculate margin rate
         cost = row.get("cost") or 0
         margin = round((observed_price - cost) / max(observed_price, 1) * 100, 1)
@@ -687,20 +724,20 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
         result["observed_price"] = observed_price
         result["match_confidence"] = match_confidence
         result["source"] = source
-        
+
         # Check margin first — 2026-12-23 B5: 직구(commafinds) 제휴 상품은 마진 25% 검사를 건너뛴다
         if not is_affiliate and margin < MIN_MARGIN_PCT:
             result["verdict"] = "price_changed"
             result["reason"] = f"마진율 25% 미만 — 재확인가 {observed_price:,}원·원가 {cost:,}원 (마진 {margin}%)"
             return
-            
+
         # Then check price tolerance
         row_price = row.get("price") or 0
         if abs(observed_price - row_price) / max(row_price, 1) > tolerance_pct / 100:
             result["verdict"] = "price_changed"
             result["reason"] = f"가격 변동 — 캐비넷 {row_price:,}원 → 판매처 {observed_price:,}원 ({result['checked_at'][:16]})"
             return
-            
+
         # All checks passed
         result["verdict"] = "ok"
         result["reason"] = "가격·재고 확인 완료"
@@ -709,47 +746,50 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
     # Aliexpress product check
     if row.get("channel") == "commafinds" or "aliexpress" in row["link"].lower():
         try:
-            data = tool("aliexpress_product", {"url": row["link"]})
+            ai_resp = tool("aliexpress_product", {"url": row["link"]})
+            data = _tool_payload(ai_resp)  # 2026-12-23 TASK-076: browser_tool 래퍼 언랩
             if not data:
                 return result
-                
+
             price = data.get("price_krw")
             if not price and data.get("price") and data.get("currency"):
                 if data["currency"].lower() in ["krw", "원", "won"]:
                     price = data["price"]
                 elif data["currency"].lower() == "usd":
                     price = data["price"] * 1300  # Rough USD to KRW conversion
-            
+
             if price:
                 # Check stock status
-                stock_text = str(data.get("stock_status", "")).lower()
-                stock_text = stock_text.replace("품절 임박", "")
-                if any(m in stock_text for m in STOCK_OUT_MARKERS):
+                if _stock_out_hit(data.get("stock_status", "")):
                     result["verdict"] = "out_of_stock"
                     result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
                     return result
-                
+
                 check_price(int(price), "certain", "aliexpress_product")
                 return result
-        except Exception:
+        except Exception as e:
+            print(f"WARN: recheck_price_stock aliexpress 오류: {type(e).__name__}: {str(e)[:120]}")
             return result
-    
+
     # Domestic product check (Naver shopping search)
     try:
-        search_data = tool("naver_shopping_search", {"keyword": row["title"], "limit": 10})
-        if not search_data or not search_data.get("results"):
+        search_resp = tool("naver_shopping_search", {"keyword": row["title"], "limit": 10})
+        search_data = _tool_payload(search_resp)  # 2026-12-23 TASK-076: 래퍼 언랩(실측 data: keyword·items·checked_at)
+        items = search_data.get("items") or search_data.get("results") or []
+        attempts.append(f"naver items={len(items)}")
+        if not items:
             raise ValueError("No search results")
-            
+
         # Find matching product by link_key or title_key
         matched = None
         match_confidence = "uncertain"
-        for item in search_data["results"]:
+        for item in items:
             item_link = item.get("link", "")
             if link_key(item_link) == link_key(row["link"]):
                 matched = item
                 match_confidence = "certain"
                 break
-                
+
             if title_key(item.get("title", "")) == title_key(row["title"]):
                 item_host = urllib.parse.urlsplit(item_link).netloc
                 row_host = urllib.parse.urlsplit(row["link"]).netloc
@@ -757,54 +797,69 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
                     matched = item
                     match_confidence = "certain"
                     break
-        
+
         if matched:
             price = matched.get("price")
             if price:
-                # Check stock status
-                stock_text = str(matched.get("stock_status", "")).lower()
-                stock_text = stock_text.replace("품절 임박", "")
-                if any(m in stock_text for m in STOCK_OUT_MARKERS):
+                # Check stock status (실측 items에 stock_status 키 없음 → 빈값 유지)
+                if _stock_out_hit(matched.get("stock_status", "")):
                     result["verdict"] = "out_of_stock"
                     result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
                     return result
-                
+
                 check_price(int(price), match_confidence, "naver_shopping_search")
                 return result
-    except Exception:
-        pass
-    
+            attempts.append("naver matched_no_price")
+        else:
+            attempts.append("naver no_match")
+    except Exception as e:
+        attempts.append("naver error")
+        print(f"WARN: recheck_price_stock naver 오류: {type(e).__name__}: {str(e)[:120]}")
+
     # Fallback to direct page fetch
     try:
-        page_data = tool("fetch_page", {"url": row["link"]})
+        page_resp = tool("fetch_page", {"url": row["link"]})
+        page_data = _tool_payload(page_resp)  # 2026-12-23 TASK-076: 래퍼 언랩(실측 data: url·title·text·images)
         if not page_data:
-            return result
-            
-        # Check stock status from page text
-        page_text = (page_data.get("text") or "").lower()
-        page_text = page_text.replace("품절 임박", "")
-        if any(m in page_text for m in STOCK_OUT_MARKERS):
-            result["verdict"] = "out_of_stock"
-            result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
-            return result
-            
-        # Try to extract price from structured data or text
-        price = None
-        match_confidence = "uncertain"
-        if page_data.get("data", {}).get("price"):
-            price = page_data["data"]["price"]
-            match_confidence = "certain"
+            attempts.append("fetch empty")
         else:
-            # Find first KRW price in text
-            match = re.search(r"[0-9][0-9,]{2,8}\s*원", page_text)
-            if match:
-                price = int(match.group().replace(",", "").replace("원", "").strip())
-                
-        if price:
-            check_price(price, match_confidence, "fetch_page")
-    except Exception:
-        pass
-    
+            # Check stock status from page text ('반품절차'의 '품절' 오탐은 _stock_out_hit가 제외)
+            page_text = (page_data.get("text") or "").lower()
+            attempts.append(f"fetch text={len(page_text)}")
+            if _stock_out_hit(page_text):
+                result["verdict"] = "out_of_stock"
+                result["reason"] = f"품절 — 판매처 페이지에서 품절 확인 ({result['checked_at'][:16]} 재확인)"
+                return result
+
+            # Try to extract price from structured data or text
+            price = None
+            match_confidence = "uncertain"
+            if page_data.get("price"):
+                price = page_data["price"]
+                match_confidence = "certain"
+            else:
+                # Find first KRW price in text
+                match = re.search(r"[0-9][0-9,]{2,8}\s*원", page_text)
+                if match:
+                    price = int(match.group().replace(",", "").replace("원", "").strip())
+                    attempts.append(f"fetch price_text={price}")
+
+            if price:
+                check_price(price, match_confidence, "fetch_page")
+    except Exception as e:
+        attempts.append("fetch error")
+        print(f"WARN: recheck_price_stock fetch 오류: {type(e).__name__}: {str(e)[:120]}")
+
+    # 2026-12-23 TASK-076 S2-②: 국내(comma)는 확인 불가(uncertain)면 탈락시키지 않고 통과(탈락 유예)
+    if row.get("channel") == "comma" and result.get("verdict") == "transient":
+        result["ok"] = True
+        result["verdict"] = "ok"
+        result["match_confidence"] = "uncertain"
+        result["observed_price"] = None
+        result["reason"] = "확인 불가 — 국내(comma) uncertain 통과·탈락 유예 (" + "; ".join(attempts) + ")"
+        result["attempts"] = attempts
+        return result
+
     return result
 
 # P1-1c additions start here
