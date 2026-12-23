@@ -590,6 +590,31 @@ def _comma_validate(data: dict, conf: dict | None = None) -> bool:
     return True
 
 
+def comma_script_rules_text(job: dict, conf: dict) -> str:
+    cta = comma_cta(job, conf)
+    return (
+        "\n[쉼표 쇼핑 쇼츠 대본 기준 — 4구간 고정 · 필수]\n"
+        "- 위 공통 조건보다 이 쉼표 기준이 우선한다 — '장면 3~5개' → 정확히 4개, '마지막 장면 text·tts 모두에 구독' → 자막(text)은 질문만·'구독과 좋아요'는 음성(tts).\n"
+        "- 장면은 정확히 4개다(①첫 2초 훅 ②특징/스펙 ③⚠️ 딱 하나 아쉬운 점 ④절약/핵심 정리·질문·구독). 3개나 5개로 만들지 마라.\n"
+        "- 각 장면의 \"text\"는 두 줄로 쓴다(줄바꿈 \\n). 한 줄은 9자 안팎(최대 12자). 4장면×2줄 = 8큐 리듬.\n"
+        "- ① 첫 장면: 첫 줄 자막과 첫 음성(tts)에 '개수+가격'을 함께 넣어라(예: \"2개 12,370원\"). 개수 표기가 없는 상품은 "
+        "상품 사실에 있는 규격 수치(예: \"6.3M\")로 대신한다. 상품 사실에 정가·할인 근거가 있을 때만 둘째 줄에 절약액·할인율을 "
+        "선노출하고 \"deal\" 에도 넣어라(근거가 없으면 숫자를 지어내지 말고 생략). 첫 장면은 상품 실물 전체 컷이다.\n"
+        "- ② 둘째 장면: 특징·스펙 1~2개를 리뷰어 화법으로. 스펙 표·나열 금지. WHY(내가 이걸 고른 이유) 1문장을 tts 에 자연스럽게 넣는다.\n"
+        "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실의 주의사항·스펙에 있는 것만 쓰고 지어내지 마라.\n"
+        "- ④ 넷째 장면: 절약 금액(근거 있을 때만) 또는 핵심 정리를 첫 줄, 대상 맞춤 구체 질문(예 \"옷장에 뭐가 쌓였나요?\")을 둘째 줄. "
+        "tts 는 그 질문 뒤에 \"구독과 좋아요 부탁드립니다.\" 로 끝낸다.\n"
+        f"- CTA 칩 문구는 \"{cta['chip']}\" 이다.\n"
+        "- 말투: '~끝'·'~금지'·'~아꼈어요'·'~마세요'·'~세요' 같은 리뷰어 화법(짧은 단문 존댓말). "
+        "'~구성되어 있습니다'·'~입니다'·'~합니다' 공식몰·홈쇼핑 안내체 금지.\n"
+        "- 원가(도매가)는 화면·음성 어디에도 쓰지 마라.\n"
+        "- 제목(title)은 개수(또는 규격 수치)와 가격을 포함한 리뷰어 문장으로(예: \"이불 쌓인 옷장 위, 2개 12,370원이면 끝\"). 해시태그·EP 번호 금지.\n"
+        "- 각 장면에 표시용 필드를 함께 넣는다: \"badge\"(≤10자: ①·②만 — 예 \"누빔 방한 커튼\"), \"sub\"(≤14자: ①·②만), "
+        "\"head\"(≤12자: 카드 상단 큰 문구 — 예 \"이불 더미 끝\"), \"deal\"(①만, 정가 근거 있을 때만 — 예 \"13,530원 절약 (52%)\").\n"
+        "- ③ 구간 badge 는 고정 \"딱 하나 아쉬운 점\", ④ 구간은 CTA 배지로 대체되므로 badge·sub 를 쓰지 않아도 된다.\n"
+    )
+
+
 def _comma_verdict_backstop(verdict: dict, conf: dict | None = None) -> dict:
     """쉼표 QM 응답 백스톱 — ⑫~⑰(COMMA_QM_KEYS) 중 빠졌거나 pass 가 True 가 아니면 강제 fail."""
     if not isinstance(verdict, dict):
@@ -617,6 +642,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     link = job.get("link") or ""
     persona = ("당신은 유튜브 쇼츠 대본 작가입니다. 반드시 JSON 하나만 출력하세요.")
     english = _english_channel(conf)      # 2026-12-19: en-US 음성 채널(눈깜빡)은 영어 대본으로
+    _is_comma = str(conf.get("key") or "") in COMMA_FORMAT_CHANNELS
     if str(job.get("publish_track") or "") == "shop23":
         extra_hint = (extra_hint + " / " if extra_hint else "") + "상품 쇼츠다. 마지막 1~2장면은 상품 정보 안내 컷이다 — 메모의 상품 효과·스펙을 사실만 골라 쓰고 가격·할인·구매 유도 문구는 넣지 마라."
     _cust = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
@@ -694,6 +720,8 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                    "- 말투: 현장감 있는 동료 말투(짧고 직설, 공감 먼저).\n"
                    "- 장면 이미지는 9:16 실사 사진 · 한국 도시 거리 · 헬멧 쓴 라이더 · 한글 간판. 그림체(일러스트·만화·3D) 금지.\n"
                    "- 첫 컷(첫 이미지)에는 반드시 인물(헬멧 쓴 라이더)이 있어야 한다 — 첫 장면 image_prompt 에 헬멧 쓴 라이더 인물을 실사 사진으로 명시하라.\n")
+    elif not english and _is_comma:
+        prompt += comma_script_rules_text(job, conf)
     _cust_v = [str(p).strip() for p in (job.get("pre_images") or []) if str(p or "").strip()]
     _cust_v = [p for p in _cust_v if Path(p).is_file()]
     if _cust_v and not english:
