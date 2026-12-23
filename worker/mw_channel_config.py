@@ -22,11 +22,13 @@ KO_UPLOAD = {
     "tagline": "{name} 쇼츠", "link_prefix": "참고: ", "credits_prefix": "이미지 출처: ",
     "ai_notice": "이 영상은 AI 음성·편집이 사용되었습니다.",
     "shopping_note": "상품 링크는 프로필(인포크 life.market)에 있어요.",
+    "resale_note": "구매 정보는 고정댓글의 판매처 링크에서 확인할 수 있어요.",
 }
 KO_PINNED = {
     "info_tail": "출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요.",
     "shopping_tail": "상품 링크는 프로필 인포크(life.market)에 있어요. 광고·제휴 링크가 포함되어 있습니다.",
     "shop23_tail": "영상 속 제품은 프로필 링크(life.market) {zone} 구역에 있어요. 이 링크로 구매하시면 제가 수수료를 받습니다.",
+    "resale_tail": "영상 속 상품의 판매처는 아래 링크에서 확인할 수 있어요.",
 }
 KO_COMMENT = {
     "title_prefix": "📌 ", "link_prefix": "👉 ", "link_label": "👉 자세한 내용·출처: ",
