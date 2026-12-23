@@ -92,7 +92,7 @@ def build_upload_payload(row: dict) -> dict:
     if link:
         desc_lines.append(up["link_prefix"] + link)
     if meta["shopping"] or shop23:
-        desc_lines.append(up["shopping_note"])
+        desc_lines.append(up["resale_note"] if is_resale_row(row) else up["shopping_note"])
     if shop23:
         # 12-17 기획 — 대가성 고지 3중 중 '설명란 첫 줄'(공정위 지침: 제목/첫 부분 표시)
         desc_lines = [SHOP23_DISCLOSURE, ""] + desc_lines
@@ -151,6 +151,12 @@ def validate_payload(payload: dict, english: bool = False) -> list[str]:
     return errors
 
 
+def is_resale_row(row: dict) -> bool:
+    """사입(캐비넷 국내 · comma) 상품 — 제휴(인포크·대가성 고지) 문구를 쓰지 않는다."""
+    m = (row or {}).get("meta") or {}
+    return str((row or {}).get("channel") or "").strip() == "comma" and bool(m.get("cabinet"))
+
+
 def build_pinned_comment(row: dict) -> str:
     """업로드 후 홍보팀이 고정댓글로 달 초안."""
     meta = _meta(row.get("channel"))
@@ -160,7 +166,7 @@ def build_pinned_comment(row: dict) -> str:
         # 12-17 기획 대가성 고지 3중 중 '고정댓글' — 프로필 link(life.market) ○○ 구역 안내
         tail = meta["pinned"]["shop23_tail"].format(zone=meta["name"])
     elif meta["shopping"]:
-        tail = meta["pinned"]["shopping_tail"]
+        tail = meta["pinned"]["resale_tail"] if is_resale_row(row) else meta["pinned"]["shopping_tail"]
     else:
         tail = meta["pinned"]["info_tail"]
     return f"📌 {title}\n{tail}" + (f"\n{link}" if link else "")
@@ -174,7 +180,7 @@ def build_pinned_for_upload(row: dict) -> tuple[str, str]:
     data = {"channel": str(row.get("channel") or ""), "channel_name": meta.get("name") or "",
             "title": str(row.get("title") or ""),
             "summary": str(meta_d.get("memo") or meta_d.get("topic") or meta_d.get("summary") or ""),
-            "link": str(meta_d.get("link") or ""), "shop23": is_shop23(row)}
+            "link": str(meta_d.get("link") or ""), "shop23": is_shop23(row), "resale": is_resale_row(row)}
     try:
         from mw_sns import generate_pinned_comment
         res = generate_pinned_comment(data, template)
