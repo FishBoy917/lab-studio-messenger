@@ -878,15 +878,27 @@ def validate_evidence(ev: dict, path: str = "") -> list:
 
 # ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
 NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-24.v2"   # N8b — 출처 52px·불릿 2줄(28자)·출처 위치 상향(하단 베일·자막 구역 위)
+NEWS_TEMPLATE_VERSION = "2026-12-24.v3"   # 2026-12-24 A안 — channel 테마 추가(등대지기 그림은 v2 와 동일 · 벡터=다크헤더+노랑)
+# 채널별 뉴스 카드 테마 — lighthouse 는 v2 와 같은 색(출력 바이트 동일) · vector 는 채널 강조색 #FFCA2E
+NEWS_CARD_THEMES = {
+    "lighthouse": {"tag": "등대지기 뉴스", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
+                   "num_txt": (255, 255, 255), "bg": (250, 246, 238), "plate": (238, 232, 220)},
+    "vector": {"tag": "벡터 라이더 랩 뉴스", "label": "벡터 라이더 랩", "acc": (26, 30, 42), "header_txt": (255, 202, 46),
+               "num_txt": (26, 30, 42), "bg": (246, 246, 244), "plate": (232, 230, 224)},
+}
 
 
 def generate_news_infographic(title: str, facts: list, source_name: str, source_date: str, out_path,
-                              index: int = 1, total: int = 1, tag: str = "등대지기 뉴스") -> dict:
-    """기사 사실 기반 1080×1920 인포그래픽 카드 — 하단에 출처(언론사명·기사일자) 필수 표기."""
+                              index: int = 1, total: int = 1, tag: str = "",
+                              channel: str = "lighthouse") -> dict:
+    """기사 사실 기반 1080×1920 인포그래픽 카드 — 하단에 출처(언론사명·기사일자) 필수 표기.
+    2026-12-24 A안: channel 별 테마(lighthouse=기존 갈색 그대로 · vector=다크헤더+노랑 강조).
+    """
     from PIL import Image, ImageDraw, ImageFont
     font_path = next((fp for fp in NEWS_FONT_PATHS if Path(fp).is_file()), "")
     F = lambda sz: ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
+    th = NEWS_CARD_THEMES.get(str(channel or "lighthouse"), NEWS_CARD_THEMES["lighthouse"])
+    tag = str(tag or "").strip() or th["tag"]
 
     def wrap(d, text, f, max_w, max_chars: int = 0):
         out, cur = [], ""
@@ -897,11 +909,11 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
                 cur += ch
         return out + ([cur] if cur else [])
 
-    img = Image.new("RGB", (W, H), (250, 246, 238))
+    img = Image.new("RGB", (W, H), th["bg"])
     d = ImageDraw.Draw(img)
-    acc, ink = (150, 72, 50), (33, 37, 45)
+    acc, ink = th["acc"], (33, 37, 45)
     d.rectangle([0, 0, W, 190], fill=acc)
-    d.text((70, 62), str(tag or "등대지기 뉴스"), font=F(58), fill=(255, 255, 255))
+    d.text((70, 62), str(tag), font=F(58), fill=th["header_txt"])
     y = 250
     for ln in wrap(d, str(title or "")[:60], F(78), W - 140)[:4]:
         d.text((70, y), ln, font=F(78), fill=ink); y += 100
@@ -909,7 +921,7 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     items = [str(x).strip() for x in (facts or []) if str(x or "").strip()][:3] or [str(title or "")]
     for i, fact in enumerate(items, 1):
         d.ellipse([70, y + 16, 118, y + 64], fill=acc)
-        d.text((106, y + 14), str(i), font=F(40), fill=(255, 255, 255))
+        d.text((106, y + 14), str(i), font=F(40), fill=th["num_txt"])
         # 불릿은 60px 기준 한 줄 28자·최대 2줄(≈28자×2 = 56자)
         for ln in wrap(d, str(fact)[:56], F(60), W - 220, 28)[:2]:
             d.text((140, y), ln, font=F(60), fill=ink); y += 84
@@ -917,17 +929,18 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
         if y > 1010:
             break
     # 출처 플레이트는 편집기 하단 베일(화면 35% 아래)·자막 구역(SAFE_BOTTOM 1560) 위 — 1030~1270
-    d.rectangle([0, 1030, W, 1270], fill=(238, 232, 220))
+    d.rectangle([0, 1030, W, 1270], fill=th["plate"])
     src = "출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상")
     for k, ln in enumerate(wrap(d, src, F(52), W - 140)[:2]):
         d.text((70, 1046 + k * 64), ln, font=F(52), fill=ink)
-    d.text((70, 1198), f"자체 인포그래픽 · 등대지기 {index}/{total}", font=F(40), fill=(110, 104, 96))
+    d.text((70, 1198), f"자체 인포그래픽 · {th['label']} {index}/{total}", font=F(40), fill=(110, 104, 96))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, "JPEG", quality=95)
     raw = out.read_bytes()
     return {"type": "news_infographic", "parameters": {"seed": 0, "index": int(index), "total": int(total),
-            "source_name": str(source_name or ""), "source_date": str(source_date or "")},
+            "source_name": str(source_name or ""), "source_date": str(source_date or ""),
+            "channel": str(channel or "lighthouse")},
             "answer": str(title or "")[:100], "prompt_hint": "article facts infographic with source footer",
             "width": W, "height": H, "template_version": NEWS_TEMPLATE_VERSION, "seed": 0,
             "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(out)}
