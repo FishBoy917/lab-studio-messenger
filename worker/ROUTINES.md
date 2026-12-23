@@ -38,7 +38,7 @@
 | night-ledger-0400 | 04:00 매일 | `ledger` | 6채널 2026년 공개 영상 YouTube API 실측 → D+3·300회 퇴출 판정·설정 점검·고정댓글 없음 → `workspace/routines/ledger-YYYY-MM-DD.json` |
 | dawn-grok-0500 | 05:00 월수금일 | `grok` | 해외 AI·테크 RSS(HN·TechCrunch·Verge·MIT TR) 48시간 신규 → Gemini/Groq 요약 → `routines/grok-YYYY-MM-DD.md` |
 | dash-0900/1400/2000 | 09:00·14:00·20:00 | `dashboard` | 최신 스냅샷 확인(45분↑ 밀리면 수집 요청) → `eval_summary` 3줄 패치 · IoT·제휴 신선도 점검 |
-| news-0915/1300/2015 | 09:15·13:00·20:15 | `news` | Google News RSS → 키워드 필터·중복 제거 → Gemini 긴급 판독 → 긴급 시 메신저 알림 |
+| news-0900/1300/1800 | 09:00·13:00·18:00 | `news` | Google News RSS → 키워드 필터·중복 제거 → 마크 뉴스 판독(JSON 선택) → 뮤즈 뉴스 자료 인계(`[MUSE_NEWS]`, `NEWS_HANDOFF_ENABLED=1`) · 긴급 시 메신저 알림 (전환기 옛 키 news-0915/2015 도 창 호환) |
 | scout-1430 | 14:30 화·목·토 | `scout` | 키워드군 YouTube 검색(14일) → 상위 1~2편 Gemini 요약 → `workspace/mark-scout/scout-YYYY-MM-DD.md` |
 | traffic-1930 | 19:30 | `traffic_ideas` | `public.tasks` 에 모아 '[일일 트래픽 개선안]' 지시 등록 → 폴러 조사 보고 → 완료 대기 |
 | partner-2045 | 20:45 | `partner` | `scripts/sync_partner_counts.py` 실행 |
