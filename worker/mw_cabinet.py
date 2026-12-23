@@ -305,33 +305,62 @@ def parse_shipping(text) -> dict:
     return result
 
 
+# 2026-12-23 B3: 플레이스홀더는 "값 전체"가 이 목록 중 하나일 때만 제외한다(부분일치 금지 — "고농도 화학 물질 없음 표시" 보존)
+_DETAIL_PLACEHOLDERS = ("없음", "확인 필요", "확인필요", "미확인", "n/a", "tbd", "정보 없음", "알 수 없음", "해당 없음", "미정", "추후", "검토 중")
+# 한 문단 장점 후보 힌트(라벨이 없는 원문에서 장점성 조각만 selling_points로 보낸다)
+_DETAIL_POINT_HINTS = ("접이식", "접기", "쌓을", "방수", "재사용", "인출", "조절", "다용도", "휴대", "수용량", "대용량", "용량",
+                       "편리", "간편", "튼튼", "절약", "수납", "내구", "가벼", "성능", "구조", "포함")
+
+
+def _split_detail_fragments(text: str) -> list[str]:
+    """한 문장을 스펙 조각으로 분리 — 괄호 밖의 쉼표(,)·가운데점(·)·슬래시(/)만 자른다."""
+    out, buf, depth = [], [], 0
+    for ch in str(text or ""):
+        if ch in "([（":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]）":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif depth == 0 and ch in ",·/":
+            out.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    out.append("".join(buf))
+    return out
+
+
 def parse_detail(text) -> dict:
     """Parse product details from raw text into structured sections.
-    
+
     Args:
-        text: Raw detail text with sections like "핵심 스펙\n- Item 1\n- Item 2"
-    
+        text: Raw detail text — "핵심 스펙\n- Item 1\n- Item 2" 형식 또는
+              줄바꿈 없는 한 문단(마침표·쉼표·가운데점·슬래시 구분)
+
     Returns:
         dict: {"specs": [...], "selling_points": [...], "cautions": [...]}
     """
     if not text:
         return {"specs": [], "selling_points": [], "cautions": []}
-    
+
     sections = {"specs": [], "selling_points": [], "cautions": []}
     current_section = None
-    
+    placeholder_exact = {p.lower() for p in _DETAIL_PLACEHOLDERS}
+
     for line in text.split("\n"):
         line = line.strip()
         if not line:
             continue
-        
+
         # Extract label by removing bullet/number prefix
         label = line
+        is_bullet = line.startswith(("-", "•", "·", "*")) or bool(re.match(r"^\d+[.)]\s*", line))
         if line.startswith(("-", "•", "·", "*")):
             label = re.sub(r"^[-•·*]\s*", "", line)
         elif re.match(r"^\d+[.)]\s*", line):
             label = re.sub(r"^\d+[.)]\s*", "", line)
-        
+
         # Check for section headers (exact match only)
         stripped_label = label.strip()
         if re.match(r"^(스펙|상세 스펙|핵심 스펙|스펙 정보|장점|소구점|핵심 포인트|특징|주의사항|주의|단점|유의)\s*[:：]?\s*$", stripped_label):
@@ -342,17 +371,45 @@ def parse_detail(text) -> dict:
             elif stripped_label.startswith(("주의", "주의사항", "단점", "유의")):
                 current_section = "cautions"
             continue
-        
-        # Skip placeholders
-        if any(ph in line for ph in ["확인 필요", "확인필요", "미확인", "N/A", "없음"]):
+
+        # Skip placeholders — 2026-12-23 B3: 값 "전체"가 플레이스홀더일 때만 제외(부분일치 금지)
+        if stripped_label.strip(" .。").lower() in placeholder_exact:
             continue
-            
+
+        # 2026-12-23 B3: 라벨 없는 한 문단 → 문장·조각으로 나눠 스펙/장점/주의 후보로 분리
+        # (v2 · 필수 보완 1) 이 분기에 들어온 줄은 결과와 무관하게 여기서 끝낸다 —
+        # 플레이스홀더·제휴 문장만 있는 줄이 아래 일반 처리로 떨어져 specs로 되살아나지 않게.
+        if not current_section and not is_bullet:
+            for sentence in re.split(r"(?<=[.!?])\s+", line):
+                sentence = sentence.strip()
+                if not sentence:
+                    continue
+                target = None
+                sm = re.match(r"^(주의사항|주의|단점|유의)\s*[:：]\s*(.+)$", sentence)
+                lm = re.match(r"^(장점|소구점|특징|핵심 포인트)\s*[:：]\s*(.+)$", sentence)
+                if sm:
+                    target, sentence = "cautions", sm.group(2)
+                elif lm:
+                    target, sentence = "selling_points", lm.group(2)
+                if "제휴" in sentence and "수수료" in sentence:
+                    continue  # 알리익스프레스 제휴 수수료 안내 — 상품 스펙이 아니다
+                for fragment in _split_detail_fragments(sentence):
+                    fragment = fragment.strip().strip(".").strip()
+                    if not fragment or fragment.lower() in placeholder_exact:
+                        continue
+                    if target == "cautions":
+                        sections["cautions"].append(fragment)
+                    elif target == "selling_points" or any(h in fragment for h in _DETAIL_POINT_HINTS):
+                        sections["selling_points"].append(fragment)
+                    else:
+                        sections["specs"].append(fragment)
+            continue
+
         # Handle bullet points or regular lines
-        if line.startswith(("-", "•", "·", "*")) or re.match(r"^\d+[.)]\s*", line):
+        if is_bullet:
             item = label.strip()
             if not item:
                 continue
-                
             if current_section:
                 sections[current_section].append(item)
             elif re.search(r"(주의|단점|유의)", line):
@@ -365,7 +422,7 @@ def parse_detail(text) -> dict:
             sections["cautions"].append(line)
         else:
             sections["specs"].append(line)
-    
+
     return sections
 
 
