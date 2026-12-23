@@ -361,6 +361,10 @@ def _validate_script(data: dict, english: bool = False, conf: dict | None = None
         ip = str(s.get("image_prompt") or "").strip()
         if ip:
             item["image_prompt"] = ip[:220]
+        for _k in (COMMA_SCENE_EXTRA_KEYS if _comma_conf(conf) else ()):
+            _v = str(s.get(_k) or "").strip()
+            if _v:
+                item[_k] = _v[:24]
         clean.append(item)
     
     data["scenes"] = clean
@@ -368,12 +372,13 @@ def _validate_script(data: dict, english: bool = False, conf: dict | None = None
     tail_text = last.get("text", "") or ""
     tail = tail_text + " " + (last.get("tts", "") or "")
     
-    if not any(k in tail_text.lower() for k in subscribe_keywords):   # 마크 지적: 화면에도 구독 안내가 있어야 한다(채널 script_rules)
-        return False
-    
+    comma = _comma_conf(conf)
+    if not comma and not any(k in tail_text.lower() for k in subscribe_keywords):
+        return False     # 비쉼표 채널: 기존 그대로(화면 자막 text 에 구독 필요)
     if not any(m in tail for m in question_markers):
         return False
-    
+    if comma and not _comma_validate(data, conf):
+        return False
     return True
 
 
