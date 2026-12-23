@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """selfcheck_pillow_chart.py — 눈깜빡 체감형 Pillow 착시 도표 생성기 자체 점검 (DB·네트워크 없음, Pillow 필요).
-활성 8종 전부 3컷(1컷 훅 0.94배 · 2컷 응시 도표 · 3컷 결과 확인 화면) 실제 이미지 생성 +
+활성 14종 전부 3컷(1컷 훅 0.94배 · 2컷 응시 도표 · 3컷 결과 확인 화면) 실제 이미지 생성 +
 크기(1080×1920 JPEG) · 빈 화면 아님 · 정중앙 응시점(540,960) · 하단 자막 안전 여백(≤1300) · pick_chart 힌트/제외.
 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 """
@@ -27,9 +27,11 @@ def check(name, ok, detail=""):
 
 OUT = Path(tempfile.mkdtemp(prefix="pillow_chart_"))
 EXPECTED_TYPES = ["afterimage", "motion_aftereffect", "cafe_wall",
-                  "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo"]
+                  "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo",
+                  "hermann_grid", "scintillating_grid", "zollner", "poggendorff",
+                  "kanizsa_triangle", "jastrow"]
 TYPES = C.chart_types()
-check("8 active templates", list(TYPES) == EXPECTED_TYPES, str(TYPES))
+check("14 active templates", list(TYPES) == EXPECTED_TYPES, str(TYPES))
 check("weak charts excluded", all(C.generate_chart(k, OUT / f"off_{k}.jpg")["type"] == "afterimage"
       for k in ("frazer_spiral", "necker_cube", "penrose_triangle")))
 
@@ -108,7 +110,7 @@ for key in TYPES:
     check(f"{key} bottom safe margin", _lowest_content_row(p2) <= 1300, f"lowest={_lowest_content_row(p2)}")
     check(f"{key} hook bottom safe margin", _lowest_content_row(p1) <= 1300, f"lowest={_lowest_content_row(p1)}")
 
-check("8 result screens distinct", len(set(result_shas.values())) == len(TYPES), str(result_shas))
+check("14 result screens distinct", len(set(result_shas.values())) == len(TYPES), str(result_shas))
 
 # 같은 seed → 같은 그림 / 다른 도형 → 다른 그림
 a = C.generate_chart("afterimage", OUT / "same1.jpg", seed=5)
@@ -126,12 +128,24 @@ check("pick hint muller lyer", C.pick_chart("뮐러 라이어 화살 깃 착시"
 check("pick hint ebbinghaus", C.pick_chart("에빙하우스 원 크기 착시") == "ebbinghaus")
 check("pick hint checker shadow", C.pick_chart("체커 그림자 명도 착시") == "checker_shadow")
 check("pick hint ponzo", C.pick_chart("폰조 기찻길 원근 착시") == "ponzo")
-check("pick fallback afterimage", C.pick_chart("", "") == "afterimage")
-check("pick seed cycles 8", [C.pick_chart("", "", seed=s) for s in range(1, 9)] ==
-      ["motion_aftereffect", "cafe_wall", "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo", "afterimage"])
+check("pick hint hermann", C.pick_chart("허먼 격자 착시") == "hermann_grid")
+check("pick hint scintillating", C.pick_chart("섬광 격자 착시") == "scintillating_grid")
+check("pick hint zollner", C.pick_chart("촐너 빗금 착시") == "zollner")
+check("pick hint poggendorff", C.pick_chart("포겐도르프 착시") == "poggendorff")
+check("pick hint kanizsa", C.pick_chart("카니자 삼각형 착시") == "kanizsa_triangle")
+check("pick hint jastrow", C.pick_chart("야스트로우 착시") == "jastrow")
+check("pick empty returns active", C.pick_chart("", "") in EXPECTED_TYPES)
+check("pick deterministic same seed", C.pick_chart("", "", seed=7) == C.pick_chart("", "", seed=7))
+# seed 균등 난수 — 1,400개 seed 가 14종에 고르게 퍼진다(편중 해소)
+_picks = [C.pick_chart("", "", seed=s) for s in range(1400)]
+check("pick covers all 14", set(_picks) == set(EXPECTED_TYPES), str(sorted(set(_picks))))
+_cnt = {k: _picks.count(k) for k in EXPECTED_TYPES}
+check("pick uniform (all >= 60 of 1400)", min(_cnt.values()) >= 60, str(min(_cnt.values())))
 _recent5 = list(EXPECTED_TYPES[:5])
 _picked = [C.pick_chart("", "", seed=s, exclude=_recent5) for s in range(10)]
-check("pick exclude recent 5", all(x in EXPECTED_TYPES[5:] for x in _picked) and set(_picked) == set(EXPECTED_TYPES[5:]), str(_picked))
+check("pick exclude recent 5", all(x in EXPECTED_TYPES[5:] for x in _picked) and len(set(_picked)) >= 5, str(_picked))
+check("pick all-used LRU", C.pick_chart("", "", seed=0, exclude=list(EXPECTED_TYPES)) == EXPECTED_TYPES[-1],
+      str(C.pick_chart("", "", seed=0, exclude=list(EXPECTED_TYPES))))
 check("unknown type falls back", C.generate_chart("no_such_chart", OUT / "fb.jpg")["type"] == "afterimage")
 
 # validate_evidence — 깨진 evidence 를 잡아낸다
