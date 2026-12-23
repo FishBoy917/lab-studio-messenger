@@ -1122,7 +1122,8 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         _exp = (scene.get('image_prompt') or img.get('prompt') or '')
         if _is_custom_shot(img):
             _exp = '실물 상품 실사 컷(아래 실제 장면 이미지 참조)'
-        scene_table.append(f"{i+1}| 대본: {(scene.get("text") or '')[:90]} | 기대: {_exp[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
+        _txt = (scene.get("text") or "").replace("\n", " / ")[:90]
+        scene_table.append(f"{i+1}| 대본: {_txt} | 기대: {_exp[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
     subscribe_label = str(sub_kw[0]).capitalize() if conf.get("english") else str(sub_kw[0])
     recent_chart_types = ", ".join(str(x) for x in (job.get("recent_chart_types") or []) if str(x).strip()) or "없음"
@@ -1217,6 +1218,8 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
                         overall = "fail"
                         verdict.setdefault("fatal_defects", []).append(k)
             verdict["overall"] = overall
+            if _comma_conf(conf):
+                verdict = _comma_verdict_backstop(verdict, conf)
             verdict["summary"] = str(verdict.get("summary") or "")[:600]
             verdict["model"] = model
             verdict["duration_probe"] = round(duration or 0, 2)
@@ -1329,6 +1332,8 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
     _cab = cabinet_meta(job)
     if _cab:
         meta["cabinet"] = _cab
+    if conf.get("key") in COMMA_FORMAT_CHANNELS:
+        meta["comma_format"] = {"style": "comma", "scenes": 4, "pitch": conf.get("pitch") or ""}
     sql = f"""
     insert into public.mp4_reviews
       (id, channel, channel_name, title, file_path, video_url, thumb_url, duration_sec, size_bytes, file_hash,
