@@ -1204,6 +1204,10 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
         _exp = (scene.get('image_prompt') or img.get('prompt') or '')
         if _is_custom_shot(img):
             _exp = '실물 상품 실사 컷(아래 실제 장면 이미지 참조)'
+        # 2026-12-24 N11 ⑨-b — 뉴스 카드 장면(자체 Pillow 요약 카드)의 '기대'칸은 image_prompt 가 아니라 카드(사실·출처)로 표시
+        if isinstance(img.get("chart"), dict) and str((img.get("chart") or {}).get("type") or "") == "news_infographic":
+            _cf = " / ".join(str(x) for x in (img.get("card_facts") or []) if str(x).strip())[:120]
+            _exp = "카드(사실·출처): " + (_cf or "대본 요약") + ((" · " + str(img.get("credit") or "")) if img.get("credit") else "")
         _txt = (scene.get("text") or "").replace("\n", " / ")[:90]
         scene_table.append(f"{i+1}| 대본: {_txt} | 기대: {_exp[:120]} | 실제: {img.get('source') or ''} {img.get('credit') or ''} {img.get('desc') or ''}{chart_note}")
     sub_kw = (conf.get("script_rules") or {}).get("subscribe_keywords") or ["구독"]
