@@ -1710,6 +1710,13 @@ def _register_new(db, candidate, now, dry, reserved, seen, result):
         entry["task_id"] = candidate["task_id"]
     if candidate.get("slot_start"):
         entry["slot_start"] = _iso(candidate["slot_start"])
+    if candidate.get("deadline_at"):
+        entry["deadline_at"] = candidate["deadline_at"]
+    if candidate["kind"] == "evict":
+        entry["run_date"] = candidate.get("run_date") or ""
+        entry["recalled"] = False
+        entry["evict_fail"] = 0
+        entry["apply_fail"] = 0
     if reused:
         entry["reused"] = True
     seen[key] = entry
@@ -1760,12 +1767,19 @@ def process_once(db, now=None, dry=False):
                 item = _review_payload(row, now)
                 if item:
                     candidates.append(item)
+        if _on_evict():
+            for row in fetch_evict_tasks(db) or []:
+                item = _evict_payload(row, now)
+                if item:
+                    candidates.append(item)
 
         result = {
             "ok": True, "disabled": False, "dry": bool(dry), "baseline": False,
             "detected": [c["key"] for c in candidates], "new": [], "sent": [],
             "completed": [], "timeouts": [], "queue": None,
             "queue_owner": bool(state.get("queue_owner")), "actions": [],
+            "evict_completed": [], "evict_timeout": [], "evict_invalid": [],
+            "evict_apply_error": [], "evict_late": [], "evict_recalled": [], "evict_swept": [],
         }
 
         if not state.get("baseline_done"):
@@ -1842,6 +1856,9 @@ def process_once(db, now=None, dry=False):
                     link_text = texts[5].strip() if len(texts) > 5 else ""
                     url = _extract_url(link_text)
                     if status == "완료":
+                        if entry.get("kind") == "evict":
+                            _handle_evict_completion(db, key, entry, url, now, result, dry)
+                            continue
                         summary = ""
                         try:
                             summary = notion_page_summary(url)
@@ -1872,6 +1889,9 @@ def process_once(db, now=None, dry=False):
                             result["actions"].append({"type": "complete", "key": key, "url": url,
                                                       "kind": entry.get("kind") or ""})
                         continue
+                if entry.get("kind") == "evict":
+                    _evict_open_tick(db, key, entry, now, result, dry)
+                    continue
                 if _is_timeout(entry, now, ttl):
                     result["timeouts"].append(key)
                     if dry:
@@ -1888,6 +1908,17 @@ def process_once(db, now=None, dry=False):
                         entry["timeout_at"] = _iso(now)
                         result["actions"].append({"type": "timeout", "key": key})
 
+        if not dry and _on_evict():
+            try:
+                _check_evict_late_replies(db, seen, now, result)
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"퇴출 평가 늦은 답 확인 실패: {str(err)[:120]}")
+            try:
+                swept = sweep_evict_undetected(db, now)
+                if swept:
+                    result["evict_swept"] = swept
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"퇴출 미감지 sweep 실패: {str(err)[:120]}")
         has_sent = any(isinstance(v, dict) and v.get("state") == "sent" for v in seen.values())
         if state.get("queue_owner") and not has_sent:
             if dry:
