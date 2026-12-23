@@ -358,6 +358,14 @@ def handle_ledger(ctx: dict) -> dict:
         except Exception as error:  # noqa: BLE001
             log("WARN", f"퇴출 회의·보고서 실패: {str(error)[:160]}")
             evict_meeting = {"ok": False, "error": str(error)[:200]}
+        # 2026-12-23: 퇴출 영상 → 진짜 뮤즈 평가 인계([MUSE_EVICT]) — 실패해도 정리 흐름은 정상 완료
+        try:
+            from mw_evict_meeting import enqueue_evict_eval
+            _e = enqueue_evict_eval(db, now, run_date, evict=evict, evicted=evicted, review=evict_meeting or {})
+            if _e.get("ok"):
+                note += " · 뮤즈 평가 인계"
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"퇴출 평가 뮤즈 인계 실패: {str(error)[:160]}")
     
     # 3. 메신저 알림 (퇴출 1건 이상일 때만)
     if evict:
@@ -1236,6 +1244,17 @@ def handle_news(ctx: dict) -> dict:
         "각 줄은 반드시 `[등대지기]` 또는 `[벡터 라이더 랩]` 머리말로 시작하고 번호(①·1.)는 붙이지 마라. "
         "예: `[등대지기] 기초연금 인상 — 이유 한 줄`. 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
     )
+    # 2026-12-23: 채널별 최신 활성 지침(topic)을 판독 프롬프트 끝에 덧붙임 — 없으면 프롬프트 원문 그대로
+    try:
+        from mw_channel_guidance import hint as _cg_hint
+        _lh_hint = _cg_hint(db, "lighthouse", ("topic",))
+        _vt_hint = _cg_hint(db, "vector", ("topic",))
+        if _lh_hint:
+            prompt += "\n· 등대지기 채널 지침: " + _lh_hint
+        if _vt_hint:
+            prompt += "\n· 벡터 채널 지침: " + _vt_hint
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"뉴스 판독 지침 주입 실패: {str(error)[:120]}")
     urgent_lines, model = [], ""
     try:
         text, model = _llm(persona, prompt)
