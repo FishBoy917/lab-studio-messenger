@@ -116,13 +116,15 @@ PINNED_PERSONA = (
 )
 
 
-def pinned_channel_kind(channel: str, shop23: bool = False) -> str:
-    """고정댓글 유형 — english / shop23 / shopping / info."""
+def pinned_channel_kind(channel: str, shop23: bool = False, resale: bool = False) -> str:
+    """고정댓글 유형 — english / shop23 / resale / shopping / info."""
     conf = CHANNEL_CONFIG.get(str(channel or "").strip()) or {}
     if conf.get("english"):
         return "english"
     if shop23:
         return "shop23"
+    if resale and conf.get("shopping"):
+        return "resale"
     if conf.get("shopping"):
         return "shopping"
     return "info"
@@ -131,7 +133,7 @@ def pinned_channel_kind(channel: str, shop23: bool = False) -> str:
 def build_pinned_prompt(data: dict) -> str:
     data = data or {}
     ch = str(data.get("channel") or "").strip()
-    kind = pinned_channel_kind(ch, bool(data.get("shop23")))
+    kind = pinned_channel_kind(ch, bool(data.get("shop23")), bool(data.get("resale")))
     conf = CHANNEL_CONFIG.get(ch) or {}
     name = str(data.get("channel_name") or conf.get("name") or ch)
     lines = [f"영상 채널: {name} ({ch}) · 유형: {kind}",
@@ -149,6 +151,9 @@ def build_pinned_prompt(data: dict) -> str:
         lines.append("쇼핑 채널 — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.")
     elif kind == "shop23":
         lines.append("상품 쇼츠(23:00 공개) — 대가성 고지 문구를 반드시 한 줄 포함하세요: ※ 쿠팡 파트너스·알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.")
+    elif kind == "resale":
+        lines.append("사입(직접 판매) 상품 — 제휴 수수료 고지 문구('쿠팡 파트너스'·'어필리에이트')는 넣지 마세요. "
+                     "판매처 링크 안내와 주어진 사실 정보만 담백하게 쓰세요.")
     else:
         lines.append("정보성 채널 — 공감·구독 유도 톤으로 써 주세요.")
     lines.append("고정댓글 본문만 출력하세요.")
@@ -160,7 +165,7 @@ def generate_pinned_comment(data: dict, template: str) -> dict:
     부적합(영어 채널 한글·쇼핑 대가성 고지 누락·빈 응답)이거나 모델 실패 시 기본 템플릿(template) 폴백."""
     data = data or {}
     ch = str(data.get("channel") or "").strip()
-    kind = pinned_channel_kind(ch, bool(data.get("shop23")))
+    kind = pinned_channel_kind(ch, bool(data.get("shop23")), bool(data.get("resale")))
     prompt = build_pinned_prompt(data)
 
     def _fallback(reason: str) -> dict:
