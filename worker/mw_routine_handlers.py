@@ -1319,15 +1319,32 @@ def handle_news(ctx: dict) -> dict:
         return {"status": "skipped", "note": f"새 뉴스 이슈 없음(필터 뒤 0건 · 제외 {len(dropped)}건)", "link": "",
                 "evidence": {"new": 0, "dropped": dropped[:12]}}
 
-    # ② 판독 — 최근 7일 주제·30개 블랙리스트·타겟 제외어 주입
-    listing = "\n".join(f"{i + 1}. [{it['group']}] {it['title']}" for i, it in enumerate(items))
+    # ② 판독 — 마크 전용 키·JSON 추천안(키워드·확인된 사실·출처) + 원문 요약 보강 + 최근 7일·블랙리스트·제외어 주입
+    for _it in items[:NEWS_ARTICLE_FETCH_MAX]:
+        try:
+            _art_url = _decode_gnews_url(str(_it.get("link") or ""))
+        except Exception:  # noqa: BLE001
+            _art_url = ""
+        if _art_url:
+            _it["article_url"] = _art_url
+            _it["article_text"] = _news_article_text(_art_url)
+
+    def _cand_line(_i: int, _it: dict) -> str:
+        line = f"{_i + 1}. [{_it['group']}] {_it['title']}"
+        if _it.get("article_url"):
+            line += f"\n   원문 URL: {_it['article_url']}"
+        if _it.get("article_text"):
+            line += f"\n   원문 요약: {str(_it['article_text'])[:NEWS_ARTICLE_TEXT_MAX]}"
+        return line
+
+    listing = "\n".join(_cand_line(i, it) for i, it in enumerate(items))
     recent_titles = [str(t.get("title") or "") for t in (topic_state.get("topics") or [])][-15:]
     blacklist = [str(x) for x in (topic_state.get("blacklist") or [])][-30:]
-    persona = ("너는 Lab Studio 뉴스 데스크 판독가다. 두 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고른다. "
-               "추측하지 않는다.")
+    persona = ("너는 Lab Studio '마크' — 뉴스 데스크 판독가다. 두 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고르고 "
+               "핵심 키워드·확인된 사실·출처를 정리해 JSON 으로만 답한다. 기사에 없는 수치·추측은 절대 쓰지 않는다.")
     prompt = (
-        "채널: ① 등대지기(40~70대 시니어 — ① 건강(당뇨·치매 등) ② 경제(연금·상속 등) ③ 감성(인생 이야기) ④ 국뽕(한국 성과·자긍심: K-방산·누리호 등) ⑤ 전국 공통 복지·제도) "
-        "② 벡터 라이더 랩(배달 라이더 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰)\n"
+        "채널: ① 등대지기(lighthouse)(40~70대 시니어 — ① 건강(당뇨·치매 등) ② 경제(연금·상속 등) ③ 감성(인생 이야기) ④ 국뽕(한국 성과·자긍심: K-방산·누리호 등) ⑤ 전국 공통 복지·제도) "
+        "② 벡터 라이더 랩(vector)(배달 라이더 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰)\n"
         "· 타겟 제외(이런 제목은 고르지 말 것) — 등대지기: " + ", ".join(NEWS_TARGET_FILTER["lighthouse"]["exclude"])
         + " / 벡터: " + ", ".join(NEWS_TARGET_FILTER["vector"]["exclude"]) + "\n"
         "· 등대지기 제외: 특정 시·군·구·읍면동 한정 모집·공고·지원(지자체 공고문)·지역 지원금은 고르지 말 것. 전국 제도라도 특정 지자체에서만 먼저 시행하는 지역 시범사업은 중앙부처·공공기관 공식 보도자료가 동반된 경우에만 허용. "
@@ -1335,10 +1352,13 @@ def handle_news(ctx: dict) -> dict:
         "· 메타 주제(채널 성장·구독자·유튜버·수익화 운영 등)는 즉시 탈락(DROP).\n"
         + ("· 최근 7일 다룬 주제(같은 사건은 다시 고르지 말 것): " + " / ".join(recent_titles) + "\n" if recent_titles else "")
         + ("· 이미 다룬/폐기한 주제(최근 30개, 다시 고르지 말 것): " + " / ".join(blacklist) + "\n" if blacklist else "")
-        + f"오늘 수집한 뉴스 제목:\n{listing}\n\n"
-        "이 중 당일 새로 뜬 파급력 큰 것을 골라 '[그룹] 제목 — 한 줄 이유' 형식으로 최대 5건(긴급한 순). "
-        "각 줄은 반드시 `[등대지기]` 또는 `[벡터 라이더 랩]` 머리말로 시작하고 번호(①·1.)는 붙이지 마라. "
-        "예: `[등대지기] 기초연금 인상 — 이유 한 줄`. 쓸 만한 것이 없으면 딱 'NONE' 이라고만 써."
+        + f"오늘 수집한 뉴스 제목·원문 요약:\n{listing}\n\n"
+        "이 중 당일 새로 뜬 파급력 큰 것을 채널별로 골라 **JSON 객체 하나만** 출력해라(앞뒤 설명·코드펜스 밖 문장 금지). 형식:\n"
+        '{"picks":[{"channel":"lighthouse|vector","topic":"주제 한 줄","keywords":["키워드","키워드","키워드"],"facts":["확인된 사실 1","확인된 사실 2","확인된 사실 3"],"reason":"추천 이유 한 줄","urgency":1,"source":{"name":"언론사·기관명","date":"YYYY-MM-DD","time":"HH:MM","url":"기사 원문 URL","official_url":"공식 기관·정부·협회 페이지 링크(확인 못 하면 빈 문자열)","official_image_url":"공식 이미지 직접 주소(확인될 때만, 없으면 빈 문자열)"}}]}\n'
+        "· 채널당 최대 5건, 긴급한 순. 쓸 만한 것이 없으면 {\"picks\":[]} 만 출력.\n"
+        "· facts 는 원문 요약에 있는 사실만. 기사에 없는 수치·날짜·금액·추측 금지.\n"
+        "· 등대지기 복지·정책 소재면 facts 에 대상·신청 기간·마감·금액을 반드시 포함.\n"
+        "· source.url 은 원문 기사 URL, source.official_url 은 공식 기관·정부·협회 페이지 링크, official_image_url 은 판독으로 확인될 때만.\n"
     )
     # 2026-12-23: 채널별 최신 활성 지침(topic)을 판독 프롬프트 끝에 덧붙임 — 없으면 프롬프트 원문 그대로
     try:
@@ -1351,15 +1371,30 @@ def handle_news(ctx: dict) -> dict:
             prompt += "\n· 벡터 채널 지침: " + _vt_hint
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 판독 지침 주입 실패: {str(error)[:120]}")
-    urgent_lines, model = [], ""
+    mark_text, model, mark_key = "", "", gemini_key("mark")
     try:
-        text, model = _llm(persona, prompt)
-        for line in text.splitlines():
-            line = line.strip()
-            if line and "NONE" not in line.upper():
-                urgent_lines.append(line[:200])
+        mark_text, model = _llm(persona, prompt, key=mark_key, max_tokens=NEWS_MARK_MAX_TOKENS)
     except Exception as error:  # noqa: BLE001 - 판독 실패해도 수집 기록은 남긴다
-        log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
+        mark_text = ""
+        if mark_key:   # 마크 전용 키가 한도(429)면 예비 AI(공용 Gemini 키 → Groq)로 판독
+            try:
+                mark_text, model = _llm(persona, prompt, max_tokens=NEWS_MARK_MAX_TOKENS)
+            except Exception as error2:  # noqa: BLE001
+                log("WARN", f"뉴스 긴급 판독 실패(예비 AI): {str(error2)[:160]}")
+        else:
+            log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
+    parsed, urgent_lines = _parse_mark_picks(mark_text), []
+    if not parsed and mark_text and "NONE" not in mark_text.upper():
+        # JSON 추출 실패 → 기존 한 줄 형식 폴백 → 그래도 실패면 NONE
+        for line in mark_text.splitlines():
+            line = line.strip()
+            if line and "NONE" not in line.upper() and "{" not in line and "}" not in line:
+                urgent_lines.append(line[:200])
+        urgent_lines = urgent_lines[:5]
+        parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
+    if parsed:
+        urgent_lines = [f"[{'등대지기' if p['channel'] == 'lighthouse' else '벡터 라이더 랩'}] {p['topic']} — {p.get('reason', '')}"
+                        for p in parsed][:5]
 
     urgent_lines = urgent_lines[:5]
     parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
