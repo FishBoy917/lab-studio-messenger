@@ -57,7 +57,8 @@ def http_json(url: str, payload: dict, headers: dict, timeout: int = 60, retries
     raise RuntimeError(last or "unknown error")
 
 
-def call_gemini(model: str, persona: str, user_text: str, key: str | None = None) -> str:
+def call_gemini(model: str, persona: str, user_text: str, key: str | None = None,
+                max_tokens: int | None = None) -> str:
     key = (key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
@@ -66,7 +67,7 @@ def call_gemini(model: str, persona: str, user_text: str, key: str | None = None
     payload = {
         "system_instruction": {"parts": [{"text": persona}]},
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-        "generationConfig": {"temperature": 0.55, "maxOutputTokens": 1200},
+        "generationConfig": {"temperature": 0.55, "maxOutputTokens": int(max_tokens or 1200)},
     }
     # 대화 답장: 429(한도)은 바로 실패→다음 모델 폴백, 5xx·네트워크만 1회 재시도(총 25초 상한).
     data = http_json(url, payload, {}, timeout=25, retries=2, retry_429=False, retry_delay=0.5)
