@@ -188,9 +188,183 @@ check("b3 폴백 ④구간 질문·구독 문구",
 check("b3 폴백 tts 금지 문구(입니다) 없음",
       not any("입니다" in str(s.get("tts") or "") for s in _fb["scenes"]))
 _csrc = inspect.getsource(P.compose_script)
+_vsrc = _csrc + "\n" + inspect.getsource(P._comma_vprompt)
 check("b3 compose_script 쉼표 블록 호출",
-      "comma_script_rules_text(job, conf)" in _csrc and "_comma_facts(job)" in _csrc
-      and "elif not english and _is_comma:" in _csrc and "_comma_fallback_script(job, conf)" in _csrc)
+      "comma_script_rules_text(job, conf)" in _vsrc and "_comma_facts(job)" in _vsrc
+      and "elif not english and _is_comma:" in _csrc and "_comma_fallback_script(job, conf)" in _csrc
+      and "_comma_vprompt(job, conf, target_sec, _hook, _cust_v, common) if _is_comma else (" in _csrc)
+
+# ====================================================================== B4 순환 배정·render_video script_json
+_rsrc = inspect.getsource(P.render_video)
+check("b4 render_video 쉼표 script_json 키",
+      all(k in _rsrc for k in ("comma_format", 'script_json["pitch"]', 'script_json["style"]',
+                               'script_json["footer"]', 'script_json["cta"]', 'script_json["pad"]',
+                               'script_json["tail"]', 'script_json["motion_zoom"]'))
+      and "job: dict | None = None" in _rsrc)
+_psrc = inspect.getsource(P.produce_video)
+check("b4 produce_video 순환 배정·job 전달 3곳",
+      "_comma_scene_images(custom_pre)" in _psrc and _psrc.count("pre_images=custom_pre or None, job=job)") == 3,
+      f"calls={_psrc.count('pre_images=custom_pre or None, job=job)')}")
+
+# ====================================================================== B5 audit 백스톱·meta
+_vpass = {"overall": "pass", "items": {k: {"pass": True} for k in P.COMMA_QM_KEYS}}
+check("b5 백스톱 ⑫~⑰ 모두 pass 유지", P._comma_verdict_backstop(copy.deepcopy(_vpass), conf).get("overall") == "pass")
+_vmiss = {"overall": "pass", "items": {"item12_first2s_price_count": {"pass": True}}}
+_rm = P._comma_verdict_backstop(copy.deepcopy(_vmiss), conf)
+check("b5 백스톱 누락 → fail", _rm.get("overall") == "fail" and len(_rm.get("fatal_defects") or []) == 5, str(_rm.get("fatal_defects")))
+_vfalse = {"overall": "pass", "items": {**{k: {"pass": True} for k in P.COMMA_QM_KEYS}, "item13_one_weakness": {"pass": False}}}
+check("b5 백스톱 pass false → fail", P._comma_verdict_backstop(copy.deepcopy(_vfalse), conf).get("overall") == "fail")
+_aj = {"topic": "상품"}
+_asc = {"title": "t", "scenes": [{"text": "a\nb", "tts": "tts", "image_prompt": "ip"}]}
+_aim = [{"source": "pool", "prompt": "p"}]
+_pc = P._audit_prompt(_aj, conf, _asc, _aim)
+_pv = P._audit_prompt(_aj, P._channel("vector"), _asc, _aim)
+check("b5 _audit_prompt 쉼표 ⑫~⑰·vector 제외", all(k in _pc for k in _QM_KEYS) and not any(k in _pv for k in _QM_KEYS))
+check("b5 _audit_prompt 줄바꿈 → ' / '", "a / b" in _pc)
+check("b5 insert_review meta.comma_format", 'meta["comma_format"]' in inspect.getsource(P.insert_review))
+
+# ====================================================================== B6/B7 레이아웃·조립기
+_lc = L.layout_check()
+check("b6 layout_check 수치",
+      _lc.get("cap_top_min") == 1322 and _lc.get("card_bottom") == 1210 and _lc.get("footer") == 1256
+      and _lc.get("cap_bottom") == 1570 and _lc.get("cap_right") == 920, str(_lc))
+check("b6 split_cues 2줄", L.split_cues("2개 12,370원\n옷장 위 정리 끝") == ["2개 12,370원", "옷장 위 정리 끝"]
+      and L.split_cues("한 줄만") == ["한 줄만"])
+_cues = L.comma_cues({"text": "2개 12,370원\n옷장 위 정리 끝"}, 0.0, 4.0)
+check("b6 comma_cues 52% 분할",
+      len(_cues) == 2 and abs(_cues[0][0] - 0.02) < 1e-9 and abs(_cues[0][1] - 2.08) < 1e-9
+      and abs(_cues[1][0] - 2.08) < 1e-9 and abs(_cues[1][1] - 3.95) < 1e-9
+      and _cues[0][2] == "2개 12,370원" and _cues[1][2] == "옷장 위 정리 끝"
+      and L.comma_cues({"text": "한 줄만"}, 1.0, 2.0) == [(1.0, 3.0, "한 줄만")], str(_cues))
+try:
+    _font = A.pick_font(None)
+except SystemExit:
+    _font = ""
+if _font:
+    with tempfile.TemporaryDirectory() as _td:
+        _p = Path(_td) / "shot.png"
+        from PIL import Image
+        Image.new("RGB", (1080, 1920), (180, 184, 190)).save(str(_p))
+        _fr = L.comma_frame(str(_p), 2, {"text": "딱 하나 아쉬움\n젖은 옷은 금지", "tts": "", "head": "젖은 옷 금지", "sub": "통풍 없음"},
+                            {"source": "정보: 쿠팡 상품 페이지 [2026.12.23 확인]", "channel": "쉼표의자리 · 원룸 살림꿀템"},
+                            {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"}, _font)
+        _fp = Path(_td) / "frame.png"
+        _fr.save(str(_fp), "PNG")
+        check("b6 comma_frame 1080×1920 PNG", _fr.size == (1080, 1920) and _fr.mode == "RGB" and _fp.stat().st_size > 4000)
+else:
+    check("b6 comma_frame 1080×1920 PNG (폰트 없음 skip)", True, "skip")
+
+_amain = inspect.getsource(A.main)
+check("b7 --style·--pitch 인자", "--style" in _amain and "--pitch" in _amain)
+_p0 = A.Project()
+_s0 = A.Scene()
+check("b7 Scene·Project 기본값", _p0.style == "" and _p0.pitch == "" and _p0.pad is None and _p0.tail is None
+      and _p0.motion_zoom is None and _p0.footer is None and _p0.cta is None
+      and _s0.badge == "" and _s0.sub == "" and _s0.head == "" and _s0.deal == "")
+
+with tempfile.TemporaryDirectory() as _td:
+    _im = Path(_td) / "a.png"
+    from PIL import Image
+    Image.new("RGB", (1080, 1920), (180, 184, 190)).save(str(_im))
+    _js = {"title": "t", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "style": "comma", "pitch": "+3Hz",
+           "pad": 0.16, "tail": 0.30, "motion_zoom": 1.045,
+           "footer": {"source": "s", "channel": "c"},
+           "cta": {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"},
+           "scenes": [{"text": "2개 12,370원\n옷장 위 정리 끝", "tts": "t1", "image": str(_im), "badge": "옷장 정리", "sub": "4단", "head": "이불 더미 끝", "deal": "13,530원 절약 (52%)"},
+                      {"text": "a\nb", "tts": "t2", "image": str(_im)},
+                      {"text": "c\nd", "tts": "t3", "image": str(_im)},
+                      {"text": "e\nf", "tts": "t4", "image": str(_im)}]}
+    _jp = Path(_td) / "s.json"
+    _jp.write_text(json.dumps(_js, ensure_ascii=False), encoding="utf-8")
+    _args = argparse.Namespace(demo=False, script=str(_jp), voice=None, rate="-5%", volume="+0%", accent="#FFD400",
+                               bgm=None, bgm_volume=None, style=None, pitch=None)
+    _pr = A.load_project(_args)
+    check("b7 load_project comma 로드",
+          _pr.style == "comma" and _pr.pitch == "+3Hz" and _pr.pad == 0.16 and _pr.tail == 0.30
+          and _pr.motion_zoom == 1.045 and (_pr.footer or {}).get("source") == "s"
+          and (_pr.cta or {}).get("chip") == "프로필 링크 life.market"
+          and _pr.scenes[0].badge == "옷장 정리" and _pr.scenes[0].head == "이불 더미 끝" and _pr.scenes[0].deal == "13,530원 절약 (52%)")
+    for _i, _sc in enumerate(_pr.scenes):
+        _sc.start = _i * 4.0
+        _sc.length = 4.0
+    _srtp = Path(_td) / "o.srt"
+    A.write_srt(_pr.scenes, _srtp, comma=True)
+    _srt = _srtp.read_text(encoding="utf-8")
+    _spans = [ln for ln in _srt.splitlines() if "-->" in ln]
+    check("b7 write_srt comma 8큐(52% 경계)",
+          len(_spans) == 8 and "00:00:02,080 --> 00:00:03,950" in _spans[1] and "00:00:04,020 --> 00:00:06,080" in _spans[2],
+          f"cues={len(_spans)} {_spans[:3]}")
+    _pr2 = A.Project()
+    _s1 = A.Scene(text="하나", tts="")
+    _s2 = A.Scene(text="둘", tts="")
+    _s1.start, _s1.length = 0.0, 2.0
+    _s2.start, _s2.length = 2.0, 2.0
+    _nsrt = Path(_td) / "n.srt"
+    A.write_srt([_s1, _s2], _nsrt)
+    check("b7 비쉼표 write_srt 1큐/장면 유지", len([ln for ln in _nsrt.read_text(encoding="utf-8").splitlines() if "-->" in ln]) == 2)
+_bv = inspect.getsource(A.build_video)
+check("b7 motion_zoom 분기 + 기본식 유지", "motion_zoom" in _bv and "1+0.00035*on" in _bv)
+
+# ====================================================================== B8 SHOP_MEETING_PROMPT
+_smp = MT.SHOP_MEETING_PROMPT
+check("b8 SHOP_MEETING_PROMPT 쉼표 기준",
+      all(x in _smp for x in ("개수", "가격", "4구간", "딱 하나")) and "숫자 강제 없음" not in _smp
+      and "순환 배정" in _smp)
+try:
+    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h", photo_desc="1번 …", script="s")
+    _okfmt = "4구간" in _fmt
+except Exception as _e:  # noqa: BLE001
+    _okfmt = False
+check("b8 SHOP_MEETING_PROMPT.format()", _okfmt)
+_pvsrc = inspect.getsource(MT._parse_shop_verdict)
+check("b8 checks 키 3개 유지", all(k in _pvsrc for k in ("script_flow", "hook3s", "photo_layout")))
+
+# ====================================================================== 회귀 0 (비쉼표 4채널)
+check("회귀 channel_audit_template(vector) '쉼표' 없음", "쉼표" not in C.channel_audit_template("vector"))
+check("회귀 _audit_prompt(vector) COMMA 키 없음", "item16_comma_layout" not in _pv and "item17_f6_composition" not in _pv)
+_vt = C.channel_audit_template("vector")
+check("회귀 vector QM ⑩·⑪ 그대로", "item10_framing" in _vt and "item11_channel_tone" in _vt)
+
+# ====================================================================== B13~B15 사입 문구·분기
+check("b13 resale 문구 2키", "resale_tail" in C.KO_PINNED and "resale_note" in C.KO_UPLOAD
+      and "인포크" not in C.KO_PINNED["resale_tail"] and "인포크" not in C.KO_UPLOAD["resale_note"]
+      and C.KO_UPLOAD["shopping_note"] == "상품 링크는 프로필(인포크 life.market)에 있어요.")
+_row_resale = {"channel": "comma", "title": "현관문 고무패킹 6.3M 2개", "meta": {"cabinet": {"price": 19900}, "link": "https://www.domeggook.com/6576597"}}
+_row_aff = {"channel": "comma", "title": "이불 정리함 2개", "meta": {"link": "https://www.coupang.com/x"}}
+_row_jikgu = {"channel": "commafinds", "title": "직구 텀블러", "meta": {"cabinet": {"price": 9900}, "link": "https://s.click.aliexpress.com/x"}}
+check("b14 is_resale_row 판별",
+      U.is_resale_row(_row_resale) is True and U.is_resale_row(_row_aff) is False and U.is_resale_row(_row_jikgu) is False)
+_pin_resale = U.build_pinned_comment(_row_resale)
+check("b14 사입 고정댓글(resale_tail)",
+      "판매처" in _pin_resale and "인포크" not in _pin_resale and "쿠팡 파트너스" not in _pin_resale
+      and "https://www.domeggook.com/6576597" in _pin_resale, _pin_resale[:160])
+check("b14 제휴 고정댓글(shopping_tail) 유지",
+      "인포크" in U.build_pinned_comment(_row_aff) and "인포크" in U.build_pinned_comment(_row_jikgu))
+_desc_resale = U.build_upload_payload(_row_resale)["snippet"]["description"]
+_desc_aff = U.build_upload_payload(_row_aff)["snippet"]["description"]
+check("b14 설명란 사입/제휴 분기",
+      "구매 정보는 고정댓글의 판매처 링크에서 확인할 수 있어요." in _desc_resale and "인포크" not in _desc_resale
+      and "인포크" in _desc_aff)
+check("b15 pinned_channel_kind resale 분기",
+      S.pinned_channel_kind("comma", resale=True) == "resale" and S.pinned_channel_kind("comma") == "shopping"
+      and S.pinned_channel_kind("vector", shop23=True) == "shop23" and S.pinned_channel_kind("commafinds", resale=True) == "resale")
+_pp_resale = S.build_pinned_prompt({"channel": "comma", "title": "현관문 고무패킹", "resale": True})
+_pp_shop = S.build_pinned_prompt({"channel": "comma", "title": "이불 정리함"})
+check("b15 사입 카피 프롬프트 대가성 고지 없음", ("대가성" not in _pp_resale) and ("대가성" in _pp_shop) and ("resale" in _pp_resale))
+_orig_gen = S._generate
+try:
+    S._generate = lambda persona, prompt: ("현관문 찬바람, 이제 끝내세요. 판매처 링크에서 확인하실 수 있어요.", "stub")
+    _res = S.generate_pinned_comment({"channel": "comma", "title": "현관문 고무패킹", "resale": True,
+                                      "link": "https://www.domeggook.com/6576597"},
+                                     "📌 현관문 고무패킹\n영상 속 상품의 판매처는 아래 링크에서 확인할 수 있어요.\nhttps://www.domeggook.com/6576597")
+    check("b15 사입 카피(쿠팡 문구 없어도 ok) + 링크 붙음",
+          _res.get("ok") is True and "https://www.domeggook.com/6576597" in (_res.get("text") or ""), str(_res)[:200])
+    S._generate = lambda persona, prompt: ("이불 정리함, 옷장 위 정리 끝. 링크에서 확인하세요.", "stub")
+    _res_shop = S.generate_pinned_comment({"channel": "comma", "title": "이불 정리함", "link": "https://www.coupang.com/x"}, "tpl")
+    check("b15 제휴 카피 대가성 고지 검증 유지(문구 없으면 폴백)",
+          _res_shop.get("ok") is False and "대가성" in str(_res_shop.get("reason") or ""), str(_res_shop)[:160])
+finally:
+    S._generate = _orig_gen
 
 # === 추가 점검 (b12b) ===
 
