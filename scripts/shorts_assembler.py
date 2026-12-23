@@ -188,6 +188,10 @@ class Scene:
     image: str | None = None
     duration: float | None = None
     min_duration: float = 1.5
+    badge: str = ""
+    sub: str = ""
+    head: str = ""
+    deal: str = ""
     # 채워지는 값
     audio: Path | None = None
     audio_len: float = 0.0
@@ -209,6 +213,13 @@ class Project:
     accent: str = "#FFD400"
     bgm: str | None = None
     bgm_volume: float = 0.18
+    style: str = ""
+    pitch: str = ""
+    pad: float | None = None
+    tail: float | None = None
+    motion_zoom: float | None = None
+    footer: dict | None = None
+    cta: dict | None = None
     scenes: list[Scene] = field(default_factory=list)
 
 
@@ -234,6 +245,13 @@ def load_project(args: argparse.Namespace) -> Project:
         accent=str(raw.get("accent") or args.accent),
         bgm=args.bgm or raw.get("bgm"),
         bgm_volume=float(args.bgm_volume if args.bgm_volume is not None else raw.get("bgm_volume", 0.18)),
+        style=str(args.style if getattr(args, "style", None) is not None else (raw.get("style") or "")),
+        pitch=str(args.pitch if getattr(args, "pitch", None) is not None else (raw.get("pitch") or "")),
+        pad=(float(raw["pad"]) if raw.get("pad") is not None else None),
+        tail=(float(raw["tail"]) if raw.get("tail") is not None else None),
+        motion_zoom=(float(raw["motion_zoom"]) if raw.get("motion_zoom") is not None else None),
+        footer=(raw.get("footer") if isinstance(raw.get("footer"), dict) else None),
+        cta=(raw.get("cta") if isinstance(raw.get("cta"), dict) else None),
     )
     base = Path(args.script).resolve().parent
     for i, s in enumerate(raw.get("scenes") or []):
@@ -253,6 +271,10 @@ def load_project(args: argparse.Namespace) -> Project:
             image=img,
             duration=(float(s["duration"]) if s.get("duration") else None),
             min_duration=float(s.get("min_duration") or 1.5),
+            badge=str(s.get("badge") or ""),
+            sub=str(s.get("sub") or ""),
+            head=str(s.get("head") or ""),
+            deal=str(s.get("deal") or ""),
         ))
     if not p.scenes:
         die("scenes 가 비어 있습니다.")
