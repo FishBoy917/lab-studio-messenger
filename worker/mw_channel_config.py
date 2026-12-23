@@ -18,6 +18,17 @@ CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyun
 DEFAULT_CHANNEL = "vector"
 DEFAULT_IMAGE_CHANNEL = "gakkeum"
 
+# 2026-12-24 A안 — 뉴스 2채널(등대지기·벡터) 시각 모드 스위치: card_only(기본, 뉴스 카드·인포그래픽) | photo_mixed(인물 실사 혼합)
+NEWS_VISUAL_MODES = ("card_only", "photo_mixed")
+DEFAULT_NEWS_VISUAL_MODE = "card_only"
+
+
+def news_visual_mode() -> str:
+    """뉴스 2채널 시각 모드 — NEWS_VISUAL_MODE=card_only(기본) | photo_mixed. 모르는 값은 기본 card_only."""
+    import os   # CF-1 의 최상위 os import 와 겹치지 않게 지역 import
+    v = str(os.environ.get("NEWS_VISUAL_MODE", DEFAULT_NEWS_VISUAL_MODE) or "").strip().lower()
+    return v if v in NEWS_VISUAL_MODES else DEFAULT_NEWS_VISUAL_MODE
+
 # 한국어 채널 공통 문구 템플릿 (현행 코드 문구 그대로)
 KO_UPLOAD = {
     "tagline": "{name} 쇼츠", "link_prefix": "참고: ", "credits_prefix": "이미지 출처: ",
@@ -824,6 +835,35 @@ CHANNEL_CONFIG["lighthouse"]["qm"]["items"]["item9"] = (
     "(②의 자체 요약 카드는 중간 장면으로 인정 — 카드가 실사 사물이 아니라는 이유로 fail 하지 않는다).")
 CHANNEL_CONFIG["lighthouse"]["qm"]["items"]["item9b"] = (
     QM_ITEM9B + " 뉴스 카드 장면(자체 Pillow 요약 카드)은 장면 표의 '기대: 카드(사실·출처)' 와 카드 불릿·출처가 실제 화면과 일치하면 통과다.")
+# 2026-12-24 A안 — NEWS_VISUAL_MODE=card_only(기본)면 등대·벡터 QM 문구를 '뉴스 카드·인포그래픽' 기준으로 전환(인물 실사 필수 해제)
+if news_visual_mode() == "card_only":
+    CHANNEL_CONFIG["lighthouse"]["qm_tone"] = CHANNEL_CONFIG["lighthouse"]["qm_tone"].replace(
+        "이미지 구성은 [앞: 인물 이미지] → [중간: 공식 이미지·자료] → [마지막: 인물 이미지]를 기본 전제로 한다.",
+        "이미지 구성은 장면마다 자체 뉴스 카드(인포그래픽·출처 표기)로 구성한다.")
+    CHANNEL_CONFIG["vector"]["qm_tone"] = CHANNEL_CONFIG["vector"]["qm_tone"].replace(
+        "장면 이미지는 9:16 실사·한국 도시 거리·헬멧 쓴 라이더·한글 간판이며 첫 컷에 인물 이미지가 반드시 있고 그림체(일러스트·만화·3D)는 금지.",
+        "장면 이미지는 자체 뉴스 카드(인포그래픽·출처 표기)로 구성하며, 카드 안 핵심 텍스트·수치·출처가 선명하고 읽기 쉬워야 한다.")
+    _QM9_CARD = (
+        "⑨ 뉴스 카드·인포그래픽: 장면마다 주제에 맞는 뉴스 카드·인포그래픽(자체 Pillow 카드·공식 이미지) 또는 실사 사물 이미지가 실제로 보이는가? "
+        "배경 그라데이션·단색 바탕에 자막만 있고 카드·사물 이미지가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다. "
+        "카드·인포그래픽 장면은 카드 안의 핵심 텍스트·수치·출처가 선명하고 읽기 쉬워야 한다(잘림·겹침·흐림·깨진 글자는 fail). "
+        "인물 실사 사진은 요구하지 않는다")
+    CHANNEL_CONFIG["lighthouse"]["qm"]["items"]["item9"] = _QM9_CARD + "(첫·마지막 컷에 시니어 인물이 없어도 fail 아님)."
+    CHANNEL_CONFIG["vector"]["qm"]["items"]["item9"] = _QM9_CARD + "(첫 컷에 헬멧 쓴 라이더가 없어도 fail 아님)."
+    CHANNEL_CONFIG["lighthouse"]["qm"]["notes"] = [
+        n for n in CHANNEL_CONFIG["lighthouse"]["qm"]["notes"]
+        if not str(n).startswith("⑨ 이미지 구성:")]
+    CHANNEL_CONFIG["lighthouse"]["qm"]["notes"].append(
+        "⑨ 이미지 구성(카드·인포그래픽 모드): 장면마다 자체 Pillow 뉴스 카드(사실·출처 인포그래픽) 또는 공식 이미지·실사 사물 이미지면 정상이다. "
+        "첫·마지막 컷에 50~70대 시니어 인물 실사가 없어도 fail 하지 않는다. "
+        "카드 장면은 자막 없이 카드 안 텍스트로 안내한다(자막 없음은 fail 아님).")
+    CHANNEL_CONFIG["vector"]["qm"]["notes"] = [
+        n for n in CHANNEL_CONFIG["vector"]["qm"]["notes"]
+        if not str(n).startswith("⑨ 이미지:")]
+    CHANNEL_CONFIG["vector"]["qm"]["notes"].append(
+        "⑨ 이미지(카드·인포그래픽 모드): 장면마다 자체 Pillow 뉴스 카드(사실·출처 인포그래픽) 또는 공식 이미지·실사 사물 이미지면 정상이다. "
+        "첫 컷에 인물(헬멧 쓴 라이더) 실사가 없어도 fail 하지 않는다. "
+        "카드 장면은 자막 없이 카드 안 텍스트로 안내한다(자막 없음은 fail 아님).")
 for _shop_key in ("comma", "commafinds"):
     CHANNEL_CONFIG[_shop_key]["qm"]["items"]["item10"] = SHOP_PRODUCT_ITEM10
     CHANNEL_CONFIG[_shop_key]["qm"]["notes"] = [
