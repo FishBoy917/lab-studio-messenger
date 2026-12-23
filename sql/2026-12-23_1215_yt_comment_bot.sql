@@ -33,21 +33,6 @@ create index if not exists yt_comment_bot_llm_idx on public.yt_comment_bot (llm_
 create index if not exists yt_comment_bot_channel_idx on public.yt_comment_bot (channel, created_at desc);
 create index if not exists yt_comment_bot_status_idx on public.yt_comment_bot (status, created_at desc);
 
--- Ensure representative check function exists
-do $$
-begin
-  if not exists (select 1 from pg_proc where proname = 'is_representative' and pronamespace = 'public'::regnamespace) then
-    raise notice 'Function public.is_representative() does not exist, creating stub';
-    execute 'create or replace function public.is_representative() returns boolean language sql as $$
-      select coalesce(auth.jwt() ->> ''email'' in (
-        ''ruda@labstudio.com'',
-        ''rogi@labstudio.com'', 
-        ''cody@labstudio.com''
-      ), false)
-    $$';
-  end if;
-end
-$$;
 
 alter table public.yt_comment_bot enable row level security;
 drop policy if exists yt_comment_bot_representative_read on public.yt_comment_bot;
