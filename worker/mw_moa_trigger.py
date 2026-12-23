@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -384,6 +385,55 @@ def notion_page_summary(url, limit=1000):
         if not cursor:
             break
     return "\n".join(chunks)[:limit]
+
+
+def fetch_page_markdown(url, max_blocks=2000):
+    """노션 결과 페이지 전체 본문 — 페이지네이션 전체 블록을 이어 붙여 끝까지 읽는다(요약 상한으로 JSON 이 잘리지 않게)."""
+    page_id = page_id_from_url(url)
+    if not page_id:
+        return ""
+    chunks = []
+    cursor = None
+    for _ in range(int(max_blocks)):
+        path = f"/blocks/{page_id}/children?page_size=100"
+        if cursor:
+            path += "&start_cursor=" + urllib.parse.quote(str(cursor))
+        try:
+            data = _notion_call("GET", path)
+        except Exception as err:  # noqa: BLE001
+            log("WARN", f"노션 결과 페이지 읽기 실패: {str(err)[:120]}")
+            break
+        for block in (data or {}).get("results") or []:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type") or ""
+            payload = block.get(kind) if kind else {}
+            if not isinstance(payload, dict):
+                payload = {}
+            text = _rich_plain(payload.get("rich_text") or payload.get("title") or []).strip()
+            if not text and kind == "table_row":
+                text = " | ".join(_rich_plain(cell) for cell in (payload.get("cells") or [])).strip()
+            if kind == "code" and text:
+                chunks.append("```" + str(payload.get("language") or "") + "\n" + text + "\n```")
+            elif text:
+                chunks.append(text)
+            if block.get("has_children"):
+                try:
+                    cdata = _notion_call("GET", f"/blocks/{block.get('id')}/children?page_size=100")
+                    for cb in (cdata or {}).get("results") or []:
+                        ckind = (cb or {}).get("type") or ""
+                        cpayload = cb.get(ckind) or {}
+                        ctext = _rich_plain(cpayload.get("rich_text") or cpayload.get("title") or []).strip() if isinstance(cpayload, dict) else ""
+                        if ctext:
+                            chunks.append(ctext)
+                except Exception:  # noqa: BLE001
+                    pass
+        if not (data or {}).get("has_more"):
+            break
+        cursor = (data or {}).get("next_cursor")
+        if not cursor:
+            break
+    return "\n".join(chunks)
 
 
 # ---------------------------------------------------------------- GitHub moa-queue
