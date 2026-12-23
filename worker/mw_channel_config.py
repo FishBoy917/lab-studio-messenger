@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 
 CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
@@ -37,6 +38,53 @@ KO_COMMENT = {
     "disclosure_aliexpress": "※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.",
 }
 SHOP_COMMENT = {**KO_COMMENT, "title_prefix": "🛍️ "}
+
+# ---------------------------------------------------------------- 2026-12-24 CF: 상품 기준 전환 스위치(사입 ↔ 제휴)
+# 대표님 지시(2026-12-24 04:07): "아직 우리 채널이 수익화 기준이 아니기에 제휴 기준으로 변경" —
+# 코드에 박힌 국내(comma)=사입 전제를 환경변수 하나로 뒤집고, 수익화 기준 달성 뒤 같은 스위치로 되돌린다.
+COMMERCE_MODE_ENV = "COMMERCE_MODE"
+COMMERCE_MODES = ("resale", "affiliate")
+
+
+def commerce_mode() -> str:
+    """상품 기준 — env COMMERCE_MODE. 'affiliate'만 제휴, 그 밖(미설정 포함)은 현행 'resale'(배포만으로는 동작이 바뀌지 않는다)."""
+    val = str(os.environ.get(COMMERCE_MODE_ENV, "") or "").strip().lower()
+    return val if val in COMMERCE_MODES else "resale"
+
+
+def is_affiliate_mode() -> bool:
+    """제휴(affiliate) 기준인가 — 국내(comma)가 제휴로 전환된다."""
+    return commerce_mode() == "affiliate"
+
+
+def channel_is_resale(key_or_name: str = "") -> bool:
+    """이 채널이 지금 사입(resale) 기준인가 — 국내(comma)만 제휴 전환 대상, 직구(commafinds)는 원래 제휴."""
+    return channel_key(key_or_name) == "comma" and commerce_mode() == "resale"
+
+
+# 제휴 고지 문구 — 공정위 '경제적 이해관계 표시'(제목 또는 첫 부분). 판매처 주소로 플랫폼을 고른다.
+AFFILIATE_DISCLOSURE = {
+    "coupang": KO_COMMENT["disclosure"],
+    "aliexpress": KO_COMMENT["disclosure_aliexpress"],
+    "other": "※ 이 영상에는 제휴 링크가 포함되어 있으며, 구매 시 일정액의 수수료를 받습니다.",
+}
+
+
+def affiliate_platform(link: str = "") -> str:
+    """판매처 주소 → 제휴 플랫폼 키(coupang | aliexpress | other)."""
+    u = str(link or "").lower()
+    if "coupang" in u:
+        return "coupang"
+    if "aliexpress" in u or "s.click" in u:
+        return "aliexpress"
+    return "other"
+
+
+def affiliate_disclosure(link: str = "") -> str:
+    """제휴 상품 경제적 이해관계 고지 1줄 — 설명란 첫 줄·고정댓글·카피라이터 프롬프트 공용."""
+    return AFFILIATE_DISCLOSURE.get(affiliate_platform(link)) or AFFILIATE_DISCLOSURE["other"]
+
+
 SCENE_VISUAL = {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"}
 PRODUCT_VISUAL = {"kind": "product", "label": "실물 상품 사진/샘플",
                   "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"}
