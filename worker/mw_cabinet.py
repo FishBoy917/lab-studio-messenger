@@ -427,38 +427,41 @@ def row_to_job_fields(row, image_paths) -> dict:
 
 def image_candidates(urls) -> list[str]:
     """Generate image candidate URLs from original URLs by adding variants.
-    
-    Args:
-        urls: List of original image URLs
-        
-    Returns:
-        List of unique candidate URLs (original + variants)
+
+    2026-12-23 B2: 알리 /kf/ 썸네일·변환 꼬리(_220x220q75.jpg_.avif)를 떼어낸
+    원본 /kf/<id>.<ext> 를 최우선 후보로 두고(모든 URL 원본 먼저), 나머지는 뒤에 붙인다.
     """
-    candidates = set()
-    for url in urls:
+    primary, fallback, seen = [], [], set()
+
+    def _add(bucket, url):
+        if url and url not in seen:
+            seen.add(url)
+            bucket.append(url)
+
+    ali_re = re.compile(r"^(https?://[^/]+/kf/.+?\.(?:jpe?g|png|webp))([_?#].*)?$", re.IGNORECASE)
+    ali_bases = []
+    for url in urls:  # ① 알리 원본(/kf/<id>.<ext>) — 모든 URL 원본을 먼저
         if not url:
             continue
-        candidates.add(url)
-        
-        # Naver image variants (main_<n>/<id>(.N).jpg → .1.jpg~.5.jpg)
+        m = ali_re.match(url)
+        if m:
+            ali_bases.append(m.group(1))
+            _add(primary, m.group(1))
+    for base in ali_bases:  # ①-2 같은 stem의 다른 확장자(.png/.webp)
+        stem = re.sub(r"\.(?:jpe?g|png|webp)$", "", base, flags=re.IGNORECASE)
+        for ext in ("png", "webp"):
+            _add(primary, f"{stem}.{ext}")
+    for url in urls:  # ② 나머지(원본 URL·네이버 변형·확장자 없는 꼬리)
+        if not url:
+            continue
+        _add(fallback, url)
         if "main_" in url and ".jpg" in url:
             base = url.split(".jpg")[0]
             for n in range(1, 6):
-                candidates.add(f"{base}.{n}.jpg")
-        
-        # AliExpress variants (/kf/<id>_... → /kf/<id>.(jpg|png|webp))
-        if "/kf/" in url:
-            match = re.match(r"^(https?://[^/]+/kf/[^_]+?)(?:_|\.(?:jpe?g|png|webp)$)", url)
-            if match:
-                base = match.group(1)
-                for ext in ["jpg", "png", "webp"]:
-                    candidates.add(f"{base}.{ext}")
-        
-        # Remove .avif extension variants
-        if url.endswith(".avif"):
-            candidates.add(url.rsplit(".", 1)[0])
-    
-    return sorted(candidates)
+                _add(fallback, f"{base}.{n}.jpg")
+        if url.endswith(".avif") and not ali_re.match(url):
+            _add(fallback, url.rsplit(".", 1)[0])
+    return primary + fallback
 
 
 def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
