@@ -13,6 +13,7 @@ import os
 from datetime import datetime
 
 from mw_core import DB, KST, lit, log
+from mw_channel_config import commerce_mode
 
 TARGET_STOCK = 5              # 뮤즈 08:00 정기 입고 기준(대기 5건)과 동일 — 이 아래로 떨어졌을 때만 요청
 RESTOCK_QUIET_START = 480     # 08:00 KST — 매일 08:00 정기 입고(~09:00)와 겹치지 않게
@@ -100,12 +101,14 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
         rej_items = _items(rej_all)
         def_items = _items(def_all)
         requested_at = now.isoformat(timespec="seconds")
+        mode = commerce_mode()   # 2026-12-24 CF: 재입고 기준도 지금 상품 기준(사입/제휴)을 따른다
         payload = {
             "channel": channel, "channel_label": name, "date": today, "requested_at": requested_at,
             "stock": {"usable": usable, "ready": int(ch_stock.get("ready") or 0),
                       "duplicate": int(ch_stock.get("duplicate") or 0)},
             "target": TARGET_STOCK, "need": need,
             "rejected": rej_items, "deferred": def_items, "source": str(source or ""),
+            "commerce_mode": mode,
         }
         lines = [
             "[뮤즈 캐비넷 재입고 요청] " + name,
@@ -130,7 +133,18 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
             if len(def_all) > len(def_items):
                 lines.append(f"- … 외 {len(def_all) - len(def_items)}건 생략")
         lines.append("")
-        lines.append("요청: 위 탈락 사유와 현재 대기 재고를 확인해, 캐비넷에 대체품을 같은 통합 소싱 기준으로 소싱해 "
+        if mode == "affiliate":
+            lines.append("기준: 지금은 제휴(affiliate) 기준입니다 — 쿠팡 파트너스·올리브영·네이버 등 제휴 가능 상품, "
+                         "제휴 링크 발급이 확인된 상품만(판매처 주소에는 제휴 링크 또는 발급이 확인된 판매 페이지), "
+                         "원가(원·배송포함) 칸은 배송비 포함 실제 구매가, 마진율(%) 칸은 확인된 제휴 수수료율을 적고 "
+                         "상세 정보에 수수료율과 그 근거를 남겨 주세요. "
+                         "사입 전제(도매꾹 원가·최소구매수량·사입 마진 25~30%)는 적용하지 않습니다. "
+                         "제외 품목: 사입 불가 8분류는 제휴에서도 그대로 제외합니다(신선·냉동식품, 상온식품·음료, "
+                         "반려동물 사료·간식, 의약품·건기식, 주류·담배, 통관금지·위험물, KC인증·전열·유아, 파손·고위험 화장품).")
+        else:
+            lines.append("기준: 지금은 사입(resale) 기준입니다 — 도매꾹 원가(배송비 포함)·마진율 25~30% 이상·"
+                         "사입 불가 8분류 제외를 적용합니다.")
+        lines.append("요청: 위 탈락 사유와 현재 대기 재고를 확인해, 캐비넷에 대체품을 지금 적용 중인 상품 기준(위 기준 줄)으로 소싱해 "
                      "상태 '대기'로 입고해 주세요. 이미 탈락한 상품과 같은 상품은 30일 중복 규칙으로 다시 넣지 마세요.")
         lines.append("")
         lines.append(MARKER + " " + json.dumps(payload, ensure_ascii=False))
