@@ -1038,10 +1038,12 @@ def test_p4_producer_prompt_and_gate():
 
     def fake_cg_img(model, persona, prompt, paths, *a, **k):
         captured["vprompt"] = prompt
-        return json.dumps({"title": "무선 청소기", "scenes": [
-            {"text": "1번", "tts": "1번 장면입니다", "image_query": "q1", "image_prompt": "p1"},
-            {"text": "2번 구독", "tts": "2번 장면 어떤가요?", "image_query": "q2", "image_prompt": "p2"}]},
-            ensure_ascii=False)
+        return json.dumps({"title": "무선 청소기 2개 19,900원", "scenes": [
+            {"text": "2개 19,900원\n무선 청소기 끝", "tts": "2개, 1만 9,900원. 무선 청소기, 이걸로 끝납니다.", "image_query": "cordless vacuum", "image_prompt": "p1", "badge": "무선 청소기", "sub": "2개 세트", "head": "무선 청소기 끝", "deal": ""},
+            {"text": "가벼운 본체\n한 손으로 쓱", "tts": "가벼운 본체라 한 손으로 쓱 씁니다. 고른 이유는 무게예요.", "image_query": "light vacuum", "image_prompt": "p2", "badge": "가벼운 본체", "sub": "", "head": "한 손으로 쓱"},
+            {"text": "딱 하나 아쉬움\n배터리 30분", "tts": "딱 하나 아쉬운 점은 배터리가 30분이라는 것. 넓은 집엔 짧아요.", "image_query": "vacuum battery", "image_prompt": "p3", "head": "배터리 30분"},
+            {"text": "핵심은 가성비\n집 어디가 먼지인가요?", "tts": "2개 세트라 나눠 쓰기 좋아요. 우리 집, 어디가 먼지인가요? 구독과 좋아요 부탁드립니다.", "image_query": "vacuum home", "image_prompt": "p4", "head": "핵심은 가성비"},
+        ]}, ensure_ascii=False)
 
     ok2b = False
     src = ""
@@ -1058,7 +1060,9 @@ def test_p4_producer_prompt_and_gate():
             sc, src = P.compose_script(jobc, conf)
         vp = captured.get("vprompt") or ""
         ok2b = ("첫 장면은 다음 3초 훅으로 시작하라: 3초 훅!" in vp and "상품 사실: 판매가 19,900원" in vp
-                and "첫 3초 훅(그대로 또는 살려서): 3초 훅!" in vp and str(src).startswith("gemini-vision:"))
+                and "첫 3초 훅(그대로 또는 살려서): 3초 훅!" in vp and str(src).startswith("gemini-vision:")
+                and len(sc["scenes"]) == 4 and "딱 하나" in sc["scenes"][2]["text"]
+                and "구독과 좋아요" in sc["scenes"][3]["tts"])
     check("P4 _cabinet_facts·compose_script 훅/상품사실", ok2a and ok2b, f"f={f[:100]} src={src}")
 
     # ③ produce_video 라이트 게이트(shop_script_fit_check) — 첫 차단 재제작 / 반복 탈락 / unavailable transient
