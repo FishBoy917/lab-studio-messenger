@@ -23,7 +23,7 @@ import re
 from datetime import date, datetime
 
 from mw_core import KST, log
-from mw_channel_config import NEWS_LOCAL_EXCLUDE, NEWS_OFFICIAL_ONLY_KEYWORDS, PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping
+from mw_channel_config import NEWS_LOCAL_EXCLUDE, NEWS_OFFICIAL_ONLY_KEYWORDS, PRODUCT_CHANNELS, SHOP23_CHANNELS, VISUAL_POLICY, fit_criteria_text, is_shopping, news_visual_mode
 
 MEETING_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
@@ -208,6 +208,18 @@ def check_visual_assets(job: dict, conf: dict) -> dict:
         _txt = " ".join(str(job.get(k) or "") for k in ("topic", "memo", "description"))
         if not any(w in _txt for w in NEWS_LOCAL_EXCLUDE):
             card_required = True
+    if (news_visual_mode() == "card_only" and channel_key in ("lighthouse", "vector")
+            and str(job.get("publish_track") or "") != "shop23"):
+        # 2026-12-24 A안 — 뉴스 카드·인포그래픽 모드: 인물 실사 없이 자체 Pillow 뉴스 카드(＋공식 이미지)로 제작 → 시각 자료 게이트 통과
+        _cr = "뉴스 카드·인포그래픽(card_only) — 장면마다 자체 Pillow 뉴스 카드(사실·출처)로 제작"
+        if hit:
+            _cr += " · 확보 이미지 " + str(len(hit)) + "장"
+        if news_official:
+            _cr += " · 공식 출처 링크 확인"
+        return {"pass": True, "required_kind": required,
+                "label": "뉴스 카드·인포그래픽(자체 Pillow 카드 · 공식 이미지 포함)",
+                "reason": _cr, "found": images[:8], "auto_scene": False,
+                "news_official_link": news_official, "card_required": True, "card_only": True}
     passed = bool(hit) or auto_scene or bool(news_official) or bool(news_infographic) or card_required
     if passed:
         if hit:
@@ -499,6 +511,7 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
                         "label": visual["label"], "reason": visual["reason"],
                         "auto_scene": visual["auto_scene"],
                         "card_required": bool(visual.get("card_required")),
+                        "card_only": bool(visual.get("card_only")),
                         "found": [{"src": i["src"], "kind": i["kind"], "valid": i["valid"],
                                    "detail": i["detail"]} for i in (visual.get("found") or [])]}
     if not visual["pass"]:
