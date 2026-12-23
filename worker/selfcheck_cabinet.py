@@ -625,9 +625,137 @@ def test_checkout():
             t.join()
     okH = (state["peak"] == 1)
 
-    check("checkout", okA and okB and okB2 and okC and okD and okE and okF and okG and okH,
+    # I) 후보1 이미지 영구 오류 → 탈락 사유 기록 + 후보2 정상 · rejected 에 title·link 포함 · notified 1회
+    def dl_perm_p1(row, limit=4, fetch=None):
+        if row["page_id"] == "p1":
+            return {"ok": False, "transient": False, "paths": [],
+                    "reason": "이미지 주소 접속 불가 — 2장 모두 실패 (www.hdbucket.com: 도메인 없음(DNS 실패)) · 예: https://www.hdbucket.com/a.jpg"}
+        return DL_OK
+    resI, rejI, _, nI = _run([_row("p1", "돋보기안경 테스트"), _row("p2", "정상 상품")], download=dl_perm_p1)
+    okI = (resI["ok"] is True and resI["row"]["page_id"] == "p2"
+           and len(rejI) == 1 and rejI[0][0] == "p1" and "이미지 주소 접속 불가" in rejI[0][1]
+           and len(resI["rejected"]) == 1
+           and resI["rejected"][0].get("title") == "돋보기안경 테스트"
+           and resI["rejected"][0].get("link") == "https://example.com/p1"
+           and len(nI) == 1)
+
+    # J) 후보1 이미지 일시 오류 → 보류(상태 '대기' 유지 · mark_rejected 0) 후 후보2 정상
+    def dl_transient_p1(row, limit=4, fetch=None):
+        if row["page_id"] == "p1":
+            return {"ok": False, "transient": True, "paths": [],
+                    "reason": "이미지 다운로드 일시 오류 — 2장 모두 실패"}
+        return DL_OK
+    resJ, rejJ, _, nJ = _run([_row("p1", "일시 오류 상품"), _row("p2", "정상 상품")], download=dl_transient_p1)
+    okJ = (resJ["ok"] is True and resJ["row"]["page_id"] == "p2" and rejJ == []
+           and len(resJ["deferred"]) == 1 and resJ["deferred"][0]["page_id"] == "p1"
+           and resJ["deferred"][0]["stage"] == "images"
+           and resJ["deferred"][0].get("title") == "일시 오류 상품"
+           and len(nJ) == 1)
+
+    # K) 후보1 recheck transient → 보류(stage=recheck) · mark_rejected 0 · 후보2 정상
+    def recheck_transient_p1(row, tool=None, tolerance_pct=10):
+        if row["page_id"] == "p1":
+            return {"ok": False, "verdict": "transient", "reason": "가격·재고 확인 실패"}
+        return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
+    resK, rejK, _, nK = _run([_row("p1", "재확인 일시 상품"), _row("p2", "정상 상품")], recheck=recheck_transient_p1)
+    okK = (resK["ok"] is True and resK["row"]["page_id"] == "p2" and rejK == []
+           and len(resK["deferred"]) == 1 and resK["deferred"][0]["stage"] == "recheck"
+           and len(nK) == 1)
+
+    # L) 8후보 전부 일시 실패 → ok=False, reason="transient", deferred 6(상한) — 무한 루프 없음
+    candsL = [_row(f"q{i}", f"일시{i}") for i in range(8)]
+    resL, rejL, _, nL = _run(candsL, download=lambda row, limit=4, fetch=None: {"ok": False, "transient": True, "paths": [], "reason": "이미지 다운로드 일시 오류 — 2장 모두 실패"})
+    okL = (resL["ok"] is False and resL["reason"] == "transient" and rejL == [] and len(resL["deferred"]) == 6 and len(nL) == 1)
+
+    # M) 단일 정상(탈락 0) → _notify_restock 미호출(notified==[])
+    resM, rejM, _, nM = _run([_row("p2", "정상 상품")])
+    okM = (resM["ok"] is True and rejM == [] and resM["deferred"] == [] and nM == [])
+
+    # N) 후보1 다운로드 '1장 확보 + 1장 일시 실패' → 보류(deferred) · mark_rejected 0 · 후보2 정상
+    def dl_partial_p1(row, limit=4, fetch=None):
+        if row["page_id"] == "p1":
+            return {"ok": False, "transient": True, "paths": ["/tmp/cab-1.jpg"],
+                    "transient_failed": ["https://example.com/b.jpg"],
+                    "reason": "이미지 일부 일시 오류 — 1장 확보·1장 일시 실패(최소 2장)"}
+        return DL_OK
+    resN, rejN, _, nN = _run([_row("p1", "부분 일시 상품"), _row("p2", "정상 상품")], download=dl_partial_p1)
+    okN = (resN["ok"] is True and resN["row"]["page_id"] == "p2" and rejN == []
+           and resN["deferred"][0]["stage"] == "images" and "일부 일시 오류" in resN["deferred"][0]["reason"])
+
+    # O①) 후보1 품절 탈락 뒤 pick_ready 예외 → _done 경유(누적 rejected 유지 · reason=transient · notified 1회)
+    pick_calls = {"n": 0}
+    def pick_raise_after_first(channel, today=None, dups=None, exclude_ids=None):
+        pick_calls["n"] += 1
+        if pick_calls["n"] == 1:
+            return _row("p1", "품절 상품")
+        raise RuntimeError("pick boom")
+    notifiedO1 = []
+    def fake_notify_o1(ch, rej=None, dfr=None, td=None):
+        notifiedO1.append((ch, list(rej or []), list(dfr or [])))
+    def rej_p1_o(row, tool=None, tolerance_pct=10):
+        return {"ok": False, "verdict": "out_of_stock", "reason": "품절 — 판매처 페이지에서 품절 확인"}
+    with patch.object(C, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+         patch.object(C, "pick_ready", pick_raise_after_first), \
+         patch.object(C, "recheck_price_stock", rej_p1_o), \
+         patch.object(C, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
+         patch.object(C, "mark_rejected"), \
+         patch.object(C, "_notify_restock", fake_notify_o1):
+        resO1 = C.checkout("comma", today)
+    okO1 = (resO1["ok"] is False and resO1["reason"] == "transient" and len(resO1["rejected"]) == 1
+            and len(notifiedO1) == 1)
+
+    # O②) recent_duplicates 예외(바깥 except) → _done 경유(rejected·deferred 키 존재 · notified 1회)
+    notifiedO2 = []
+    def fake_notify_o2(ch, rej=None, dfr=None, td=None):
+        notifiedO2.append((ch, list(rej or []), list(dfr or [])))
+    def dups_raise(today=None, days=30):
+        raise RuntimeError("dups boom")
+    with patch.object(C, "recent_duplicates", dups_raise), \
+         patch.object(C, "_notify_restock", fake_notify_o2):
+        resO2 = C.checkout("comma", today)
+    okO2 = (resO2["ok"] is False and resO2["reason"] == "transient"
+            and "rejected" in resO2 and "deferred" in resO2 and len(notifiedO2) == 1)
+
+    # P) 보류 WARN — 보류가 생기면 표준출력에 'WARN: 캐비넷 출고 보류 — {상품명}' 1줄
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _run([_row("p1", "보류 경고 상품"), _row("p2", "정상 상품")], download=dl_transient_p1)
+    warn_lines = [ln for ln in buf.getvalue().splitlines() if "WARN: 캐비넷 출고 보류" in ln]
+    okP = (len(warn_lines) == 1 and "보류 경고 상품" in warn_lines[0])
+
+    # Q) _notify_restock 은 _CHECKOUT_LOCK 밖에서 불린다 — 다른 스레드가 락 획득 성공 · return _done(result) 들여쓰기 4칸
+    import inspect
+    lock_free = []
+    def fake_notify_q(ch, rej=None, dfr=None, td=None):
+        got = {"v": None}
+        def probe():
+            ok_lock = C._CHECKOUT_LOCK.acquire(timeout=0.3)
+            if ok_lock:
+                C._CHECKOUT_LOCK.release()
+            got["v"] = ok_lock
+        th = threading.Thread(target=probe)
+        th.start()
+        th.join()
+        lock_free.append(got["v"])
+    with patch.object(C, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+         patch.object(C, "pick_ready", _pick([_row("p1", "보류 경고 상품"), _row("p2", "정상 상품")])), \
+         patch.object(C, "recheck_price_stock", _ok_recheck), \
+         patch.object(C, "download_images", dl_transient_p1), \
+         patch.object(C, "mark_rejected"), \
+         patch.object(C, "_notify_restock", fake_notify_q):
+        resQ = C.checkout("comma", today)
+    src_q = inspect.getsource(C.checkout)
+    okQ = (len(lock_free) == 1 and lock_free[0] is True and resQ["ok"] is True
+           and "\n    return _done(result)" in src_q
+           and "\n        return _done(result)" not in src_q)
+
+    check("checkout", okA and okB and okB2 and okC and okD and okE and okF and okG and okH
+          and okI and okJ and okK and okL and okM and okN and okO1 and okO2 and okP and okQ,
           f"A={resA['ok']} rejA={rejA} B={resB} B2={resB2.get('row')} C={resC.get('reason')} rejC={rejC} "
-          f"D={resD.get('reason')} E={resE['ok']} F={resF.get('reason')} G={resG.get('row')} H={state}")
+          f"D={resD.get('reason')} E={resE['ok']} F={resF.get('reason')} G={resG.get('row')} H={state} "
+          f"I={okI} J={okJ} K={okK} L={okL} M={okM} N={okN} O1={okO1} O2={okO2} P={okP} Q={okQ}")
 
 def test_cabinet_mode():
     """12. cabinet_mode() 미설정→False, 1→True, 0→False"""
