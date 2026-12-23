@@ -744,6 +744,12 @@ def start_loop(db: DB) -> None:
     except Exception as error:
         log("WARN", f"모아 트리거 스레드를 붙이지 못했습니다(루틴은 계속): {error}")
 
+    try:   # 2026-12-24 N12 — 비쇼핑 뉴스 2채널 인물 사진 풀 자동 생성 루프(PHOTO_POOL_PAUSED 기본 0=켜짐 · 개발 모드면 쉼)
+        import mw_photo_pool
+        mw_photo_pool.start_loop(db)
+    except Exception as error:
+        log("WARN", f"사진 풀 스레드를 붙이지 못했습니다(루틴은 계속): {error}")
+
 
 if __name__ == "__main__":  # 단독 점검: python mw_routines.py [--once] [--slot <slot_key>] [--dry]
     import argparse
