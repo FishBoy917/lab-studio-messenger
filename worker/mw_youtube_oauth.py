@@ -40,7 +40,12 @@ SCOPES = [
 
 
 class YouTubeOAuthError(RuntimeError):
-    """자격증명·API 오류. 메시지에 비밀값은 넣지 않는다."""
+    """자격증명·API 오류. 메시지에 비밀값은 넣지 않는다. code=HTTP코드, reason=YouTube reason."""
+
+    def __init__(self, message: str, code: int = 0, reason: str = ""):
+        super().__init__(message)
+        self.code = int(code or 0)
+        self.reason = str(reason or "")
 
 
 def oauth_file() -> Path:
@@ -166,6 +171,19 @@ def _error_summary(error: urllib.error.HTTPError) -> str:
         return ""
 
 
+def _error_reason(error: urllib.error.HTTPError) -> tuple[str, str]:
+    """HTTPError → (YouTube reason, 짧은 요약). 예: ('quotaExceeded', 'quotaExceeded — …')."""
+    try:
+        data = json.loads(error.read().decode("utf-8", "replace"))
+        err = data.get("error") or {}
+        errs = err.get("errors") or []
+        reason = str((errs[0].get("reason") if errs else "") or err.get("status") or "")
+        msg = str((errs[0].get("message") if errs else "") or err.get("message") or "")
+        return reason[:80], (f"{reason} — {msg[:160]}" if msg else reason[:200])
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
 def _get_json(url: str, token: str, what: str) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
     try:
@@ -287,3 +305,38 @@ def insert_comment(access_token: str, video_id: str, text: str) -> str:
     except Exception as error:  # noqa: BLE001
         raise YouTubeOAuthError(f"commentThreads.insert 요청 실패: {type(error).__name__}") from None
     return str(out.get("id") or "")
+
+
+def insert_reply(access_token: str, parent_id: str, text: str) -> str:
+    """comments.insert — 최상위 댓글(parent_id)에 채널 이름으로 답글 1개. (쿼터 50 unit)"""
+    parent_id = str(parent_id or "").strip()
+    if not parent_id:
+        raise YouTubeOAuthError("comments.insert 취소: parent_id 없음", code=0, reason="invalid_parent")
+    url = API + "comments?part=snippet"
+    body = json.dumps({"snippet": {"parentId": parent_id,
+                                   "textOriginal": str(text or "")[:9000]}}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Authorization": "Bearer " + access_token,
+        "Content-Type": "application/json; charset=UTF-8",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            out = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        reason, detail = _error_reason(error)
+        raise YouTubeOAuthError(f"comments.insert 실패: HTTP {error.code} {detail}",
+                                code=error.code, reason=reason) from None
+    except Exception as error:  # noqa: BLE001
+        raise YouTubeOAuthError(f"comments.insert 요청 실패: {type(error).__name__}",
+                                code=0, reason="network") from None
+    return str(out.get("id") or "")
+
+
+def invalidate_token_cache(channel: str = "", account: str = "") -> None:
+    """401 등 토큰 오류 시 캐시 키를 지워 다음 get_access_token 이 새 토큰을 받게 한다 (TASK-086 보완 3)."""
+    ch = str(channel or "").strip()
+    acc = str(account or "").strip()
+    if ch:
+        _token_cache.pop(f"ch:{ch}", None)
+    if acc:
+        _token_cache.pop(acc, None)
