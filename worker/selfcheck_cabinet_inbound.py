@@ -189,54 +189,80 @@ def test_10_parse_shipping_regression():
 
 
 def test_11_recheck_price_stock_commafinds():
-    """11. recheck_price_stock commafinds — 마진 25% 검사 제외"""
+    """11. recheck_price_stock commafinds — 마진 25% 검사 제외(실제 래퍼 모양)"""
     row = {"title": "테스트 직구", "link": "https://ko.aliexpress.com/item/1005007065929168.html",
            "price": 14076, "cost": 14076, "channel": "commafinds"}
 
-    def make_tool(data):
+    def make_tool(price_krw):
         def _tool(name, params):
             if name == "aliexpress_product":
-                return data
+                return {"ok": True, "tool": "aliexpress_product",
+                        "data": {"title": "테스트 직구", "price_krw": price_krw, "price": price_krw,
+                                 "currency": "KRW", "url": row["link"], "images": []},
+                        "error": None, "needs_login": False, "elapsed_s": 0.1}
             return None
         return _tool
 
-    r_ok = C.recheck_price_stock(row, tool=make_tool({"price_krw": 14076, "stock_status": "판매중"}))
-    r_up = C.recheck_price_stock(row, tool=make_tool({"price_krw": 16000, "stock_status": "판매중"}))
-    r_dn = C.recheck_price_stock(row, tool=make_tool({"price_krw": 13000, "stock_status": "판매중"}))
-    r_out = C.recheck_price_stock(row, tool=make_tool({"price_krw": 14076, "stock_status": "품절"}))
+    def tool_fail(name, params):
+        if name == "aliexpress_product":
+            return {"ok": False, "tool": "aliexpress_product", "data": None,
+                    "error": "timeout", "needs_login": False, "elapsed_s": 0.1}
+        return None
+
+    r_ok = C.recheck_price_stock(row, tool=make_tool(14076))
+    r_up = C.recheck_price_stock(row, tool=make_tool(16000))
+    r_dn = C.recheck_price_stock(row, tool=make_tool(13000))
+    r_fail = C.recheck_price_stock(row, tool=tool_fail)
     ok = (r_ok.get("ok") is True and r_ok.get("verdict") == "ok"
           and r_up.get("verdict") == "price_changed" and "가격 변동" in (r_up.get("reason") or "")
           and r_dn.get("ok") is True and r_dn.get("observed_price") == 13000
-          and r_out.get("verdict") == "out_of_stock")
+          and r_fail.get("ok") is False and r_fail.get("verdict") == "transient")
     check("recheck_price_stock commafinds", ok,
-          f"ok={r_ok.get('verdict')} up={r_up.get('verdict')}/{r_up.get('reason')} dn={r_dn.get('verdict')} out={r_out.get('verdict')}")
+          f"ok={r_ok.get('verdict')} up={r_up.get('verdict')}/{r_up.get('reason')} dn={r_dn.get('verdict')} fail={r_fail.get('verdict')}")
 
 
 def test_12_recheck_price_stock_comma_regression():
-    """12. recheck_price_stock comma 회귀 — 마진 25% 미만 유지"""
+    """12. recheck_price_stock comma 회귀 — 마진 25% 미만 유지 + 품절 text 마커 + uncertain 통과"""
     row = {"title": "테스트 상품", "link": "https://example.com/product",
            "price": 10000, "cost": 8200, "channel": "comma"}
     row2 = {"title": "테스트 상품", "link": "https://example.com/product",
             "price": 10000, "cost": 6000, "channel": "comma"}
 
-    def tool_9500(name, params):
-        if name == "naver_shopping_search":
-            return {"results": [{"title": "테스트 상품", "link": "https://example.com/product",
-                                 "price": 9500, "stock_status": "판매중"}]}
-        return None
+    def wrap(tool, data):
+        return {"ok": True, "tool": tool, "data": data, "error": None, "needs_login": False, "elapsed_s": 0.1}
 
-    def tool_10000(name, params):
-        if name == "naver_shopping_search":
-            return {"results": [{"title": "테스트 상품", "link": "https://example.com/product",
-                                 "price": 10000, "stock_status": "판매중"}]}
-        return None
+    def item(price):
+        return {"title": "테스트 상품", "link": "https://example.com/product", "price": price,
+                "prices": [price], "shipping_fee": 0, "rating": None, "review_count": None,
+                "purchase_count": None, "image_url": ""}
 
-    r_low = C.recheck_price_stock(row, tool=tool_9500)
-    r_ok = C.recheck_price_stock(row2, tool=tool_10000)
+    def tool_with(price):
+        def _tool(name, params):
+            if name == "naver_shopping_search":
+                return wrap(name, {"keyword": "테스트 상품", "items": [item(price)], "checked_at": "2026-12-23T11:50:00"})
+            return None
+        return _tool
+
+    def tool_page(text):
+        def _tool(name, params):
+            if name == "naver_shopping_search":
+                return wrap(name, {"keyword": "테스트 상품", "items": [], "checked_at": "2026-12-23T11:50:00"})
+            if name == "fetch_page":
+                return wrap(name, {"url": "https://example.com/product", "title": "테스트 상품", "text": text, "images": []})
+            return None
+        return _tool
+
+    r_low = C.recheck_price_stock(row, tool=tool_with(9500))
+    r_ok = C.recheck_price_stock(row2, tool=tool_with(10000))
+    r_out = C.recheck_price_stock(row, tool=tool_page("이 상품은 현재 품절입니다."))
+    r_unc = C.recheck_price_stock(row, tool=tool_page("상품 상세 안내"))
     ok = (r_low.get("verdict") == "price_changed" and "마진율 25% 미만" in (r_low.get("reason") or "")
-          and r_ok.get("ok") is True)
+          and r_ok.get("ok") is True
+          and r_out.get("verdict") == "out_of_stock"
+          and r_unc.get("ok") is True and r_unc.get("verdict") == "ok"
+          and r_unc.get("match_confidence") == "uncertain")
     check("recheck_price_stock comma 회귀", ok,
-          f"low={r_low.get('verdict')}/{r_low.get('reason')} ok={r_ok.get('verdict')}")
+          f"low={r_low.get('verdict')}/{r_low.get('reason')} ok={r_ok.get('verdict')} out={r_out.get('verdict')} unc={r_unc.get('verdict')}/{r_unc.get('match_confidence')}")
 
 
 def test_13_one_copy_and_row_to_job_fields():
