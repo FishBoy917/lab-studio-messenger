@@ -66,6 +66,14 @@ _EVICT_SQL = (
     "order by created_at limit 20"
 )
 
+# 2026-12-24 N5a — 뉴스 전용 인계([MUSE_NEWS]) 감지 창 120분(60분 TTL + 늦은 답 기록 여유). 15분 창이면 60분 시점에 timeout 을 못 본다.
+_NEWS_SQL = (
+    "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
+    "from public.tasks where assignee='모아' and status in ('pending','in_progress') "
+    "and description like '%[MUSE_NEWS]%' and created_at>now()-interval '120 minutes' "
+    "order by created_at limit 20"
+)
+
 
 # 2026-12-22 대표님 확정 단일 기준 — 뮤즈는 '판매 가능성'만 평가하고 고정 카테고리·사입 불가 8분류·실측 완비는 집 서버가 1차 필터링한다.
 _SOURCING_CRITERIA = (
@@ -491,8 +499,17 @@ def fetch_evict_tasks(db):
     return _q_rows(db, _EVICT_SQL)
 
 
+def fetch_news_tasks(db):
+    return _q_rows(db, _NEWS_SQL)
+
+
 def _on_evict():
     return _env("EVICT_FEEDBACK_ENABLED", "0").lower() in ("1", "true", "yes", "on")
+
+
+def _on_news():
+    """[MUSE_NEWS] 뉴스 자료 인계 — CABINET_MODE·소싱 게이트와 무관하게 상시 감지(기본 켜짐)."""
+    return _env("MOA_TRIGGER_ON_NEWS", "1").lower() not in ("0", "false", "no", "off")
 
 
 # ---------------------------------------------------------------- 상태 파일
@@ -502,13 +519,14 @@ def _state_path():
 
 def _load_state():
     path = _state_path()
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except (OSError, ValueError):
-            pass
+    for cand in (path, path.with_name(path.name + ".bak")):
+        if cand.exists():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except (OSError, ValueError):
+                continue
     return {}
 
 
@@ -519,12 +537,24 @@ def _trim_seen(state):
 
 
 def _save_state(state):
+    """상태 파일 원자적 쓰기 — .tmp → flush·fsync → os.replace, 직전본은 .bak 으로 보존(손상 시 복구)."""
     _trim_seen(state)
     path = _state_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as fp:
+            fp.write(json.dumps(state, ensure_ascii=False, indent=1))
+            fp.flush()
+            try:
+                os.fsync(fp.fileno())
+            except OSError:
+                pass
+        if path.exists():
+            try:
+                path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
+            except OSError:
+                pass
         os.replace(tmp, path)
     except OSError as err:
         log("WARN", f"moa_trigger 상태 저장 실패: {str(err)[:120]}")
@@ -1976,6 +2006,15 @@ def _register_new(db, candidate, now, dry, reserved, seen, result):
         entry["recalled"] = False
         entry["evict_fail"] = 0
         entry["apply_fail"] = 0
+    if candidate["kind"] == "news":
+        entry["ready_at"] = None
+        entry["recalled"] = False
+        entry["body_hash"] = ""
+        entry["row_status"] = ""
+        entry["channel"] = candidate.get("channel") or ""
+        entry["topic"] = candidate.get("topic") or ""
+        entry["run_date"] = candidate.get("run_date") or ""
+        entry["handoff"] = candidate.get("handoff") or {}
     if reused:
         entry["reused"] = True
     seen[key] = entry
@@ -2021,6 +2060,11 @@ def process_once(db, now=None, dry=False):
                 item = _src_payload(row, now, db)
                 if item:
                     candidates.append(item)
+        if _on_news():   # news 는 CABINET_MODE·소싱 게이트와 무관 — 상시 감지
+            for row in fetch_news_tasks(db) or []:
+                item = _news_payload(row, now)
+                if item:
+                    candidates.append(item)
         if _on_review():
             for row in fetch_review_tasks(db) or []:
                 item = _review_payload(row, now)
@@ -2044,6 +2088,7 @@ def process_once(db, now=None, dry=False):
             "queue_owner": bool(state.get("queue_owner")), "actions": [],
             "evict_completed": [], "evict_timeout": [], "evict_invalid": [],
             "evict_apply_error": [], "evict_late": [], "evict_recalled": [], "evict_swept": [],
+            "news_slot": [], "news_skipped": [], "news_late": [], "news_recalled": [], "news_swept": [],
         }
 
         if not state.get("baseline_done"):
