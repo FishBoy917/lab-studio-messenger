@@ -1705,7 +1705,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         log("WARN", f"A1 장면 중복 검사 오류 {video_id[:8]}: {str(error)[:120]}")
 
     mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
-                                                                  pre_images=custom_pre or None)
+                                                                  pre_images=custom_pre or None, job=job)
     job["bgm_used"] = bgm_used
     job["images_meta"] = images
     duration = ffprobe_duration(mp4)
@@ -1735,7 +1735,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 rate_pct = new_pct
                 mp4, draft_json, render_out, bgm_used, images = render_video(
                      script, conf, video_id, conf.get("label") or channel_name, rate_override=f"{rate_pct:+d}%",
-                     pre_images=custom_pre or None)
+                     pre_images=custom_pre or None, job=job)
                 job["bgm_used"] = bgm_used
                 job["images_meta"] = images
                 duration = ffprobe_duration(mp4)
@@ -1753,7 +1753,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             script["chart_type"] = job["chart_type"]
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
         mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
-                                                                      pre_images=custom_pre or None)
+                                                                      pre_images=custom_pre or None, job=job)
         job["bgm_used"] = bgm_used
         job["images_meta"] = images
         duration = ffprobe_duration(mp4)
