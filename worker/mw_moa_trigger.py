@@ -2121,6 +2121,132 @@ def _news_skip(db, entry, reason, now, result, url=""):
     result["actions"].append({"type": "news_skipped", "key": entry.get("key"), "reason": str(reason)[:120]})
 
 
+def _news_handle_result(db, key, entry, url, page, now, result, row_status="완료"):
+    """결과 페이지 본문 → parse_result → mw_news_handoff.handle_result(검증·보정·슬롯 등록)."""
+    try:
+        from mw_news_handoff import parse_result, handle_result
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"mw_news_handoff 불러오기 실패: {str(err)[:120]}")
+        return
+    payload = parse_result(page)
+    if payload is None:
+        if row_status == "완료":
+            _news_skip(db, entry, "invalid_result: JSON 없음", now, result, url=url)
+        return
+    try:
+        verdict, out = handle_result(db, entry, payload, url, now)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"뉴스 결과 처리 오류 {key}: {str(err)[:160]}")
+        return
+    if verdict == "ok":
+        entry["state"] = "slot"
+        entry["news_slot_key"] = str(out or "")
+        entry["slot_date"] = now.date().isoformat()
+        entry["result_url"] = url
+        entry["notified"] = True
+        entry["done_at"] = _iso(now)
+        result["completed"].append(key)
+        result["news_slot"].append(key)
+        result["actions"].append({"type": "news_slot", "key": key, "slot_key": out})
+        return
+    reason = str(out or "")
+    if row_status == "완료" or reason.startswith("muse_reject"):
+        _news_skip(db, entry, "invalid_result: " + reason[:160], now, result, url=url)
+    # 보조(대기·진행 중) 형식 미달 → skip 확정 없이 다음 폴링(마감까지 안 되면 timeout skipped)
+
+
+def _news_open_tick(db, key, entry, row, now, result, dry):
+    """kind=news 미완료 엔트리 1건 — 20분 재호출 1회 · ready_at 마감 경계 · 해시 안정 회수 · 60분 timeout."""
+    deadline = _parse_dt(entry.get("deadline_at"))
+    if not deadline:
+        sent0 = _parse_dt(entry.get("sent_at"))
+        deadline = sent0 + timedelta(minutes=_NEWS_TTL_MIN) if sent0 else now + timedelta(minutes=_NEWS_TTL_MIN)
+    poll_sec = _news_poll_seconds()
+    status, url = "", ""
+    if row is not None:
+        texts = _row_texts(row)
+        status = texts[2].strip() if len(texts) > 2 else ""
+        url = _extract_url(texts[5].strip() if len(texts) > 5 else "")
+    handoff = entry.get("handoff") if isinstance(entry.get("handoff"), dict) else {}
+    src = handoff.get("source") if isinstance(handoff.get("source"), dict) else {}
+    bad_links = {str(src.get("url") or "").strip(), str(src.get("official_url") or "").strip()} - {""}
+
+    # ① 20분 무응답 1회 재호출 — 노션 댓글 + (moa-queue 가 0일 때만) 재신호
+    sent = _parse_dt(entry.get("sent_at"))
+    if not entry.get("recalled") and sent and now >= sent + timedelta(minutes=_NEWS_RECALL_MIN):
+        if dry:
+            result["actions"].append({"type": "news_recall_plan", "key": key})
+        else:
+            try:
+                _notion_comment(entry.get("block_id"),
+                                f"⏰ 리마인드 — {entry.get('task_no')} 아직 대기 중입니다. 60분 마감까지 40분 남았습니다.")
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"뉴스 리마인드 댓글 실패: {str(err)[:120]}")
+            try:
+                if github_get_queue() == "0":     # 1이면 no-op — 1→0→1 토글 금지
+                    github_put_queue("1")
+            except Exception as err:  # noqa: BLE001
+                log("WARN", f"뉴스 리마인드 큐 푸시 실패: {str(err)[:120]}")
+            entry["row_status"] = status
+            entry["recalled"] = True
+            entry["recalled_at"] = _iso(now)
+            result["news_recalled"].append(key)
+            result["actions"].append({"type": "news_recall", "key": key, "row_status": status})
+
+    # ② 1차 조건 관측 → ready_at 기록 (마감을 넘긴 관측은 deadline_at 뒤 1 tick 이내의 첫 폴링만 인정)
+    primary = False
+    assist_page = ""
+    if status == "완료" and url and url not in bad_links:
+        primary = True
+    elif status in ("대기", "진행 중") and url and url not in bad_links:
+        try:
+            assist_page = fetch_page_markdown(url)
+        except Exception:  # noqa: BLE001
+            assist_page = ""
+        try:
+            from mw_news_handoff import parse_result
+            obj = parse_result(assist_page) or {}
+        except Exception:  # noqa: BLE001
+            obj = {}
+        if str(obj.get("task_id") or "") == str(entry.get("task_id") or ""):
+            primary = True
+    if primary and not entry.get("ready_at"):
+        if now <= deadline + timedelta(seconds=poll_sec):
+            entry["ready_at"] = _iso(now)
+            result["actions"].append({"type": "news_ready", "key": key, "at": _iso(now)})
+
+    # ③ 회수 — 결과 페이지 전체 본문 해시가 연속 2회 폴링(≥15초) 동일할 때만
+    if primary and url:
+        try:
+            page = assist_page or fetch_page_markdown(url)
+        except Exception as err:  # noqa: BLE001
+            log("WARN", f"뉴스 결과 페이지 읽기 실패: {str(err)[:120]}")
+            page = ""
+        if page:
+            stable, _h = _news_check_stable(entry, now, page)
+            if stable:
+                if dry:
+                    result["actions"].append({"type": "news_complete_plan", "key": key, "url": url})
+                else:
+                    _news_handle_result(db, key, entry, url, page, now, result, status)
+                return
+
+    # ④ ready_at 없이 마감을 넘김 → timeout skipped
+    if not entry.get("ready_at") and now >= deadline:
+        if dry:
+            result["actions"].append({"type": "news_timeout_plan", "key": key})
+        else:
+            _news_skip(db, entry, "timeout", now, result, url=url)
+        return
+    # ⑤ ready_at 이 있는데 해시 안정이 ready_at + 10분까지 확인되지 않음 → invalid_result(unstable_page)
+    ready_at = _parse_dt(entry.get("ready_at"))
+    if ready_at and now >= ready_at + timedelta(minutes=10):
+        if dry:
+            result["actions"].append({"type": "news_unstable_plan", "key": key})
+        else:
+            _news_skip(db, entry, "invalid_result: unstable_page", now, result, url=url)
+
+
 def process_once(db, now=None, dry=False):
     if not _notion_token():
         return {"disabled": True, "dry": bool(dry)}
