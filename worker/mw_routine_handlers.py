@@ -1409,12 +1409,12 @@ def handle_news(ctx: dict) -> dict:
         max_per_run, enabled_map = NEWS_MAX_PER_RUN_DEFAULT, None
     if isinstance(enabled_map, dict):
         parsed = [p for p in parsed if enabled_map.get(p["channel"], True)]
-    selected, meeting_results, offered = None, [], 0
+    selected, meeting_results, offered = None, [], {}
     for cand in parsed:
         ch = cand["channel"]
-        if offered >= 2:
-            break
-        offered += 1
+        if int(offered.get(ch) or 0) >= 2:   # 채널별 최대 2건 시도 — 한 채널이 막혀도 반대 채널 후보를 시도한다
+            continue
+        offered[ch] = int(offered.get(ch) or 0) + 1
         conf = get_channel(ch)          # B1: 전체 채널 설정(타겟·image.queries 포함)
         mentions = sum(1 for it in fresh.values() if _news_topic_similar(it["title"], cand["topic"]))
         traffic = _news_traffic(db, cand, conf, now, mentions=mentions)
@@ -1424,13 +1424,15 @@ def handle_news(ctx: dict) -> dict:
                                     "reasons": [traffic.get("reason") or "traffic_low"]})
             _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
             continue
+        _msrc = cand.get("source") if isinstance(cand.get("source"), dict) else {}
         job = {"channel": ch, "channel_name": conf["name"], "topic": cand["topic"], "memo": cand["reason"],
                "link": traffic.get("official_source") or traffic.get("article_url") or cand.get("source_url") or cand.get("link") or "",
                "news_issue": True, "source": "news",
                "news_infographic": bool(traffic.get("needs_infographic")),
-               "news_source_name": traffic.get("source_name") or "",
-               "news_source_date": traffic.get("source_date") or "",
-               "article_url": traffic.get("article_url") or ""}
+               "news_source_name": traffic.get("source_name") or cand.get("source_name") or _msrc.get("name") or "",
+               "news_source_date": traffic.get("source_date") or _msrc.get("date") or "",
+               "article_url": traffic.get("article_url") or cand.get("source_url") or _msrc.get("url") or "",
+               "news_keywords": cand.get("keywords") or [], "news_facts": cand.get("facts") or []}
         try:
             res = run_production_meeting(db, job, conf, now.date())
         except Exception as error:  # noqa: BLE001
@@ -1439,8 +1441,23 @@ def handle_news(ctx: dict) -> dict:
         meeting_results.append({"channel": ch, "topic": cand["topic"][:120], "result": res.get("result"),
                                 "reasons": (res.get("reasons") or [])[:3]})
         if res.get("result") == "pass":
+            _art_summary = ""
+            for _it in fresh.values():
+                if _it.get("article_text") and _news_topic_similar(_it["title"], cand["topic"]):
+                    _art_summary = str(_it.get("article_text") or "")
+                    break
+            if not _art_summary:
+                _art_summary = " / ".join(cand.get("facts") or [])[:1500]
             selected = {"channel": ch, "conf": conf, "topic": cand["topic"], "reason": cand["reason"],
-                        "link": job["link"], "traffic": traffic}
+                        "link": job["link"], "traffic": traffic, "keywords": cand.get("keywords") or [],
+                        "facts": cand.get("facts") or [], "article_summary": _art_summary[:1500],
+                        "source": {"name": _msrc.get("name") or job.get("news_source_name") or "",
+                                   "date": _msrc.get("date") or job.get("news_source_date") or run_date,
+                                   "time": _msrc.get("time") or "",
+                                   "url": _msrc.get("url") or job.get("article_url") or "",
+                                   "official_url": _msrc.get("official_url") or traffic.get("official_source") or "",
+                                   "official_image_url": _msrc.get("official_image_url") or ""},
+                        "meeting": res}
             break
         _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
 
