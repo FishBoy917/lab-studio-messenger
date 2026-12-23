@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """mw_pillow_chart.py — 눈깜빡 체감형 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-22 v3)
 
-· 체감형 템플릿 8종(15초 응시 → 잔상/착시 체험 → 결과 확인): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) ·
-  cafe_wall(카페 월) · hering(헤링) · muller_lyer(뮐러-라이어) · ebbinghaus(에빙하우스) · checker_shadow(체커 그림자) · ponzo(폰조)
+· 체감형 템플릿 14종(15초 응시 → 잔상/착시 체험 → 결과 확인): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) ·
+  cafe_wall(카페 월) · hering(헤링) · muller_lyer(뮐러-라이어) · ebbinghaus(에빙하우스) · checker_shadow(체커 그림자) · ponzo(폰조) ·
+  hermann_grid(허먼 격자) · scintillating_grid(섬광 격자) · zollner(촐너) · poggendorff(포겐도르프) · kanizsa_triangle(카니자 삼각형) · jastrow(야스트로우)
   (약한 도형 frazer_spiral·necker_cube·penrose_triangle 은 CHARTS 레거시로만 남기고 활성 풀에서 제외)
 · 3컷 구성: generate_chart = 2컷 응시 도표(전체·정중앙 응시점) · generate_chart_zoom(cut=1) = 1컷 훅 도표(0.94배)
   · generate_chart_zoom(cut=2) = 3컷 결과 확인 화면(템플릿별 결과 화면 + 십자·점) · cut=3 = 0.82배(레거시)
@@ -25,7 +26,7 @@ INK = (28, 30, 36)
 ACCENT = (226, 120, 40)
 ACCENT2 = (58, 116, 196)
 LIGHT = (248, 248, 248)
-TEMPLATE_VERSION = "2026-12-22.v3"
+TEMPLATE_VERSION = "2026-12-24.v4"
 
 
 def _lum(rgb, alpha):
@@ -703,8 +704,55 @@ CHARTS.update({
         "prompt_hint": "cafe wall illusion, offset rows of black and white bricks with gray mortar lines that look slanted",
     },
 })
+# 2026-12-24 v4(대표님 「2편 폐기 + 전체 이력 제외·도표 확장(8→14종) 의뢰」): 신규 6종을 더해 활성 도표를 14종으로.
+# 신규 6종 = hermann_grid(허먼 격자) · scintillating_grid(섬광 격자) · zollner(촐너) ·
+#            poggendorff(포겐도르프) · kanizsa_triangle(카니자 삼각형) · jastrow(야스트로우)
+CHARTS.update({
+    "hermann_grid": {
+        "defaults": {"cols": 5, "rows": 5, "square": 132, "gap": 48, "top_y": 330, "fix_r": 22},
+        "draw": _draw_hermann_grid, "result": _draw_result_hermann_grid,
+        "answer": "교차점의 회색 점은 실제로 없습니다 — 흰 길이 십자로 만날 뿐입니다.",
+        "prompt_hint": "hermann grid illusion, black squares separated by white crossroads, faint gray dots appear at intersections",
+    },
+    "scintillating_grid": {
+        "defaults": {"cols": 5, "rows": 5, "square": 132, "line_w": 30, "dot_r": 15, "top_y": 330, "fix_r": 22},
+        "draw": _draw_scintillating_grid, "result": _draw_result_scintillating_grid,
+        "answer": "교차점의 점은 계속 흰색입니다 — 까맣게 반짝이는 점은 착시입니다.",
+        "prompt_hint": "scintillating grid illusion, dark squares with gray lines and white dots at intersections where dark flashes appear",
+    },
+    "zollner": {
+        "defaults": {"rows": 5, "row_gap": 135, "top_y": 520, "x0": 150, "x1": 930, "line_w": 12,
+                     "hatch_len": 50, "hatch_gap": 62, "hatch_angle_deg": 45, "fix_r": 22},
+        "draw": _draw_zollner, "result": _draw_result_zollner,
+        "answer": "빗금을 걷어 내면 가로선 다섯은 모두 평행한 직선입니다.",
+        "prompt_hint": "zollner illusion, parallel horizontal lines with alternating diagonal hatch marks that appear tilted",
+    },
+    "poggendorff": {
+        "defaults": {"band_x0": 480, "band_x1": 600, "band_y0": 430, "band_y1": 1250,
+                     "line_x0": 120, "line_y0": 1150, "line_x1": 960, "line_y1": 530, "line_w": 12, "fix_r": 22},
+        "draw": _draw_poggendorff, "result": _draw_result_poggendorff,
+        "answer": "막대 뒤로 이어진 두 사선은 하나의 곧은 직선입니다.",
+        "prompt_hint": "poggendorff illusion, a diagonal line interrupted by a vertical band, the two segments look misaligned",
+    },
+    "kanizsa_triangle": {
+        "defaults": {"disc_r": 105, "cut_half_deg": 30, "top": [540, 570], "left": [285, 1110],
+                     "right": [795, 1110], "fix_r": 22},
+        "draw": _draw_kanizsa_triangle, "result": _draw_result_kanizsa_triangle,
+        "answer": "밝은 삼각형은 그려지지 않았습니다 — 잘린 검은 원 세 개가 만든 착시입니다.",
+        "prompt_hint": "kanizsa triangle illusion, three black pac-man discs with wedge cuts pointing inward forming an illusory bright triangle",
+    },
+    "jastrow": {
+        "defaults": {"r_in": 120, "r_out": 300, "span_deg": 120, "center_y_top": 500, "gap": 0, "fix_r": 22},
+        "draw": _draw_jastrow, "result": _draw_result_jastrow,
+        "answer": "위아래 두 곡면 조각은 같은 크기(안쪽 120px·바깥 300px·각도 120도)입니다.",
+        "prompt_hint": "jastrow illusion, two identical curved ring sectors stacked one above the other, the lower one looks bigger",
+    },
+})
+
 ACTIVE_CHARTS = ("afterimage", "motion_aftereffect", "cafe_wall",
-                  "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo")
+                  "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo",
+                  "hermann_grid", "scintillating_grid", "zollner", "poggendorff",
+                  "kanizsa_triangle", "jastrow")
 
 CHART_HINTS = (
     ("afterimage", ("afterimage", "after-image", "after image", "잔상", "보색", "flag", "heart", "깃발", "하트")),
@@ -715,6 +763,12 @@ CHART_HINTS = (
     ("ebbinghaus", ("ebbinghaus", "에빙하우스", "surround", "원 크기", "둘레 원")),
     ("checker_shadow", ("checker shadow", "checkerboard", "checker", "체커", "체크무늬", "그림자", "shadow", "same gray", "같은 회색")),
     ("ponzo", ("ponzo", "폰조", "railway", "기찻길", "철로", "perspective", "원근")),
+    ("hermann_grid", ("hermann", "허먼 격자", "허만 격자")),
+    ("scintillating_grid", ("scintillating", "섬광 격자", "섬광격자")),
+    ("zollner", ("zollner", "촐너", "쫄너", "빗금")),
+    ("poggendorff", ("poggendorff", "포겐도르프", "포겐돌프")),
+    ("kanizsa_triangle", ("kanizsa", "카니자", "팩맨")),
+    ("jastrow", ("jastrow", "야스트로")),
 )
 
 
@@ -723,15 +777,25 @@ def chart_types() -> list:
 
 
 def pick_chart(topic: str = "", memo: str = "", seed: int = 0, exclude=()) -> str:
-    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 8종만. 힌트→seed→afterimage 폴백.
-    2026-12-22: exclude — 최근 편에서 이미 쓴 종류(최대 5편)는 빼고 고른다."""
+    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 14종만.
+    2026-12-24: exclude 는 '전체 공개 이력에서 이미 쓴 종류'를 최신 사용 순(맨 앞=가장 최근)으로 넘긴다.
+      · 아직 안 쓴 종류가 있으면 그 안에서만 고른다 — seed 로 `random.Random(seed).randrange` 균등 선택
+        (기존 `pool[seed % len(pool)]` 은 해시 seed 가 0, 1, 2… 로 몰리면 늘 맨 앞만 뽑혀 편중됐다).
+      · 전 종을 다 썼으면 LRU — exclude 의 맨 뒤(가장 오래 안 쓴 종류)부터 순환한다.
+      · 힌트(topic·memo 키워드)는 아직 안 쓴 종류일 때만 쓴다.
+    """
     skip = {str(x) for x in (exclude or ()) if str(x) in ACTIVE_CHARTS}
     text = (str(topic or "") + " " + str(memo or "")).lower()
     for key, words in CHART_HINTS:
         if key in ACTIVE_CHARTS and key not in skip and any(w in text for w in words):
             return key
-    pool = [k for k in ACTIVE_CHARTS if k not in skip] or list(ACTIVE_CHARTS)
-    return pool[int(seed or 0) % len(pool)]
+    pool = [k for k in ACTIVE_CHARTS if k not in skip]
+    if pool:
+        return pool[random.Random(int(seed or 0)).randrange(len(pool))]
+    lru = [str(x) for x in reversed(list(exclude or ())) if str(x) in ACTIVE_CHARTS]
+    if lru:
+        return lru[0]
+    return ACTIVE_CHARTS[0]
 
 
 # 2026-12-21: 체감형 도표는 화면 정중앙(응시점 540,960) 좌표로 직접 그린다 — 상단 이동(_shift_up) 제거
