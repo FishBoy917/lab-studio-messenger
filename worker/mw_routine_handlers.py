@@ -1144,6 +1144,11 @@ NEWS_ARTICLE_TEXT_MAX = 1400
 NEWS_ARTICLE_FETCH_MAX = 6
 
 
+def _news_handoff_enabled() -> bool:
+    """뉴스 → 뮤즈 핸드오프 기능 스위치(기본 0). 1이 아니면 [MUSE_NEWS] 인계를 만들지 않는다."""
+    return os.environ.get("NEWS_HANDOFF_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _news_article_text(url: str, timeout: int = 15) -> str:
     """원문 기사 URL → 제목·요약(og:description)·본문 앞 NEWS_ARTICLE_TEXT_MAX자 텍스트(실패 시 '')."""
     url = str(url or "").strip()
@@ -1461,70 +1466,91 @@ def handle_news(ctx: dict) -> dict:
             break
         _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
 
-    # ④ 폴백 — 판독 후보가 없을 때 상시 주제 풀에서 1건 → 제작회의 → 대기열(최근 7일 중복 제외, 교차검수 반영)
+    # ④ 폴백 주제 서버 자체 제작 폐지(v4 확정) — 판독 후보 0건이면 그 회차는 skipped 로 마감한다.
     used_fallback = ""
-    if not selected and not parsed:
-        for ch in ("vector", "lighthouse"):
-            for fb_topic in (FALLBACK_TOPICS.get(ch) or []):
-                if _news_duplicate(topic_state, fb_topic, ch):
-                    continue
-                conf = get_channel(ch)
-                job = {"channel": ch, "channel_name": conf["name"], "topic": fb_topic,
-                       "memo": "폴백 주제 풀(뉴스 후보 0건)", "link": "", "news_issue": True, "source": "news_fallback"}
-                try:
-                    fb_res = run_production_meeting(db, job, conf, now.date())
-                except Exception as error:  # noqa: BLE001
-                    log("WARN", f"폴백 제작회의 실패: {str(error)[:120]}")
-                    continue
-                meeting_results.append({"channel": ch, "topic": fb_topic[:120], "result": fb_res.get("result"),
-                                        "reasons": (fb_res.get("reasons") or [])[:3]})
-                if fb_res.get("result") == "pass":
-                    selected = {"channel": ch, "conf": conf, "topic": fb_topic,
-                                "reason": "폴백 주제 풀(뉴스 후보 0건)", "link": "", "traffic": {}}
-                    used_fallback = f"{ch}:{fb_topic}"
-                    break
-                _news_record_topic(topic_state, fb_topic, ch, "blocked", run_date)
-            if selected and used_fallback:
-                break
-
     passed = 0
+    handoff_task_id = ""
+
     if selected and max_per_run >= 1:
         conf = selected["conf"]
-        title = f"[영상제작] {conf['name']} — {selected['topic']}"
-        exists = db.q(f"select 1 from public.tasks where status in ('pending','in_progress') and title = {lit(title)}")
-        if not (isinstance(exists, list) and exists):
-            desc = ("[뉴스 이슈 → 제작회의 통과]\n사유: " + str(selected["reason"])[:200] + "\n"
-                    + ("출처: " + str(selected["link"])[:300] + "\n" if selected.get("link") else "")
-                    + "주제 고정(뉴스 이슈) — 주제·소재 교체 금지\n"
-                    + "트래픽: " + json.dumps(selected.get("traffic") or {}, ensure_ascii=False)[:300])
-            db.q("insert into public.tasks (title, description, status, assignee, created_by) values ("
-                 f"{lit(title)}, {lit(desc)}, 'pending', '루다', "
-                 "(select representative_user_id from app_private.settings where singleton=true))")
-            passed += 1
-        _news_record_topic(topic_state, selected["topic"], selected["channel"], "queued", run_date)
+        if not _news_handoff_enabled():
+            used_fallback = "flag_off"   # 기능 스위치 OFF(기본) — [MUSE_NEWS] 없이 조용히 종료(알림 0)
+        else:
+            ch_name = conf["name"]
+            title = f"[뮤즈 뉴스] {ch_name} — {selected['topic']}"
+            dup = db.q(
+                "select 1 from public.tasks where assignee='모아' and status in ('pending','in_progress') "
+                "and description like '%[MUSE_NEWS]%' and title = " + lit(title) + " limit 1")
+            if isinstance(dup, list) and dup:
+                used_fallback = "handoff_dup"   # 같은 채널·주제 인계가 이미 대기 중
+            else:
+                handoff = {
+                    "slot_key": str(ctx.get("slot_key") or ""),
+                    "run_date": run_date,
+                    "channel": selected["channel"],
+                    "channel_name": ch_name,
+                    "topic": selected["topic"],
+                    "keywords": selected.get("keywords") or [],
+                    "facts": selected.get("facts") or [],
+                    "article_summary": str(selected.get("article_summary") or "")[:1500],
+                    "source": selected.get("source") or {},
+                    "reason": str(selected.get("reason") or "")[:200],
+                    "deadline_at": "notion_row_sent_at+60",
+                    "template_version": 4,
+                    "meeting": selected.get("meeting") or {},
+                }
+                try:
+                    rows = db.q(
+                        "insert into public.tasks (title, description, status, assignee, created_by) values ("
+                        + lit(title) + ", " + lit("[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False)) + ", 'pending', '모아', "
+                        "(select representative_user_id from app_private.settings where singleton=true)) returning id::text as id")
+                    handoff_task_id = str((rows or [{}])[0].get("id") or "") if isinstance(rows, list) else ""
+                except Exception as error:  # noqa: BLE001
+                    log("WARN", f"뮤즈 뉴스 인계 태스크 생성 실패: {str(error)[:160]}")
+                    handoff_task_id = ""
+                if handoff_task_id:
+                    handoff["task_id"] = handoff_task_id
+                    try:
+                        db.q("update public.tasks set description = "
+                             + lit("[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False))
+                             + " where id = " + lit(handoff_task_id) + "::uuid")
+                    except Exception as error:  # noqa: BLE001
+                        log("WARN", f"뮤즈 뉴스 인계 JSON 갱신 실패: {str(error)[:160]}")
+                    passed += 1
+                    _news_record_topic(topic_state, selected["topic"], selected["channel"], "queued", run_date)
+                else:
+                    used_fallback = "handoff_error"
     _save_news_topics(topic_state)
 
     blocked = sum(1 for r in meeting_results if r.get("result") == "blocked")
     try:
-        tail = f" — 선정: {selected['topic'][:60]}" if selected else ""
-        fb = f" · 폴백 후보: {used_fallback}" if used_fallback else ""
-        insert_reply(db, "ruda",
-                     f"📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines)[:300] +
-                     f"  (제작회의 통과 {passed}건 → 제작 대기열 / 차단 {blocked}건{tail}{fb})", None)
+        if used_fallback == "flag_off":
+            pass   # 스위치 OFF — 조용히 종료(알림 0 · 기록만)
+        elif passed:
+            insert_reply(db, "ruda",
+                         f"📰 [뉴스 이슈] {selected['conf']['name']} — {selected['topic'][:60]} → 뮤즈 인계"
+                         f" (제작회의 통과 · 60분 마감) · 차단 {blocked}건", None)
+        else:
+            tail = f" — 선정: {selected['topic'][:60]}" if selected else ""
+            fb = f" · 인계 {used_fallback}" if used_fallback else ""
+            insert_reply(db, "ruda",
+                         f"📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines)[:300] +
+                         f"  (뮤즈 인계 0건 · 차단 {blocked}건{tail}{fb})", None)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
     if fresh:   # 다음 회차 수집 하한 — 이번 회차 성공 시각 이후 새로 올라온 기사만 가져온다.
         _save_json(last_run_path, {"last_run_at": now.isoformat()})
     note = (f"신규 후보 {len(fresh)}건 · 필터 제외 {len(dropped)}건 · 판독 {len(urgent_lines)}건 — "
             + " / ".join(urgent_lines)[:300])
-    if not passed:
-        note = (note + " · 제작 대기열 0건 — 건너뜀")[:1500]
-    elif not urgent_lines and selected:
-        note = (note + " · 폴백 선정: " + str(selected.get("topic") or "")[:80])[:1500]
+    if used_fallback == "flag_off":
+        note = (note + " · flag_off — 뉴스 핸드오프 스위치 꺼짐(NEWS_HANDOFF_ENABLED=0) — 건너뜀")[:1500]
+    elif not passed:
+        note = (note + " · 뮤즈 인계 0건 — 건너뜀")[:1500]
     return {"status": "done" if passed else "skipped", "note": note, "link": "",
             "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
                          "meeting": meeting_results, "selected": (selected or {}).get("topic", ""),
-                         "fallback": used_fallback, "model": model, "items": items}}
+                         "fallback": used_fallback, "model": model, "items": items,
+                         "handoff_task_id": handoff_task_id}}
 
 
 # ================================================================ ⑦ 유튜브 노하우 탐사
