@@ -342,6 +342,129 @@ def test_sourcing_raw_material():
     check("sourcing desc raw kept",
           "그대로 사용" in p3["instruction"] and '"price": 1000' in p3["instruction"] and not mock_q.called)
 
+def test_evict_recall_20min():
+    """25. 20분 경과 → 댓글 1회 + 큐 0일 때만 1 푸시(1이면 no-op) · recalled=true"""
+    now = datetime(2026, 12, 23, 13, 0, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(now=now, sent_min=25, deadline_min=35)}}
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "_notion_comment") as mock_comment, \
+         patch.object(M, "github_get_queue", return_value="0"), \
+         patch.object(M, "github_put_queue") as mock_put, \
+         patch.object(M, "insert_reply") as mock_reply, \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        res = M.process_once(EvictDB(), now=now, dry=False)
+        e = state["seen"]["evict:ev1"]
+        check("evict: recall comment once", mock_comment.call_count == 1
+              and mock_comment.call_args[0][0] == "b-ev1" and "리마인드" in mock_comment.call_args[0][1])
+        check("evict: recall queue push 0→1", mock_put.call_count == 1 and mock_put.call_args[0][0] == "1")
+        check("evict: recalled flag", e.get("recalled") is True and res.get("evict_recalled") == ["evict:ev1"])
+        M.process_once(EvictDB(), now=now + timedelta(minutes=1), dry=False)
+        check("evict: recall no duplicate", mock_comment.call_count == 1 and mock_reply.call_count == 0)
+    state2 = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(now=now, sent_min=25, deadline_min=35)}}
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state2), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "_notion_comment") as mock_comment2, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue") as mock_put2, \
+         patch.object(M, "insert_reply"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        M.process_once(EvictDB(), now=now, dry=False)
+        check("evict: recall queue already 1 → no put", mock_put2.call_count == 0
+              and state2["seen"]["evict:ev1"].get("recalled") is True and mock_comment2.call_count == 1)
+
+
+def test_evict_timeout_60():
+    """26. 60분 경과 → timeout · 알림 1회 · 새 버전 0 · 지시문·마감 칸에 deadline_at 명시"""
+    now = datetime(2026, 12, 23, 13, 40, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(now=now, sent_min=65, deadline_min=-5, recalled=True)}}
+    db = EvictDB(task_desc=_evict_desc())
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(G, "apply_muse_result") as mock_apply, \
+         patch.object(M, "insert_reply") as mock_reply, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        res = M.process_once(db, now=now, dry=False)
+        e = state["seen"]["evict:ev1"]
+        check("evict: timeout state", e.get("state") == "timeout" and e.get("verdict") == "timeout"
+              and res.get("evict_timeout") == ["evict:ev1"] and res.get("timeouts") == ["evict:ev1"], str(e)[:200])
+        check("evict: timeout reply once", mock_reply.call_count == 1 and "지연" in mock_reply.call_args[0][2])
+        check("evict: timeout evidence", any('"verdict": "timeout"' in s for s in db.sqls))
+        check("evict: timeout no version", not mock_apply.called)
+    cand = M._evict_payload(_evict_task_row("ev1"), datetime(2026, 12, 23, 12, 35, tzinfo=M.KST))
+    check("evict: deadline in cell+instruction", "마감 13:35 KST" in cand["deadline"]
+          and "[마감] 2026-12-23 13:35 KST" in cand["instruction"], str(cand["deadline"]))
+
+
+def test_evict_late_reply():
+    """27. 타임아웃 뒤 완료 → late_reply 기록만(새 버전 0 · 알림 0)"""
+    now = datetime(2026, 12, 23, 14, 0, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(
+        now=now, sent_min=85, deadline_min=-25, state="timeout", notified=True, recalled=True)}}
+    db = EvictDB(task_desc=_evict_desc())
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[_evict_done_row()]), \
+         patch.object(G, "apply_muse_result") as mock_apply, \
+         patch.object(M, "insert_reply") as mock_reply, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        res = M.process_once(db, now=now, dry=False)
+        e = state["seen"]["evict:ev1"]
+        check("evict: late recorded", e.get("late_recorded") is True and res.get("evict_late") == ["evict:ev1"],
+              str(res)[:200])
+        check("evict: late evidence patch", any("schedule_runs" in s and "evict_muse" in s and "'late'" in s
+                                                for s in db.sqls))
+        check("evict: late no version no reply", not mock_apply.called and mock_reply.call_count == 0)
+        res2 = M.process_once(db, now=now + timedelta(minutes=1), dry=False)
+        check("evict: late recorded once", res2.get("evict_late") == [])
+
+
+def test_evict_sweep_undetected():
+    """28. 180분 초과 미감지 → sweep_evict_undetected 1회 정리(completed undetected_expired + 알림 1회)"""
+    now = datetime(2026, 12, 23, 13, 0, tzinfo=M.KST)
+    db = EvictDB()
+    db.evict_pending = [{"id": "ev-old", "title": "[퇴출 평가] 2026-12-23 — D+3 퇴출 1편 (가끔,상추)",
+                         "description": _evict_desc(), "status": "pending", "created_at": "2026-12-23T09:00:00+09:00"}]
+    with patch.object(M, "insert_reply") as mock_reply:
+        swept = M.sweep_evict_undetected(db, now)
+    check("evict: sweep completes", swept == ["ev-old"]
+          and any("update public.tasks set status = 'completed'" in s for s in db.sqls)
+          and any("undetected_expired" in s for s in db.sqls), str(swept))
+    check("evict: sweep notifies once", mock_reply.call_count == 1 and "미감지" in mock_reply.call_args[0][2])
+    db2 = EvictDB()
+    db2.evict_pending = [{"id": "ev-new", "title": "t", "description": _evict_desc(), "status": "pending",
+                          "created_at": "2026-12-23T11:00:00+09:00"}]
+    with patch.object(M, "insert_reply") as mr2:
+        check("evict: sweep skips fresh", M.sweep_evict_undetected(db2, now) == [] and mr2.call_count == 0)
+
+
 def test_cabinet_mode_gate():
     """19. CABINET_MODE 가드 — _on_sourcing/_on_review · process_once([SOURCING_TASK] 차단, [MUSE_REVIEW] 유지)"""
     old = os.environ.pop("CABINET_MODE", None)
@@ -640,6 +763,15 @@ def main():
         test_review_evidence,
         test_sourcing_raw_material,
         test_cabinet_mode_gate,
+        test_evict_registration,
+        test_evict_reuse_row,
+        test_evict_completion,
+        test_evict_invalid_retries,
+        test_evict_apply_error,
+        test_evict_recall_20min,
+        test_evict_timeout_60,
+        test_evict_late_reply,
+        test_evict_sweep_undetected,
     ]
 
     for test in tests:
