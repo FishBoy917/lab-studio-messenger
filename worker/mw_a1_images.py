@@ -560,6 +560,8 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
             continue
         if str(rec.get("source") or "") == "chart" and str(rec.get("match") or "") == "verified":
             continue
+        if rec.get("pool_verified") and str(rec.get("match") or "") == "verified":
+            continue   # 자동 승인 사진 풀(N12 Vision 4문항 통과분) — 적재 시 이미 검수 통과
         if not rec.get("path"):
             rec["match"] = "none"
             continue
@@ -808,6 +810,10 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
         except OSError:
             pass
         return results
+    # ---- 2026-12-24 N8a: 뮤즈 scene_shots 가 있으면 뉴스 2채널 혼합 배치(shot 별 분기 · 자동 승인 사진 풀 우선) ----
+    if isinstance(script.get("scene_shots"), list) and script.get("scene_shots") and scenes \
+            and str((conf or {}).get("key") or "") in ("lighthouse", "vector"):
+        return _ensure_news_scene_images(script, conf, video_id, topic, outdir, manifest_path, log_fn)
     # ---- 2026-12-21: 등대지기 뉴스 — 공식 포스터 대신 기사 사실 + 출처 표기 Pillow 인포그래픽 ----
     news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else None
     if str((conf or {}).get("key") or "") == "lighthouse" and (news_src or script.get("card_required")) and scenes:
