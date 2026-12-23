@@ -910,7 +910,8 @@ def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
 
 
 def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
-                 rate_override: str | None = None, pre_images: list | None = None) -> tuple[Path, Path, str, str, list]:
+                 rate_override: str | None = None, pre_images: list | None = None,
+                 job: dict | None = None) -> tuple[Path, Path, str, str, list]:
     """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt).
 
     2026-12-19: 장면마다 실사/시각 이미지 1장 확보(mw_a1_images) → script_json.scenes[].image 로 전달.
@@ -951,6 +952,15 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         "lufs": conf.get("lufs"),      # 채널 LUFS 목표 (등대·벡터·눈깜빡 -16 / 쉼표·가끔 -15)
         "scenes": scenes_out,
     }
+    _cfmt = (conf.get("comma_format") or {}) if conf["key"] in COMMA_FORMAT_CHANNELS else {}
+    if _cfmt:
+        script_json["style"] = _cfmt.get("style") or "comma"
+        script_json["pitch"] = conf.get("pitch") or ""
+        script_json["pad"] = _cfmt.get("pad")
+        script_json["tail"] = _cfmt.get("tail")
+        script_json["motion_zoom"] = _cfmt.get("motion_zoom")
+        script_json["footer"] = comma_footer(job or {}, conf)
+        script_json["cta"] = comma_cta(job or {}, conf)
     draft_json = DRAFT_DIR / f"{video_id}.json"
     draft_json.write_text(json.dumps(script_json, ensure_ascii=False, indent=1), encoding="utf-8")
     draft_mp4 = DRAFT_DIR / f"{video_id}.mp4"
@@ -1561,6 +1571,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 job["pre_images"] = _kept
         except Exception as _err:  # noqa: BLE001
             log("WARN", f"A1 실사 컷 중복 제거 건너뜀: {str(_err)[:120]}")
+    if conf["key"] in COMMA_FORMAT_CHANNELS and custom_pre:
+        custom_pre = _comma_scene_images(custom_pre)   # 4구간 ↔ 사진 2~4장 순환(4장 1:1)
     mandatory_line = str(job.get("mandatory_line") or "").strip()
     if str(job.get("extra_hint") or "").strip():
         extra_hint = (extra_hint + " / " if extra_hint else "") + str(job.get("extra_hint")).strip()
