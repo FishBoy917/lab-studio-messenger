@@ -1238,6 +1238,84 @@ def _evict_recall_due(entry, now):
     return bool(sent and now >= sent + timedelta(minutes=_EVICT_RECALL_MIN))
 
 
+def _complete_evict_task(db, task_uuid, details):
+    """원 public.tasks 행을 completed 로 + task_events 기록(한 SQL, pending/in_progress 만)."""
+    if not task_uuid:
+        return None
+    sql = (
+        "with before as (select id, status from public.tasks where id = " + lit(task_uuid) + "::uuid "
+        "and status in ('pending','in_progress'))"
+        ", upd as (update public.tasks set status = 'completed', updated_at = now() "
+        "where id in (select id from before) returning id)"
+        ", ev as (insert into public.task_events (task_id, event_type, from_status, to_status, actor_type, actor_id, details) "
+        "select b.id, 'status_changed', b.status, 'completed', 'agent', "
+        "(select id from public.agents where agent_key = 'moa'), "
+        + lit(json.dumps(details, ensure_ascii=False)) + "::jsonb "
+        "from before b join upd u on u.id = b.id returning task_id"
+        ") select task_id::text as id from ev"
+    )
+    try:
+        return db.q(sql)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"퇴출 평가 태스크 완료 기록 실패 {str(task_uuid)[:8]}: {str(err)[:140]}")
+        return None
+
+
+def _patch_ledger_evidence(db, run_date, muse):
+    """schedule_runs(night-ledger-0400) evidence.evict_muse 기록 — 없으면 0행(조용히 넘어감)."""
+    rd = str(run_date or "").strip()
+    if not rd:
+        return None
+    patch = json.dumps({"evict_muse": muse}, ensure_ascii=False)
+    sql = ("update public.schedule_runs set evidence = coalesce(evidence,'{}'::jsonb) || "
+           + lit(patch) + "::jsonb where slot_key='night-ledger-0400' and run_date=" + lit(rd) + "::date and attempt=1")
+    try:
+        return db.q(sql)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"퇴출 평가 evidence 기록 실패: {str(err)[:140]}")
+        return None
+
+
+def _patch_ledger_evidence_late(db, run_date, url, now):
+    """타임아웃 뒤 늦은 답 — evidence.evict_muse.late 에만 기록(새 버전 0 · 알림 0)."""
+    rd = str(run_date or "").strip()
+    if not rd:
+        return None
+    late = json.dumps({"result_url": str(url or ""), "at": _iso(now)}, ensure_ascii=False)
+    sql = ("update public.schedule_runs set evidence = coalesce(evidence,'{}'::jsonb) || jsonb_build_object("
+           "'evict_muse', coalesce(evidence->'evict_muse','{}'::jsonb) || jsonb_build_object('late', "
+           + lit(late) + "::jsonb)) where slot_key='night-ledger-0400' and run_date=" + lit(rd) + "::date and attempt=1")
+    try:
+        return db.q(sql)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"퇴출 평가 늦은 답 기록 실패: {str(err)[:140]}")
+        return None
+
+
+def _evict_success_muse(entry, applied, url, now):
+    """apply_muse_result 반환 → evidence.evict_muse 요약 dict."""
+    applied = applied if isinstance(applied, dict) else {}
+    versions = {}
+    for ch, info in (applied.get("channels") or {}).items():
+        if isinstance(info, dict) and int(info.get("version") or 0) > 0:
+            versions[str(ch)] = int(info.get("version") or 0)
+    verdict = "ok" if versions else "no_change"
+    return {
+        "verdict": verdict,
+        "task_id": str(entry.get("task_id") or ""),
+        "task_no": str(entry.get("task_no") or ""),
+        "run_date": str(entry.get("run_date") or ""),
+        "result_url": str(url or ""),
+        "at": _iso(now),
+        "version_applied": versions,
+        "no_change": list(applied.get("no_change") or []),
+        "channels": applied.get("channels") or {},
+        "edit_candidates": list(applied.get("edit_candidates") or []),
+        "dropped": list(applied.get("dropped") or []),
+        "muse_diagnosis": list(applied.get("muse_diagnosis") or []),
+    }
+
+
 def _task_no(rows, reserved):
     number = allocate_task_no(rows, reserved)
     return number, f"TASK-{number:03d}"
