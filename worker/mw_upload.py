@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 import json
-from mw_channel_config import CHANNEL_CONFIG, short_name
+from mw_channel_config import CHANNEL_CONFIG, affiliate_disclosure, commerce_mode, short_name
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -96,6 +96,9 @@ def build_upload_payload(row: dict) -> dict:
     if shop23:
         # 12-17 기획 — 대가성 고지 3중 중 '설명란 첫 줄'(공정위 지침: 제목/첫 부분 표시)
         desc_lines = [SHOP23_DISCLOSURE, ""] + desc_lines
+    elif is_cabinet_affiliate(row):
+        # 2026-12-24 CF: 캐비넷 제휴 상품(국내·직구) — 공정위 '제목 또는 첫 부분' 표기에 따라 설명란 첫 줄에 경제적 이해관계 고지
+        desc_lines = [affiliate_disclosure(link), ""] + desc_lines
     # 2026-12-19: 장면 사진 라이선스 표기(CC BY/BY-SA 등은 저작자·라이선스 명시) — meta.images[].credit
     credits: list[str] = []
     for item in ((row.get("meta") or {}) or {}).get("images") or []:
@@ -151,10 +154,39 @@ def validate_payload(payload: dict, english: bool = False) -> list[str]:
     return errors
 
 
+def _cabinet_mode_of(row: dict) -> str:
+    """행의 캐비넷 상품 기준 — 제작 시점 스냅샷(meta.cabinet.detail.commerce_mode) 우선, 없으면 지금 스위치."""
+    r = row if isinstance(row, dict) else {}
+    m = r.get("meta")
+    m = m if isinstance(m, dict) else {}
+    cab = m.get("cabinet")
+    detail = cab.get("detail") if isinstance(cab, dict) else None
+    raw = detail.get("commerce_mode") if isinstance(detail, dict) else ""
+    snap = str(raw or "").strip().lower()
+    return snap or commerce_mode()
+
+
 def is_resale_row(row: dict) -> bool:
-    """사입(캐비넷 국내 · comma) 상품 — 제휴(인포크·대가성 고지) 문구를 쓰지 않는다."""
-    m = (row or {}).get("meta") or {}
-    return str((row or {}).get("channel") or "").strip() == "comma" and bool(m.get("cabinet"))
+    """사입(캐비넷 국내 · comma · 사입 모드) 상품 — 제휴(인포크·대가성 고지) 문구를 쓰지 않는다.
+
+    2026-12-24 CF: COMMERCE_MODE=affiliate 면 캐비넷 국내도 제휴다(스냅샷이 있으면 그 값 우선).
+    """
+    r = row if isinstance(row, dict) else {}
+    m = r.get("meta")
+    m = m if isinstance(m, dict) else {}
+    cab = m.get("cabinet")
+    if str(r.get("channel") or "").strip() != "comma" or not isinstance(cab, dict) or not cab:
+        return False
+    return _cabinet_mode_of(row) != "affiliate"
+
+
+def is_cabinet_affiliate(row: dict) -> bool:
+    """캐비넷 제휴 상품 행(국내·직구) — 설명란 첫 줄·고정댓글에 제휴 고지 문구를 붙인다."""
+    r = row if isinstance(row, dict) else {}
+    m = r.get("meta")
+    m = m if isinstance(m, dict) else {}
+    cab = m.get("cabinet")
+    return isinstance(cab, dict) and bool(cab) and not is_resale_row(row)
 
 
 def build_pinned_comment(row: dict) -> str:
@@ -169,7 +201,8 @@ def build_pinned_comment(row: dict) -> str:
         tail = meta["pinned"]["resale_tail"] if is_resale_row(row) else meta["pinned"]["shopping_tail"]
     else:
         tail = meta["pinned"]["info_tail"]
-    return f"📌 {title}\n{tail}" + (f"\n{link}" if link else "")
+    disclosure = ("\n" + affiliate_disclosure(link)) if (meta["shopping"] and is_cabinet_affiliate(row)) else ""
+    return f"📌 {title}\n{tail}{disclosure}" + (f"\n{link}" if link else "")
 
 
 def build_pinned_for_upload(row: dict) -> tuple[str, str]:
