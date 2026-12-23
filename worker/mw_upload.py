@@ -175,6 +175,8 @@ def build_pinned_comment(row: dict) -> str:
 def build_pinned_for_upload(row: dict) -> tuple[str, str]:
     """고정댓글 문구 — 홍보팀 카피라이터(mw_sns: Groq→Gemini) 작성, 실패·부적합 시 기본 템플릿 폴백. (문구, 라벨)"""
     template = build_pinned_comment(row)
+    if bool((row.get("meta") or {}).get("news_issue")):
+        return template, "template"   # 2026-12-24 N7 — 뉴스 경로는 카피라이터 LLM 금지(제목 + 출처 링크 고정 템플릿)
     meta = _meta(row.get("channel"))
     meta_d = row.get("meta") or {}
     data = {"channel": str(row.get("channel") or ""), "channel_name": meta.get("name") or "",
