@@ -1316,6 +1316,134 @@ def _evict_success_muse(entry, applied, url, now):
     }
 
 
+def _handle_evict_completion(db, key, entry, url, now, result, dry):
+    """kind=evict 완료 회수 — 결과 페이지 전체(20,000자) 읽기 → JSON → apply_muse_result.
+
+    실패 단위 구분: 읽기·파싱·검증(invalid) = evict_fail, DB 적용 예외 = apply_fail (각 최대 3회 → 마감).
+    """
+    if dry:
+        result["completed"].append(key)
+        result["actions"].append({"type": "complete_plan", "key": key, "url": url})
+        return
+    import mw_channel_guidance as G
+    task_uuid = str(entry.get("task_id") or key.split(":", 1)[-1])
+    run_date = str(entry.get("run_date") or "")
+    text = ""
+    try:
+        text = notion_page_summary(url, limit=20000) if url else ""
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"뮤즈 퇴출 결과 페이지 읽기 실패: {str(err)[:120]}")
+        text = ""
+    evicted = []
+    try:
+        rows = db.q("select coalesce(description,'') as description from public.tasks where id = "
+                    + lit(task_uuid) + "::uuid limit 1")
+        desc = str((rows[0].get("description") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else "") or "")
+        original = _evict_json_from_desc(desc) or {}
+        evicted = original.get("evicted") if isinstance(original.get("evicted"), list) else []
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"퇴출 원 태스크 원문 조회 실패 {task_uuid[:8]}: {str(err)[:120]}")
+    payload = None
+    invalid_err = ""
+    try:
+        payload = G.parse_result_text(text)
+    except Exception as err:  # noqa: BLE001 - InvalidResult(파싱·스키마) 등
+        invalid_err = f"{type(err).__name__}: {str(err)[:160]}"
+    applied = None
+    if payload is not None:
+        try:
+            applied = G.apply_muse_result(db, payload, run_date=run_date, task_id=task_uuid, evicted=evicted,
+                                          task_no=str(entry.get("task_no") or ""), result_url=url)
+        except G.InvalidResult as err:  # payload 전체 무효 → evict_fail (새 버전 0)
+            invalid_err = f"invalid({getattr(err, 'code', '')}): {str(err)[:160]}"
+            payload = None
+        except Exception as err:  # noqa: BLE001 - DB 적용 오류 → apply_fail 별도 카운터
+            entry["apply_fail"] = int(entry.get("apply_fail") or 0) + 1
+            entry["last_error"] = f"apply_error: {type(err).__name__}: {str(err)[:160]}"
+            log("WARN", f"뮤즈 퇴출 결과 DB 적용 실패 {entry['apply_fail']}/{_EVICT_MAX_FAIL} {entry.get('task_no')}: {type(err).__name__}: {str(err)[:140]}")
+            result["actions"].append({"type": "evict_apply_retry", "key": key, "fail": entry["apply_fail"]})
+            if entry["apply_fail"] >= _EVICT_MAX_FAIL:
+                _finish_evict(db, entry, key, "apply_error", "apply_error", now, result,
+                              url=url, err=str(err)[:200])
+            return
+
+    if invalid_err:
+        entry["evict_fail"] = int(entry.get("evict_fail") or 0) + 1
+        entry["last_error"] = invalid_err[:240]
+        log("WARN", f"뮤즈 퇴출 결과 읽기·검증 실패 {entry['evict_fail']}/{_EVICT_MAX_FAIL} {entry.get('task_no')}: {invalid_err[:160]}")
+        result["actions"].append({"type": "evict_retry", "key": key, "fail": entry["evict_fail"], "error": invalid_err[:160]})
+        if entry["evict_fail"] >= _EVICT_MAX_FAIL:
+            _finish_evict(db, entry, key, "invalid_result", "invalid", now, result, url="", err=invalid_err[:200])
+        return
+
+    muse = _evict_success_muse(entry, applied, url, now)
+    versions = muse["version_applied"]
+    details = {"source": "moa_trigger", "mode": "muse_evict", "notion_task_no": str(entry.get("task_no") or ""),
+               "result_url": str(url or ""), "applied": versions, "edit": len(muse["edit_candidates"]),
+               "dropped": len(muse["dropped"]), "verdict": muse["verdict"], "at": _iso(now)}
+    _complete_evict_task(db, task_uuid, details)
+    if not entry.get("notified"):
+        body = f"✅ [뮤즈 퇴출 평가 완료] {entry.get('task_no')} · {entry.get('title')}"
+        if versions:
+            body += " · 지침 " + ", ".join(f"{ch} v{v}" for ch, v in versions.items())
+        else:
+            body += " · 새 지침 없음(no_change)"
+        if muse["edit_candidates"]:
+            body += f" · 편집 후보 {len(muse['edit_candidates'])}건"
+        if url:
+            body += f" · 결과: {url}"
+        insert_reply(db, "ruda", body, task_uuid or None)
+        entry["notified"] = True
+    _patch_ledger_evidence(db, run_date, muse)
+    entry["state"] = "done"
+    entry["verdict"] = muse["verdict"]
+    entry["done_at"] = _iso(now)
+    entry["result_url"] = str(url or "")
+    result["completed"].append(key)
+    result["evict_completed"].append(key)
+    result["actions"].append({"type": "complete", "key": key, "url": url, "kind": "evict", "verdict": muse["verdict"]})
+
+
+def _finish_evict(db, entry, key, state_name, verdict, now, result, *, url="", err=""):
+    """evict 마감 처리 — invalid_result / apply_error / timeout 공통(알림 1회 · 새 버전 0 · evidence 기록)."""
+    task_uuid = str(entry.get("task_id") or key.split(":", 1)[-1])
+    run_date = str(entry.get("run_date") or "")
+    details = {"source": "moa_trigger", "mode": "muse_evict", "result": state_name,
+               "notion_task_no": str(entry.get("task_no") or ""), "result_url": str(url or ""),
+               "error": str(err or "")[:300], "at": _iso(now)}
+    _complete_evict_task(db, task_uuid, details)
+    muse = {"verdict": verdict, "task_id": task_uuid, "task_no": str(entry.get("task_no") or ""),
+            "run_date": run_date, "result_url": str(url or ""), "at": _iso(now),
+            "error": str(err or "")[:300], "version_applied": {}, "no_change": [],
+            "edit_candidates": [], "dropped": []}
+    _patch_ledger_evidence(db, run_date, muse)
+    if not entry.get("notified"):
+        if verdict == "timeout":
+            body = (f"⏰ [뮤즈 퇴출 평가 지연] {entry.get('task_no')} · {entry.get('title')} — "
+                    f"{_EVICT_TTL_MIN}분 마감 안에 완료되지 않아 이번 퇴출은 지침에 반영하지 않습니다(새 버전 0).")
+        elif verdict == "apply_error":
+            body = (f"⚠️ [뮤즈 퇴출 평가 반영 실패] {entry.get('task_no')} · {entry.get('title')} — "
+                    f"뮤즈 결과는 정상이었지만 DB 적용에 {_EVICT_MAX_FAIL}회 실패했습니다(새 버전 0): {str(err or '')[:160]}")
+        else:
+            body = (f"⚠️ [뮤즈 퇴출 평가 결과 무효] {entry.get('task_no')} · {entry.get('title')} — "
+                    "결과 JSON을 읽을 수 없어 이번 퇴출은 지침에 반영하지 않습니다(새 버전 0).")
+        insert_reply(db, "ruda", body, task_uuid or None)
+    entry["notified"] = True
+    entry["state"] = state_name
+    entry["verdict"] = verdict
+    entry["finished_at"] = _iso(now)
+    entry["result_url"] = str(url or "")
+    entry["error"] = str(err or "")[:300]
+    result["actions"].append({"type": state_name, "key": key, "verdict": verdict})
+    if verdict == "timeout":
+        result["timeouts"].append(key)
+        result["evict_timeout"].append(key)
+    elif verdict == "apply_error":
+        result["evict_apply_error"].append(key)
+    else:
+        result["evict_invalid"].append(key)
+
+
 def _task_no(rows, reserved):
     number = allocate_task_no(rows, reserved)
     return number, f"TASK-{number:03d}"
