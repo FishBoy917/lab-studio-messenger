@@ -385,6 +385,240 @@ def test_cabinet_mode_gate():
     check("CABINET_MODE 미설정 process_once → 둘 다 검출",
           r2.get("detected") == ["sourcing:s1", "review:r1"], str(r2.get("detected")))
 
+# ---------------------------------------------------------------- 2026-12-23: kind=evict(퇴출 영상 뮤즈 평가) 케이스
+import mw_channel_guidance as G  # noqa: E402
+
+_EVICT_ON = {"NOTION_TOKEN": "test-token", "EVICT_FEEDBACK_ENABLED": "1"}
+_EVICT_OK_TEXT = ("```json\n" + json.dumps({
+    "task_id": "evict-2026-12-23", "run_date": "2026-12-23",
+    "channels": {"gakkeum": {
+        "diagnosis": [{"video_id": "IICfjoV94vQ", "diagnosis": "진단"}],
+        "guidance": [{"scope": "script",
+                      "action": "겨울 실내 수경재배 대본은 첫 장면에서 성장이 멈춘 이유를 온도 숫자로 먼저 말하세요.",
+                      "why_new": "이유", "evidence": "근거", "video_id": "IICfjoV94vQ"}],
+        "edit": [], "already_applied_skipped": []}}}, ensure_ascii=False) + "\n```\n자유 설명")
+
+
+def _evict_desc(run_date="2026-12-23"):
+    payload = {"run_date": run_date,
+               "evicted": [{"video_id": "IICfjoV94vQ", "channel": "gakkeum", "channel_name": "가끔,상추",
+                            "title": "테스트 영상", "views": 152, "duration_sec": 20,
+                            "published": "2026-12-19 19:52", "d3": "2026-12-22", "evicted_ok": True,
+                            "joined": {}, "diagnosis": {"moa": "원인", "mark": ""}}],
+               "candidates": ["후보 액션"], "active_guidance": {"gakkeum": {"version": 0, "items": []}}}
+    return "[MUSE_EVICT] " + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _evict_task_row(task_id="ev1", created_at="2026-12-23T09:00:00+09:00"):
+    return {"id": task_id, "title": "[퇴출 평가] 2026-12-23 — D+3 퇴출 1편 (가끔,상추)",
+            "description": _evict_desc(), "status": "pending", "created_at": created_at}
+
+
+def _evict_entry(now, sent_min=5, deadline_min=55, **kw):
+    entry = {"kind": "evict", "key": "evict:ev1", "slot_key": "", "task_no": "TASK-200", "block_id": "b-ev1",
+             "title": "[뮤즈 퇴출 평가] 2026-12-23 — 가끔,상추 1편", "state": "sent",
+             "sent_at": (now - timedelta(minutes=sent_min)).isoformat(timespec="seconds"),
+             "deadline_at": (now + timedelta(minutes=deadline_min)).isoformat(timespec="seconds"),
+             "notified": False, "recalled": False, "evict_fail": 0, "apply_fail": 0,
+             "task_id": "ev1", "run_date": "2026-12-23"}
+    entry.update(kw)
+    return entry
+
+
+def _evict_done_row():
+    return {"id": "b-ev1", "cells": ["TASK-200", "[뮤즈 퇴출 평가] 2026-12-23 — 가끔,상추 1편", "완료", "",
+                                    "moa-trigger:evict:ev1",
+                                    "https://app.notion.com/p/43f670c13c7581a4b426e66f38fce711"]}
+
+
+class EvictDB:
+    """evict 흐름 라우팅 가짜 DB."""
+
+    def __init__(self, task_desc="", task_id="ev1"):
+        self.sqls = []
+        self.task_desc = task_desc
+        self.task_id = task_id
+        self.evict_pending = []
+
+    def q(self, sql):
+        self.sqls.append(sql)
+        if "description from public.tasks where id" in sql:
+            return [{"description": self.task_desc}]
+        if "from public.tasks" in sql and "[MUSE_EVICT]" in sql:
+            return list(self.evict_pending)
+        return []
+
+
+def _evict_patches(row=None, table_rows=None, ready=None, **extra):
+    """evict 테스트 공통 patch 묶음(Return list of patchers)."""
+    ctx = None
+
+    class Ctx:
+        pass
+    ctx = Ctx()
+    ctx.row = row if row is not None else _evict_done_row()
+    ctx.table_rows = table_rows if table_rows is not None else []
+    ctx.ready = ready or {}
+    return ctx
+
+
+def test_evict_registration():
+    """20. [MUSE_EVICT] 후보 1건 → 노션 행 1개 + seen 엔트리(kind evict · deadline_at=sent_at+60분)"""
+    now = datetime(2026, 12, 23, 12, 35, tzinfo=M.KST)
+    state = {"baseline_done": True}
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[_evict_task_row("ev1")]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "notion_append_row", return_value="blk-ev1") as mock_append, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        res = M.process_once(EvictDB(), now=now, dry=False)
+        entry = (state.get("seen") or {}).get("evict:ev1") or {}
+        cells = mock_append.call_args[0][0] if mock_append.called else []
+        check("evict: register row", mock_append.called and res.get("new") == ["evict:ev1"], str(res)[:200])
+        check("evict: entry kind/deadline", entry.get("kind") == "evict"
+              and entry.get("deadline_at") == (now + timedelta(minutes=60)).isoformat(timespec="seconds")
+              and entry.get("sent_at") == now.isoformat(timespec="seconds")
+              and entry.get("run_date") == "2026-12-23" and entry.get("recalled") is False
+              and entry.get("evict_fail") == 0 and entry.get("apply_fail") == 0, str(entry)[:200])
+        check("evict: deadline cell", len(cells) == 6 and "마감 13:35 KST" in cells[3], str(cells[3])[:80] if cells else "")
+        ins = cells[4] if len(cells) > 4 else ""
+        check("evict: instruction", "[마감] 2026-12-23 13:35 KST" in ins
+              and "[평가 대상 — D+3 자동 퇴출" in ins and "evict-2026-12-23" in ins
+              and "moa-trigger:evict:ev1" in ins and "```json" in ins, ins[:200])
+
+
+def test_evict_reuse_row():
+    """21. 같은 행 재스캔 · 재시작 상태 재구성 → moa-trigger:evict:<task_id> 기존 행 재사용(새 행 0)"""
+    now = datetime(2026, 12, 23, 12, 40, tzinfo=M.KST)
+    existing = {"id": "blk-old", "cells": ["TASK-198", "[뮤즈 퇴출 평가] 2026-12-23 — 가끔,상추 1편", "대기", "",
+                                            "... moa-trigger:evict:ev1 ...", ""]}
+    state = {"baseline_done": True}
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[_evict_task_row("ev1")]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[existing]), \
+         patch.object(M, "notion_append_row") as mock_append, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        res = M.process_once(EvictDB(), now=now, dry=False)
+        entry = state["seen"]["evict:ev1"]
+        check("evict: reuse existing row", not mock_append.called and entry.get("task_no") == "TASK-198"
+              and entry.get("block_id") == "blk-old" and entry.get("reused") is True
+              and res.get("new") == ["evict:ev1"], str(res)[:200])
+        # 같은 행 재스캔 → 새 행 0(key 이미 seen)
+        res2 = M.process_once(EvictDB(), now=now + timedelta(seconds=30), dry=False)
+        check("evict: rescan no new row", not mock_append.called and res2.get("new") == [], str(res2)[:160])
+
+
+def test_evict_completion():
+    """22. 상태=완료 + 결과 링크 → 본문 전체(20,000자) 읽기 → JSON → apply_muse_result(evicted) → 완료·알림·evidence"""
+    now = datetime(2026, 12, 23, 13, 0, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(now=now)}}
+    applied_ret = {"channels": {"gakkeum": {"version": 1, "applied": 1, "dropped": 0, "edit": 0}}, "no_change": [],
+                   "dropped": [], "edit_candidates": [{"channel": "gakkeum", "action": "전환 1초 단축"}],
+                   "muse_diagnosis": [{"channel": "gakkeum", "video_id": "IICfjoV94vQ", "diagnosis": "진단"}]}
+    db = EvictDB(task_desc=_evict_desc())
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[_evict_done_row()]), \
+         patch.object(M, "notion_page_summary", return_value=_EVICT_OK_TEXT) as mock_sum, \
+         patch.object(G, "apply_muse_result", return_value=applied_ret) as mock_apply, \
+         patch.object(M, "insert_reply") as mock_reply, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        res = M.process_once(db, now=now, dry=False)
+        entry = state["seen"]["evict:ev1"]
+        check("evict: page read full 20000", mock_sum.called and mock_sum.call_args.kwargs.get("limit") == 20000,
+              str(mock_sum.call_args)[:120])
+        check("evict: apply called with evicted", mock_apply.called
+              and len(mock_apply.call_args.kwargs.get("evicted") or []) == 1
+              and mock_apply.call_args.kwargs.get("run_date") == "2026-12-23"
+              and mock_apply.call_args.kwargs.get("task_no") == "TASK-200",
+              str(mock_apply.call_args)[:200])
+        check("evict: done state", entry.get("state") == "done" and entry.get("verdict") == "ok"
+              and res.get("completed") == ["evict:ev1"] and res.get("evict_completed") == ["evict:ev1"])
+        check("evict: task completed + events", any("update public.tasks set status = 'completed'" in s for s in db.sqls)
+              and any("insert into public.task_events" in s for s in db.sqls))
+        check("evict: reply once", mock_reply.call_count == 1 and "뮤즈 퇴출 평가 완료" in mock_reply.call_args[0][2]
+              and "gakkeum v1" in mock_reply.call_args[0][2], str(mock_reply.call_args)[:200])
+        check("evict: evidence patched", any("schedule_runs" in s and "evict_muse" in s
+                                             and '"version_applied": {"gakkeum": 1}' in s for s in db.sqls))
+
+
+def test_evict_invalid_retries():
+    """23. 결과 JSON 없음/깨짐 → 3회 재시도 뒤 invalid_result · 새 버전 0 · 알림 1회"""
+    now = datetime(2026, 12, 23, 13, 5, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(now=now)}}
+    db = EvictDB(task_desc=_evict_desc())
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[_evict_done_row()]), \
+         patch.object(M, "notion_page_summary", return_value="JSON 코드블록 없는 결과 본문"), \
+         patch.object(G, "apply_muse_result") as mock_apply, \
+         patch.object(M, "insert_reply") as mock_reply, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        for i in range(3):
+            M.process_once(db, now=now + timedelta(minutes=i), dry=False)
+        e = state["seen"]["evict:ev1"]
+        check("evict: invalid 3 retries", e.get("state") == "invalid_result" and e.get("verdict") == "invalid"
+              and e.get("evict_fail") == 3, str(e)[:200])
+        check("evict: invalid no apply", not mock_apply.called)
+        check("evict: invalid reply once", mock_reply.call_count == 1 and "무효" in mock_reply.call_args[0][2])
+        check("evict: invalid evidence verdict", any('"verdict": "invalid"' in s for s in db.sqls))
+
+
+def test_evict_apply_error():
+    """24. apply_muse_result 예외 → apply_fail 별도 재시도(3회) → apply_error 마감(invalid 아님)"""
+    now = datetime(2026, 12, 23, 13, 5, tzinfo=M.KST)
+    state = {"baseline_done": True, "seen": {"evict:ev1": _evict_entry(now=now)}}
+    db = EvictDB(task_desc=_evict_desc())
+    with patch.dict(os.environ, _EVICT_ON), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_state_path", return_value=_tmp_state()), \
+         patch.object(M, "notion_list_rows", return_value=[_evict_done_row()]), \
+         patch.object(M, "notion_page_summary", return_value=_EVICT_OK_TEXT), \
+         patch.object(G, "apply_muse_result", side_effect=RuntimeError("db down")), \
+         patch.object(M, "insert_reply") as mock_reply, \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "sweep_evict_undetected", return_value=[]):
+        for i in range(3):
+            M.process_once(db, now=now + timedelta(minutes=i), dry=False)
+        e = state["seen"]["evict:ev1"]
+        check("evict: apply_error after 3", e.get("state") == "apply_error" and e.get("verdict") == "apply_error"
+              and e.get("apply_fail") == 3 and e.get("evict_fail") == 0, str(e)[:200])
+        check("evict: apply_error reply once", mock_reply.call_count == 1 and "반영 실패" in mock_reply.call_args[0][2])
+        check("evict: apply_error evidence", any('"verdict": "apply_error"' in s for s in db.sqls))
+
 def main():
     tests = [
         test_allocate_task_no,
