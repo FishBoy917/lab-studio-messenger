@@ -475,6 +475,14 @@ def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[i
 
 def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
                   width: int, height: int, channel: str | None) -> None:
+    if p.style == "comma":
+        import comma_shorts_layout as L
+        for i, sc in enumerate(scenes):
+            frame = work / f"frame_{i:02d}.png"
+            sd = {"text": sc.text, "tts": sc.tts, "badge": sc.badge, "sub": sc.sub, "head": sc.head, "deal": sc.deal}
+            L.comma_frame(sc.image, i, sd, p.footer or {}, p.cta or {}, font_path).save(frame, "PNG")
+            sc.frame = frame
+        return
     accent = hex_rgb(p.accent)
     for i, sc in enumerate(scenes):
         if sc.image:
@@ -517,7 +525,8 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
 
 # ---------------------------------------------------------------- mux
 def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
-                fps: int, bgm: str | None, bgm_volume: float, motion: bool = False) -> None:
+                fps: int, bgm: str | None, bgm_volume: float, motion: bool = False,
+                motion_zoom: float | None = None) -> None:
     ff = need_tool("ffmpeg")
     vlist = work / "video_list.txt"
     vlist.write_text("".join(
@@ -535,8 +544,14 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
     # 1-pass 인코딩: motion(zoompan)을 첫 인코딩에 합침
     vf = f"scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p"
     if motion:
-        vf += (f",zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-               f":d=1:s={_SIZE['w']}x{_SIZE['h']}:fps={fps}")
+        if motion_zoom:
+            total_frames = max(int(round(total * fps)), 1)
+            rate = (float(motion_zoom) - 1.0) / max(total_frames - 1, 1)
+            vf += (f",zoompan=z='min(1+{rate:.6f}*on,{float(motion_zoom):.3f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                   f":d=1:s={_SIZE['w']}x{_SIZE['h']}:fps={fps}")
+        else:
+            vf += (f",zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                   f":d=1:s={_SIZE['w']}x{_SIZE['h']}:fps={fps}")
     
     run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
          "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
@@ -578,8 +593,17 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
         tmp_v.unlink(missing_ok=True)
 
 
-def write_srt(scenes: list[Scene], out: Path) -> None:
+def write_srt(scenes: list[Scene], out: Path, comma: bool = False) -> None:
     lines: list[str] = []
+    if comma:
+        import comma_shorts_layout as _L
+        idx = 0
+        for sc in scenes:
+            for (st, en, txt) in _L.comma_cues(sc, sc.start, sc.length):
+                idx += 1
+                lines += [str(idx), f"{srt_time(st)} --> {srt_time(en)}", str(txt).strip(), ""]
+        out.write_text("\n".join(lines), encoding="utf-8")
+        return
     for i, sc in enumerate(scenes, 1):
         if not sc.text.strip():
             continue
