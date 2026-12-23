@@ -34,7 +34,7 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
 from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, CHANNEL_SHORT_NAME, DEFAULT_BGM_VOLUME,
                                NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, SHOPPING_CHANNELS,
-                               COMMA_FORMAT_CHANNELS, get_channel,
+                               COMMA_FORMAT_CHANNELS, commerce_mode, get_channel,
                                short_name, script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
@@ -254,7 +254,7 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     "product_info", "specs", "spec", "selling_points", "cautions", "cost",
                     "shipping_fee", "delivery_days", "certification", "origin",
                     "pre_images", "mandatory_line", "extra_hint",
-                    "hook", "price", "cabinet_page_id", "shorts_type", "cabinet",
+                    "hook", "price", "cabinet_page_id", "shorts_type", "cabinet", "commerce_mode",
                     "sourcing_evidence", "margin_rate", "cabinet_used_at", "cabinet_edit_retry",
                     "muse_prepared", "news_issue", "news_infographic", "news_source_name",
                     "news_source_date", "article_url", "meeting"):
@@ -507,7 +507,8 @@ def _cabinet_facts(job: dict) -> str:
         if job.get("price") not in (None, ""):
             parts.append(f"판매가 {int(job['price']):,}원")
         cost = job.get("cost") if job.get("cost") not in (None, "") else pi.get("cost")
-        if cost not in (None, ""):
+        # 2026-12-24 CF: 제휴 모드의 원가 칸은 배송비 포함 실제 구매가라 '원가'로 부르면 대본이 오해한다 — 사입 모드일 때만 넣는다
+        if cost not in (None, "") and str(job.get("commerce_mode") or commerce_mode()) != "affiliate":
             parts.append(f"원가 {int(cost):,}원(배송 포함)")
         if job.get("delivery_days") or pi.get("delivery_days"):
             parts.append(f"배송 {job.get('delivery_days') or pi.get('delivery_days')}")
@@ -541,8 +542,14 @@ def _comma_conf(conf: dict | None) -> bool:
 
 
 def comma_is_resale(job: dict, conf: dict) -> bool:
-    """사입 = 캐비넷 국내(comma) · 그 외(commafinds 알리 제휴·일반 제휴) = 제휴."""
-    return bool(str((job or {}).get("cabinet_page_id") or "").strip()) and str((conf or {}).get("key") or "") == "comma"
+    """사입 = 캐비넷 국내(comma) 이고 지금이 사입 모드일 때.
+
+    2026-12-24 CF: COMMERCE_MODE=affiliate 면 국내(comma)도 제휴. job 에 출고 시점 스냅샷(commerce_mode)이 있으면 그 값을 따른다.
+    """
+    if not (bool(str((job or {}).get("cabinet_page_id") or "").strip()) and str((conf or {}).get("key") or "") == "comma"):
+        return False
+    mode = str((job or {}).get("commerce_mode") or commerce_mode()).strip().lower()
+    return mode != "affiliate"
 
 
 def comma_cta(job: dict, conf: dict) -> dict:
@@ -557,6 +564,7 @@ def comma_footer(job: dict, conf: dict) -> dict:
     """고정 푸터 2줄 — 출처(판매처·확인일)/채널명."""
     link = str((job or {}).get("link") or "").lower()
     store = ("쿠팡" if "coupang" in link else "알리익스프레스" if ("aliexpress" in link or "s.click" in link)
+             else "올리브영" if "oliveyoung" in link
              else "도매꾹" if "domeggook" in link else "네이버 쇼핑" if "naver" in link else "상품")
     run_date = str((job or {}).get("run_date") or "").strip()[:10]
     if re.match(r"^\d{4}-\d{2}-\d{2}$", run_date):
@@ -1526,7 +1534,7 @@ def cabinet_meta(job: dict) -> dict:
                 "images", "image_kind", "pre_images", "product_info", "cost", "price", "hook",
                 "valid_until", "shorts_type", "shipping_fee", "delivery_days", "origin",
                 "sourcing_evidence", "margin_rate", "memo", "link", "topic", "cabinet_page_id",
-                "cabinet_edit_retry")
+                "commerce_mode", "cabinet_edit_retry")
                 if job.get(k) not in (None, "", [])}}
 
 
