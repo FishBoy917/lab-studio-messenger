@@ -23,6 +23,9 @@ except Exception:  # noqa: BLE001
 
 import mw_cabinet as C  # noqa: E402
 
+# 2026-12-24 CF: 이 파일의 기존 단언(test_12 comma 마진 25% 회귀 포함)은 사입(resale) 기준 전제다 — 서버 env 와 무관하게 고정한다.
+os.environ["COMMERCE_MODE"] = "resale"
+
 # 2026-12-23 B6(v2): 패치 전 원본 C.__file__ 경로를 변수에 저장 —
 # 13항 중복 정의 검사는 (C.__file__ 패치와 무관하게) 이 원본 경로를 읽는다.
 ORIG_CABINET_FILE = C.__file__
