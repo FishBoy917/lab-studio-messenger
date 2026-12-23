@@ -591,6 +591,7 @@ def _on_review():
 
 
 def _on_restock():
+    """[CABINET_RESTOCK] 캐비넷 재입고 요청 — CABINET_MODE 여부와 무관하게 env 플래그로만 켜고 끈다(기본 켜짐)."""
     return _env("MOA_TRIGGER_ON_RESTOCK", "1").lower() not in ("0", "false", "no", "off")
 
 
@@ -1065,6 +1066,40 @@ def _review_payload(row, now):
     )
     instruction = "\n\n".join(parts)
     return {"kind": "review", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
+            "instruction": instruction, "slot_start": None, "source_title": origin, "task_id": task_id}
+
+
+def _restock_payload(row, now):
+    """[CABINET_RESTOCK] 모아 태스크 → 뮤즈 캐비넷 재입고(대체품 소싱) 요청."""
+    task_id = str(row.get("id") or "").strip()
+    if not task_id:
+        return None
+    key = "restock:" + task_id
+    origin = re.sub(r"^\[캐비넷 재입고\]\s*", "", str(row.get("title") or "").strip())
+    desc = str(row.get("description") or "")
+    title = f"[뮤즈 캐비넷 재입고] {origin[:80]}"
+    # [CABINET_RESTOCK] JSON 줄은 절대 자르지 않는다(앞쪽에 그대로 두고, 사람용 본문만 1600자로 줄인다)
+    marker_at = desc.rfind("[CABINET_RESTOCK]")
+    if marker_at >= 0:
+        payload_line = desc[marker_at:].splitlines()[0].strip()
+        head = _cap_text(desc[:marker_at].strip(), 1600)
+        body_text = (head + "\n\n" + payload_line).strip()
+    else:
+        body_text = _cap_text(desc, 2200)
+    parts = [
+        "[자동 트리거 — 뮤즈 캐비넷 재입고 요청] 집 서버 워커가 등록한 지시입니다.\n"
+        f"원 태스크: {str(row.get('title') or '').strip()}\n{body_text}".rstrip(),
+        "요청: 위 탈락 내역과 현재 대기 재고를 확인해, 🗄️ 뮤즈 상품 캐비넷에 대체품을 같은 통합 소싱 기준으로 "
+        "소싱해 상태 '대기'로 입고해 주세요. 이미 탈락한 상품과 같은 상품(같은 제목·판매처 주소)은 30일 중복 규칙으로 "
+        "다시 넣지 마세요.\n"
+        "시작할 때 캐비넷의 대기 재고를 직접 다시 세어 주세요. 세는 기준(usable)은 상태 '대기' & 유효기간 오늘 이상 & "
+        "최근 30일 중복(같은 제목·판매처 주소) 아닌 행입니다 — 5건 이상이면 입고 없이 그 사실만 결과 페이지에 적고 완료, "
+        "부족하면 부족분만 입고해 주세요.\n"
+        "'📥 모아 자료 수집함' 아래에 결과 페이지를 만들고, 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요.\n"
+        f"※ 자동 키: moa-trigger:{key} (행 재사용 판별용 — 지우지 마세요)",
+    ]
+    instruction = "\n\n".join(parts)
+    return {"kind": "restock", "key": key, "slot_key": "", "title": title, "deadline": "즉시",
             "instruction": instruction, "slot_start": None, "source_title": origin, "task_id": task_id}
 
 
@@ -1630,13 +1665,13 @@ def _review_task_id(entry):
     return ""
 
 
-def _record_review_result(db, entry, url, summary, now):
-    """뮤즈가 완료한 개발 검토 결과를 원 DB 태스크에 기록 — 상태 completed + task_events 결과 요약."""
+def _record_review_result(db, entry, url, summary, now, mode="muse_review"):
+    """뮤즈가 완료한 검토·재입고 요청 결과를 원 DB 태스크에 기록 — 상태 completed + task_events 결과 요약."""
     task_id = _review_task_id(entry)
     if not task_id:
         return None
     details = {
-        "source": "moa_trigger", "mode": "muse_review",
+        "source": "moa_trigger", "mode": mode,
         "notion_task_no": str(entry.get("task_no") or ""),
         "block_id": str(entry.get("block_id") or ""),
         "result_url": str(url or ""),
@@ -1782,6 +1817,11 @@ def process_once(db, now=None, dry=False):
                 item = _review_payload(row, now)
                 if item:
                     candidates.append(item)
+        if _on_restock():
+            for row in fetch_restock_tasks(db) or []:
+                item = _restock_payload(row, now)
+                if item:
+                    candidates.append(item)
         if _on_evict():
             for row in fetch_evict_tasks(db) or []:
                 item = _evict_payload(row, now)
@@ -1892,6 +1932,13 @@ def process_once(db, now=None, dry=False):
                                 if summary:
                                     body += "\n" + summary[:800]
                                 insert_reply(db, "ruda", body, _review_task_id(entry) or None)
+                            elif entry.get("kind") == "restock":
+                                _record_review_result(db, entry, url, summary, now, mode="muse_restock")
+                                body = (f"✅ [뮤즈 캐비넷 재입고 완료] {entry.get('task_no')} · {entry.get('title')} · "
+                                        f"결과: {url or '(결과 링크 없음)'}")
+                                if summary:
+                                    body += "\n" + summary[:800]
+                                insert_reply(db, "ruda", body, _review_task_id(entry) or None)
                             else:
                                 insert_reply(db, "ruda",
                                              f"✅ [모아 완료] {entry.get('task_no')} · {entry.get('title')} · 결과: {url or '(결과 링크 없음)'}",
@@ -1914,10 +1961,13 @@ def process_once(db, now=None, dry=False):
                     else:
                         if entry.get("slot_key"):
                             _update_timeout_detail(db, entry, now)
-                        is_review = entry.get("kind") == "review"
+                        kind = entry.get("kind") or ""
+                        is_muse = kind in ("review", "restock")
+                        label = ("뮤즈 캐비넷 재입고 지연" if kind == "restock"
+                                 else ("뮤즈 개발 검토 지연" if is_muse else "모아 지연"))
                         insert_reply(db, "ruda",
-                                     f"⚠️ [{'뮤즈 개발 검토 지연' if is_review else '모아 지연'}] {entry.get('task_no')} · {entry.get('title')} — {ttl}분 안에 완료되지 않았습니다.",
-                                     (_review_task_id(entry) or None) if is_review else None)
+                                     f"⚠️ [{label}] {entry.get('task_no')} · {entry.get('title')} — {ttl}분 안에 완료되지 않았습니다.",
+                                     (_review_task_id(entry) or None) if is_muse else None)
                         entry["state"] = "timeout"
                         entry["notified"] = True
                         entry["timeout_at"] = _iso(now)
