@@ -428,20 +428,35 @@ def _routines_paused() -> bool:
         return False
 
 
+def _channel_due(channel: str, st: dict) -> bool:
+    """풀이 최소치 미달 + 오늘 생성·Vision 예산이 남은 채널인가."""
+    if len(usable(channel)) >= int(PHOTO_POOL_MIN.get(channel, 2)):
+        return False
+    gen_n = int((st.get("gen") or {}).get(channel) or 0)
+    vis_n = int((st.get("vision") or {}).get(channel) or 0)
+    if gen_n >= DAILY_GEN_MAX or vis_n >= DAILY_VISION_MAX:
+        return False
+    return True
+
+
 def step(db=None, now=None) -> str:
-    """한 사이클 — 부족한 채널 1곳에 1장 생성 시도. 반환: 생성/쉼 사유 라벨."""
+    """한 사이클 — 예산이 남고 최소치 미달인 채널을 고른다(사용 장수 ↓ → 오늘 시도 수 ↑ 순 · 한 채널이 계속 실패해도 다른 채널을 건너뛰지 않는다)."""
     if _paused():
         return "paused"
     if _routines_paused():
         return "routines_paused"
     if db is not None and _produce_running(db):
         return "produce_running"
-    for channel in ("lighthouse", "vector"):
-        if len(usable(channel)) >= int(PHOTO_POOL_MIN.get(channel, 2)):
-            continue
-        item = generate_one(channel, now=now)
-        return ("generated:" + str(item.get("tag"))) if item else ("attempted:" + channel)
-    return "noop"
+    st = _load_state()
+    today = _now(now).date().isoformat()
+    _today_state(st, today)
+    due = [ch for ch in ("lighthouse", "vector") if ch in PROMPTS and _channel_due(ch, st)]
+    if not due:
+        return "noop"
+    due.sort(key=lambda ch: (len(usable(ch)), int((st.get("gen") or {}).get(ch) or 0)))
+    channel = due[0]
+    item = generate_one(channel, now=now)
+    return ("generated:" + str(item.get("tag"))) if item else ("attempted:" + channel)
 
 
 def _loop(db):
