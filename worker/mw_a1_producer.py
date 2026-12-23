@@ -1342,7 +1342,8 @@ def register_pending_slot(db, review_id: str, job: dict, conf: dict | None = Non
     if exists:
         return {"skipped": "exists", "slot_key": exists.get("slot_key") or wait_key}
     # ② 긴급(emg-*)·당일 계획(plan-*) 1회성 슬롯이 이미 켜져 있으면 그 슬롯이 이 영상의 자리다
-    if src_slot and not src_slot.startswith("mp4-wait-"):
+    #    2026-12-24 N7 — 뮤즈 뉴스 제작 슬롯(muse-news-*)은 예외: 검수 통과 시 mp4-wait-<rid8> 대기 슬롯을 만든다.
+    if src_slot and not src_slot.startswith("mp4-wait-") and not src_slot.startswith("muse-news-"):
         src_row = _one(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                             "select slot_key, enabled, once_date from public.schedule_plan "
                             f"where slot_key = {lit(src_slot)} limit 1) t")
@@ -1383,6 +1384,9 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         "chart_type": str(job.get("chart_type") or ""),   # 2026-12-22: 눈깜빡 착시 종류 교차 편 중복 검사용
         "format_version": FORMAT_VERSION,
         "guidance_version": int(job.get("guidance_version") or 0),   # 2026-12-23: 대본에 주입한 채널 지침 버전(0=없음)
+        "news_issue": bool(job.get("news_issue")),   # 2026-12-24 N7 — 뉴스 경로(고정댓글 LLM 금지·템플릿 고정 판별)
+        "news_source": ({"name": str(job.get("news_source_name") or ""), "date": str(job.get("news_source_date") or ""),
+                         "url": str(job.get("article_url") or "")} if job.get("news_issue") else {}),
         "bgm": job.get("bgm_used") or "", "lufs": conf.get("lufs"),
         "images": [
             {"scene": r.get("scene"), "source": r.get("source"), "credit": str(r.get("credit") or "")[:120],
@@ -1585,6 +1589,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
             log("WARN", f"A1 착시 종류 선정 실패 {video_id[:8]}: {str(error)[:120]}")
 
     # ---- 제작회의 게이트 (2026-12-19, 대표님 지시 #56661) — 렌더·대본·이미지 소싱 전에 차단 ----
+    # 2026-12-24 N7 — 뉴스 인계는 1차 제작회의 통과 기록(job["meeting"])을 그대로 써서 2차 회의를 생략한다.
+    if meeting is None and job.get("news_issue") and isinstance(job.get("meeting"), dict) and job["meeting"].get("result") == "pass":
+        meeting = job["meeting"]
     if meeting is None and not bypass_meeting and int(revision_round or 0) == 0:
         try:
             from mw_a1_meeting import run_production_meeting
@@ -1662,8 +1669,14 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         job["guidance_version"] = int((_ga or {}).get("version") or 0)
         if _g:
             extra_hint = ((extra_hint + " / ") if extra_hint else "") + _g
-    script, script_src = compose_script(job, conf, extra_hint=extra_hint)
-    script = _apply_mandatory_line(script, mandatory_line)
+    if job.get("news_issue"):
+        # 2026-12-24 N7 — 뉴스는 뮤즈 대본만(script_src="muse"). compose_script(서버 대체 대본) 호출 금지.
+        script, script_src = _news_muse_script(job, job.get("muse_prepared") or {}), "muse"
+        if not script.get("scenes") or not _validate_script(script, conf=conf, news=True):
+            return {**_news_compose_blocked(job, "muse"), "channel": conf["key"], "topic": topic}
+    else:
+        script, script_src = compose_script(job, conf, extra_hint=extra_hint)
+        script = _apply_mandatory_line(script, mandatory_line)
     # 2026-12-22: 캐비넷 상품은 대본 뒤 1회 라이트 판정(대본·3초 훅·사진 배치) — 차단은 '편집 문제'(재제작 1회)
     if str(job.get("cabinet_page_id") or "").strip() and not bypass_meeting and int(revision_round or 0) == 0:
         from mw_a1_meeting import shop_script_fit_check
@@ -1680,10 +1693,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         job["meeting"] = fit
     if conf["key"] == "nyunkkambbak" and job.get("chart_type"):
         script["chart_type"] = job["chart_type"]
-    if job.get("news_infographic"):
+    if job.get("news_infographic") and not job.get("news_issue"):
         script["news_source"] = {"name": str(job.get("news_source_name") or ""), "date": str(job.get("news_source_date") or ""),
                                   "url": str(job.get("article_url") or "")}
-    if (conf["key"] == "lighthouse" and not job.get("news_infographic")
+    if (conf["key"] == "lighthouse" and not job.get("news_issue") and not job.get("news_infographic")
             and (((meeting or {}).get("checks") or {}).get("visual") or {}).get("card_required")):
         script["card_required"] = True
         _csn = str(job.get("news_source_name") or "").strip()
