@@ -517,6 +517,7 @@ def process_promo_followups(db, limit: int = 3) -> int:
         followup_body = str(conf.get("followup_body") or "")
         followup_url = str(conf.get("followup_url") or "")
         if followup_body and followup_url:
+            hub = followup_url  # 2026-12-23: [홍보 후속] hub UnboundLocalError 수정 — if 분기에서도 link_url 로 쓸 hub 정의
             check = check_links([followup_url])[0]
             body = followup_body.format(title_core=title_core)
         else:
