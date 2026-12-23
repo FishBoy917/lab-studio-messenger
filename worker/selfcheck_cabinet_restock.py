@@ -219,6 +219,216 @@ def test_db_error_swallowed():
     check("10 insert_error_swallowed", ok, str(r))
 
 
+def test_no_db_token():
+    """11. SUPABASE_PAT 없음 → no_db_token"""
+    old = os.environ.pop("SUPABASE_PAT", None)
+    try:
+        with patch.object(C, "cabinet_mode", return_value=True):
+            r = R.request_restock("comma", rejected=REJ, now=NOW)
+    finally:
+        if old is not None:
+            os.environ["SUPABASE_PAT"] = old
+    ok = r["requested"] is False and r["reason"] == "no_db_token"
+    check("11 no_db_token", ok, str(r))
+
+
+def test_restock_payload():
+    """12. _restock_payload(row) → kind=restock · key=restock:<id> · 제목·지시문"""
+    row = {"id": "task-uuid-1",
+           "title": "[캐비넷 재입고] 국내(쉼표의자리) — 탈락 1건·보류 0건 · 대기 4건",
+           "description": "[뮤즈 캐비넷 재입고 요청] 국내(쉼표의자리)\n...[CABINET_RESTOCK] {\"channel\": \"comma\"}",
+           "status": "pending"}
+    p = M._restock_payload(row, NOW)
+    ok = (bool(p) and p["kind"] == "restock" and p["key"] == "restock:task-uuid-1"
+          and p["task_id"] == "task-uuid-1"
+          and p["title"] == "[뮤즈 캐비넷 재입고] 국내(쉼표의자리) — 탈락 1건·보류 0건 · 대기 4건"
+          and "moa-trigger:restock:task-uuid-1" in p["instruction"]
+          and "[CABINET_RESTOCK]" in p["instruction"])
+    check("12 restock_payload", ok, str(p)[:400])
+
+
+def test_process_once_detects_restock():
+    """13. process_once — CABINET_MODE=1 에서 [SOURCING_TASK] 차단 유지 · [CABINET_RESTOCK] 검출"""
+    row = {"id": "task-uuid-1",
+           "title": "[캐비넷 재입고] 국내(쉼표의자리) — 탈락 1건·보류 0건 · 대기 4건",
+           "description": "[뮤즈 캐비넷 재입고 요청]\n[CABINET_RESTOCK] {\"channel\": \"comma\"}", "status": "pending"}
+    src_row = {"id": "src-uuid-1", "title": "[SOURCING_TASK] 옛 소싱 보완",
+               "description": "[SOURCING_TASK] {\"kind\": \"sourcing\"}", "status": "pending"}
+    env = {"CABINET_MODE": "1", "NOTION_TOKEN": "test-token", "MOA_TRIGGER_ON_SOURCING": "1"}
+    with patch.dict(os.environ, env), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[src_row]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_restock_tasks", return_value=[row]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "_load_state", return_value={"baseline_done": True}), \
+         patch.object(M, "_state_path", return_value=Path(os.environ.get("TEMP", "/tmp")) / "r1_restock_state.json"), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"):
+        res = M.process_once(FakeDB(), dry=True)
+    ok = res.get("detected") == ["restock:task-uuid-1"]
+    check("13 process_once_detect", ok, str(res.get("detected")))
+
+
+def test_on_restock_flag():
+    """14. _on_restock() — MOA_TRIGGER_ON_RESTOCK=0 → False · 기본 True"""
+    with patch.dict(os.environ, {"MOA_TRIGGER_ON_RESTOCK": "0"}):
+        off = M._on_restock()
+    env = dict(os.environ)
+    env.pop("MOA_TRIGGER_ON_RESTOCK", None)
+    with patch.dict(os.environ, env, clear=True):
+        default_on = M._on_restock()
+    ok = off is False and default_on is True
+    check("14 on_restock_flag", ok, f"off={off} default={default_on}")
+
+
+def test_completion_record():
+    """15. 완료 회수 — kind=restock → _record_review_result(mode=muse_restock) SQL"""
+
+    class DBQ:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return [{"id": "ok"}]
+
+    db = DBQ()
+    entry = {"kind": "restock", "key": "restock:task-uuid-1", "task_no": "TASK-096", "block_id": "blk",
+             "title": "[뮤즈 캐비넷 재입고] 국내 — 탈락 1건", "state": "sent", "task_id": "task-uuid-1",
+             "slot_key": ""}
+    out = M._record_review_result(db, entry, "https://app.notion.com/p/x", "대체품 1건 입고 완료", NOW,
+                                  mode="muse_restock")
+    src = open(HERE / "mw_moa_trigger.py", encoding="utf-8").read()
+    ok = (any("update public.tasks set status = 'completed'" in s for s in db.sqls)
+          and any('"mode": "muse_restock"' in s for s in db.sqls)
+          and 'entry.get("kind") == "restock"' in src
+          and 'mode="muse_restock"' in src)
+    check("15 completion_record", ok, str(out)[:200])
+
+
+def test_timeout_message():
+    """16. 지연 문구 — kind=restock → [뮤즈 캐비넷 재입고 지연]"""
+    old = datetime(2026, 12, 23, 11, 0, tzinfo=KST)
+    state = {"baseline_done": True, "seen": {
+        "restock:task-uuid-1": {"kind": "restock", "key": "restock:task-uuid-1", "task_no": "TASK-096",
+                                "block_id": "blk", "title": "[뮤즈 캐비넷 재입고] 국내 — 탈락 1건",
+                                "state": "sent", "sent_at": old.isoformat(), "notified": False,
+                                "task_id": "task-uuid-1", "slot_key": ""}}}
+    replies = []
+    env = {"NOTION_TOKEN": "test-token", "EVICT_FEEDBACK_ENABLED": "0"}
+    with patch.dict(os.environ, env), \
+         patch.object(M, "_load_state", return_value=state), \
+         patch.object(M, "_save_state"), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_restock_tasks", return_value=[]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"), \
+         patch.object(M, "insert_reply", side_effect=lambda db, who, body, tid=None: replies.append(body) or "ok"):
+        M.process_once(FakeDB(), now=NOW, dry=False)
+    ok = (len(replies) == 1 and replies[0].startswith("⚠️ [뮤즈 캐비넷 재입고 지연]")
+          and "TASK-096" in replies[0])
+    check("16 timeout_message", ok, str(replies)[:300])
+
+
+def test_24h_window_and_seen_dedupe():
+    """17. 24시간 감지창 · 16분 지난 pending 행 검출 · 이미 seen 인 restock:<id> 중복 등록 0"""
+    sql_ok = ("15 minutes" not in M._RESTOCK_SQL and "24 hours" in M._RESTOCK_SQL
+              and "CABINET_RESTOCK" in M._RESTOCK_SQL)
+    row = {"id": "task-uuid-2",
+           "title": "[캐비넷 재입고] 국내(쉼표의자리) — 탈락 1건·보류 0건 · 대기 4건",
+           "description": "[뮤즈 캐비넷 재입고 요청]\n[CABINET_RESTOCK] {\"channel\": \"comma\"}",
+           "status": "pending",
+           "created_at": (datetime(2026, 12, 23, 13, 34, tzinfo=KST)).isoformat()}
+    env = {"NOTION_TOKEN": "test-token", "EVICT_FEEDBACK_ENABLED": "0", "CABINET_MODE": "1"}
+
+    seen_state = {"baseline_done": True, "seen": {}}
+    with patch.dict(os.environ, env), \
+         patch.object(M, "_load_state", return_value=seen_state), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_restock_tasks", return_value=[row]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"):
+        res1 = M.process_once(FakeDB(), now=NOW, dry=True)
+
+    seen_state2 = {"baseline_done": True,
+                   "seen": {"restock:task-uuid-2": {"state": "sent", "notified": True,
+                                                    "kind": "restock", "key": "restock:task-uuid-2",
+                                                    "title": "x", "task_no": "TASK-097", "block_id": "b"}}}
+    with patch.dict(os.environ, env), \
+         patch.object(M, "_load_state", return_value=seen_state2), \
+         patch.object(M, "fetch_emergency_slots", return_value=[]), \
+         patch.object(M, "fetch_sourcing_tasks", return_value=[]), \
+         patch.object(M, "fetch_review_tasks", return_value=[]), \
+         patch.object(M, "fetch_restock_tasks", return_value=[row]), \
+         patch.object(M, "fetch_evict_tasks", return_value=[]), \
+         patch.object(M, "notion_list_rows", return_value=[]), \
+         patch.object(M, "github_get_queue", return_value="1"), \
+         patch.object(M, "github_put_queue"):
+        res2 = M.process_once(FakeDB(), now=NOW, dry=True)
+
+    ok = (sql_ok and res1.get("detected") == ["restock:task-uuid-2"]
+          and "restock:task-uuid-2" in (res1.get("new") or [])
+          and res2.get("detected") == ["restock:task-uuid-2"] and res2.get("new") == [])
+    check("17 24h_window_seen_dedupe", ok, f"sql={sql_ok} r1={res1.get('new')} r2={res2.get('new')}")
+
+
+def test_state_select_error_aborts():
+    """18. 상태 조회 실패 → requested=False, reason=error · tasks insert 0"""
+    db = FakeDB(fail_state_select=True)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=4)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW)
+    ok = (r["requested"] is False and r["reason"] == "error"
+          and not any("insert into public.tasks" in s for s in db.sqls))
+    check("18 state_select_error_aborts", ok, str(r))
+
+
+def test_long_input_truncation_and_recheck_text():
+    """19. 긴 입력 절단 방지 — 탈락 10건·긴 사유 → [CABINET_RESTOCK] JSON 파싱 가능(8건) + 재확인 문구"""
+    big = [{"page_id": f"p{i}", "title": "상품명" + str(i) * 20, "reason": "사유" + "가" * 150,
+            "link": "https://shop.example/" + str(i) * 10} for i in range(10)]
+    db = FakeDB()
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=4)):
+        r = R.request_restock("comma", rejected=big, db=db, now=NOW)
+    ins = [s for s in db.sqls if "insert into public.tasks" in s]
+    sql = ins[0] if ins else ""
+    lits = _sql_lits(sql)
+    desc = ""
+    for piece in lits:
+        if "[CABINET_RESTOCK]" in piece:
+            desc = piece
+            break
+    rowp = {"id": "task-uuid-9",
+            "title": "[캐비넷 재입고] 국내(쉼표의자리) — 탈락 10건·보류 0건 · 대기 4건",
+            "description": desc}
+    p = M._restock_payload(rowp, NOW) if desc else None
+    ins_text = p["instruction"] if p else ""
+    parsed = None
+    try:
+        json_part = ins_text.split("[CABINET_RESTOCK] ", 1)[1].split("\n", 1)[0]
+        parsed = json.loads(json_part)
+    except Exception:  # noqa: BLE001
+        parsed = None
+    ok = (r["requested"] is True and bool(parsed)
+          and parsed.get("need") == 1 and parsed.get("stock", {}).get("usable") == 4
+          and len(parsed.get("rejected") or []) == 8
+          and "다시 세어" in ins_text and "5건 이상이면 입고 없이" in ins_text
+          and "… (생략)" in ins_text)
+    check("19 long_input_payload_intact", ok,
+          f"len={len(ins_text)} parsed={str(parsed)[:200]} tail={ins_text[-120:]}")
+
+
 def main():
     tests = [
         test_mode_off,
@@ -231,6 +441,15 @@ def main():
         test_daily_cap,
         test_next_day_reset,
         test_db_error_swallowed,
+        test_no_db_token,
+        test_restock_payload,
+        test_process_once_detects_restock,
+        test_on_restock_flag,
+        test_completion_record,
+        test_timeout_message,
+        test_24h_window_and_seen_dedupe,
+        test_state_select_error_aborts,
+        test_long_input_truncation_and_recheck_text,
     ]
 
     for test in tests:
