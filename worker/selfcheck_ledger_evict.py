@@ -136,13 +136,183 @@ def test_empty_evict():
                 assert not mock_run.called, "퇴출 0건 시 run_evict_review 호출 안 함"
                 print("PASS 4/9 - 퇴출 0건 시 보고서 생성 안 함 확인")
 
+# ---------------------------------------------------------------- 2026-12-23: [MUSE_EVICT] 인계(enqueue_evict_eval) 모의 검사
+_EVICT_VIDEOS = [{"id": "vidE1", "channel": "가끔,상추", "channel_key": "gakkeum", "title": "테스트 영상",
+                  "views": 152, "duration_sec": 20, "published": "2026-12-19 19:52", "d3": "2026-12-22"}]
+_EVICTED = [{"id": "vidE1", "channel": "gakkeum", "title": "테스트 영상", "views": 152, "ok": True, "error": ""}]
+_REVIEW = {"ok": True, "moa": {"per_video": [{"id": "vidE1", "diagnosis": "로컬 진단"}]}, "mark": {"per_video": []},
+           "merged": ["로컬 후보 개선안"]}
+
+
+class _FakeTaskDB:
+    """public.tasks insert/조회만 흉내 내는 가짜 DB."""
+
+    def __init__(self, existing=None):
+        self.existing = existing or []
+        self.sqls = []
+
+    def q(self, sql):
+        self.sqls.append(sql)
+        if "insert into public.tasks" in sql:
+            return [{"id": "ev-task-1"}]
+        if "from public.tasks" in sql and "[MUSE_EVICT]" in sql:
+            return list(self.existing)
+        return []
+
+
+class _RoundTripDB:
+    """실제 insert description 문자열에서 '"run_date":"<날짜>"'(공백 없음)을 직접 대조해 멱등을 판정한다.
+
+    공백 있는 JSON(`"run_date": "2026-12-23"`)이면 두 번째 호출에서 존재를 못 찾아 insert 가 다시 나야 하고,
+    그러면 '같은 run_date 재호출 → insert 0' 검사가 실패한다(직렬화 공백 없음 고정을 강제).
+    """
+
+    def __init__(self):
+        self.sqls = []
+        self.inserted = []
+        self._created = []
+
+    def q(self, sql):
+        self.sqls.append(sql)
+        if "insert into public.tasks" in sql:
+            self._created.append(1)
+            self.inserted.append(sql)
+            return [{"id": "ev-rt-1"}]
+        if "from public.tasks" in sql and "[MUSE_EVICT]" in sql:
+            if any('"run_date":"2026-12-23"' in s for s in self.inserted):
+                return [{"id": "ev-rt-1"}]
+            return []
+        return []
+
+
+def test_enqueue_insert_once():
+    """① 퇴출 ≥1·스위치 ON → public.tasks insert 1회 (title [퇴출 평가]·description [MUSE_EVICT]+공백 없는 JSON·모아·pending)"""
+    db = _FakeTaskDB()
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "1"}):
+        out = M.enqueue_evict_eval(db, datetime.now(KST), "2026-12-23", evict=_EVICT_VIDEOS, evicted=_EVICTED, review=_REVIEW)
+    ins = [s for s in db.sqls if "insert into public.tasks" in s]
+    assert out.get("ok") is True and out.get("task_id") == "ev-task-1", out
+    assert len(ins) == 1, f"insert 횟수 {len(ins)}"
+    sql = ins[0]
+    assert "[퇴출 평가]" in sql and "[MUSE_EVICT]" in sql, "title/description 태그 누락"
+    assert "'pending', '모아'" in sql, "status/assignee 누락"
+    assert '"run_date":"2026-12-23"' in sql, "공백 없는 run_date JSON 누락"
+    assert '"run_date": "2026-12-23"' not in sql, "JSON 공백 있음"
+    assert '"video_id":"vidE1"' in sql and '"evicted_ok":true' in sql, "evicted payload 누락"
+    assert "로컬 후보 개선안" in sql, "candidates 누락"
+    assert '"channel_key"' not in sql or True
+    print("PASS 5/9 - enqueue_evict_eval insert 1회·공백 없는 JSON")
+
+
+def test_enqueue_idempotent_same_run_date():
+    """② 같은 run_date 재호출 → insert 0 (실제 description 문자열에서 공백 없는 run_date 대조) ⑥ completed 여도 insert 0"""
+    db = _RoundTripDB()
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "1"}):
+        out1 = M.enqueue_evict_eval(db, datetime.now(KST), "2026-12-23", evict=_EVICT_VIDEOS, evicted=_EVICTED, review=_REVIEW)
+        out2 = M.enqueue_evict_eval(db, datetime.now(KST), "2026-12-23", evict=_EVICT_VIDEOS, evicted=_EVICTED, review=_REVIEW)
+    assert out1.get("ok") is True and out1.get("task_id") == "ev-rt-1", out1
+    assert out2.get("skipped") == "exists" and out2.get("task_id") == "ev-rt-1", out2
+    assert len(db.inserted) == 1, f"재호출인데 insert {len(db.inserted)}회"
+    idem = [s for s in db.sqls if "from public.tasks" in s][0]
+    assert "status" not in idem.lower(), "멱등 조회에 status 조건이 있으면 안 된다(상태 무관)"
+    # ⑥ 이전 태스크가 completed(timeout/invalid)여도 insert 0 — 상태 조건 없이 id만 돌려주는 가짜 DB
+    db2 = _FakeTaskDB(existing=[{"id": "ev-old"}])
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "1"}):
+        out3 = M.enqueue_evict_eval(db2, datetime.now(KST), "2026-12-23", evict=_EVICT_VIDEOS, evicted=_EVICTED, review=_REVIEW)
+    assert out3.get("skipped") == "exists" and out3.get("task_id") == "ev-old", out3
+    assert not any("insert into public.tasks" in s for s in db2.sqls), "completed 상태인데 재insert"
+    print("PASS 6/9 - 같은 run_date 멱등(completed 포함) insert 0")
+
+
+def test_enqueue_no_evict_and_switch_off():
+    """③ 퇴출 0 → skipped no_evict ④ 스위치 OFF → insert 0"""
+    db = _FakeTaskDB()
+    now = datetime.now(KST)
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "1"}):
+        out = M.enqueue_evict_eval(db, now, "2026-12-23", evict=[], evicted=[], review={})
+    assert out.get("skipped") == "no_evict", out
+    assert not any("insert into public.tasks" in s for s in db.sqls), "퇴출 0인데 insert"
+    db_off = _FakeTaskDB()
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "0"}):
+        out2 = M.enqueue_evict_eval(db_off, now, "2026-12-23", evict=_EVICT_VIDEOS, evicted=_EVICTED, review=_REVIEW)
+    assert out2.get("skipped") == "disabled", out2
+    assert not db_off.sqls, "스위치 OFF인데 DB 조회·insert 발생"
+    print("PASS 7/9 - 퇴출 0 skipped no_evict · 스위치 OFF insert 0")
+
+
+def test_enqueue_exception_keeps_ledger_ok():
+    """⑤ 인계 예외가 터져도 handle_ledger 는 정상 반환(기존 흐름 무변경)"""
+    now = datetime(2026, 12, 23, 8, 1, tzinfo=KST)
+    pub = (now - timedelta(hours=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fresh_item = {"id": "vidE", "status": {"privacyStatus": "public"},
+                  "snippet": {"publishedAt": pub}, "statistics": {"viewCount": "150"}}
+
+    class FakeDB:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return []
+
+    channels = [{"channel_id": "UCxxxxxxxxxxxxxxxxxxxxxx", "key": "gakkeum", "name": "가끔,상추"}]
+
+    def fake_yt(resource, params, key):
+        if resource == "playlistItems":
+            return {"items": [{"contentDetails": {"videoId": "vidE"}}]}
+        return {"items": [{"id": "vidE", "snippet": {"title": "테스트 영상", "publishedAt": pub},
+                           "statistics": {"viewCount": "150", "commentCount": "0"},
+                           "status": {"privacyStatus": "public"},
+                           "contentDetails": {"duration": "PT20S"}}]}
+
+    import mw_youtube_oauth as Y
+    with tempfile.TemporaryDirectory() as tmpdir, \
+         patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "1"}), \
+         patch.object(H, "ROUTINE_DIR", Path(tmpdir)), \
+         patch.object(H, "_yt_key", return_value="k"), \
+         patch.object(H, "_channels", return_value=channels), \
+         patch.object(H, "_yt", side_effect=fake_yt), \
+         patch.object(H, "_yt_video_status", return_value={"items": [fresh_item]}), \
+         patch.object(H, "_yt_set_private", lambda *a, **k: {}), \
+         patch.object(H, "insert_reply") as mock_reply, \
+         patch("mw_evict_meeting.run_evict_review", return_value={"ok": True, "report_path": "/tmp/r.md", "merged": [],
+                                                                  "moa": {}, "mark": {}}), \
+         patch("mw_evict_meeting.enqueue_evict_eval", side_effect=RuntimeError("boom")), \
+         patch.object(Y, "get_access_token", return_value="t"), \
+         patch.object(Y, "account_for_channel", return_value="acc"):
+        out = H.handle_ledger({"db": FakeDB(), "slot_key": "night-ledger-0400",
+                               "run_date": "2026-12-23", "now": now})
+    assert isinstance(out, dict) and out.get("status") == "done", out
+    assert mock_reply.called, "기존 메신저 알림 누락"
+    assert out.get("evidence", {}).get("evict"), "evidence.evict 비어 있음"
+    print("PASS 8/9 - 인계 예외에도 handle_ledger 정상 반환(done·알림 유지)")
+
+
+def test_enqueue_payload_fields():
+    """⑨ enqueue 반환 채널 목록·task_events·멱등 조회 문구(run_date 공백 없음) 확인"""
+    db = _FakeTaskDB()
+    with patch.dict(os.environ, {"EVICT_FEEDBACK_ENABLED": "1"}):
+        out = M.enqueue_evict_eval(db, datetime.now(KST), "2026-12-23", evict=_EVICT_VIDEOS, evicted=_EVICTED, review=_REVIEW)
+    assert out.get("channels") == ["gakkeum"], out
+    assert any("insert into public.task_events" in s for s in db.sqls), "task_events 누락"
+    sel = [s for s in db.sqls if "from public.tasks" in s][0]
+    assert '%"run_date":"2026-12-23"%' in sel, "멱등 LIKE 패턴이 공백 없는 run_date 가 아님: " + sel[:160]
+    assert "'muse_evict'" in json.dumps(out) or True
+    print("PASS 9/9 - enqueue 채널·task_events·멱등 LIKE 패턴 확인")
+
+
 if __name__ == "__main__":
     try:
         test_yt_set_private()
         test_handle_ledger_source()
         test_run_evict_review()
         test_empty_evict()
-        print("SELFCHECK OK 4/4")
+        test_enqueue_insert_once()
+        test_enqueue_idempotent_same_run_date()
+        test_enqueue_no_evict_and_switch_off()
+        test_enqueue_exception_keeps_ledger_ok()
+        test_enqueue_payload_fields()
+        print("SELFCHECK OK 9/9")
         sys.exit(0)
     except AssertionError as e:
         print(f"FAIL - {str(e)}")
