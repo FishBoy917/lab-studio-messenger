@@ -519,6 +519,11 @@ def test_checkout():
                       recheck=lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": 10500})
     okB = (resB["ok"] is True and resB["fields"]["price"] == 10500 and resB["row"]["price"] == 10500)
 
+    # B2) 국내 uncertain 통과(observed_price=None) → ok·row 가격 불변 (checkout L881 truthy 가드)
+    resB2, rejB2, _ = _run([_row("p2", "정상 상품")],
+                           recheck=lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": None, "match_confidence": "uncertain"})
+    okB2 = (resB2["ok"] is True and resB2["row"]["price"] == 10000 and resB2["fields"]["price"] == 10000 and rejB2 == [])
+
     # C) recheck transient → mark_rejected 없이 ok=False reason="transient"
     resC, rejC, _ = _run([_row("p1", "x")],
                          recheck=lambda row, tool=None, tolerance_pct=10: {"ok": False, "verdict": "transient", "reason": "가격·재고 확인 실패"})
@@ -565,8 +570,8 @@ def test_checkout():
             t.join()
     okH = (state["peak"] == 1)
 
-    check("checkout", okA and okB and okC and okD and okE and okF and okG and okH,
-          f"A={resA['ok']} rejA={rejA} B={resB} C={resC.get('reason')} rejC={rejC} "
+    check("checkout", okA and okB and okB2 and okC and okD and okE and okF and okG and okH,
+          f"A={resA['ok']} rejA={rejA} B={resB} B2={resB2.get('row')} C={resC.get('reason')} rejC={rejC} "
           f"D={resD.get('reason')} E={resE['ok']} F={resF.get('reason')} G={resG.get('row')} H={state}")
 
 def test_cabinet_mode():
@@ -987,6 +992,7 @@ def main():
         test_row_to_job_fields,
         test_download_images,
         test_recheck_price_stock,
+        test_tool_payload_unit,
         test_checkout,
         test_cabinet_mode,
         test_p3_cabinet_production,
