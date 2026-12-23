@@ -1,0 +1,398 @@
+# -*- coding: utf-8 -*-
+"""mw_comment_bot.py — 유튜브 6채널 시청자 댓글 봇 (자동 답글·보류 알림·중복 방지) (2026-12-23)
+
+역할
+  · 1시간(POLL_GAP_SEC=3600)마다 6채널 commentThreads.list 를 읽어 새 스레드를 public.yt_comment_bot 에 기록.
+  · 단순 감사·인사·확인된 정보 안의 단순 질문 → 채널 말투 1~2문장 자동 답글(comments.insert, parentId=최상위 댓글).
+  · 환불·결제·협찬·개인정보·비방·법적·불확실한 질문 → 자동 답글 금지, held + 대표님(루다) 알림 1회.
+  · 스팸·광고·맞구독·연락처 / 우리 채널 댓글(고정댓글) / 이미 답한 스레드 → skipped(기록만).
+  · 같은 스레드에 두 번 답하지 않는다 — thread_id UNIQUE + 게시 전 _thread_has_our_reply 확인(fail-closed).
+
+주요 함수
+  tick_comment_bot(db, now) — mw_routines.tick 에서 20초마다 호출(내부 1시간 간격 게이트·enabled 옵트인).
+  fetch_threads · _thread_has_our_reply · classify_rule · classify_llm · validate_reply · notify_held · _post_reply
+
+연결
+  mw_core(KST·UA·lit·log) · mw_gemini(call_groq·call_gemini) · mw_channel_config ·
+  mw_youtube_oauth(get_access_token·verify_channel·insert_reply·invalidate_token_cache) ·
+  mw_messages(insert_reply → insert_message) · 표 public.yt_comment_bot · 설정 lab_settings[comment_bot.*]
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+
+from mw_core import KST, UA, lit, log
+from mw_gemini import call_gemini, call_groq
+from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_ORDER
+from mw_messages import insert_reply as insert_message
+from mw_youtube_oauth import (YouTubeOAuthError, account_for_channel, get_access_token,
+                              insert_reply, invalidate_token_cache, verify_channel)
+
+# ---------------------------------------------------------------- 상수
+POLL_GAP_SEC = 3600           # 1시간 최소 간격 (2026-12-23 대표님 확정)
+DAILY_CAP_CHANNEL = 5         # 채널당 하루 답글 상한
+DAILY_CAP_TOTAL = 20          # 전체 하루 답글 상한
+MAX_REPLY_CHARS = 300
+MAX_THREADS_PER_CHANNEL = 50  # commentThreads.list maxResults
+MAX_LLM_PER_POLL = 10
+MAX_LLM_PER_DAY = 60
+MAX_REPLIES_PER_CHANNEL_POLL = 2
+MAX_REPLIES_PER_POLL = 5
+NEW_MAX_AGE_HOURS = 24        # new 가 이보다 오래되면 held(expired)
+STATE_KEY = "comment_bot.state"
+ENABLED_KEY = "comment_bot.enabled"
+COMMENT_THREADS_API = "https://www.googleapis.com/youtube/v3/commentThreads"
+COMMENTS_API = "https://www.googleapis.com/youtube/v3/comments"
+GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
+
+# ---------------------------------------------------------------- 정규식·문구
+SENSITIVE_RE = re.compile(
+    r"환불|반품|교환|결제|입금|계좌|취소|주문|오배송|파손|불량|하자|변호사|고소|신고|소송|저작권|표절|법적|"
+    r"협찬|제휴|광고\s*문의|비즈니스|섭외|콜라보|개인정보|전화번호|주소|신상|비방|욕설|삭제해|정정", re.I)
+SPAM_RE = re.compile(
+    r"https?://|www\.|t\.me/|bit\.ly|\b[a-z0-9-]+\.(com|net|kr|io|me|shop|ly)\b|"
+    r"01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}|"
+    r"카톡|카카오톡|텔레그램|라인|오픈채팅|맞구독|서로\s*구독|도박|대출|부업|비트코인|코인|수익\s*인증|레플리카|복권", re.I)
+THANKS_RE = re.compile(
+    r"감사합니다|감사해요|고맙습니다|고마워요|최고예요|좋은\s*영상|잘\s*봤어요|유익해요|화이팅|응원합니다|재밌어요|"
+    r"\bthanks\b|\bthank you\b|\blove it\b|\bawesome\b|\bgreat video\b|\bcool\b", re.I)
+HANGUL_RE = re.compile(r"[가-힣]")
+LATIN_RE = re.compile(r"[A-Za-z]")
+URL_RE = re.compile(r"https?://|www\.", re.I)
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+PHONE_RE = re.compile(r"01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}")
+BANNED_RE = re.compile(r"수익\s*보장|수익\s*보증|원금\s*보장|100\s*%|최고|무조건|보장합니다")
+
+# 규칙 3(감사·인사) 자동 답글 문구 — 댓글 언어와 같은 언어로 고른다(전 채널 공통 언어 일치)
+THANKS_REPLIES = {
+    "vector": {"ko": ["감사합니다! 안전 운행하세요 🛵", "감사해요! 오늘도 안전 운행하세요 🛵"],
+               "en": ["Thanks for watching! Ride safe 🛵", "Thank you! Stay safe on the road 🛵"]},
+    "lighthouse": {"ko": ["감사해요. 도움이 되셨다니 기뻐요.", "감사합니다. 주변에도 좋은 정보 나눠 주세요."],
+                   "en": ["Thank you! Glad it was helpful.", "Thanks for watching!"]},
+    "comma": {"ko": ["댓글 감사해요! 도움이 되셨으면 좋겠어요.", "감사합니다! 다음 영상도 기대해 주세요."],
+              "en": ["Thanks for watching! Glad it was helpful.", "Thank you for your comment!"]},
+    "commafinds": {"ko": ["댓글 감사해요! 도움이 되셨으면 좋겠어요.", "감사합니다! 다음 영상도 기대해 주세요."],
+                   "en": ["Thanks for watching! Glad it was helpful.", "Thank you for your comment!"]},
+    "gakkeum": {"ko": ["감사해요, 상추가 잘 자라는 모습 함께 봐 주셔서 좋아요.", "감사합니다! 상추 소식 또 전해 드릴게요."],
+                "en": ["Thank you for watching!", "Thanks! Glad you enjoy it."]},
+    "nyunkkambbak": {"ko": ["시청해 주셔서 감사해요! 눈이 속았나요?", "댓글 감사합니다! 다시 한 번 봐 주세요 👀"],
+                     "en": ["Thanks for watching! Did it fool your eyes?", "Thank you! Watch it once more 👀"]},
+}
+
+_TS_FIELDS = ("commented_at", "llm_used_at", "notified_at", "replied_at")
+_INSERT_COLS = ("channel", "video_id", "video_title", "thread_id", "author_channel_id", "author_name",
+                "comment_text", "commented_at", "verdict", "reason", "status", "reply_text", "llm_used_at")
+_OUTCOMES = ("new", "replied", "held", "skipped", "failed")
+
+
+# ---------------------------------------------------------------- 시간·설정
+def _now_kst(now=None) -> datetime:
+    if now is None:
+        return datetime.now(KST)
+    if getattr(now, "tzinfo", None) is None:
+        return now.replace(tzinfo=KST)
+    return now.astimezone(KST)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(KST).isoformat(timespec="seconds")
+
+
+def _parse_ts(value):
+    if not value:
+        return None
+    try:
+        s = str(value).strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=KST)
+        return dt
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _rows(db, sql):
+    rows = db.q(sql)
+    if isinstance(rows, list) and rows:
+        data = rows[0].get("rows")
+        if isinstance(data, str):
+            data = json.loads(data)
+        if isinstance(data, list):
+            return data
+    return []
+
+
+def _get_setting(db, key):
+    rows = db.q("select value::text as v from public.lab_settings where key = " + lit(key) + " limit 1")
+    if not (isinstance(rows, list) and rows):
+        return None
+    raw = rows[0].get("v")
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except Exception:  # noqa: BLE001
+            return raw
+    return raw
+
+
+def _state(db) -> dict:
+    value = _get_setting(db, STATE_KEY)
+    return value if isinstance(value, dict) else {}
+
+
+def _save_state(db, state: dict) -> None:
+    body = json.dumps(state, ensure_ascii=False)
+    db.q("insert into public.lab_settings (key, value, updated_at, updated_by) values ("
+         + lit(STATE_KEY) + ", " + lit(body) + "::jsonb, now(), 'worker') "
+         "on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = 'worker'")
+
+
+def _update(db, row_id, **fields) -> None:
+    sets = []
+    for key, value in fields.items():
+        if key == "attempts":
+            sets.append("attempts = " + str(int(value or 0)))
+        elif key in _TS_FIELDS:
+            sets.append(key + " = " + (lit(value) + "::timestamptz" if value else "null"))
+        else:
+            sets.append(key + " = " + lit(value))
+    sets.append("updated_at = now()")
+    db.q("update public.yt_comment_bot set " + ", ".join(sets) + " where id = " + lit(str(row_id)) + "::uuid")
+
+
+def _insert_row(db, row: dict):
+    """새 스레드 1건 insert (on conflict (thread_id) do nothing) → 새 id 또는 None."""
+    vals = []
+    for col in _INSERT_COLS:
+        value = row.get(col)
+        if col in ("commented_at", "llm_used_at"):
+            vals.append(lit(value) + "::timestamptz" if value else "null")
+        else:
+            vals.append(lit(value if value is not None else ""))
+    sql = ("insert into public.yt_comment_bot (" + ", ".join(_INSERT_COLS) + ") values (" + ", ".join(vals) + ") "
+           "on conflict (thread_id) do nothing returning id::text as id")
+    out = db.q(sql)
+    if isinstance(out, list) and out and isinstance(out[0], dict) and out[0].get("id"):
+        return str(out[0]["id"])
+    return None
+
+
+# ---------------------------------------------------------------- YouTube 읽기
+def _yt_key(db) -> str:
+    try:
+        rows = db.q("select app_private.yt_api_key() as k")
+        if isinstance(rows, list) and rows:
+            return str(rows[0].get("k") or "")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] yt_api_key 조회 실패: {str(error)[:120]}")
+    return ""
+
+
+def _yt_channels(db) -> list[dict]:
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(c) order by c.ord), '[]'::json) as rows "
+                         "from app_private.yt_channels() c")
+        return [r for r in rows if isinstance(r, dict) and r.get("key")]
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] yt_channels 조회 실패: {str(error)[:120]}")
+        return []
+
+
+def fetch_threads(api_key: str, channel_id: str) -> list[dict]:
+    """commentThreads.list — 채널 최근 댓글 스레드 최대 50건. 실패 시 빈 목록 + WARN(다른 채널은 계속)."""
+    if not api_key or not channel_id:
+        return []
+    query = urllib.parse.urlencode({
+        "part": "snippet,replies", "allThreadsRelatedToChannelId": channel_id, "order": "time",
+        "maxResults": str(MAX_THREADS_PER_CHANNEL), "key": api_key,
+    })
+    try:
+        req = urllib.request.Request(COMMENT_THREADS_API + "?" + query, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] commentThreads.list 실패({channel_id[:8]}): {str(error)[:120]}")
+        return []
+    items = data.get("items") or []
+    if len(items) >= MAX_THREADS_PER_CHANNEL:
+        log("WARN", f"[댓글 봇] list_full — {channel_id[:8]} 50건 꽉 참(오래된 댓글 밀림 가능)")
+    return items
+
+
+def _thread_has_our_reply(api_key: str, channel_id: str, thread_id: str) -> tuple[str, str]:
+    """comments.list?parentId=<thread_id> — 우리 채널 답글 (id, publishedAt) 또는 ("",""). 예외는 그대로 올림."""
+    query = urllib.parse.urlencode({
+        "part": "snippet", "parentId": thread_id, "maxResults": "100", "key": api_key,
+    })
+    req = urllib.request.Request(COMMENTS_API + "?" + query, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    for item in data.get("items") or []:
+        sn = item.get("snippet") or {}
+        author = str((sn.get("authorChannelId") or {}).get("value") or "")
+        if author == channel_id:
+            return str(item.get("id") or ""), str(sn.get("publishedAt") or "")
+    return "", ""
+
+
+def _existing_threads(db, thread_ids) -> set:
+    ids = [str(x) for x in thread_ids if x]
+    out = set()
+    for i in range(0, len(ids), 50):
+        chunk = ids[i:i + 50]
+        sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (select thread_id from "
+               "public.yt_comment_bot where thread_id in (" + ", ".join(lit(x) for x in chunk) + ")) t")
+        for row in _rows(db, sql):
+            out.add(str(row.get("thread_id") or ""))
+    return out
+
+
+def _video_info(db, video_ids) -> dict:
+    ids = [v for v in {str(x or "") for x in video_ids} if v]
+    if not ids:
+        return {}
+    sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+           "select upload_video_id, coalesce(title, '') as title, "
+           "coalesce(meta->>'pinned', '') as pinned, coalesce(meta->>'topic', '') as topic "
+           "from public.mp4_reviews where upload_video_id in (" + ", ".join(lit(x) for x in ids) + ")) t")
+    out = {}
+    for row in _rows(db, sql):
+        out[str(row.get("upload_video_id") or "")] = {
+            "title": str(row.get("title") or ""), "pinned": str(row.get("pinned") or ""),
+            "topic": str(row.get("topic") or "")}
+    return out
+
+
+def _video_context(info: dict) -> str:
+    if not info:
+        return ""
+    parts = []
+    if info.get("topic"):
+        parts.append("주제: " + str(info["topic"])[:300])
+    if info.get("pinned"):
+        parts.append("고정댓글: " + str(info["pinned"])[:500])
+    return " / ".join(parts)
+
+
+# ---------------------------------------------------------------- 분류
+def classify_rule(text: str):
+    """민감(hold) → 스팸(spam) → 감사·인사(auto) 순. 해당 없으면 None. 반환 (verdict, reason)."""
+    t = str(text or "").strip()
+    if not t:
+        return None
+    if SENSITIVE_RE.search(t):
+        return "hold", "sensitive_kw"
+    if SPAM_RE.search(t):
+        return "spam", "spam_kw"
+    if "?" not in t and len(t) <= 80 and THANKS_RE.search(t):
+        return "auto", "thanks_kw"
+    return None
+
+
+def _lang_of(text: str) -> str:
+    """한글 위주면 'ko', 영문 위주면 'en', 어느 쪽도 아니면 ''."""
+    t = str(text or "")
+    ko = len(HANGUL_RE.findall(t))
+    en = len(LATIN_RE.findall(t))
+    if ko == 0 and en == 0:
+        return ""
+    return "ko" if ko >= en else "en"
+
+
+def _thanks_reply(channel: str, comment_text: str) -> str:
+    bank = THANKS_REPLIES.get(channel) or THANKS_REPLIES["comma"]
+    lang = _lang_of(comment_text) or "ko"
+    options = bank.get(lang) or bank.get("ko") or []
+    return random.choice(options) if options else ""
+
+
+def _llm_result(raw_text) -> dict:
+    """LLM 응답 문자열 → {"verdict","reason","reply"}. 파싱 실패·형식 위반 → hold(llm_parse)."""
+    bad = {"verdict": "hold", "reason": "llm_parse", "reply": ""}
+    if not raw_text:
+        return bad
+    text = str(raw_text).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return bad
+    try:
+        data = json.loads(text[start:end + 1])
+    except Exception:  # noqa: BLE001
+        return bad
+    if not isinstance(data, dict):
+        return bad
+    verdict = str(data.get("verdict") or "").strip().lower()
+    if verdict not in ("auto", "hold", "spam"):
+        return bad
+    reason = str(data.get("reason") or "").strip()[:80]
+    reply = str(data.get("reply") or "").strip()
+    if verdict == "hold":
+        reply = ""
+    return {"verdict": verdict, "reason": reason, "reply": reply}
+
+
+def classify_llm(channel: str, title: str, context: str, text: str) -> dict:
+    """Groq → Gemini 폴백 JSON 판정 {verdict, reason, reply}. 파싱 실패 → hold(llm_parse)."""
+    cfg = CHANNEL_CONFIG.get(channel) or {}
+    name = str(cfg.get("name") or channel)
+    tone = str(cfg.get("qm_tone") or "")
+    persona = ("당신은 유튜브 채널의 댓글 담당자다. 시청자 댓글에 짧은 답글을 달아도 되는지 판정한다. "
+               "반드시 JSON 하나만 출력한다 — 설명·코드블록 없이.")
+    prompt = (
+        f"채널: {name} ({channel})\n채널 말투: {tone}\n"
+        f"영상 제목: {title or '(없음)'}\n영상 정보: {context or '(없음)'}\n"
+        f"시청자 댓글(500자까지): {str(text or '')[:500]}\n\n"
+        "판정 규칙:\n"
+        "- auto: 단순 감사·응원·인사, 또는 위 영상 정보만으로 답이 확정되는 단순 질문.\n"
+        "- hold: 영상 정보에 없는 사실·추측·수치·효능·수익·의료·법률·투자 질문, 환불·결제·협찬·개인정보·비방·법적 언급, 확실하지 않은 모든 것.\n"
+        "- spam: 링크·연락처·광고·맞구독·도박·대출 유도.\n"
+        "- 영상 제목·정보가 없으면 감사·인사만 auto, 질문은 hold.\n"
+        "- 답글은 1~2문장·300자 이내, 링크·이메일·전화번호 금지, 과장·보장 표현 금지, 영상에 없는 내용 금지.\n"
+        "- 답글 언어는 시청자 댓글과 같은 언어(한글이면 한글, 영어면 영어).\n"
+        '출력 예: {"verdict":"auto","reason":"단순 질문","reply":"답글"} (hold·spam 이면 reply 는 "")'
+    )
+    raw = ""
+    try:
+        raw = call_groq(persona, prompt)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] Groq 분류 실패 → Gemini 폴백: {str(error)[:120]}")
+        for model in GEMINI_MODELS:
+            try:
+                raw = call_gemini(model, persona, prompt)
+                if raw:
+                    break
+            except Exception as error2:  # noqa: BLE001
+                log("WARN", f"[댓글 봇] Gemini 분류 실패({model}): {str(error2)[:100]}")
+        if not raw:
+            return {"verdict": "hold", "reason": "llm_parse", "reply": ""}
+    return _llm_result(raw)
+
+
+def validate_reply(channel: str, comment_text: str, reply: str) -> str:
+    """답글 게시 전 검증 — 문제 있으면 사유 문자열, 없으면 ''. 전 채널 공통(언어 일치 포함)."""
+    text = str(reply or "").strip()
+    if len(text) < 5:
+        return "too_short"
+    if len(text) > MAX_REPLY_CHARS:
+        return "too_long"
+    if URL_RE.search(text) or EMAIL_RE.search(text) or PHONE_RE.search(text):
+        return "contact_or_link"
+    if BANNED_RE.search(text):
+        return "banned_phrase"
+    want = _lang_of(comment_text)
+    if want == "ko":
+        if not HANGUL_RE.search(text) or len(HANGUL_RE.findall(text)) < len(LATIN_RE.findall(text)):
+            return "language_mismatch: 한글 댓글에는 한글 답글"
+    elif want == "en":
+        if HANGUL_RE.search(text) or not LATIN_RE.search(text):
+            return "language_mismatch: 영어 댓글에는 영어 답글"
+    return ""
