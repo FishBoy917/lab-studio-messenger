@@ -498,6 +498,7 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
     checks["visual"] = {"pass": visual["pass"], "required_kind": visual["required_kind"],
                         "label": visual["label"], "reason": visual["reason"],
                         "auto_scene": visual["auto_scene"],
+                        "card_required": bool(visual.get("card_required")),
                         "found": [{"src": i["src"], "kind": i["kind"], "valid": i["valid"],
                                    "detail": i["detail"]} for i in (visual.get("found") or [])]}
     if not visual["pass"]:
