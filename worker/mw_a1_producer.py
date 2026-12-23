@@ -106,19 +106,24 @@ def _job_retry_context(db, job: dict) -> dict:
     return fail if isinstance(fail, dict) else {}
 
 
-RECENT_CHART_LIMIT = 5   # 2026-12-22: 눈깜빡 착시 도표(chart_type) 교차 편 중복 금지 — 최근 N편(5편)에서 쓴 종류 제외(활성 8종)
+def _recent_chart_types(db, limit: int | None = None) -> list[str]:
+    """눈깜빡 전체 이력(승인·대기·보류)의 착시 종류(chart_type) — 최신 사용 순(맨 앞=가장 최근), 중복 없이.
 
-
-def _recent_chart_types(db, limit: int = RECENT_CHART_LIMIT) -> list[str]:
-    """눈깜빡 최근 편(승인·대기·보류)의 착시 종류(chart_type) — meta.chart_type 또는 images[0].credit '(type)' 에서 읽는다."""
+    2026-12-24: 최근 5편 제한(RECENT_CHART_LIMIT=5) 폐지 — 기간 제한 없이 전 이력을 본다(8→14종 확장 + 전체 이력 제외).
+    · mp4_reviews 의 meta.chart_type 또는 images[0].credit '(type)' 에서 읽는다.
+    · 12-19 이전 공개분(EP.01 ebbinghaus · EP.03 checker_shadow · EP.05 cafe_wall)은 mp4_reviews 에 없으므로
+      PUBLISHED_LEGACY_CHARTS 를 맨 뒤(가장 오래 쓴 것)에 붙인다 → pick_chart LRU 순환에서 가장 먼저 돌아온다.
+    · limit 은 디버그·테스트용(기본 None = 전체 기간).
+    """
     try:
+        _lim = f" limit {int(limit)}" if limit else ""
         rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                          "select coalesce(meta->>'chart_type','') as chart_type, coalesce(meta->'images'->0->>'credit','') as credit "
                          "from public.mp4_reviews where channel = 'nyunkkambbak' and status in ('approved','pending','hold') "
-                         f"order by created_at desc limit {int(limit)}) t")
+                         f"order by created_at desc{_lim}) t")
     except Exception as error:  # noqa: BLE001
-        log("WARN", f"눈깜빡 최근 착시 종류 조회 실패: {str(error)[:120]}")
-        return []
+        log("WARN", f"눈깜빡 착시 이력 조회 실패: {str(error)[:120]}")
+        rows = []   # 2026-12-24: DB 오류여도 아래 레거시 공개분 상수는 잃지 않는다(중복 차단 목적 유지)
     out: list[str] = []
     for row in rows:
         ct = str(row.get("chart_type") or "").strip()
@@ -127,7 +132,37 @@ def _recent_chart_types(db, limit: int = RECENT_CHART_LIMIT) -> list[str]:
             ct = m.group(1) if m else ""
         if ct and ct not in out:
             out.append(ct)
+    try:
+        from mw_pillow_chart import PUBLISHED_LEGACY_CHARTS
+    except Exception:  # noqa: BLE001
+        PUBLISHED_LEGACY_CHARTS = ()
+    for k in PUBLISHED_LEGACY_CHARTS:
+        if k not in out:
+            out.append(k)
     return out
+
+
+def _chart_gate_context(recent_ct, chart_type) -> tuple[list, bool]:
+    """제작회의 ②-c·QM ⑨-b에 넘길 '사용 이력'과 LRU 재사용 여부 — 2026-12-24.
+
+    활성 14종을 전부 쓴 뒤에는 가장 오래 안 쓴 종류를 LRU로 다시 쓴다(pick_chart 의 `reversed(exclude)` 첫 활성 종류).
+    **전 종을 다 썼고, 선정 종류가 바로 그 LRU(가장 오래 안 쓴 것)일 때만** 그 1종을 게이트 목록에서 빼고 넘긴다
+    (선정용 exclude 는 전체 이력을 그대로 쓰고, 게이트에 넘기는 목록만 조정).
+    미사용이 남았거나, 전 종 소진이라도 LRU 가 아닌 종류(예: 사전 지정된 최근 종류)가 들어오면
+    목록을 그대로 넘겨 게이트가 차단하게 둔다.
+    """
+    ct = str(chart_type or "").strip()
+    rec = [str(x) for x in (recent_ct or []) if str(x).strip()]
+    try:
+        from mw_pillow_chart import ACTIVE_CHARTS
+        _active = list(ACTIVE_CHARTS)
+    except Exception:  # noqa: BLE001
+        _active = []
+    _all_used = bool(_active) and set(_active).issubset(set(rec))
+    _lru = next((k for k in reversed(rec) if k in _active), "")   # pick_chart LRU 와 같은 정의(가장 오래 안 쓴 활성 종류)
+    if ct and _all_used and ct == _lru:
+        return [k for k in rec if k != ct], True
+    return rec, False
 
 
 def _sha256(path: Path) -> str:
@@ -1609,15 +1644,18 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     video_id = str(uuid.uuid4())
     if conf["key"] == "nyunkkambbak":
         try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
-            # 2026-12-22: 교차 편 중복 금지 — 최근 5편에 쓴 chart_type 은 빼고 고른다(활성 8종, 수정 재제작은 기존대로)
+            # 2026-12-24: 교차 편 중복 금지 — 전체 공개 이력에서 쓴 chart_type 은 빼고 고른다(활성 14종, 전 종 소진 시 LRU 순환, 수정 재제작은 기존대로)
             from mw_pillow_chart import pick_chart
             _recent_ct = _recent_chart_types(db) if int(revision_round or 0) == 0 else []
-            job["recent_chart_types"] = _recent_ct
             if not job.get("chart_type"):
                 _bs = hashlib.sha1(f"{job.get('slot_key')}-{job.get('run_date')}-{video_id}".encode("utf-8")).hexdigest()[:8]
                 job["chart_type"] = pick_chart(topic, str(job.get("memo") or ""), seed=int(_bs, 16) % 1_000_000,
                                                exclude=_recent_ct)
-            log("INFO", f"A1 착시 종류 {job['chart_type']} · {video_id[:8]} (최근 제외 {', '.join(_recent_ct) or '없음'})")
+            # 2026-12-24: 전 종 소진 뒤 LRU 재사용 1종만 게이트(제작회의 ②-c·QM ⑨-b) 목록에서 빼고 넘긴다
+            _gate_ct, _reused = _chart_gate_context(_recent_ct, job.get("chart_type"))
+            job["chart_reuse"] = _reused
+            job["recent_chart_types"] = _gate_ct
+            log("INFO", f"A1 착시 종류 {job['chart_type']} · {video_id[:8]} ({'LRU 재사용' if _reused else '사용 이력 제외'} {', '.join(_gate_ct) or '없음'})")
         except Exception as error:  # noqa: BLE001
             log("WARN", f"A1 착시 종류 선정 실패 {video_id[:8]}: {str(error)[:120]}")
 
