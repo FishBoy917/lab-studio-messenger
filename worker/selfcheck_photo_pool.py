@@ -16,6 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.chdir(HERE)
+os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"   # 사진 풀 동작 점검은 photo_mixed 모드로
 
 from PIL import Image  # noqa: E402
 
@@ -158,6 +159,10 @@ check("9 PHOTO_POOL_PAUSED 기본 0 → _paused() False", P._paused() is False)
 os.environ["PHOTO_POOL_PAUSED"] = "1"
 check("9 PHOTO_POOL_PAUSED=1 → _paused() True · step paused", P._paused() is True and P.step(None) == "paused")
 os.environ.pop("PHOTO_POOL_PAUSED", None)
+# 9-b) 2026-12-24 A안 — NEWS_VISUAL_MODE=card_only(기본)면 사진 풀 쉼
+os.environ["NEWS_VISUAL_MODE"] = "card_only"
+check("9b NEWS_VISUAL_MODE=card_only → _paused() True · step paused", P._paused() is True and P.step(None) == "paused")
+os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"
 
 # 10) 풀 0 → pick None (N8a 인라인 보충 → 실패면 pool_empty)
 check("10 빈 채널(vector) 풀 0 → pick None", P.pick("vector") is None)
