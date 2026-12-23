@@ -325,7 +325,7 @@ def test_download_images():
           f"result1={result1} result2={result2} result3={result3}")
 
 def test_recheck_price_stock():
-    """10. recheck_price_stock: ok/가격 변동/품절/uncertain/transient 검사"""
+    """10. recheck_price_stock: ok/가격 변동/품절/uncertain/transient (실제 래퍼 모양)"""
     row = {
         "title": "테스트 상품",
         "link": "https://example.com/product",
@@ -340,130 +340,105 @@ def test_recheck_price_stock():
         "cost": 8200,
         "channel": "comma"
     }
-    
-    # 정상 케이스
-    def tool_ok(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품",
-                    "link": "https://example.com/product",
-                    "price": 10000,
-                    "stock_status": "판매중"
-                }]
-            }
-        return None
-    
-    result1 = C.recheck_price_stock(row, tool=tool_ok)
-    
-    # 가격 변동 (+10% 초과)
-    def tool_price_changed(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품",
-                    "link": "https://example.com/product",
-                    "price": 12000,  # 20% 증가
-                    "stock_status": "판매중"
-                }]
-            }
-        return None
-    
-    result2 = C.recheck_price_stock(row, tool=tool_price_changed)
-    
-    # 마진율 25% 미만 (가격은 ±10% 이내)
-    def tool_low_margin(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품",
-                    "link": "https://example.com/product",
-                    "price": 9500,  # 5% 감소 (마진율 (9500-8200)/9500=13.7%)
-                    "stock_status": "판매중"
-                }]
-            }
-        return None
-    
-    result3 = C.recheck_price_stock(row_low, tool=tool_low_margin)
-    
-    # 품절
-    def tool_out_of_stock(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품",
-                    "link": "https://example.com/product",
-                    "price": 10000,
-                    "stock_status": "품절"
-                }]
-            }
-        return None
-    
-    result4 = C.recheck_price_stock(row, tool=tool_out_of_stock)
-    
-    # uncertain (제목만 일치)
-    def tool_uncertain(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품 포함",  # 부분 일치
-                    "link": "https://other.com/product",
-                    "price": 10000,
-                    "stock_status": "판매중"
-                }]
-            }
-        return None
-    
-    result5 = C.recheck_price_stock(row, tool=tool_uncertain)
-    
-    # ±10% 이내, 마진율 36.8%
-    def tool_price_9500(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품",
-                    "link": "https://example.com/product",
-                    "price": 9500,
-                    "stock_status": "판매중"
-                }]
-            }
-        return None
-    
-    result6 = C.recheck_price_stock(row, tool=tool_price_9500)
-    
-    # 타임아웃
+    row_cf = {
+        "title": "테스트 직구",
+        "link": "https://ko.aliexpress.com/item/1005007065929168.html",
+        "price": 14076,
+        "cost": 14076,
+        "channel": "commafinds"
+    }
+
+    def wrap(tool, data):
+        return {"ok": True, "tool": tool, "data": data, "error": None, "needs_login": False, "elapsed_s": 0.1}
+
+    def item(price, title="테스트 상품", link="https://example.com/product"):
+        return {"title": title, "link": link, "price": price, "prices": [price], "shipping_fee": 0,
+                "rating": None, "review_count": None, "purchase_count": None, "image_url": ""}
+
+    def nav_tool(items, page_text=None):
+        def _tool(name, params):
+            if name == "naver_shopping_search":
+                return wrap(name, {"keyword": "테스트 상품", "items": items, "checked_at": "2026-12-23T11:50:00"})
+            if name == "fetch_page" and page_text is not None:
+                return wrap(name, {"url": "https://example.com/product", "title": "테스트 상품", "text": page_text, "images": []})
+            return None
+        return _tool
+
+    # 1) 정상 케이스 (실제 items 키 9개 — stock_status 없음)
+    result1 = C.recheck_price_stock(row, tool=nav_tool([item(10000)]))
+
+    # 2) 가격 변동 (+10% 초과)
+    result2 = C.recheck_price_stock(row, tool=nav_tool([item(12000)]))
+
+    # 3) 마진율 25% 미만 (가격은 ±10% 이내)
+    result3 = C.recheck_price_stock(row_low, tool=nav_tool([item(9500)]))
+
+    # 4) 품절 — fetch_page text 마커 기반 (실제 items엔 stock_status 키 없음)
+    result4 = C.recheck_price_stock(
+        row, tool=nav_tool([item(10000, title="다른 상품", link="https://other.com/x")],
+                           page_text="이 상품은 현재 품절입니다."))
+
+    # 5) '반품절차' 오탐 경계 — 품절 아님(국내 uncertain 통과)
+    result5 = C.recheck_price_stock(
+        row, tool=nav_tool([], page_text="시스템내 반품절차가 아닌 별도의 절차가 진행됩니다."))
+
+    # 6) uncertain (매칭 0) → 국내(comma)는 uncertain 통과·탈락 유예
+    result6 = C.recheck_price_stock(
+        row, tool=nav_tool([item(10000, title="테스트 상품 포함", link="https://other.com/product")],
+                           page_text="상품 안내"))
+
+    # 7) ±10% 이내, 마진율 36.8%
+    result7 = C.recheck_price_stock(row, tool=nav_tool([item(9500)]))
+
+    # 8) 타임아웃 — 국내는 확인 불가 통과, 직구는 transient 유지
     def tool_raise(name, params):
         raise TimeoutError("timeout")
-    
-    result7 = C.recheck_price_stock(row, tool=tool_raise)
-    
-    # 품절 임박
-    def tool_impending(name, params):
-        if name == "naver_shopping_search":
-            return {
-                "results": [{
-                    "title": "테스트 상품",
-                    "link": "https://example.com/product",
-                    "price": 10000,
-                    "stock_status": "품절 임박"
-                }]
-            }
-        return None
-    
-    result8 = C.recheck_price_stock(row, tool=tool_impending)
-    
-    ok1 = result1["ok"] and result1["verdict"] == "ok"
+
+    result8 = C.recheck_price_stock(row, tool=tool_raise)
+    result9 = C.recheck_price_stock(row_cf, tool=tool_raise)
+
+    # 10) 직구 uncertain transient 유지 (알리 가격 없음 → 네이버 매칭 0 → fetch_page 가격 텍스트 uncertain)
+    def tool_cf_uncertain(name, params):
+        if name == "aliexpress_product":
+            return wrap(name, {"title": "테스트 직구", "url": row_cf["link"], "images": []})
+        if name == "fetch_page":
+            return wrap(name, {"url": row_cf["link"], "title": "테스트 직구", "text": "가격 15,000원", "images": []})
+        return wrap(name, {"keyword": "테스트 직구", "items": [], "checked_at": "2026-12-23T11:50:00"})
+
+    result10 = C.recheck_price_stock(row_cf, tool=tool_cf_uncertain)
+
+    ok1 = result1["ok"] and result1["verdict"] == "ok" and result1["match_confidence"] == "certain"
     ok2 = result2["verdict"] == "price_changed" and "가격 변동" in result2["reason"]
     ok3 = result3["verdict"] == "price_changed" and "마진율" in result3["reason"]
     ok4 = result4["verdict"] == "out_of_stock" and "품절" in result4["reason"]
-    ok5 = result5["match_confidence"] == "uncertain" and result5["verdict"] == "transient" and not result5["ok"]
-    ok6 = (result6["verdict"] == "ok" and result6["ok"] and result6["observed_price"] == 9500 
-           and abs(result6["margin_rate_new"] - 36.8) < 0.1)
-    ok7 = result7["verdict"] == "transient"
-    ok8 = result8["verdict"] == "ok"
-    
-    check("recheck_price_stock", ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8,
-          f"results={[result1, result2, result3, result4, result5, result6, result7, result8]}")
+    ok5 = (result5["ok"] is True and result5["verdict"] == "ok" and result5["match_confidence"] == "uncertain"
+           and "반품절차" not in result5["reason"]
+           and C._stock_out_hit("품절") == "품절"
+           and C._stock_out_hit("시스템내 반품절차가 아닌") is None
+           and C._stock_out_hit("품절 임박") is None
+           and C._stock_out_hit("품절임박") is None)
+    ok6 = (result6["ok"] is True and result6["verdict"] == "ok" and result6["match_confidence"] == "uncertain"
+           and "확인 불가" in result6["reason"] and isinstance(result6.get("attempts"), list))
+    ok7 = (result7["verdict"] == "ok" and result7["ok"] and result7["observed_price"] == 9500
+           and abs(result7["margin_rate_new"] - 36.8) < 0.1)
+    ok8 = (result8["ok"] is True and result8["verdict"] == "ok" and result8["match_confidence"] == "uncertain")
+    ok9 = result9["verdict"] == "transient" and not result9["ok"]
+    ok10 = result10["verdict"] == "transient" and not result10["ok"]
+
+    check("recheck_price_stock", ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9 and ok10,
+          f"results={[result1, result2, result3, result4, result5, result6, result7, result8, result9, result10]}")
+
+
+def test_tool_payload_unit():
+    """10-b. _tool_payload 단독 5종(정상 래퍼·ok=False·needs_login·data=None·알맹이 직접)"""
+    p1 = C._tool_payload({"ok": True, "tool": "aliexpress_product", "data": {"price_krw": 15654},
+                          "error": None, "needs_login": False, "elapsed_s": 1.0})
+    p2 = C._tool_payload({"ok": False, "error": "timeout"})
+    p3 = C._tool_payload({"ok": True, "needs_login": True, "data": {"price_krw": 1}})
+    p4 = C._tool_payload({"ok": True, "data": None})
+    p5 = C._tool_payload({"price_krw": 14076})
+    ok = (p1 == {"price_krw": 15654} and p2 == {} and p3 == {} and p4 == {} and p5 == {"price_krw": 14076})
+    check("_tool_payload 단독 5종", ok, f"p1={p1} p2={p2} p3={p3} p4={p4} p5={p5}")
 
 def test_checkout():
     """11. checkout: 품절→reject·정상→fields·가격 갱신·transient·이미지 부족·cabinet_empty·exclude·_CHECKOUT_LOCK"""
