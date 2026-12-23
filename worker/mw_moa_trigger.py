@@ -1126,6 +1126,118 @@ def _evict_channel_names(evicted):
     return "/".join(names[:3])
 
 
+def _evict_instruction(payload, deadline_dt):
+    """뮤즈 퇴출 평가 지시문 — [마감] 시각(=등록+60분)을 미리 적는다."""
+    run_date = str(payload.get("run_date") or "")
+    evicted = payload.get("evicted") or []
+    candidates = payload.get("candidates") or []
+    active = payload.get("active_guidance") or {}
+    lines = [
+        "[자동 트리거 — 뮤즈 퇴출 영상 평가] 집 서버 워커가 등록한 지시입니다.",
+        "",
+        f"[run_date] {run_date} (KST) · [결과 JSON task_id] evict-{run_date}",
+        f"[마감] {_evict_deadline_text(deadline_dt)} (등록 시각 + 60분) — 마감 뒤에 도착한 답은 기록만 되고 이번 퇴출은 지침에 반영되지 않습니다.",
+        "",
+        "[평가 대상 — D+3 자동 퇴출 (실측)]",
+    ]
+    for e in evicted:
+        e = e if isinstance(e, dict) else {}
+        name = e.get("channel_name") or e.get("channel") or ""
+        lines.append(f"- [{name}] 「{str(e.get('title') or '')[:80]}」 ({e.get('video_id') or ''})")
+        state = "비공개 전환 완료" if e.get("evicted_ok") else "비공개 전환 실패·제외"
+        lines.append(f"  {e.get('views', 0)}회 · {e.get('duration_sec', 0)}초 · 게시 {e.get('published') or '-'} · D+3 {e.get('d3') or '-'} · {state}")
+        joined = e.get("joined") if isinstance(e.get("joined"), dict) else {}
+        if joined:
+            bits = []
+            for key, label in (("topic", "주제"), ("memo", "메모"), ("script", "대본"),
+                               ("mark_summary", "마크 검수 요약"), ("link", "링크")):
+                val = str(joined.get(key) or "").strip()
+                if val:
+                    bits.append(f"{label}: {val[:160]}")
+            lines.append("  조인 자료(업로드 기록): " + (" · ".join(bits) if bits else "자료 없음"))
+        else:
+            lines.append("  조인 자료(업로드 기록): 자료 없음")
+        diag = e.get("diagnosis") if isinstance(e.get("diagnosis"), dict) else {}
+        lines.append(f"  로컬 진단(모아): {str(diag.get('moa') or '로컬 진단 없음')[:240]} / 로컬 진단(마크): {str(diag.get('mark') or '로컬 진단 없음')[:240]}")
+        lines.append("  로컬 후보 액션(초안): " + json.dumps(candidates, ensure_ascii=False)[:400])
+    lines.append("")
+    lines.append("[이미 적용된 채널 지침 — 같은 지침을 또 내지 마세요]")
+    if active:
+        for ch, info in active.items():
+            info = info if isinstance(info, dict) else {}
+            ver = int(info.get("version") or 0)
+            if not ver:
+                lines.append(f"- {ch}: 아직 적용된 지침 없음")
+                continue
+            applied = str(info.get("applied_at") or "")[:10]
+            items_txt = " / ".join(
+                f"({_EVICT_SCOPE_LABELS.get(str(it.get('scope') or ''), str(it.get('scope') or ''))}) {str(it.get('action') or '')[:120]}"
+                for it in (info.get("items") or []) if isinstance(it, dict))
+            lines.append(f"- {ch} v{ver}({applied} 적용): {items_txt[:600]}")
+    else:
+        lines.append("- 없음")
+    lines += [
+        "",
+        "[요청]",
+        "1) 위 실측·조인 자료만 근거로 영상별 진단을 확정해 주세요(자료 없으면 \"자료 없음\", 추정 금지). 진단의 video_id는 위 퇴출 영상 id만 쓰세요.",
+        "2) 다음 영상 제작에 반영할 **채널 지침**을 채널당 0~3개 제시해 주세요. scope 는 topic | script | meeting 중 하나.",
+        "   - 이미 적용된 지침·이미 반영된 항목(첫 3초 훅, 태그·제목, BGM, 구체 수치, 실물 이미지 등)은 빼고 already_applied_skipped 에 적어 주세요.",
+        "   - 채널 하드 규칙(영상 길이, 첫 2초 숫자 훅, 마지막 질문·구독, 이미지 규칙 등)과 충돌하는 지침은 금지입니다.",
+        "   - 각 지침에 선택 필드 video_id(근거가 된 퇴출 영상 id)를 넣어 주세요.",
+        "3) 줌 배율·전환 속도·컷 길이·배속 같은 **편집 수치**는 scope=\"edit\" 로 따로 적어 주세요(이번 단계에서는 자동 반영하지 않고 후보로만 보관합니다).",
+        "4) 결과 페이지를 '📥 모아 자료 수집함' 아래에 만들고, **페이지 맨 위에 아래 JSON 스키마대로 ```json 코드블록 하나를 먼저** 적은 뒤(그 아래에 자유 설명), 이 행의 결과 링크를 채우고 상태를 '완료'로 바꿔 주세요.",
+        "",
+        "[결과 JSON 스키마 — 이 필드 그대로]",
+        '{"task_id":"evict-' + run_date + '","run_date":"' + run_date + '","channels":{"<채널키>":{"diagnosis":[{"video_id":"","diagnosis":""}],"guidance":[{"scope":"topic|script|meeting","action":"","why_new":"","evidence":"","video_id":""}],"edit":[{"action":"","why_new":"","evidence":""}],"already_applied_skipped":[""]}}}',
+        f"※ 자동 키: moa-trigger:evict:{payload.get('task_id') or ''} (행 재사용 판별용 — 지우지 마세요)",
+    ]
+    return "\n".join(lines)
+
+
+def _evict_payload(row, now):
+    """[MUSE_EVICT] 태스크 행 → kind=evict 후보. description JSON 파싱 실패 시 None + WARN."""
+    task_id = str(row.get("id") or "").strip()
+    if not task_id:
+        return None
+    data = _evict_json_from_desc(row.get("description"))
+    if not data:
+        log("WARN", f"퇴출 평가 지시문 파싱 실패(description JSON 없음): {task_id[:8]}")
+        return None
+    run_date = str(data.get("run_date") or "").strip()
+    if not run_date:
+        return None
+    key = "evict:" + task_id
+    evicted = data.get("evicted") if isinstance(data.get("evicted"), list) else []
+    deadline_dt = _evict_deadline(now)
+    names = _evict_channel_names(evicted) or "퇴출"
+    title = f"[뮤즈 퇴출 평가] {run_date} — {names} {len(evicted)}편"[:120]
+    payload = {"task_id": task_id, "run_date": run_date, "evicted": evicted,
+               "candidates": data.get("candidates") if isinstance(data.get("candidates"), list) else [],
+               "active_guidance": data.get("active_guidance") if isinstance(data.get("active_guidance"), dict) else {}}
+    instruction = _evict_instruction(payload, deadline_dt)
+    return {"kind": "evict", "key": key, "slot_key": "", "title": title,
+            "deadline": _evict_cell_text(deadline_dt), "instruction": instruction,
+            "slot_start": None, "source_title": str(row.get("title") or title),
+            "task_id": task_id, "run_date": run_date, "deadline_at": _iso(deadline_dt),
+            "evicted": evicted}
+
+
+def _deadline_passed(entry, now):
+    """evict 전용 60분 마감(deadline_at) 경과 — 기존 3종 _is_timeout 과 분리한다."""
+    deadline = _parse_dt(entry.get("deadline_at"))
+    if not deadline:
+        sent = _parse_dt(entry.get("sent_at"))
+        if sent:
+            deadline = sent + timedelta(minutes=_EVICT_TTL_MIN)
+    return bool(deadline and now >= deadline)
+
+
+def _evict_recall_due(entry, now):
+    """20분 무응답 1회 재호출 시점."""
+    sent = _parse_dt(entry.get("sent_at"))
+    return bool(sent and now >= sent + timedelta(minutes=_EVICT_RECALL_MIN))
+
+
 def _task_no(rows, reserved):
     number = allocate_task_no(rows, reserved)
     return number, f"TASK-{number:03d}"
