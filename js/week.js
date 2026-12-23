@@ -62,7 +62,9 @@ const state = {
   loadSeq: 0,
   emg: { date: '', hour: 0, startMin: null, saving: false },
   move: { slotKey: '', date: '', curMin: 0, len: 60, sel: null, saving: false },
-  resizeTimer: null
+  resizeTimer: null,
+  liveTimer: null,     // 2026-12-23: schedule_plan 실시간 변경 → 1초 debounce 재조회
+  liveChannel: null    // 2026-12-23: week-live Realtime 채널
 };
 
 const $ = (id) => document.getElementById(id);
@@ -191,6 +193,35 @@ export function initSchedule() {
     clearTimeout(state.resizeTimer);
     state.resizeTimer = setTimeout(() => { if (state.rpcRows.length) renderUI(); }, 150);
   });
+  subscribeWeekLive();
+}
+
+/* ---------- 실시간 갱신 (2026-12-23) — 슬롯 등록·변경 시 F5 없이 화면이 따라간다 ----------
+   - DB: public.schedule_plan 이 supabase_realtime 발행 대상이어야 이벤트가 온다(W1 SQL).
+   - INSERT·UPDATE 만 구독한다 — DELETE 는 Realtime 이 RLS 를 적용할 수 없는 예외라 받지 않는다(공식 문서).
+     hard DELETE(schedule_delete_once) 는 같은 화면 삭제 직후 loadWeek 가 이미 읽고, 다른 화면 삭제는 다음 진입 때 반영.
+   - 이벤트가 몰려도 1초에 한 번만 loadWeek() (debounce) · #tab-week 이 보일 때만 재조회
+   - 재연결(SUBSCRIBED) 때 1회 다시 읽어 끊김 동안 놓친 변경을 보충(최초 연결은 첫 loadWeek 가 이미 읽음) */
+function scheduleLiveReload() {
+  clearTimeout(state.liveTimer);
+  state.liveTimer = setTimeout(function () {
+    const pane = $('tab-week');
+    if (pane && pane.classList.contains('hidden')) return;
+    loadWeek();
+  }, 1000);
+}
+function subscribeWeekLive() {
+  if (state.liveChannel) return;
+  let first = true;
+  state.liveChannel = supabase
+    .channel('week-live')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'schedule_plan' }, scheduleLiveReload)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'schedule_plan' }, scheduleLiveReload)
+    .subscribe(function (status) {
+      if (status !== 'SUBSCRIBED') return;
+      if (first) { first = false; return; }
+      scheduleLiveReload();
+    });
 }
 
 export function renderSchedule() {
