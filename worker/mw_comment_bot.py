@@ -397,6 +397,198 @@ def validate_reply(channel: str, comment_text: str, reply: str) -> str:
             return "language_mismatch: 영어 댓글에는 영어 답글"
     return ""
 # ---------------------------------------------------------------- 상한·알림
+
+# ---------------------------------------------------------------- tick
+def tick_comment_bot(db, now=None) -> dict:
+    """댓글 봇 1회 tick. comment_bot.enabled 가 정확히 true 일 때만 동작(opt-in)."""
+    now_dt = _now_kst(now)
+    if _get_setting(db, ENABLED_KEY) is not True:
+        return {"skipped": "disabled"}
+
+    state = _state(db)
+    last = _parse_ts(state.get("last_poll_at"))
+    if last is not None and (now_dt - last).total_seconds() < POLL_GAP_SEC:
+        return {"skipped": "gap"}
+
+    today_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    total_today, ch_today = _daily_counts(db, today_start)
+    counters = {
+        "replies_this_poll": 0,
+        "replies_this_poll_ch": {ch: 0 for ch in CHANNEL_ORDER},
+        "replies_today_total": total_today,
+        "replies_today_ch": {ch: 0 for ch in CHANNEL_ORDER},
+        "llm_this_poll": 0,
+        "llm_today": _daily_llm_used(db, today_start),
+    }
+    for ch, n in (ch_today or {}).items():
+        counters["replies_today_ch"][str(ch)] = int(n or 0)
+
+    result = {k: 0 for k in _OUTCOMES}
+    api_key = _yt_key(db)
+    channels = _yt_channels(db)
+    ch_ids = {str(c.get("key")): str(c.get("channel_id") or "") for c in channels}
+
+    # ---- [A] 기존 행 재처리 — (a) 만료 → (b) pending 재분류 → (c) failed 재시도 → (d) new(auto) 대기
+    a_rows = _rows(db, "select coalesce(json_agg(row_to_json(t) order by t.created_at asc), '[]'::json) as rows from ("
+                       "select * from public.yt_comment_bot where status in ('failed', 'new')) t")
+    for row in a_rows:
+        ch = str(row.get("channel") or "")
+        cid = ch_ids.get(ch, "")
+        created = _parse_ts(row.get("created_at"))
+
+        # (a) 24시간 지난 new 는 게시·재분류보다 먼저 만료 처리
+        if row.get("status") == "new" and created is not None and created < now_dt - timedelta(hours=NEW_MAX_AGE_HOURS):
+            _update(db, row["id"], status="held", reason="expired")
+            result["held"] += 1
+            continue
+
+        # (b) verdict='pending' 재분류 (LLM 상한 안에서)
+        if row.get("status") == "new" and row.get("verdict") == "pending":
+            if counters["llm_this_poll"] >= MAX_LLM_PER_POLL or counters["llm_today"] >= MAX_LLM_PER_DAY:
+                continue
+            info = _video_info(db, [row.get("video_id")]).get(str(row.get("video_id") or ""), {})
+            title = str(row.get("video_title") or info.get("title") or "")
+            counters["llm_this_poll"] += 1
+            counters["llm_today"] += 1
+            res = classify_llm(ch, title, _video_context(info), str(row.get("comment_text") or ""))
+            llm_at = _iso(now_dt)
+            verdict = res.get("verdict") or "hold"
+            if verdict == "hold":
+                _update(db, row["id"], verdict="hold", reason=(res.get("reason") or "llm_hold"),
+                        status="held", llm_used_at=llm_at)
+                result["held"] += 1
+            elif verdict == "spam":
+                _update(db, row["id"], verdict="spam", reason=(res.get("reason") or "llm_spam"),
+                        status="skipped", llm_used_at=llm_at)
+                result["skipped"] += 1
+            else:
+                reply = str(res.get("reply") or "").strip()
+                _update(db, row["id"], verdict="auto", reply_text=reply, llm_used_at=llm_at)
+                row = dict(row, verdict="auto", reply_text=reply)
+                result[_auto_outcome(db, row, reply, counters, now_dt, today_start, api_key, cid)] += 1
+            continue
+
+        # (c) failed 재시도 (attempts < 3)
+        if row.get("status") == "failed":
+            if int(row.get("attempts") or 0) >= 3:
+                _update(db, row["id"], status="held", reason="reply_failed")
+                result["held"] += 1
+                continue
+            out = _post_reply(db, row, str(row.get("reply_text") or ""), counters, now_dt, today_start, api_key, cid)
+            result[out if out in result else "new"] += 1
+            continue
+
+        # (d) new + verdict='auto' (상한·쿨다운 대기) — 게시 직전 재검증·상한 확인
+        if row.get("status") == "new" and row.get("verdict") == "auto":
+            result[_auto_outcome(db, row, str(row.get("reply_text") or ""), counters, now_dt, today_start, api_key, cid)] += 1
+            continue
+
+    # ---- [B] 신규 수집 — 6채널 commentThreads.list → DB에 없는 thread_id 만
+    for c in channels:
+        ch = str(c.get("key") or "")
+        cid = str(c.get("channel_id") or "")
+        if not ch or not cid:
+            continue
+        items = fetch_threads(api_key, cid)
+        if not items:
+            continue
+        existing = _existing_threads(db, [str(it.get("id") or "") for it in items])
+        parsed = []
+        for it in items:
+            sn = it.get("snippet") or {}
+            top = ((sn.get("topLevelComment") or {}).get("snippet") or {})
+            thread_id = str(it.get("id") or "")
+            if not thread_id or thread_id in existing:
+                continue
+            author = str((top.get("authorChannelId") or {}).get("value") or "")
+            replies = ((it.get("replies") or {}).get("comments") or [])
+            has_own = any(str(((r.get("snippet") or {}).get("authorChannelId") or {}).get("value") or "") == cid
+                          for r in replies)
+            parsed.append({
+                "thread_id": thread_id,
+                "video_id": str(sn.get("videoId") or ""),
+                "author_channel_id": author,
+                "author_name": str(top.get("authorDisplayName") or ""),
+                "comment_text": str(top.get("textOriginal") or top.get("textDisplay") or ""),
+                "commented_at": str(top.get("publishedAt") or "") or None,
+                "has_own": has_own,
+            })
+        infos = _video_info(db, [p["video_id"] for p in parsed])
+        for p in parsed:
+            info = infos.get(p["video_id"]) or {}
+            title = str(info.get("title") or "")
+            base = {"channel": ch, "video_id": p["video_id"], "video_title": title, "thread_id": p["thread_id"],
+                    "author_channel_id": p["author_channel_id"], "author_name": p["author_name"],
+                    "comment_text": p["comment_text"], "commented_at": p["commented_at"]}
+
+            # 0) 우리 채널(고정댓글 포함)·작성자 없는 댓글 → 기록만
+            if p["author_channel_id"] in ("", cid):
+                if _insert_row(db, dict(base, verdict="skip", reason="own_channel", status="skipped")):
+                    result["skipped"] += 1
+                continue
+            # 이미 우리 답글이 달린 스레드 → 기록만
+            if p["has_own"]:
+                if _insert_row(db, dict(base, verdict="skip", reason="already_answered", status="skipped")):
+                    result["skipped"] += 1
+                continue
+
+            rule = classify_rule(p["comment_text"])
+            if rule:
+                verdict, reason = rule
+                if verdict == "hold":
+                    if _insert_row(db, dict(base, verdict="hold", reason=reason, status="held")):
+                        result["held"] += 1
+                elif verdict == "spam":
+                    if _insert_row(db, dict(base, verdict="spam", reason=reason, status="skipped")):
+                        result["skipped"] += 1
+                else:  # auto (감사·인사) — LLM 없이 채널 톤 문구
+                    reply = _thanks_reply(ch, p["comment_text"])
+                    rowid = _insert_row(db, dict(base, verdict="auto", reason=reason, status="new", reply_text=reply))
+                    if rowid:
+                        row = dict(base, id=rowid, status="new", verdict="auto", reply_text=reply, attempts=0)
+                        result[_auto_outcome(db, row, reply, counters, now_dt, today_start, api_key, cid)] += 1
+                continue
+
+            # LLM 분류 — 폴·하루 상한 (호출 시점에 카운터 +1)
+            if counters["llm_this_poll"] >= MAX_LLM_PER_POLL or counters["llm_today"] >= MAX_LLM_PER_DAY:
+                if _insert_row(db, dict(base, verdict="pending", reason="llm_cap", status="new")):
+                    result["new"] += 1
+                continue
+            counters["llm_this_poll"] += 1
+            counters["llm_today"] += 1
+            res = classify_llm(ch, title, _video_context(info), p["comment_text"])
+            llm_at = _iso(now_dt)
+            verdict = res.get("verdict") or "hold"
+            if verdict == "hold":
+                if _insert_row(db, dict(base, verdict="hold", reason=(res.get("reason") or "llm_hold"),
+                                        status="held", llm_used_at=llm_at)):
+                    result["held"] += 1
+            elif verdict == "spam":
+                if _insert_row(db, dict(base, verdict="spam", reason=(res.get("reason") or "llm_spam"),
+                                        status="skipped", llm_used_at=llm_at)):
+                    result["skipped"] += 1
+            else:
+                reply = str(res.get("reply") or "").strip()
+                rowid = _insert_row(db, dict(base, verdict="auto", reason=(res.get("reason") or "llm_auto"),
+                                             status="new", reply_text=reply, llm_used_at=llm_at))
+                if not rowid:
+                    continue
+                row = dict(base, id=rowid, status="new", verdict="auto", reply_text=reply, attempts=0)
+                result[_auto_outcome(db, row, reply, counters, now_dt, today_start, api_key, cid)] += 1
+
+    # ---- 보류 알림 (held & notified_at null 전체, created_at 순 최대 5건 · 폴 1회)
+    try:
+        notify_held(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] 보류 알림 처리 오류: {str(error)[:120]}")
+
+    # ---- 상태 저장 (last_poll_at)
+    try:
+        _save_state(db, {"last_poll_at": _iso(now_dt), "last_alert_date": now_dt.date().isoformat()})
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[댓글 봇] 상태 저장 실패: {str(error)[:120]}")
+
+    return result
 def _daily_counts(db, day_start: datetime) -> tuple[int, dict]:
     """(오늘 replied 전체 수, {채널: n}) — status='replied' and replied_at >= 오늘 0시 KST."""
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
