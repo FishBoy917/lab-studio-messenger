@@ -317,3 +317,198 @@ def validate_result(payload, evicted_channels, evicted_video_ids, current_items_
     out["channels"] = {k: v for k, v in out["channels"].items()
                        if v["guidance"] or v["diagnosis"] or v["edit"] or v["already_applied_skipped"]}
     return out
+def _json_arg(value) -> str:
+    return lit(json.dumps(value, ensure_ascii=False))
+
+
+def _current_items_map(db, channels) -> dict:
+    out = {}
+    for ch in dict.fromkeys(str(c or "").strip() for c in (channels or []) if str(c or "").strip()):
+        row = _fetch_active(db, ch)
+        items = row.get("items") if isinstance(row, dict) else None
+        out[ch] = list(items) if isinstance(items, list) else []
+    return out
+
+
+def apply_muse_result(db, payload, *, run_date: str, task_id: str, evicted: list,
+                      task_no: str = "", result_url: str = "") -> dict:
+    """뮤즈 결과 JSON → 채널별 검증 → 새 버전(DB 함수 1회 호출) · edit 후보 보관 · evidence.
+
+    - payload 전체 무효(task_id/run_date 불일치·channels 비객체 등) → InvalidResult(새 버전 0).
+    - 항목 단위 위반은 dropped로 남기고 나머지 정상 지침만 새 버전으로. 통과 0개면 no_change.
+    - DB 오류는 잡지 않고 그대로 올린다(호출자 apply_fail 로 구분).
+    """
+    rd = str(run_date or "").strip()
+    ev_list = [e for e in (evicted or []) if isinstance(e, dict)]
+    ev_channels = list(dict.fromkeys(str(e.get("channel") or "").strip() for e in ev_list if str(e.get("channel") or "").strip()))
+    ev_videos = [str(e.get("video_id") or "").strip() for e in ev_list if str(e.get("video_id") or "").strip()]
+    cur_map = _current_items_map(db, ev_channels)
+    validated = validate_result(payload, ev_channels, ev_videos, cur_map,
+                                expected_task_id="evict-" + rd, expected_run_date=rd)
+    if validated.get("invalid"):
+        err = str(validated.get("error") or "invalid")
+        raise InvalidResult(err, "invalid muse payload: " + err)
+
+    vch = validated.get("channels") or {}
+    dropped = list(validated.get("dropped") or [])
+    channels_result, edit_candidates, muse_diagnosis, no_change = {}, [], [], []
+    evicted_brief = [{"video_id": e.get("video_id"), "channel": e.get("channel"), "title": e.get("title"),
+                      "views": e.get("views"), "duration_sec": e.get("duration_sec"), "d3": e.get("d3")}
+                     for e in ev_list]
+
+    for ch in ev_channels:
+        slot = vch.get(ch) or {"guidance": [], "diagnosis": [], "edit": [], "already_applied_skipped": []}
+        for ed in (slot.get("edit") or []):
+            edit_candidates.append(ed)
+        for d in (slot.get("diagnosis") or []):
+            muse_diagnosis.append({"channel": ch, **d})
+        new_items = slot.get("guidance") or []
+        if not new_items:
+            no_change.append(ch)
+            continue
+        merged = [it for it in (cur_map.get(ch) or []) if isinstance(it, dict)] + list(new_items)
+        evicted_items = []
+        while len(merged) > MAX_ITEMS:
+            evicted_items.append(merged.pop(0))       # 가장 오래된 항목부터 제외
+        for old in evicted_items:
+            dropped.append({"action": str(old.get("action") or "")[:80], "reason": "max_items_evicted"})
+        evidence_obj = {
+            "run_date": rd, "task_id": str(task_id or ""), "task_no": str(task_no or ""),
+            "result_url": str(result_url or ""), "evicted": evicted_brief,
+            "muse_diagnosis": slot.get("diagnosis") or [], "edit_candidates": slot.get("edit") or [],
+            "dropped": list(dropped), "applied_by": "muse_evict",
+            "applied_at": datetime.now(KST).isoformat(timespec="seconds"),
+        }
+        sql = ("select * from public.channel_guidance_new_version(" + lit(ch) + ", " + _json_arg(merged)
+               + "::jsonb, " + _json_arg(evidence_obj) + "::jsonb, " + lit("muse_evict") + ", " + lit("") + ")")
+        rows = _rows(db.q(sql))
+        ver = 0
+        if rows and isinstance(rows[0], dict):
+            ver = int(rows[0].get("version") or 0)
+        channels_result[ch] = {"version": ver, "applied": len(new_items),
+                               "dropped": len(evicted_items), "edit": len(slot.get("edit") or [])}
+    if channels_result:
+        clear_cache()
+    return {"channels": channels_result, "no_change": no_change, "dropped": dropped,
+            "edit_candidates": edit_candidates, "muse_diagnosis": muse_diagnosis, "evicted": evicted_brief}
+
+
+def rollback(db, channel: str, to_version, reason: str = "") -> dict:
+    """롤백 — DB 함수 public.channel_guidance_rollback 한 번 호출(한 트랜잭션). 행은 지우지 않는다.
+
+    반환 {ok, noop?, from_version?, active_version?} / {ok:false, error:'version_not_found'}.
+    """
+    ch = str(channel or "").strip()
+    try:
+        to_ver = int(to_version)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad_version", "channel": ch, "to_version": to_version}
+    sql = ("select public.channel_guidance_rollback(" + lit(ch) + ", " + str(to_ver) + ", "
+           + lit(str(reason or "")) + ") as result")
+    rows = _rows(db.q(sql))
+    out = {}
+    if rows and isinstance(rows[0], dict):
+        res = rows[0].get("result")
+        if isinstance(res, str):
+            try:
+                res = json.loads(res)
+            except ValueError:
+                res = {}
+        out = res if isinstance(res, dict) else {}
+    clear_cache()
+    return out or {"ok": False, "error": "no_result", "channel": ch, "to_version": to_ver}
+
+
+_JSON_FENCE_RE = re.compile(r"```json\s*(.*?)```", re.S | re.I)
+_FENCE_RE = re.compile(r"```[^\n]*\n\s*(\{.*?\})\s*```", re.S)
+
+
+def parse_result_text(text) -> dict:
+    """뮤즈 결과 페이지 본문 → JSON object. ```json 코드블록 우선, 없으면 첫 { ~ 마지막 }.
+
+    코드블록 없음/파싱 실패/비객체 → InvalidResult (payload 전체 invalid_result).
+    """
+    t = str(text or "")
+    raw = ""
+    m = _JSON_FENCE_RE.search(t)
+    if m and m.group(1).strip():
+        raw = m.group(1).strip()
+    if not raw:
+        m = _FENCE_RE.search(t)
+        if m:
+            raw = m.group(1).strip()
+    if not raw:
+        start, end = t.find("{"), t.rfind("}")
+        if start >= 0 and end > start:
+            raw = t[start:end + 1]
+    if not raw:
+        raise InvalidResult("no_json", "JSON 코드블록 없음")
+    try:
+        obj = json.loads(raw)
+    except ValueError as error:
+        raise InvalidResult("parse_error", f"JSON 파싱 실패: {str(error)[:120]}") from None
+    if not isinstance(obj, dict):
+        raise InvalidResult("bad_payload", "JSON 최상위가 객체가 아님")
+    return obj
+
+
+def list_versions(db, channel: str = "") -> list:
+    """버전 목록 요약 — CLI list 용."""
+    sql = ("select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+           "select channel, version, active, applied_at::text as applied_at, "
+           "coalesce(jsonb_array_length(items), 0) as items_count, note, created_by "
+           "from public.channel_guidance " + (("where channel = " + lit(channel) + " ") if channel else "")
+           + "order by channel, version) x")
+    rows = _rows(db.q(sql))
+    out = []
+    for r in rows:
+        if isinstance(r, dict):
+            out.append({"channel": r.get("channel"), "version": int(r.get("version") or 0),
+                        "active": bool(r.get("active")), "applied_at": str(r.get("applied_at") or "")[:10],
+                        "items_count": r.get("items_count") or 0, "note": r.get("note") or "",
+                        "created_by": r.get("created_by") or ""})
+    return out
+
+
+def _env(name: str, default: str = "") -> str:
+    return str(os.environ.get(name, default) or default).strip()
+
+
+def _main(argv=None) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
+    parser = argparse.ArgumentParser(description="채널 지침 버전 관리 (public.channel_guidance)")
+    sub = parser.add_subparsers(dest="cmd")
+    p_list = sub.add_parser("list")
+    p_list.add_argument("--channel", default="")
+    p_act = sub.add_parser("active")
+    p_act.add_argument("channel")
+    p_rb = sub.add_parser("rollback")
+    p_rb.add_argument("--channel", required=True)
+    p_rb.add_argument("--to", type=int, required=True)
+    p_rb.add_argument("--reason", default="")
+    args = parser.parse_args(argv)
+    if not args.cmd:
+        parser.print_help()
+        return 0
+    load_env()
+    db = DB(_env("LAB_REF", "odqxvjmllpmpbqgrdeyv"), _env("SUPABASE_PAT", ""))
+    if args.cmd == "list":
+        print(json.dumps(list_versions(db, args.channel), ensure_ascii=False))
+        return 0
+    if args.cmd == "active":
+        row = _fetch_active(db, args.channel)
+        version = int((row or {}).get("version") or 0)
+        print(json.dumps({"channel": args.channel, "version": version, "active": row}, ensure_ascii=False, default=str))
+        return 0
+    if args.cmd == "rollback":
+        print(json.dumps(rollback(db, args.channel, args.to, args.reason), ensure_ascii=False))
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())
