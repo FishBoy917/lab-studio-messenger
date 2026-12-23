@@ -4,6 +4,7 @@
 주요 기능:
 - mw_routine_handlers.handle_ledger 소스 코드 검증
 - mw_evict_meeting.run_evict_review 기능 시뮬레이션
+- mw_evict_meeting.enqueue_evict_eval([MUSE_EVICT] 인계) 모의 검사 — 2026-12-23 추가(멱등·스위치·예외 안전)
 - 실제 API/DB 호출 없이 monkeypatch로 테스트
 
 연결 지점:
