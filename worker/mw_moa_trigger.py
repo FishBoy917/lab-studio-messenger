@@ -2084,6 +2084,43 @@ def _register_new(db, candidate, now, dry, reserved, seen, result):
     return entry
 
 
+def _news_poll_seconds():
+    return max(5, _env_int("MOA_TRIGGER_POLL", 60))
+
+
+def _news_check_stable(entry, now, page_text):
+    """결과 페이지 전체 본문 SHA-256 해시 — 직전 폴링과 같은 해시가 15초 이상 유지되면 안정(True)."""
+    h = hashlib.sha256(str(page_text or "").encode("utf-8", "replace")).hexdigest()
+    prev = str(entry.get("body_hash") or "")
+    prev_at = _parse_dt(entry.get("hash_at"))
+    if prev and prev == h and prev_at and (now - prev_at).total_seconds() >= 15:
+        return True, h
+    if prev != h or not prev_at:
+        entry["body_hash"] = h
+        entry["hash_at"] = _iso(now)
+    return False, h
+
+
+def _news_skip(db, entry, reason, now, result, url=""):
+    """뉴스 회차를 skipped 로 마감 — mark_skipped(부수효과·알림 1회·상태) 후 엔트리 상태 기록."""
+    try:
+        from mw_news_handoff import mark_skipped
+        mark_skipped(db, entry, reason, now)
+    except Exception as err:  # noqa: BLE001
+        log("WARN", f"뉴스 skipped 마감 실패 {entry.get('key')}: {str(err)[:140]}")
+        return
+    entry["state"] = "skipped"
+    entry["notified"] = True
+    entry["skip_reason"] = str(reason)[:200]
+    entry["finished_at"] = _iso(now)
+    if url:
+        entry["result_url"] = url
+    if reason == "timeout":
+        result["timeouts"].append(entry.get("key"))
+    result["news_skipped"].append(entry.get("key"))
+    result["actions"].append({"type": "news_skipped", "key": entry.get("key"), "reason": str(reason)[:120]})
+
+
 def process_once(db, now=None, dry=False):
     if not _notion_token():
         return {"disabled": True, "dry": bool(dry)}
