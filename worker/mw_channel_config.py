@@ -106,7 +106,7 @@ _COMMON_COMMA_FORMAT = {
     "style": "comma", "scenes": 4, "cues_per_scene": 2, "max_cue_chars": 12,
     "pad": 0.16, "tail": 0.30, "motion_zoom": 1.045,
     "card": 940, "card_x": 70, "card_y": 270, "badge_y": 92,
-    "footer_y": 1256, "cap_bottom": 1570, "cap_l": 62, "cap_r": 920, "cap_size": 84, "cap_min": 54,
+    "footer_y": 1256, "cap_bottom": 1570, "cap_l": 70, "cap_r": 1010, "cap_size": 84, "cap_min": 54,  # 2026-12-24 ALIGN — cap_l·cap_r = 카드 박스(card_x 70 · 70+940=1010)와 같은 좌우 폭
     "cta_affiliate": {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"},
     "cta_resale": {"label": "구매 링크", "sub": "고정댓글", "chip": "구매 링크는 고정댓글"},
 }
