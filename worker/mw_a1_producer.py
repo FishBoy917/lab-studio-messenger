@@ -671,6 +671,19 @@ BLINK_CHART_BRIEFS = {
 }
 
 
+# 2026-12-25 SHP — 원산지(고시 정보) 정제: 비어 있거나 '상단 미'·'확인 필요' 같은 미확인 값이면 대본·자막에 쓰지 않는다.
+# (없는 원산지를 '원산지는 별도 표기되지 않았습니다' 같은 추측 문구로 지어내는 것을 막는다 — 빈 값은 언급 자체를 안 한다.)
+ORIGIN_EMPTY_MARKERS = ("확인 필요", "미표시", "미표기", "상단 미", "미확인", "별도 표기", "표기 없음", "없음")
+
+
+def public_origin(value) -> str:
+    """원산지 표기 정제 — 실제 원산지(중국·국내산 등)만 통과, 미확인·빈 값은 ''."""
+    s = str(value or "").strip()
+    if not s or any(m in s for m in ORIGIN_EMPTY_MARKERS):
+        return ""
+    return s[:40]
+
+
 def _cabinet_facts(job: dict) -> str:
     """캐비넷 job의 대본 사실 근거 — 판매가·원가·배송·스펙·장점 합쳐 500자 이내."""
     try:
@@ -684,8 +697,9 @@ def _cabinet_facts(job: dict) -> str:
             parts.append(f"원가 {int(cost):,}원(배송 포함)")
         if job.get("delivery_days") or pi.get("delivery_days"):
             parts.append(f"배송 {job.get('delivery_days') or pi.get('delivery_days')}")
-        if job.get("origin") or pi.get("origin"):
-            parts.append(f"원산지 {job.get('origin') or pi.get('origin')}")
+        og0 = public_origin(job.get("origin")) or public_origin(pi.get("origin"))   # 정제 후 빈 값이면 다음 후보
+        if og0:
+            parts.append(f"원산지 {og0}")
         specs = [str(x).strip() for x in (pi.get("specs") or []) if str(x).strip()]
         points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
         if specs:
@@ -762,7 +776,7 @@ def _comma_facts(job: dict) -> str:
         dd = job.get("delivery_days") or pi.get("delivery_days")
         if dd:
             parts.append(f"배송 {dd}")
-        og = job.get("origin") or pi.get("origin")
+        og = public_origin(job.get("origin")) or public_origin(pi.get("origin"))   # 정제 후 빈 값이면 다음 후보
         if og:
             parts.append(f"원산지 {og}")
         specs = _comma_public_specs(pi)
@@ -1391,8 +1405,12 @@ QM_FRAME_BLOCK = (
     "기호는 '!', '-', '~', '·' 처럼 읽히는 문자여야 한다.\n"
     "⑲ 글자 잘림·겹침·단어 깨짐 금지(no_truncation): 제목·배지·자막·카드 글자가 화면 밖으로 잘리거나 다른 글자와 겹치거나, "
     "한글 단어가 중간에서 줄바꿈(예: '자/식', '시/대')으로 끊겨 있으면 fail. 폭이 넘쳐 글씨를 자동으로 줄인 것(배지·제목 축소)은 잘림이 아니므로 fail 아님.\n"
-    "⑳ 상품 옵션·색상 일치(option_match): 상품 사진이 나오는 영상은 제목·대본의 상품명(개수·슬롯 수·모델·색상)과 실제 장면 사진의 상품·문구·색상이 같아야 한다. "
-    "다른 옵션 사진(예: 3슬롯 상품에 'Dual Slots' 2슬롯 사진)이나 다른 색상(예: 민트 상품에 블랙·그레이 사진)이 한 장면이라도 섞이면 fail. "
+    "⑳ 상품 옵션·색상 일치(option_match): 상품 사진이 나오는 영상은 제목·대본의 상품명(개수·슬롯 수·용량·사이즈·모델·색상)과 실제 장면 사진의 상품·문구·색상이 같아야 한다. "
+    "다른 옵션 사진(예: 3슬롯 상품에 'Dual Slots' 2슬롯 사진 · 72L 보관함에 36L·110L 사진 · 10000mAh 파워뱅크에 5000mAh 표기 사진)이나 "
+    "다른 색상(예: 민트 상품에 블랙·그레이 사진 · 검정 러닝화에 핑크·화이트/퍼플 사진)이 한 장면이라도 섞이면 fail. "
+    "장면 설명(⑨-b)이 서로 다른 색상·용량·사이즈·브랜드를 언급했거나(예: 장면 3 '핑크 컬러', 장면 4 '화이트/퍼플 컬러') "
+    "장면별로 하나씩만 봐서 옵션이 달라 보이지 않는다는 이유로 통과시키지 말고 영상 전체에서 **무조건 fail**이다. "
+    "원산지(고시 정보): 상품 정보에 원산지가 있으면 그 원산지만 쓰고, 비어 있는데도 '원산지는 별도 표기되지 않았습니다'·'원산지 미표시'처럼 지어내거나 있는 원산지와 다르게 쓰면 fail(빈 원산지는 언급 자체를 하지 않는다). "
     "상품 사진이 없는 주제면 pass=true 로 하고 evidence 에 '해당 없음'이라 적어라.\n"
     "출력 JSON 의 items 안에 추가할 키: \"item18_no_tofu\":{\"pass\":true,\"evidence\":\"..\"}, \"item19_no_truncation\":{\"pass\":true,\"evidence\":\"..\"}, \"item20_option_match\":{\"pass\":true,\"evidence\":\"..\"}\n"
 )
@@ -1442,8 +1460,108 @@ def _fatal_list(verdict: dict) -> list:
     return []
 
 
-def _frame_verdict_backstop(verdict: dict) -> dict:
-    """2026-12-24 FT — ⑱~⑳ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail)하고 사유(fatal_defects)를 남긴다."""
+# 2026-12-25 SHP v1.1 — 쇼핑 2채널 옵션 교차 모순 검출(장면 간 옵션 집합이 다를 때만 반려 · 뮤즈 TASK-189 필수 보완 3)
+#  · 한 장면 안의 슬래시 조합('화이트/퍼플 컬러')은 **한 옵션(컬러웨이)** 으로 본다 → 모든 장면이 같으면 통과.
+#  · 일상 색상 표기(검정·흰색·노랑·빨강·파랑·초록 …)를 표준색 이름으로 정규화(검정=블랙 · 흰색=화이트 …).
+#  · '배경·소품·조명·바탕·테두리·글자·자막·박스·아이콘' 색상 언급은 옵션이 아니므로 뺀다.
+#  · '5000mAh×2=10000mAh' 같은 합산·곱셈 표기는 용량 토큰으로 세지 않는다. '블루투스' 는 색이 아니다.
+OPTION_COLOR_SYNONYMS = {
+    "핑크": ("핑크", "분홍", "분홍색", "핑크색"),
+    "화이트": ("화이트", "흰색", "하양", "하얀", "백색", "흰"),
+    "퍼플": ("퍼플", "보라색", "보라"),
+    "블랙": ("블랙", "검은색", "검정색", "검은", "검정"),
+    "그레이": ("그레이", "회색", "쥐색"),
+    "그린": ("그린", "초록색", "초록", "녹색"),
+    "블루": ("블루", "파란색", "파랑", "파란", "청색"),
+    "레드": ("레드", "빨간색", "빨강", "빨간", "적색"),
+    "옐로": ("옐로우", "옐로", "노란색", "노랑", "노란", "황색"),
+    "민트": ("민트색", "민트"),
+    "베이지": ("베이지",),
+    "브라운": ("브라운", "갈색", "밤색"),
+    "실버": ("실버", "은색"),
+    "네이비": ("네이비", "남색"),
+    "카키": ("카키",),
+    "오렌지": ("오렌지", "주황색", "주황"),
+    "라임": ("라임", "연두색", "연두"),
+    "스카이": ("하늘색",),
+}
+_OPTION_COLOR_MAP = {}
+for _canon, _words in OPTION_COLOR_SYNONYMS.items():
+    for _w in _words:
+        _OPTION_COLOR_MAP.setdefault(_w, _canon)
+OPTION_COLOR_RE = re.compile("|".join(re.escape(w) for w in sorted(_OPTION_COLOR_MAP, key=len, reverse=True)))
+_OPTION_BG_WORDS = ("배경", "소품", "조명", "바탕", "테두리", "글자", "자막", "박스", "아이콘")
+OPTION_CAPACITY_RE = re.compile(r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?(mah|ml|gb|tb|겹|매|입|인치|cm|mm|l)(?![a-z0-9])", re.I)
+
+
+def _option_scene_colors(text: str) -> set:
+    """장면 설명 1개에서 옵션 색상 집합(정규화) — 배경·소품·조명 등 언급과 '블루투스' 는 뺀다."""
+    out = set()
+    s = str(text or "")
+    for m in OPTION_COLOR_RE.finditer(s):
+        w = m.group(0)
+        if w == "블루" and s[m.end():m.end() + 2] == "투스":
+            continue
+        before = s[max(0, m.start() - 4):m.start()]
+        after = s[m.end():m.end() + 4].strip()
+        if any(k in before for k in _OPTION_BG_WORDS) or any(after.startswith(k) for k in _OPTION_BG_WORDS):
+            continue
+        out.add(_OPTION_COLOR_MAP[w])
+    return out
+
+
+_OPTION_CALC_CAP = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s?(?:mah|ml|gb|tb|겹|매|입|인치|cm|mm|l)"
+
+
+def _option_calc_context(s: str, start: int, end: int) -> bool:
+    """합산·곱셈 **표현식** 안의 용량 토큰인가(v1.3 — 토큰 추출 _ali_calc_context 와 같은 규칙).
+    맞음: '5000mAh×2' · '5000mAh x2' · '5000mAh+5000mAh' · '5000mAh×2=10000mAh' · '5000mAh x2 = 10000mAh'
+    아님: '10000mAh + 케이스' · '10000mAh + 22.5W' · '용량=10000mAh'"""
+    s = str(s or "")
+    after = s[end:end + 24]
+    before = s[max(0, start - 32):start]
+    if re.match(r"\s*[×*]\s*\d+", after) or re.match(r"\s*[xX]\s*\d+", after):
+        return True
+    if re.match(r"\s*\+\s*" + _OPTION_CALC_CAP + r"(?![a-z0-9])", after, re.I):
+        return True
+    if re.search(r"=\s*$", before) and re.search(r"[+×*]|[xX]\s*\d", before):
+        return True
+    if re.search(r"[+×*]\s*$", before) and re.search(_OPTION_CALC_CAP, before, re.I):
+        return True
+    return False
+
+
+def _option_scene_capacities(text: str) -> set:
+    """장면 설명 1개에서 용량·사이즈 토큰 집합 — 쉼표 숫자 정규화('10,000mAh' → '10000mah').
+    2026-12-25 SHP v1.2: 합산·곱셈 문맥(×·*·+·x2) 토큰만 빼고, '=' 만으로는 빼지 않는다('용량=10000mAh' 는 용량이다)."""
+    out = set()
+    s = str(text or "")
+    for m in OPTION_CAPACITY_RE.finditer(s):
+        if _option_calc_context(s, m.start(), m.end()):
+            continue
+        out.add((m.group(1).replace(",", "") + m.group(2)).lower())
+    return out
+
+
+def _option_text_contradiction(verdict: dict) -> str:
+    """⑨-b 장면 설명(scenes[].saw) 의 옵션 집합이 **장면마다 다르면** 사유 문자열(없으면 "")."""
+    items = (verdict or {}).get("items") if isinstance(verdict, dict) else {}
+    sm = items.get("item9b_scene_match") if isinstance(items, dict) else None
+    sm = sm if isinstance(sm, dict) else {}
+    scenes = [(i, str(s.get("saw") or "")) for i, s in enumerate((sm.get("scenes") or []), 1) if isinstance(s, dict)]
+    colors = [(i, _option_scene_colors(t)) for i, t in scenes if _option_scene_colors(t)]
+    if len({frozenset(c) for _i, c in colors}) >= 2:
+        return "옵션 혼입 의심 — 장면마다 색상 옵션이 다름: " + " / ".join(f"#{i} {'·'.join(sorted(c))}" for i, c in colors[:6])
+    caps = [(i, _option_scene_capacities(t)) for i, t in scenes if _option_scene_capacities(t)]
+    if len({frozenset(c) for _i, c in caps}) >= 2:
+        return "옵션 혼입 의심 — 장면마다 용량/사이즈가 다름: " + " / ".join(f"#{i} {'·'.join(sorted(c))}" for i, c in caps[:6])
+    return ""
+
+
+def _frame_verdict_backstop(verdict: dict, conf: dict | None = None) -> dict:
+    """2026-12-24 FT — ⑱~⑳ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail)하고 사유(fatal_defects)를 남긴다.
+    2026-12-25 SHP — 쇼핑 2채널(comma·commafinds)은 ⑨-b 장면 설명에 서로 다른 색상/용량이 나오는데 ⑳ 이 pass 인
+    교차 모순도 자동 반려한다(예: '핑크 컬러'·'화이트/퍼플 컬러' 라고 스스로 적어 놓고 pass)."""
     if not isinstance(verdict, dict):
         return verdict
     items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
@@ -1455,6 +1573,15 @@ def _frame_verdict_backstop(verdict: dict) -> dict:
             if k not in fatal:
                 fatal.append(k)
         verdict["fatal_defects"] = fatal
+    elif conf is not None and str(conf.get("key") or "") in ("comma", "commafinds"):
+        contra = _option_text_contradiction(verdict)
+        if contra:
+            verdict["overall"] = "fail"
+            fatal = _fatal_list(verdict)
+            if "option_contradiction" not in fatal:
+                fatal.append("option_contradiction")
+            verdict["fatal_defects"] = fatal
+            verdict["option_contradiction"] = contra
     return verdict
 
 
@@ -1773,7 +1900,7 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
             verdict["overall"] = overall
             if _comma_conf(conf):
                 verdict = _comma_verdict_backstop(verdict, conf)
-            verdict = _frame_verdict_backstop(verdict)          # 2026-12-24 FT — ⑱~⑳ 백스톱(누락·fail → 자동 반려)
+            verdict = _frame_verdict_backstop(verdict, conf)    # 2026-12-24 FT ⑱~⑳ 백스톱 · 2026-12-25 SHP 쇼핑 2채널 옵션 교차 모순
             if job.get("news_issue"):
                 verdict = _news_verdict_backstop(verdict)       # 2026-12-24 N3 — 뉴스 2채널 ㉑~㉓ 백스톱
             verdict = _revision_verdict_backstop(verdict, job)  # 2026-12-24 RV — 수정 요청 반영 확인(누락·fail → 자동 반려)
@@ -2308,6 +2435,24 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                     "title": (script.get("title") or topic)[:120], "script": script}
     except Exception as error:  # noqa: BLE001
         log("WARN", f"A1 장면 중복 검사 오류 {video_id[:8]}: {str(error)[:120]}")
+
+    # 2026-12-25 SHP — MP4 렌더 전 상품 사진 옵션·색상·용량 일관성 사전 검수(쇼핑 2채널 · 상품 사진 2장 이상).
+    # 사진이 서로 다른 옵션(색상·용량·사이즈·모델·브랜드)이면 렌더·TTS 비용을 쓰기 전에 차단한다.
+    try:
+        from mw_a1_images import check_option_consistency
+        opt_chk = check_option_consistency(script, pre_images, conf, video_id, log_fn=log)
+        if opt_chk.get("checked") and not opt_chk.get("ok"):
+            cause = "option_mix_images"
+            verdict = {"overall": "fail",
+                       "summary": "상품 사진 옵션이 섞여 있어 렌더하지 않습니다(option_mix_images) — " + str(opt_chk.get("reason") or "")[:200],
+                       "items": {}, "fatal_defects": [cause], "model": "precheck:" + cause, "duration_probe": 0}
+            log("WARN", f"A1 옵션 혼입 차단 {video_id[:8]} · {conf['name']} — {str(opt_chk.get('reason') or '')[:140]}")
+            return {"ok": False, "video_id": video_id, "reason": cause, "verdict": verdict,
+                    "failure_class": "deterministic", "fail_cause": cause,
+                    "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+                    "title": (script.get("title") or topic)[:120], "script": script}
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"A1 옵션 일관성 검사 오류 {video_id[:8]}: {str(error)[:120]}")
 
     mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
                                                                   pre_images=custom_pre or None, job=job)
