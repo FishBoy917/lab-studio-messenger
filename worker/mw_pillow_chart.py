@@ -973,7 +973,8 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
 # ============================================================ 오늘의 한 장 — 생활 카드뉴스 1080×1350 (2026-12-24 CN)
 LIFE_CARD_W, LIFE_CARD_H = 1080, 1350
 LIFE_CARD_TOTAL = 7
-LIFE_CARD_TEMPLATE_VERSION = "2026-12-24.v1"
+LIFE_CARD_TEMPLATE_VERSION = "2026-12-25.v2"
+LIFE_CARD_HEADER_H = 150                  # 2026-12-25 CT(v2) — 상단 채널 고유 그린 헤더 바 높이
 LIFE_CARD_BG = (247, 246, 241)        # #F7F6F1 (글자 대비 14.34:1)
 LIFE_CARD_INK = (31, 36, 48)          # #1F2430
 LIFE_CARD_ACCENT = (150, 236, 132)    # #96EC84 (기존 가끔 강조색 · 위 글자는 #1F2430 만)
@@ -997,12 +998,37 @@ def _life_card_banned(text: str) -> str:
     return ""
 
 
-def _life_fit(draw, text: str, font_fn, max_w: int, high: int, low: int, max_lines: int, max_chars: int = 0):
+def _life_title_wrap(draw, text: str, font, max_w: int, max_chars: int = 0) -> list[str]:
+    """표지 제목 어절 줄바꿈 — 2줄이면 어절 경계에서 앞뒤 균형이 가장 고른 지점으로 나눈다(예: '2027년 복권' / '확 바뀐다')."""
+    from shorts_assembler import wrap_words
+    lines = wrap_words(text, font, max_w, draw, max_chars)
+    words = str(text or "").replace("\n", " ").split()
+    if len(lines) == 2 and len(words) >= 2:
+        best = None
+        for k in range(1, len(words)):
+            a, b = " ".join(words[:k]), " ".join(words[k:])
+            if draw.textlength(a, font=font) > max_w or draw.textlength(b, font=font) > max_w:
+                continue
+            if max_chars and (len(a) > max_chars or len(b) > max_chars):
+                continue
+            gap = abs(draw.textlength(a, font=font) - draw.textlength(b, font=font))
+            if best is None or gap < best[0]:
+                best = (gap, [a, b])
+        if best:
+            return best[1]
+    return lines
+
+
+def _life_fit(draw, text: str, font_fn, max_w: int, high: int, low: int, max_lines: int, max_chars: int = 0,
+              balanced: bool = False):
     """카드 글자 맞춤 — high→low 로 4px씩 자동 축소, 하한에서도 max_lines 를 넘으면 ValueError(반려)."""
     from shorts_assembler import wrap_words
     size = int(high)
     while size >= int(low):
-        lines = wrap_words(text, font_fn(size), max_w, draw, max_chars)
+        if balanced:
+            lines = _life_title_wrap(draw, text, font_fn(size), max_w, max_chars)
+        else:
+            lines = wrap_words(text, font_fn(size), max_w, draw, max_chars)
         if 0 < len(lines) <= max_lines:
             return size, lines
         size -= 4
@@ -1014,6 +1040,7 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
 
     글자는 shorts_assembler 공통 글자 틀(clean_text·wrap_words)만 쓴다(□ 금지·어절 개행).
     2026-12-24 CN(v1.3): 중복 불릿·요약은 확정 규격표(§2-7)가 허용하므로 dedupe_lines 로 줄이지 않는다 — 검증을 통과한 입력은 렌더에서 변형되지 않는다.
+    2026-12-25 CT(v2): 상단 채널 고유 그린 헤더 바(오늘의 한 장 · n/7) · 본문 가운데 정렬 + 세로 중앙 배치 · 푸터 가운데 정렬.
     색: 배경 #F7F6F1 · 글자 #1F2430 · 강조 #96EC84(강조 위 글자는 #1F2430 만 — 흰 글자 금지).
     자동 축소는 하한까지만 — 하한에서도 줄 수를 넘거나 금지어(무료·0원)가 있으면 ValueError(반려).
     """
@@ -1043,21 +1070,17 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         if bad:
             raise ValueError("life_card 금지어: " + bad)
 
-    def _tagline(y: int, right_label: str = "") -> None:
-        f = F(34)
-        tw = d.textlength(LIFE_CARD_TAG, font=f)
-        d.rounded_rectangle([M, y, M + tw + 44, y + 58], radius=16, fill=acc)
-        d.text((M + 22, y + 9), LIFE_CARD_TAG, font=f, fill=ink)
-        if right_label:
-            f2 = F(34)
-            rw = d.textlength(right_label, font=f2)
-            d.text((W - M - rw, y + 9), right_label, font=f2, fill=muted)
+    def _center(txt: str, y: int, font, fill) -> None:      # 2026-12-25 CT(v2) — 가운데 정렬
+        d.text(((W - d.textlength(txt, font=font)) / 2, y), txt, font=font, fill=fill)
 
-    def _pageno() -> None:
-        label = f"{int(index)}/{int(total)}"
-        f = F(36)
-        pw = d.textlength(label, font=f)
-        d.text((W - M - pw, H - M - 44), label, font=f, fill=muted)
+    # 2026-12-25 CT(v2) — 상단 채널 고유 그린 헤더 바(등대지기·벡터처럼 채널명 노출) · 페이지 번호는 헤더 오른쪽
+    d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)
+    d.text((M, 42), LIFE_CARD_TAG, font=F(54), fill=ink)
+    _pg, _pf = f"{int(index)}/{int(total)}", F(46)
+    d.text((W - M - d.textlength(_pg, font=_pf), 47), _pg, font=_pf, fill=ink)
+
+    AREA_TOP = LIFE_CARD_HEADER_H + 30
+    AREA_BOTTOM = H - M - 44 - 34      # 하단 푸터(32px) 위
 
     if kind == "cover":
         title = clean_text(str(data.get("title") or ""))
@@ -1067,21 +1090,22 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             raise ValueError("cover title 없음")
         if len(title) > 18:
             raise ValueError("cover title 18자 초과: " + title[:24])
-        _tagline(84)
         lo, hi = LIFE_CARD_LIMITS["cover_title"]
-        tsize, tlines = _life_fit(d, title, F, usable, hi, lo, 2, 12)
-        y = 330
-        for ln in tlines:
-            d.text((M, y), ln, font=F(tsize), fill=ink)
-            y += int(tsize * 1.24)
-        d.rectangle([M, y + 14, M + 150, y + 28], fill=acc)
-        y += 74
+        tsize, tlines = _life_fit(d, title, F, usable, hi, lo, 2, 12, balanced=True)
+        tstep = int(tsize * 1.24)
+        ssize, slines = 0, []
         if sub:
             lo2, hi2 = LIFE_CARD_LIMITS["cover_sub"]
             ssize, slines = _life_fit(d, sub, F, usable, hi2, lo2, 1, 26)
-            d.text((M, y), slines[0], font=F(ssize), fill=muted)
-        d.text((M, H - M - 44), LIFE_CARD_FOOTER, font=F(32), fill=muted)
-        _pageno()
+        block_h = tstep * len(tlines) + 74 + (ssize if slines else 0)
+        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        for ln in tlines:
+            _center(ln, y, F(tsize), ink)
+            y += tstep
+        d.rectangle([W // 2 - 75, y + 14, W // 2 + 75, y + 28], fill=acc)
+        y += 74
+        if slines:
+            _center(slines[0], y, F(ssize), muted)
         answer = title
 
     elif kind == "body":
@@ -1092,15 +1116,8 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             raise ValueError("body head/lines 없음")
         if len(head) > 16:
             raise ValueError("body head 16자 초과: " + head[:24])
-        _tagline(84, f"{int(index)}/{int(total)}")
         lo, hi = LIFE_CARD_LIMITS["head"]
         hsize, hlines = _life_fit(d, head, F, usable, hi, lo, 2, 12)
-        y = 300
-        for ln in hlines:
-            d.text((M, y), ln, font=F(hsize), fill=ink)
-            y += int(hsize * 1.22)
-        d.rectangle([M, y + 12, M + 150, y + 26], fill=acc)
-        y += 84
         blo, bhi = LIFE_CARD_LIMITS["bullet"]
         bsize = bhi
         while True:
@@ -1112,13 +1129,22 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             if bsize <= blo:
                 raise ValueError(f"card_overflow — 불릿 4줄 초과({blo}px): {lines[0][:20]!r}")
             bsize -= 4
+        hstep, bstep = int(hsize * 1.22), int(bsize * 1.42)
+        block_h = hstep * len(hlines) + 84 + sum(len(w) * bstep + 30 for w in wrapped) - 30
+        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        for ln in hlines:
+            _center(ln, y, F(hsize), ink)
+            y += hstep
+        d.rectangle([W // 2 - 75, y + 12, W // 2 + 75, y + 26], fill=acc)
+        y += 84
+        f = F(bsize)
         for wi in wrapped:
-            d.ellipse([M, y + 16, M + 26, y + 42], fill=acc)
+            tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 불릿 줄 가운데 정렬 · 점은 왼쪽에
+            d.ellipse([tx - 56, y + 16, tx - 30, y + 42], fill=acc)
             for ln in wi:
-                d.text((M + 56, y), ln, font=f, fill=ink)
-                y += int(bsize * 1.42)
+                d.text((tx, y), ln, font=f, fill=ink)
+                y += bstep
             y += 30
-        _pageno()
         answer = head
 
     elif kind == "summary":
@@ -1126,12 +1152,8 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         _check_banned(*items)
         if len(items) != 3:
             raise ValueError("summary 3줄 필요")
-        _tagline(84, f"{int(index)}/{int(total)}")
         hsize = 84
         head = "한 장 요약"
-        d.text((M, 300), head, font=F(hsize), fill=ink)
-        d.rectangle([M, 300 + int(hsize * 1.22) + 12, M + 150, 300 + int(hsize * 1.22) + 26], fill=acc)
-        y = 300 + int(hsize * 1.22) + 96
         lo, hi = LIFE_CARD_LIMITS["summary"]
         size = hi
         while True:
@@ -1148,16 +1170,23 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
                     break
                 raise ValueError(f"card_overflow — 요약 6줄 초과({lo}px): {items[0][:20]!r}")
             size -= 4
+        hstep, istep = int(hsize * 1.22), int(size * 1.42)
+        block_h = hstep + 96 + sum(len(w) * istep + 34 for w in wrapped) - 34
+        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        _center(head, y, F(hsize), ink)
+        d.rectangle([W // 2 - 75, y + hstep + 12, W // 2 + 75, y + hstep + 26], fill=acc)
+        y += hstep + 96
+        f = F(size)
         for n, wi in enumerate(wrapped, 1):
-            d.ellipse([M, y + 10, M + 56, y + 66], fill=acc)
+            tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 가운데 정렬 · 번호 원은 왼쪽에
+            d.ellipse([tx - 84, y + 10, tx - 28, y + 66], fill=acc)
             num = str(n)
             nw = d.textlength(num, font=F(38))
-            d.text((M + 28 - nw / 2, y + 18), num, font=F(38), fill=ink)
+            d.text((tx - 56 - nw / 2, y + 18), num, font=F(38), fill=ink)
             for ln in wi:
-                d.text((M + 84, y), ln, font=f, fill=ink)
-                y += int(size * 1.42)
+                d.text((tx, y), ln, font=f, fill=ink)
+                y += istep
             y += 34
-        _pageno()
         answer = items[0]
 
     else:  # cta
@@ -1171,26 +1200,28 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             raise ValueError("cta line 에 '저장' 필요")
         if not src_name:
             raise ValueError("cta source_name 없음(출처 필수)")
-        _tagline(84, f"{int(index)}/{int(total)}")
         lo, hi = LIFE_CARD_LIMITS["cta"]
         csize, clines = _life_fit(d, line, F, usable, hi, lo, 1, 20)   # 2026-12-24 CN(v1.2) — 마무리 CTA 는 1줄(확정 규격표 '저장' 1개·1줄 ≤20자)
-        y = 400
-        d.rectangle([M, y - 40, M + 110, y - 24], fill=acc)
-        for ln in clines:
-            d.text((M, y), ln, font=F(csize), fill=ink)
-            y += int(csize * 1.3)
-        y += 80
         src = "출처: " + src_name + (" (" + src_date + ")" if src_date else "")
         # 2026-12-24 CN(v1.3) — 출처를 2줄에서 조용히 자르지 않는다(뮤즈 TASK-161): 줄 수만큼 다 그리고, 푸터 자리를 넘으면 반려
         _src_lines = wrap_words(src, F(36), usable, d)
-        _src_slot = max(0, (H - M - 44 - 16 - y) // 46)
+        block_h = 40 + len(clines) * int(csize * 1.3) + 80 + len(_src_lines) * 46
+        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        d.rectangle([W // 2 - 55, y, W // 2 + 55, y + 16], fill=acc)
+        y += 40
+        for ln in clines:
+            _center(ln, y, F(csize), ink)
+            y += int(csize * 1.3)
+        y += 80
+        _src_slot = max(0, (AREA_BOTTOM - y) // 46)
         if len(_src_lines) > _src_slot:
             raise ValueError(f"card_overflow — 출처 {_src_slot}줄 초과: {src[:30]!r}")
         for k, ln in enumerate(_src_lines):
-            d.text((M, y + k * 46), ln, font=F(36), fill=muted)
-        d.text((M, H - M - 44), LIFE_CARD_FOOTER + f" {int(index)}/{int(total)}", font=F(32), fill=muted)
-        _pageno()
+            _center(ln, y + k * 46, F(36), muted)
         answer = line
+
+    # 2026-12-25 CT(v2) — 하단 푸터 가운데 정렬(모든 카드 공통)
+    d.text(((W - d.textlength(LIFE_CARD_FOOTER, font=F(32))) / 2, H - M - 44), LIFE_CARD_FOOTER, font=F(32), fill=muted)
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
