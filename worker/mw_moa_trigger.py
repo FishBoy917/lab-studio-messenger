@@ -1696,7 +1696,7 @@ _NEWS_RULES_LIGHTHOUSE = (
 _NEWS_RULES_VECTOR = (
     "· 3~4장면. 첫 장면은 반드시 person(검은 헬멧 라이더·한국 도시 거리·9:16 실사, 그림체 금지)\n"
     "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
-    "· 낭독(tts) 공백 포함 200~260자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
+    "· 낭독(tts) 공백 제외 108~124자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
     "· ① 현장 불편·문제 1문장 → ② 달라진 점 → ③ 실전 대응·꿀팁 1줄(자막 text 에 보이게 — 3장면이면 ③ 첫 줄 · 4장면이면 ③) → ④ 질문·구독\n"
     "· 영상 전체 서로 다른 숫자 ≤2개(날짜·기간 제외 — 등대지기와 같은 목록)\n"
     "· card_facts 는 장면 수와 같은 3~4줄·각 28자 이하 (서로 다른 사실 1줄 · 의견·행동 문구 금지)\n"
@@ -1718,7 +1718,7 @@ _NEWS_RULES_VECTOR_CARD = (
     "· 3~4장면. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
     "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
     "· card_facts 필수: 장면 수와 같은 3~4줄·각 28자 이하 · 서로 다른 사실 1줄(의견·행동 문구 금지). 카드 불릿은 장면 text 줄 + card_facts[i] 이고 카드 간 교차 중복은 0\n"
-    "· 낭독(tts) 공백 포함 200~260자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
+    "· 낭독(tts) 공백 제외 108~124자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
     "· ① 현장 불편·문제 1문장(기사 요약·헤드라인 금지) → ② 달라진 점 → ③ 실전 대응·꿀팁 1줄(자막 text 에 보이게 — 3장면이면 ③ 첫 줄 대응·둘째 줄 질문, 구독은 text 또는 tts · 4장면이면 ③ 대응 · ④ 질문·구독)\n"
     "· 영상 전체 서로 다른 숫자 ≤2개(날짜·기간 제외 — 등대지기와 같은 목록)\n"
     "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 18자(상한). title 최대 40자\n"
@@ -1763,9 +1763,9 @@ _NEWS_EXAMPLE_VECTOR_CARD = r'''{
   "title": "배달 수수료 인상 — 라이더 정산 달라진다",
   "card_facts": ["건당 100원 인상", "주 단위에서 격주로 변경", "배민·쿠팡이츠도 같은 기준"],
   "scenes": [
-    {"text": "수수료 또 올랐대\n모르면 손해 봐", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원이 더 빠진다는데, 이거 모르고 일하면 진짜 손해 보는 거야. 지금부터 짚어 줄게.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "현장 불편·문제 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "정산 주기가\n격주로 바뀐대", "tts": "주 단위이던 정산도 격주 단위로 바뀐대. 배민도 쿠팡이츠도 같은 기준이라니까 다음 정산 때부터는 정산표를 꼼꼼히 챙겨 봐야 해.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "달라진 점", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "오늘부터 정산표에서 수수료 빠진 금액부터 확인해 봐. 바뀐 기준 적용일도 챙기고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실전 대응·질문", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+    {"text": "수수료 또 올랐대\n모르면 손해 봐", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원이 더 빠진다는데, 이거 모르고 일하면 손해 봐.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "현장 불편·문제 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "정산 주기가\n격주로 바뀐대", "tts": "주 단위이던 정산도 격주로 바뀐대. 배민도 쿠팡이츠도 같은 기준이라니까 정산표 챙겨 봐.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "달라진 점", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "정산표에서 빠진 금액부터 확인하고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실전 대응·질문", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
@@ -1808,9 +1808,9 @@ _NEWS_EXAMPLE_VECTOR = r'''{
   "title": "배달 수수료 인상 — 라이더 정산 달라진다",
   "card_facts": ["건당 100원 인상", "주 단위에서 격주로 변경", "배민·쿠팡이츠도 같은 기준"],
   "scenes": [
-    {"text": "수수료 100원 인상", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 이거 모르면 손해 보는 거야. 내 정산은 어떻게 바뀌는지 지금부터 한 번 보자.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "Korean delivery rider black helmet city street", "image_prompt": "realistic photo of a delivery rider in a black helmet on a Korean city street, no text"},
-    {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까. 다음 달부터는 급여명세서 꼼꼼히 챙겨 봐야 할 듯.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "delivery rider scooter Korean street", "image_prompt": "realistic photo of a delivery scooter on a Korean street, no text"},
-    {"text": "너네 회사는 어때?", "tts": "너네 회사는 어때? 정산 제때 들어와? 요즘 라이더들 다 힘들다고 하던데, 너희는 좀 나아? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 라이더", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
+    {"text": "수수료 100원 인상", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 이거 모르면 진짜 손해 보는 거야.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "Korean delivery rider black helmet city street", "image_prompt": "realistic photo of a delivery rider in a black helmet on a Korean city street, no text"},
+    {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까 정산표 챙겨 봐.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "delivery rider scooter Korean street", "image_prompt": "realistic photo of a delivery scooter on a Korean street, no text"},
+    {"text": "너네 회사는 어때?", "tts": "너네 회사는 어때? 정산 제때 들어와? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 라이더", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
