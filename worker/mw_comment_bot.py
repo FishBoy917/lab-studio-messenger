@@ -78,7 +78,7 @@ THANKS_REPLIES = {
               "en": ["Thanks for watching! Glad it was helpful.", "Thank you for your comment!"]},
     "commafinds": {"ko": ["댓글 감사해요! 도움이 되셨으면 좋겠어요.", "감사합니다! 다음 영상도 기대해 주세요."],
                    "en": ["Thanks for watching! Glad it was helpful.", "Thank you for your comment!"]},
-    "gakkeum": {"ko": ["감사해요, 상추가 잘 자라는 모습 함께 봐 주셔서 좋아요.", "감사합니다! 상추 소식 또 전해 드릴게요."],
+    "gakkeum": {"ko": ["감사해요, 카드 한 장 읽어 주셔서 좋아요.", "감사합니다! 오늘도 좋은 생활 정보 카드로 찾아올게요."],
                 "en": ["Thank you for watching!", "Thanks! Glad you enjoy it."]},
     "nyunkkambbak": {"ko": ["시청해 주셔서 감사해요! 눈이 속았나요?", "댓글 감사합니다! 다시 한 번 봐 주세요 👀"],
                      "en": ["Thanks for watching! Did it fool your eyes?", "Thank you! Watch it once more 👀"]},
@@ -137,12 +137,12 @@ CHANNEL_REPLY_PROFILES = {
         ),
     },
     "gakkeum": {
-        "persona": "수경재배·일상 기록 채널(가끔,상추) — 반려식물을 키우는 40~50대.",
-        "allow": "성장 응원·일상 인사 — 잔잔한 한 줄로 받아 준다.",
+        "persona": "생활 카드뉴스 채널(오늘의 한 장) — 뉴스를 카드 한 장으로 읽는 20~60대.",
+        "allow": "감사·공감·생활 정보 호기심 — 친근하고 담백한 한 줄로 받아 준다. (사실·수치·정책·날짜 단정은 hold)",
         "examples": (
-            "상추 잘 자라네요 → auto · 함께 봐 주셔서 감사해요. 오늘도 잘 자라고 있어요 🌱",
-            "저도 키워 볼까요? → auto · 한 번 시작하면 재미있어요. 천천히 해 보세요!",
-            "물은 얼마나 자주 주나요? → auto · 영상에서 보여 드린 그대로 따라 해 보시면 돼요.",
+            "좋은 정보 감사합니다 → auto · 도움이 되셨다니 기뻐요. 오늘도 좋은 소식 카드로 전해 드릴게요.",
+            "다음 카드도 궁금해요 → auto · 관심 가져 주셔서 감사해요. 내일도 한 장 준비할게요 📰",
+            "언제부터 적용되나요? → hold (날짜·금액·자격 같은 수치는 영상 정보로 확정될 때만)",
         ),
     },
 }
