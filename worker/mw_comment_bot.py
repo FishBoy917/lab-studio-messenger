@@ -84,6 +84,75 @@ THANKS_REPLIES = {
                      "en": ["Thanks for watching! Did it fool your eyes?", "Thank you! Watch it once more 👀"]},
 }
 
+
+# ---------------------------------------------------------------- 채널별 댓글 성격·허용 유형·예시 (2026-12-24 · 5-A)
+# 실측: nyunkkambbak held 2건("They look straight how could it be😮😮😮" · "Who are you lying to your universe like what the")처럼
+# 가벼운 착시 리액션까지 공통 프롬프트의 "확실하지 않은 모든 것 → hold" 때문에 과잉 보류됐다.
+# 채널마다 성격·허용 유형·예시 답글 2~3줄을 넣고, 민감·환불·협찬·법적·개인정보·사실 단정은 그대로 hold 로 둔다.
+# (예시 줄에 `→ hold` 가 붙은 줄은 경계 사례로, LLM 이 그 유형을 auto 로 보내지 않게 한다.)
+CHANNEL_REPLY_PROFILES = {
+    "nyunkkambbak": {
+        "persona": "글로벌 영문 착시·시각 실험 채널 — 호기심 많은 전 세계 시청자(영어 전용).",
+        "allow": "감탄·놀람·원리 호기심·가벼운 장난 — 영문 재치 한 줄로 받아 준다.",
+        "examples": (
+            "They look straight how could it be😮😮😮 → auto · Your eyes are playing tricks on you — that's the illusion! 👀",
+            "Who are you lying to... → auto · Only your brain! Stare at it again for 15 seconds 😄",
+            "Why do the lines look bent? → auto · That's the Zöllner illusion — the lines are actually parallel.",
+        ),
+    },
+    "vector": {
+        "persona": "배달 라이더 실무·공감 채널 — 현장을 아는 동료 라이더들.",
+        "allow": "공감·응원·현장 경험 이야기 — 안전운행·공감 한 줄로 받아 준다.",
+        "examples": (
+            "저도 비 오는 날 미끄러질 뻔했어요 → auto · 고생 많으셨어요. 안전 운행이 최고입니다 🛵",
+            "이 정보 진짜 도움돼요 → auto · 도움이 되셨다니 다행이에요. 오늘도 안전하게!",
+            "수수료가 왜 이래요... → auto · 현장에서 많이 힘드시죠. 영상이 조금이나마 도움되길 바라요.",
+        ),
+    },
+    "lighthouse": {
+        "persona": "시니어 복지·연금 정보 채널 — 40~70대 시니어와 그 가족.",
+        "allow": "감사·어렵다는 반응 — 따뜻한 안내 한 줄로 받아 준다. (신청 자격·금액·날짜 같은 수치 단정은 hold)",
+        "examples": (
+            "귀한 정보 감사합니다 → auto · 감사해요. 도움이 되셨다니 기뻐요.",
+            "너무 어려워요 → auto · 처음엔 어렵게 느껴지지요. 영상 다시 보시면 도움될 거예요.",
+            "저도 받을 수 있나요? 금액이 얼마인가요? → hold (자격·금액 단정은 영상 정보로 확정될 때만)",
+        ),
+    },
+    "comma": {
+        "persona": "쇼핑 큐레이션 채널(쉼표의자리) — 원룸·자취 살림을 챙기는 20~40대.",
+        "allow": "사용 소감·호기심 — 친근한 한 줄로 받아 준다. (배송·환불·효능·가격 보장은 hold)",
+        "examples": (
+            "이거 진짜 쓸만해요 → auto · 써 보셨다니 기뻐요! 자취방에 잘 어울리죠 😊",
+            "어디서 사요? → auto · 영상 설명과 프로필 링크를 확인해 주세요!",
+            "환불 되나요? 가격이 얼마예요? → hold (배송·환불·가격 보장은 단정하지 않는다)",
+        ),
+    },
+    "commafinds": {
+        "persona": "쇼핑 큐레이션 채널(쉼표 직구템) — 가성비 직구 꿀템을 찾는 3050·자취.",
+        "allow": "사용 소감·호기심 — 친근한 한 줄로 받아 준다. (배송·환불·효능·가격 보장은 hold)",
+        "examples": (
+            "이거 진짜 쓸만해요 → auto · 써 보셨다니 기뻐요! 가성비 좋죠 😊",
+            "직구 배송 오래 걸려요? → hold (배송 기간 보장은 단정하지 않는다)",
+            "어디서 사요? → auto · 영상 설명과 프로필 링크를 확인해 주세요!",
+        ),
+    },
+    "gakkeum": {
+        "persona": "수경재배·일상 기록 채널(가끔,상추) — 반려식물을 키우는 40~50대.",
+        "allow": "성장 응원·일상 인사 — 잔잔한 한 줄로 받아 준다.",
+        "examples": (
+            "상추 잘 자라네요 → auto · 함께 봐 주셔서 감사해요. 오늘도 잘 자라고 있어요 🌱",
+            "저도 키워 볼까요? → auto · 한 번 시작하면 재미있어요. 천천히 해 보세요!",
+            "물은 얼마나 자주 주나요? → auto · 영상에서 보여 드린 그대로 따라 해 보시면 돼요.",
+        ),
+    },
+}
+
+
+def _reply_profile(channel: str) -> dict:
+    """채널별 댓글 성격·허용 유형·예시 — 모르는 채널은 쇼핑 공통 프로필로 안전하게."""
+    return CHANNEL_REPLY_PROFILES.get(channel) or CHANNEL_REPLY_PROFILES["comma"]
+
+
 _TS_FIELDS = ("commented_at", "llm_used_at", "notified_at", "replied_at")
 _INSERT_COLS = ("channel", "video_id", "video_title", "thread_id", "author_channel_id", "author_name",
                 "comment_text", "commented_at", "verdict", "reason", "status", "reply_text", "llm_used_at")
@@ -345,17 +414,22 @@ def classify_llm(channel: str, title: str, context: str, text: str) -> dict:
     cfg = CHANNEL_CONFIG.get(channel) or {}
     name = str(cfg.get("name") or channel)
     tone = str(cfg.get("qm_tone") or "")
+    prof = _reply_profile(channel)
+    ex = "\n".join("- " + str(x) for x in (prof.get("examples") or ()))
     persona = ("당신은 유튜브 채널의 댓글 담당자다. 시청자 댓글에 짧은 답글을 달아도 되는지 판정한다. "
                "반드시 JSON 하나만 출력한다 — 설명·코드블록 없이.")
     prompt = (
         f"채널: {name} ({channel})\n채널 말투: {tone}\n"
+        f"채널 성격: {prof.get('persona') or ''}\n"
+        f"허용 유형: {prof.get('allow') or ''}\n"
+        f"예시(말투 참고용 — 영상 정보에 없는 사실·수치·링크는 답글에 쓰지 않는다):\n{ex}\n"
         f"영상 제목: {title or '(없음)'}\n영상 정보: {context or '(없음)'}\n"
         f"시청자 댓글(500자까지): {str(text or '')[:500]}\n\n"
         "판정 규칙:\n"
-        "- auto: 단순 감사·응원·인사, 또는 위 영상 정보만으로 답이 확정되는 단순 질문.\n"
-        "- hold: 영상 정보에 없는 사실·추측·수치·효능·수익·의료·법률·투자 질문, 환불·결제·협찬·개인정보·비방·법적 언급, 확실하지 않은 모든 것.\n"
+        "- auto: ① 단순 감사·응원·인사 ② 위 채널의 '허용 유형'에 맞는 가벼운 반응·감탄·놀람·원리 호기심·공감·응원(영상 정보로 답이 확정되거나 예시처럼 안전한 1줄) ③ 위 영상 정보만으로 답이 확정되는 단순 질문.\n"
+        "- hold: 환불·결제·협찬·비방·법적·개인정보 언급, 영상 정보에 없는 사실·수치·효능·수익·의료·법률·투자 질문·단정, 또는 허용 유형에 없는 불확실한 것.\n"
         "- spam: 링크·연락처·광고·맞구독·도박·대출 유도.\n"
-        "- 영상 제목·정보가 없으면 감사·인사만 auto, 질문은 hold.\n"
+        "- 영상 제목·정보가 없으면 감사·인사와 채널 허용 유형의 가벼운 반응만 auto, 질문은 hold.\n"
         "- 답글은 1~2문장·300자 이내, 링크·이메일·전화번호 금지, 과장·보장 표현 금지, 영상에 없는 내용 금지.\n"
         "- 답글 언어는 시청자 댓글과 같은 언어(한글이면 한글, 영어면 영어).\n"
         '출력 예: {"verdict":"auto","reason":"단순 질문","reply":"답글"} (hold·spam 이면 reply 는 "")'
