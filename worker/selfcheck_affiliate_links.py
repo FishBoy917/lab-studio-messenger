@@ -4,7 +4,8 @@
 DB·네트워크·브라우저 없음(모의 runner·모의 DB·patch만). `python selfcheck_affiliate_links.py` → OK n/n · exit 0.
 점검 범위: 발급 스위치(AFFILIATE_LINK_MODE) · URL 판별·검증 · 캐시·대기열 · 재시도·속도 제한 ·
           쿠팡 브라우저 차단(2026-12-22 합의) · 수동 등록(--manual) · API 서명·응답 추출 ·
-          checkout 연결(성공·실패 보류·재입고 미요청·사입 모드 무변화) · 업로드/고정댓글 가드 ·
+          checkout 무호출(발급 시점 이동 — 원본 URL 그대로) · 업로드 직전 발급(ensure_affiliate_link)·몰별 스위치 분리 ·
+          업로드/고정댓글 가드 ·
           _URL_RE 마크다운 링크 버그 수정.
 """
 import hashlib
@@ -73,9 +74,12 @@ def env_ctx(**overrides):
     """AFFILIATE_* · COMMERCE_MODE 를 깨끗한 값으로 고정하는 컨텍스트.
 
     SUPABASE_PAT·LAB_REF 도 뺀다 — selfcheck 가 실 DB(사내 메신저)에 알림을 쓰지 않도록.
+    ALIEXPRESS_*·COUPANG_* 도 뺀다 — 실 키가 있는 서버에서 api 모드 테스트가 실제 API 를 부르지 않도록.
+    LAB_UPLOAD_MODE·LAB_UPLOAD_PRIVACY 도 뺀다 — 서버 .env 가 live 여도 selfcheck 는 항상 dry-run 분기로 돈다.
     """
     out = {k: v for k, v in os.environ.items()
-           if not k.startswith("AFFILIATE_") and k not in ("COMMERCE_MODE", "SUPABASE_PAT", "LAB_REF")}
+           if not k.startswith("AFFILIATE_") and not k.startswith("ALIEXPRESS_") and not k.startswith("COUPANG_")
+           and k not in ("COMMERCE_MODE", "SUPABASE_PAT", "LAB_REF", "LAB_UPLOAD_MODE", "LAB_UPLOAD_PRIVACY")}
     for key, val in overrides.items():
         if val is not None:
             out[key] = val
@@ -109,10 +113,16 @@ def test_switch():
         m4 = (L.link_mode("aliexpress"), L.link_mode("coupang"))
     with env_ctx(AFFILIATE_COUPANG_MODE="api"):
         m5 = (L.link_mode(), L.link_mode("coupang"), L.affiliate_link_enabled())
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api"):
+        m6 = (L.link_mode(), L.link_mode("aliexpress"), L.link_mode("coupang"),
+              L.platform_enabled("aliexpress"), L.platform_enabled("coupang"),
+              L.platform_enabled("other"), L.affiliate_link_enabled())
     ok = (m0 == ("off", "off", "off", False) and m1 == ("browser", "browser", "browser", True)
           and m2 == "api" and m3 == ("off", False)
-          and m4 == ("browser", "api") and m5 == ("off", "api", True))
-    check("switch: 미설정=off(현행 유지)·browser/api·오타=off·플랫폼 덮어쓰기", ok, f"{m0} {m1} {m2} {m3} {m4} {m5}")
+          and m4 == ("browser", "api") and m5 == ("off", "api", True)
+          and m6 == ("off", "api", "off", True, False, False, True))
+    check("switch: 미설정=off(현행 유지)·browser/api·오타=off·플랫폼 덮어쓰기·몰별 platform_enabled(알리만 api → 알리 True·쿠팡 False)",
+          ok, f"{m0} {m1} {m2} {m3} {m4} {m5} {m6}")
 
 
 # ------------------------------------------------------------------ 2) URL 판별
@@ -401,6 +411,7 @@ def test_api_mock_success():
         seen["auth"] = req.headers.get("Authorization")
         body = req.data.decode("utf-8")
         if "api-sg.aliexpress.com" in req.full_url:
+            seen["ali_body"] = body
             return _Resp({"aliexpress_affiliate_link_generate_response": {"resp_result": {"result": {
                 "promotion_links": {"promotion_link": [{"promotion_link": S_CLICK}]}}}}})
         return _Resp({"data": [{"originalUrl": CP_ITEM, "shortenUrl": CP_SHORT}]})
@@ -416,6 +427,11 @@ def test_api_mock_success():
           and str(seen.get("auth") or "").startswith("CEA "))
     check("api 모드 모의 응답: 알리·쿠팡 발급 성공·쿠팡 CEA 인증 헤더 전송", ok,
           f"ali={r_ali.get('ok')} cp={r_cp.get('ok')} url={seen.get('url')}")
+    ali_body = seen.get("ali_body", "")
+    ok_param = ("param=" not in ali_body and "promotion_link_type=0" in ali_body and "source_values=" in ali_body
+                and "tracking_id=" in ali_body and "sign=" in ali_body)
+    check("알리 발급 요청(실호출 수정): 최상위 promotion_link_type·source_values·tracking_id + 서명 — 'param' 래핑 없음",
+          ok_param, ali_body[:160])
 
 
 # ------------------------------------------------------------------ 7) 알리 browser 모듈 가드(브라우저 실행 없음)
@@ -452,8 +468,9 @@ def test_url_re_markdown():
           str(parsed["image_urls"])[:160])
 
 
-# ------------------------------------------------------------------ 9) checkout 연결
-def test_checkout_affiliate():
+# ------------------------------------------------------------------ 9) checkout — 발급 시점 이동(출고 무호출)
+def test_checkout_no_affiliate_call():
+    """2026-12-24 AL(발급 시점 이동): 출고(checkout)는 제휴 링크를 발급하지 않는다 — 원본 판매처 URL 그대로."""
     today = "2026-12-24"
 
     def _row(pid, title, link):
@@ -474,67 +491,36 @@ def test_checkout_affiliate():
             return None
         return fp
 
-    def _ok_recheck(row, tool=None, tolerance_pct=10):
-        return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
-
-    def _run(cands, link_fn, commerce="affiliate", mode="browser"):
-        notified = []
-        rejected = []
-        with env_ctx(COMMERCE_MODE=commerce, AFFILIATE_LINK_MODE=mode, AFFILIATE_BROWSER_MIN_INTERVAL_S="0"), \
+    def _run(cands, commerce="affiliate", mode="api"):
+        notified, rejected = [], []
+        with env_ctx(COMMERCE_MODE=commerce, AFFILIATE_LINK_MODE=mode), \
              patch.object(CAB, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
              patch.object(CAB, "pick_ready", _pick(cands)), \
-             patch.object(CAB, "recheck_price_stock", _ok_recheck), \
+             patch.object(CAB, "recheck_price_stock", lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": row["price"]}), \
              patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
              patch.object(CAB, "mark_rejected", lambda pid, reason="": rejected.append((pid, reason))), \
              patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: notified.append((ch, rej, dfr))):
-            res = CAB.checkout("commafinds", today, link_fn=link_fn)
+            res = CAB.checkout("commafinds", today)
             return res, notified, rejected
 
-    good = lambda url, channel="": {"ok": True, "affiliate_url": S_CLICK, "platform": "aliexpress", "reason": ""}
-    bad = lambda url, channel="": {"ok": False, "affiliate_url": "", "platform": "aliexpress",
-                                   "reason": "needs_login", "skipped": False}
-
-    r_ok, n_ok, rej_ok = _run([_row("p1", "알리 상품", ALI_ITEM)], good)
-    ok1 = (r_ok["ok"] is True and r_ok["fields"]["link"] == S_CLICK and r_ok["row"]["page_id"] == "p1"
-           and n_ok == [] and rej_ok == [])
-
-    r_fail, n_fail, rej_fail = _run([_row("p1", "알리 상품", ALI_ITEM)], bad)
-    ok2 = (r_fail["ok"] is False and r_fail["failure_class"] == "transient" and r_fail["reason"] == "transient"
-           and len(r_fail.get("link_deferred") or []) == 1
-           and r_fail["link_deferred"][0]["stage"] == "affiliate"
-           and "needs_login" in r_fail["link_deferred"][0]["reason"]
-           and n_fail == [] and rej_fail == [])     # 링크 실패는 재입고 요청·탈락 처리 대상이 아니다
-
-    r_mix, n_mix, rej_mix = _run([_row("p1", "실패 후보", ALI_ITEM), _row("p2", "성공 후보",
-                                                                          "https://ko.aliexpress.com/item/1005007345076620.html")],
-                                 lambda url, channel="": good(url, channel) if "7345076620" in url else bad(url, channel))
-    ok3 = (r_mix["ok"] is True and r_mix["fields"]["link"] == S_CLICK and r_mix["row"]["page_id"] == "p2"
-           and len(r_mix.get("link_deferred") or []) == 1)
-
     called = []
-    def spy(url, channel=""):
-        called.append(url)
-        return {"ok": True, "affiliate_url": S_CLICK}
-    r_res, _, _ = _run([_row("p1", "사입 상품", ALI_ITEM)], spy, commerce="resale", mode="browser")
-    ok4 = r_res["ok"] is True and r_res["fields"]["link"] == ALI_ITEM and called == []   # 사입(스냅샷 resale)은 변환 안 함
 
-    r_off, _, _ = _run([_row("p1", "스위치 off", ALI_ITEM)], spy, commerce="affiliate", mode=None)
-    ok5 = r_off["ok"] is True and r_off["fields"]["link"] == ALI_ITEM and called == []   # 스위치 off = 현행 유지
+    def no_resolve(*a, **k):
+        called.append(1)
+        raise AssertionError("checkout 에서 resolve 호출 금지")
 
-    r_badfn, _, _ = _run([_row("p1", "링크함수 이상", ALI_ITEM)], "not-callable")
-    r_badres, _, _ = _run([_row("p1", "링크결과 이상", ALI_ITEM)], lambda url, channel="": "nope")
-    ok6 = (r_badfn["ok"] is False and "resolver_not_callable" in r_badfn["link_deferred"][0]["reason"]
-           and r_badres["ok"] is False and "resolver_bad_result" in r_badres["link_deferred"][0]["reason"])
-
-    check("checkout: 제휴+스위치 ON → fields.link 가 제휴 링크(s.click)로 바뀐다", ok1,
-          f"{r_ok.get('ok')} {r_ok.get('fields', {}).get('link')}")
-    check("checkout: 링크 발급 실패 → 출고 보류(transient)·link_deferred·재입고 요청/탈락 0", ok2,
-          f"{r_fail.get('ok')} {r_fail.get('reason')} ldf={len(r_fail.get('link_deferred') or [])} n={len(n_fail)}")
-    check("checkout: 1번 후보 링크 실패 → 2번 후보로 넘어가 성공", ok3, f"{r_mix.get('row', {}).get('page_id')}")
-    check("checkout: 사입 모드(resale)·스위치 off 는 변환 없이 현행 그대로", ok4 and ok5,
-          f"resale_link={r_res.get('fields', {}).get('link')} off_link={r_off.get('fields', {}).get('link')}")
-    check("checkout: link_fn 이 함수가 아니거나 결과가 dict 아님 → 예외 없이 출고 보류(사유 기록)", ok6,
-          f"{r_badfn.get('link_deferred', [{}])[0].get('reason')} / {r_badres.get('link_deferred', [{}])[0].get('reason')}")
+    with patch.object(L, "resolve", no_resolve):
+        r_api, n_api, rej_api = _run([_row("p1", "알리 상품", ALI_ITEM)], mode="api")
+        r_br, _, _ = _run([_row("p1", "알리 상품", ALI_ITEM)], mode="browser")
+        r_cp, _, _ = _run([_row("p1", "쿠팡 상품", CP_ITEM)], mode="api")
+        r_res, _, _ = _run([_row("p1", "사입 상품", ALI_ITEM)], commerce="resale", mode="api")
+    ok = (r_api["ok"] is True and r_api["fields"]["link"] == ALI_ITEM and not called
+          and r_br["ok"] is True and r_br["fields"]["link"] == ALI_ITEM
+          and r_cp["ok"] is True and r_cp["fields"]["link"] == CP_ITEM
+          and r_res["ok"] is True and r_res["fields"]["link"] == ALI_ITEM
+          and r_api.get("link_deferred") == [] and n_api == [] and rej_api == [])
+    check("checkout(발급 시점 이동): 스위치 ON 이어도 링크 발급 호출 0 — 원본 URL 그대로 출고(보류 없음)", ok,
+          f"api={r_api.get('ok')}/{r_api.get('fields', {}).get('link')} called={len(called)}")
 
 
 # ------------------------------------------------------------------ 10) 업로드·고정댓글 가드
@@ -547,34 +533,43 @@ def _aff_row(link, mode="browser"):
 
 
 def test_upload_guard():
-    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser", LAB_UPLOAD_MODE="live"):
         g_raw = U.affiliate_link_guard(_aff_row(CP_ITEM))
         g_aff = U.affiliate_link_guard(_aff_row(S_CLICK))
         g_legacy = U.affiliate_link_guard({"channel": "comma", "meta": {"link": CP_ITEM}})
         g_empty = U.affiliate_link_guard(_aff_row(""))
-    with env_ctx(COMMERCE_MODE="affiliate"):
+    with env_ctx(COMMERCE_MODE="affiliate", LAB_UPLOAD_MODE="live"):
         g_off = U.affiliate_link_guard(_aff_row(CP_ITEM))
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+        g_dry_pin = U.affiliate_link_guard(_aff_row(CP_ITEM))
+        g_dry_up = U.affiliate_link_guard(_aff_row(CP_ITEM), upload_validation=True)
     ok = (bool(g_raw) and "원본 비제휴 URL 게시 금지" in g_raw and g_aff == "" and g_legacy == ""
-          and bool(g_empty) and g_off == "")
-    check("affiliate_link_guard: 캐비넷 제휴 행의 원본 링크 차단·제휴 링크 통과·기존 행/스위치 off 무영향", ok,
-          f"{g_raw[:40]} | {g_aff} | {g_off}")
+          and bool(g_empty) and g_off == ""
+          and bool(g_dry_pin) and "원본 비제휴 URL 게시 금지" in g_dry_pin and g_dry_up == "")
+    check("affiliate_link_guard: live 원본 링크 차단·제휴 링크 통과·기존 행/off 무영향 · dry 는 고정댓글 경로 차단·upload 검증만 통과",
+          ok, f"{g_raw[:40]} | {g_aff} | {g_off} | {g_dry_pin[:24]} | {g_dry_up}")
 
-    # upload_review — 업로드 게이트 통과 뒤 가드에서 skip
+    # upload_review — live: 업로드 게이트 통과 뒤 가드에서 skip / dry-run: 발급 없이 원본 URL 로 검증만
     import mw_youtube as Y
     orig_pre = Y.upload_precheck
     try:
         Y.upload_precheck = lambda db, rid: {"ok": True}
-        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser", LAB_UPLOAD_MODE="live"):
             res = U.upload_review(FakeDB(), _aff_row(CP_ITEM))
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+            res_dry = U.upload_review(FakeDB(), _aff_row(CP_ITEM))
             res2 = U.upload_review(FakeDB(), _aff_row(S_CLICK))
     finally:
         Y.upload_precheck = orig_pre
+    desc_dry = str((res_dry.get("payload") or {}).get("snippet", {}).get("description") or "")
     ok2 = (res.get("ok") is False and res.get("skip") is True and "원본 비제휴 URL 게시 금지" in str(res.get("reason"))
-           and res2.get("skip") is None and res2.get("ok") is True)     # 제휴 링크면 dry-run 정상 통과
-    check("upload_review: 원본 링크 캐비넷 행은 skip=True 로 안전 중단·제휴 링크는 정상", ok2,
-          f"raw={res.get('ok')}/{res.get('skip')} aff={res2.get('ok')}/{res2.get('skip')}")
+           and res_dry.get("ok") is True and res_dry.get("mode") == "dry_run"
+           and desc_dry.splitlines()[0] == U.affiliate_disclosure(CP_ITEM) and CP_ITEM in desc_dry
+           and res2.get("skip") is None and res2.get("ok") is True)
+    check("upload_review(live): 원본 링크 캐비넷 행은 skip=True 안전 중단 · dry-run: 발급 없이 원본 URL 로 검증만", ok2,
+          f"raw={res.get('ok')}/{res.get('skip')} dry={res_dry.get('ok')}/{res_dry.get('mode')} aff={res2.get('ok')}")
 
-    # post_due_pinned_comments — 고정댓글 가드
+    # post_due_pinned_comments — 고정댓글 가드(live)
     past = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
     row = _aff_row(CP_ITEM)
     row["meta"] = dict(row["meta"], pinned_pending=True, comment_id="", publish_at_utc=past)
@@ -596,7 +591,7 @@ def test_upload_guard():
     O.get_access_token = lambda acc, channel="": "tok"
     O.insert_comment = lambda tok, vid, text: (called.append(text) or "cmt-1")
     try:
-        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser", LAB_UPLOAD_MODE="live"):
             db = _FakeDB([row])
             n = U.post_due_pinned_comments(db)
     finally:
@@ -605,8 +600,25 @@ def test_upload_guard():
     check("post_due_pinned_comments: 제휴 링크 아니면 고정댓글도 달지 않고 blocked 기록", ok3,
           f"n={n} called={len(called)}")
 
+    # post_due_pinned_comments — dry 환경에서도 원본 링크는 모드와 무관하게 blocked (v1.2: 가드 완화는 upload 검증에만)
+    row_d = _aff_row(CP_ITEM)
+    row_d["meta"] = dict(row_d["meta"], pinned_pending=True, comment_id="", publish_at_utc=past)
+    called_d = []
+    O.account_for_channel = lambda ch: "acc"
+    O.get_access_token = lambda acc, channel="": "tok"
+    O.insert_comment = lambda tok, vid, text: (called_d.append(text) or "cmt-d")
+    try:
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+            db_d = _FakeDB([row_d])
+            n_d = U.post_due_pinned_comments(db_d)
+    finally:
+        O.account_for_channel, O.get_access_token, O.insert_comment = orig
+    ok4 = (n_d == 0 and called_d == [] and any("pinned_status" in s and "blocked" in s for s in db_d.sqls))
+    check("post_due_pinned_comments(dry): 원본 링크는 모드와 무관하게 blocked — insert 0", ok4,
+          f"n={n_d} called={len(called_d)}")
 
-# ------------------------------------------------------------------ 11) 업로드 skipped 처리(mw_a1_followup)
+
+# ------------------------------------------------------------------ 11) 업로드 skipped 처리(mw_a1_followup · 발급 시점 이동 훅)
 def test_followup_skip():
     class _DB:
         def __init__(self):
@@ -626,13 +638,14 @@ def test_followup_skip():
             return []
 
     db = _DB()
-    orig = U.upload_review
+    orig_up, orig_ens = U.upload_review, U.ensure_affiliate_link
     U.upload_review = lambda db_, row: {"ok": False, "skip": True, "reason": "제휴 링크 발급 미확인 — 원본 비제휴 URL 게시 금지(안전 중단)"}
+    U.ensure_affiliate_link = lambda db_, row: None
     try:
         with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
             n = F._run_approved(db)
     finally:
-        U.upload_review = orig
+        U.upload_review, U.ensure_affiliate_link = orig_up, orig_ens
     sql_skip = [s for s in db.sqls if "upload_status = 'skipped'" in s]
     msgs = [s for s in db.sqls if "insert into public.messages" in s]
     ok = n == 1 and len(sql_skip) == 1 and "upload_skipped" in sql_skip[0] and len(msgs) == 1 \
@@ -640,6 +653,26 @@ def test_followup_skip():
     check("_run_approved: skip 결과 → upload_status='skipped' 기록 + 알림 1회(루다 명의)", ok,
           f"n={n} skip_sql={len(sql_skip)} msgs={len(msgs)}")
     check("mw_a1_followup 소스에 skipped 분기 존재", "res.get(\"skip\")" in inspect.getsource(F._run_approved))
+
+    # 2026-12-24 AL(발급 시점 이동): ensure_affiliate_link 실패(skip) → upload_review 는 부르지 않고 같은 skipped 가드로 중단
+    reset_state()
+    db2 = _DB()
+    called = []
+    U.upload_review = lambda db_, row: (called.append(1) or {"ok": True})
+    U.ensure_affiliate_link = lambda db_, row: {"ok": False, "skip": True,
+        "reason": "제휴 링크 발급 실패 — needs_login · 원본 비제휴 URL 게시 금지(안전 중단)"}
+    try:
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api"):
+            n2 = F._run_approved(db2)
+    finally:
+        U.upload_review, U.ensure_affiliate_link = orig_up, orig_ens
+    sql_skip2 = [s for s in db2.sqls if "upload_status = 'skipped'" in s]
+    msgs2 = [s for s in db2.sqls if "insert into public.messages" in s]
+    ok2 = (n2 == 1 and len(sql_skip2) == 1 and "upload_skipped" in sql_skip2[0] and len(msgs2) == 1
+           and "제휴 링크 발급 실패" in msgs2[0] and called == [])
+    check("_run_approved: 업로드 직전 발급(ensure_affiliate_link) 실패 → upload_review 호출 0 · 같은 skipped 기록 + 알림",
+          ok2, f"n={n2} skip_sql={len(sql_skip2)} msgs={len(msgs2)} called={len(called)}")
+    check("_run_approved 소스에 ensure_affiliate_link 훅 존재", "ensure_affiliate_link(" in inspect.getsource(F._run_approved))
 
 
 def test_notify_once_atomic():
@@ -698,7 +731,8 @@ def test_state_corrupt_and_cross_process():
 
 
 def test_module_load_failure_guard():
-    """v1.3(뮤즈 TASK-123): 스위치 ON 인데 mw_affiliate_link 로드 실패 → 원본 링크로 내보내지 않는다."""
+    """스위치 ON 인데 mw_affiliate_link 로드 실패 → 알리 행은 업로드 가드·ensure 가 원본 링크 통과를 막는다.
+    2026-12-24 AL(발급 시점 이동): checkout 은 발급을 하지 않으므로 모듈이 없어도 원본 URL 그대로 출고한다."""
     today = "2026-12-24"
 
     def _row(pid, title, link):
@@ -730,23 +764,158 @@ def test_module_load_failure_guard():
              patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
              patch.object(CAB, "mark_rejected", lambda pid, reason="": None), \
              patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: None):
-            return CAB.checkout("commafinds", today, link_fn=None)
+            return CAB.checkout("commafinds", today)
 
-    res_on = _run([_row("p1", "알리 상품", ALI_ITEM)], "browser")
+    res_on = _run([_row("p1", "알리 상품", ALI_ITEM)], "api")
     res_off = _run([_row("p1", "알리 상품", ALI_ITEM)], None)
-    ok1 = (res_on["ok"] is False and len(res_on.get("link_deferred") or []) == 1
-           and "module_load_failed" in res_on["link_deferred"][0]["reason"])
-    ok2 = res_off["ok"] is True and res_off["fields"]["link"] == ALI_ITEM   # 스위치 off 면 현행 유지
-    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"), \
+    ok0 = (res_on["ok"] is True and res_on["fields"]["link"] == ALI_ITEM
+           and res_off["ok"] is True and res_off["fields"]["link"] == ALI_ITEM)
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api", LAB_UPLOAD_MODE="live"), \
          patch.dict(sys.modules, {"mw_affiliate_link": None}):
-        g_on = U.affiliate_link_guard(_aff_row(CP_ITEM))
-    with env_ctx(COMMERCE_MODE="affiliate"), patch.dict(sys.modules, {"mw_affiliate_link": None}):
-        g_off = U.affiliate_link_guard(_aff_row(CP_ITEM))
-    ok3 = bool(g_on) and "모듈 로드 실패" in g_on and g_off == ""
-    check("모듈 로드 실패 + 스위치 ON → checkout 은 link_deferred(module_load_failed)·원본 링크 통과 안 함", ok1,
-          f"{res_on.get('ok')} {(res_on.get('link_deferred') or [{}])[0].get('reason')}")
-    check("모듈 로드 실패 + 스위치 off → 현행 그대로 통과 / 업로드 가드도 스위치 ON 일 때만 막는다", ok2 and ok3,
-          f"off_ok={res_off.get('ok')} g_on={str(g_on)[:30]} g_off={g_off!r}")
+        g_ali = U.affiliate_link_guard(_aff_row(ALI_ITEM))
+        g_cp = U.affiliate_link_guard(_aff_row(CP_ITEM))
+        e_ali = U.ensure_affiliate_link(FakeDB(), _aff_row(ALI_ITEM))
+        e_cp = U.ensure_affiliate_link(FakeDB(), _aff_row(CP_ITEM))
+    with env_ctx(COMMERCE_MODE="affiliate", LAB_UPLOAD_MODE="live"), patch.dict(sys.modules, {"mw_affiliate_link": None}):
+        g_off = U.affiliate_link_guard(_aff_row(ALI_ITEM))
+        e_off = U.ensure_affiliate_link(FakeDB(), _aff_row(ALI_ITEM))
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api"), patch.dict(sys.modules, {"mw_affiliate_link": None}):
+        g_dry = U.affiliate_link_guard(_aff_row(ALI_ITEM))
+        g_dry_up = U.affiliate_link_guard(_aff_row(ALI_ITEM), upload_validation=True)
+        e_dry = U.ensure_affiliate_link(FakeDB(), _aff_row(ALI_ITEM))
+    ok1 = (bool(g_ali) and "모듈 로드 실패" in g_ali and g_cp == ""
+           and isinstance(e_ali, dict) and e_ali.get("skip") is True and "모듈 로드 실패" in str(e_ali.get("reason"))
+           and e_cp is None)
+    ok2 = g_off == "" and e_off is None
+    ok3 = g_dry_up == "" and bool(g_dry) and "모듈 로드 실패" in g_dry and e_dry is None
+    check("모듈 로드 실패: checkout 은 원본 URL 그대로 출고(호출 0) · 알리 행은 가드·ensure 가 차단 · 쿠팡(off) 행 무영향",
+          ok0 and ok1, f"res={res_on.get('ok')}/{res_on.get('fields', {}).get('link')} g_ali={str(g_ali)[:24]} e_cp={e_cp}")
+    check("모듈 로드 실패 + 스위치 off → 가드·ensure 모두 현행 통과", ok2, f"g_off={g_off!r} e_off={e_off}")
+    check("모듈 로드 실패 + dry-run: ensure 무동작 · upload 검증 가드 통과 · 고정댓글 가드는 차단", ok3,
+          f"g_dry={str(g_dry)[:24]} g_dry_up={g_dry_up!r} e_dry={e_dry}")
+
+
+def test_ensure_affiliate_link():
+    """2026-12-24 AL(발급 시점 이동): 업로드 직전(live) 발급 — 알리만 api 일 때 알리 행만 발급하고 쿠팡 행은 현행 유지."""
+    reset_state()
+    calls = []
+
+    def fake_resolve(url, channel="", db=None, **kw):
+        calls.append(url)
+        return {"ok": True, "affiliate_url": S_CLICK, "platform": "aliexpress", "method": "api",
+                "reason": "", "attempts": 1, "skipped": False, "queued": 0}
+
+    db = FakeDB()
+    row = _aff_row(ALI_ITEM)
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api", LAB_UPLOAD_MODE="live"):
+        with patch.object(L, "resolve", fake_resolve):
+            e1 = U.ensure_affiliate_link(db, row)
+        g1 = U.affiliate_link_guard(row)
+        desc = U.build_upload_payload(row)["snippet"]["description"]
+        pin = U.build_pinned_comment(row)
+    upd = [s for s in db.sqls if "update public.mp4_reviews" in s and S_CLICK in s]
+    ok1 = (e1 is None and calls == [ALI_ITEM] and row["meta"]["link"] == S_CLICK
+           and len(upd) == 1 and "affiliate_issue" in upd[0]
+           and g1 == "" and desc.splitlines()[0] == U.affiliate_disclosure(S_CLICK)
+           and S_CLICK in desc and S_CLICK in pin)
+    check("ensure(알리 api·알리 행·live): 업로드 직전 발급 → meta.link 저장 + DB UPDATE + 설명란 첫 줄 고지·링크·고정댓글 링크",
+          ok1, f"e={e1} link={row['meta'].get('link')} upd={len(upd)} g={g1[:30]}")
+
+    # 알리만 api — 쿠팡(국내) 행: 발급 시도 없이 현행 유지(원본 URL 통과) — 알리 ON 이 쿠팡을 보류시키지 않는다
+    reset_state()
+    db2 = FakeDB()
+    row2 = _aff_row(CP_ITEM)
+    cp_calls = []
+
+    def cp_resolve(*a, **k):
+        cp_calls.append(1)
+        return {"ok": True, "affiliate_url": CP_SHORT, "method": "api", "platform": "coupang"}
+
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api", LAB_UPLOAD_MODE="live"):
+        with patch.object(L, "resolve", cp_resolve):
+            e2 = U.ensure_affiliate_link(db2, row2)
+        g2 = U.affiliate_link_guard(row2)
+    ok2 = (e2 is None and row2["meta"]["link"] == CP_ITEM and g2 == "" and cp_calls == []
+           and not any("update public.mp4_reviews" in s for s in db2.sqls))
+    check("몰별 스위치 분리(알리 api·쿠팡 off): 쿠팡 행은 발급 호출 0·원본 URL 통과 — 알리 ON 에 보류되지 않는다",
+          ok2, f"e={e2} link={row2['meta'].get('link')} g={g2[:30]} calls={len(cp_calls)}")
+
+    # 발급 실패 → {"ok": False, "skip": True, "reason": ...} (원본 URL 게시 금지) / DB UPDATE 없음
+    db3 = FakeDB()
+    row3 = _aff_row(ALI_ITEM)
+
+    def fail_resolve(url, channel="", db=None, **kw):
+        return {"ok": False, "affiliate_url": "", "platform": "aliexpress", "method": "",
+                "reason": "needs_login", "attempts": 1, "skipped": False, "queued": 0}
+
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api", LAB_UPLOAD_MODE="live"):
+        with patch.object(L, "resolve", fail_resolve):
+            e3 = U.ensure_affiliate_link(db3, row3)
+    ok3 = (isinstance(e3, dict) and e3.get("ok") is False and e3.get("skip") is True
+           and "needs_login" in str(e3.get("reason")) and "원본 비제휴 URL 게시 금지" in str(e3.get("reason"))
+           and row3["meta"]["link"] == ALI_ITEM
+           and not any("update public.mp4_reviews" in s for s in db3.sqls))
+    check("ensure 발급 실패: skip=True + 사유(원본 비제휴 URL 게시 금지) · meta.link 미변경·DB UPDATE 0",
+          ok3, f"e={str(e3)[:80]}")
+
+    # 이미 제휴 링크·스위치 off → 발급 호출 0(현행 유지)
+    reset_state()
+    called = []
+
+    def spy_resolve(*a, **k):
+        called.append(1)
+        return {"ok": True, "affiliate_url": S_CLICK, "method": "api", "platform": "aliexpress"}
+
+    row4 = _aff_row(S_CLICK)
+    row5 = _aff_row(ALI_ITEM)
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api", LAB_UPLOAD_MODE="live"):
+        with patch.object(L, "resolve", spy_resolve):
+            e4 = U.ensure_affiliate_link(FakeDB(), row4)
+    with env_ctx(COMMERCE_MODE="affiliate", LAB_UPLOAD_MODE="live"):
+        with patch.object(L, "resolve", spy_resolve):
+            e5 = U.ensure_affiliate_link(FakeDB(), row5)
+    ok4 = e4 is None and e5 is None and row5["meta"]["link"] == ALI_ITEM and called == []
+    check("ensure: 이미 제휴 링크·스위치 off 는 발급 호출 없이 통과(현행 유지)", ok4,
+          f"e4={e4} e5={e5} called={len(called)} link5={row5['meta'].get('link')}")
+
+    # dry-run(기본) — live 가 아니면 발급 호출 0 · DB UPDATE 0 · 가드 요구 0(skip 0) · 원본 URL 그대로
+    reset_state()
+    db6 = FakeDB()
+    row6 = _aff_row(ALI_ITEM)
+    dry_calls = []
+
+    def dry_resolve(*a, **k):
+        dry_calls.append(1)
+        return {"ok": True, "affiliate_url": S_CLICK, "method": "api", "platform": "aliexpress"}
+
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api"):
+        with patch.object(L, "resolve", dry_resolve):
+            e6 = U.ensure_affiliate_link(db6, row6)
+        g6_up = U.affiliate_link_guard(row6, upload_validation=True)
+        g6_pin = U.affiliate_link_guard(row6)
+    ok6 = (e6 is None and g6_up == "" and bool(g6_pin) and dry_calls == []
+           and row6["meta"]["link"] == ALI_ITEM
+           and not any("update public.mp4_reviews" in s for s in db6.sqls))
+    check("ensure(dry-run): 발급 호출 0·DB UPDATE 0 · upload 검증 가드만 통과 · 고정댓글 가드는 차단", ok6,
+          f"e={e6} g_up={g6_up!r} g_pin={g6_pin[:20]} calls={len(dry_calls)}")
+
+    # DB UPDATE 실패 → 예외 전파 없이 같은 skip 경로 반환 · row["meta"] 미변경
+    class _BoomDB(FakeDB):
+        def q(self, sql):
+            self.sqls.append(sql)
+            if "update public.mp4_reviews" in sql:
+                raise RuntimeError("db down")
+            return []
+
+    db7 = _BoomDB()
+    row7 = _aff_row(ALI_ITEM)
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api", LAB_UPLOAD_MODE="live"):
+        with patch.object(L, "resolve", fake_resolve):
+            e7 = U.ensure_affiliate_link(db7, row7)
+    ok7 = (isinstance(e7, dict) and e7.get("ok") is False and e7.get("skip") is True
+           and "제휴 링크 저장 실패" in str(e7.get("reason"))
+           and row7["meta"]["link"] == ALI_ITEM and row7["meta"].get("affiliate_issue") is None)
+    check("ensure DB UPDATE 실패: 예외 없이 skip=True 반환 · row.meta.link 미변경", ok7, f"e={str(e7)[:90]}")
 
 
 def main():
@@ -765,10 +934,11 @@ def main():
         test_api_mock_success,
         test_browser_module_guards,
         test_url_re_markdown,
-        test_checkout_affiliate,
+        test_checkout_no_affiliate_call,
         test_notify_once_atomic,
         test_state_corrupt_and_cross_process,
         test_module_load_failure_guard,
+        test_ensure_affiliate_link,
         test_upload_guard,
         test_followup_skip,
     ]
