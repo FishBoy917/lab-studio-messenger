@@ -5,7 +5,7 @@
   cafe_wall(카페 월) · hering(헤링) · muller_lyer(뮐러-라이어) · ebbinghaus(에빙하우스) · checker_shadow(체커 그림자) · ponzo(폰조) ·
   hermann_grid(허먼 격자) · scintillating_grid(섬광 격자) · zollner(촐너) · poggendorff(포겐도르프) · kanizsa_triangle(카니자 삼각형) · jastrow(야스트로우)
   (약한 도형 frazer_spiral·necker_cube·penrose_triangle 은 CHARTS 레거시로만 남기고 활성 풀에서 제외)
-· 3컷 구성: generate_chart = 2컷 응시 도표(전체·정중앙 응시점) · generate_chart_zoom(cut=1) = 1컷 훅 도표(0.94배)
+· 3컷 구성: generate_chart = 2컷 응시 도표(전체·정중앙 응시점) · generate_chart_zoom(cut=1) = 1컷 훅 도표(응시 도표와 같은 1.0배 전체 크기)
   · generate_chart_zoom(cut=2) = 3컷 결과 확인 화면(템플릿별 결과 화면 + 십자·점) · cut=3 = 0.82배(레거시)
 · 1080×1920 세로 JPEG. 응시점은 화면 정중앙(x=540, y=960) 고정.
 · 생성 수치(템플릿 · 파라미터 · 정답 · prompt_hint · seed · sha256)를 evidence 로 남긴다 → 마크 Vision 검수(QM)가 화면과 이 기록을 대조한다.
@@ -833,7 +833,7 @@ def generate_chart(chart_type: str, out_path, seed: int = 0) -> dict:
 
 
 def generate_chart_zoom(chart_type: str, out_path, seed: int = 0, cut: int = 1) -> dict:
-    """1·3컷 — cut=1: 1컷 훅 도표(같은 응시 도표를 0.94배 축소해 배경색 여백 위 중앙 배치, 잘림 없음)
+    """1·3컷 — cut=1: 1컷 훅 도표(2컷 응시 도표와 같은 1.0배 전체 크기 — 컷 1→2 전환 때 도형·배경이 튀지 않게 통일)
     cut=2: 3컷 결과 확인 화면(템플릿별 흰 화면·회색 화면·정렬 확인선)
     cut=3: 0.82배(레거시)."""
     key, params, img = _render(chart_type, seed)
@@ -842,7 +842,11 @@ def generate_chart_zoom(chart_type: str, out_path, seed: int = 0, cut: int = 1) 
     if int(cut) == 2:
         CHARTS[key]["result"](params).save(out, "JPEG", quality=95)
         return _evidence(key, params, CHART_HINTS, out, extra={"cut": 2, "stage": "result"})
-    scale = 0.94 if int(cut) == 1 else 0.82
+    if int(cut) == 1:
+        # 2026-12-25 CT — 1컷 훅 도표도 2컷 응시 도표와 같은 전체(1.0배) 크기로 그린다(배율 차이로 생기던 컷 1→2 좌표·밝기 튐 제거)
+        img.save(out, "JPEG", quality=95)
+        return _evidence(key, params, CHART_HINTS, out, extra={"zoom": 1.0, "cut": 1, "fit": "full", "scale": 1.0})
+    scale = 0.82
     nw, nh = int(round(W * scale)), int(round(H * scale))
     small = img.resize((nw, nh), Image.LANCZOS)
     canvas = Image.new("RGB", (W, H), img.getpixel((0, 0)))
