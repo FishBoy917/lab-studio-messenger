@@ -44,7 +44,8 @@ for ch in CH:
     conf = C.CHANNEL_CONFIG.get(ch) or {}
     pol = conf.get("image_policy") or {}
     is_ny = (ch == NY)
-    check(f"policy {ch}", pol == {"allow_svg": is_ny, "allow_pollinations": (not is_ny), "reuse_zoom_ok": is_ny,
+    _no_pol = is_ny or ch == "gakkeum"     # 2026-12-24 CN(v1.2) — 오늘의 한 장: 자체 카드뉴스(이미지 소싱 0)
+    check(f"policy {ch}", pol == {"allow_svg": is_ny, "allow_pollinations": (not _no_pol), "reuse_zoom_ok": is_ny,
                                   "crop_mode": ("pad_full" if ch in ("comma", "commafinds") else "pad")})
     check(f"bgm_volume {ch}", abs(float(conf.get("bgm_volume")) - 0.10) < 1e-9)
     sr = conf.get("script_rules") or {}
