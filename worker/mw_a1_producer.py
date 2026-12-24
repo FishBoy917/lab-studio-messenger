@@ -34,7 +34,7 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
 from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, CHANNEL_SHORT_NAME, DEFAULT_BGM_VOLUME,
                                NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, SHOPPING_CHANNELS,
-                               COMMA_FORMAT_CHANNELS, commerce_mode, get_channel,
+                               COMMA_FORMAT_CHANNELS, commerce_mode, get_channel, news_visual_mode,
                                short_name, script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
@@ -51,6 +51,7 @@ STORAGE_BUCKET = "mp4-reviews"
 CHANNELS = CHANNEL_CONFIG      # 6채널 설정 단일 기준(worker/mw_channel_config.py)
 # 2026-12-19: BGM 볼륨은 전역 상수 대신 채널별 CHANNEL_CONFIG[k]["bgm_volume"] — 기본값 DEFAULT_BGM_VOLUME(0.10)
 FORMAT_VERSION = "v4 (구도F6+레고훅+BGM)"   # 대표님 지시 #56345 — BGM 적용 A1 파이프라인 생성 영상부터 v4 표기
+NYUN_TRANSITION_SEC = 0.35   # 2026-12-25 CT — 눈깜빡 컷 전환 크로스디졸브(최소 0.3~0.4초 중 0.35초)
 
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash", "gemini-flash-latest")
@@ -1242,11 +1243,11 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             item["hide_channel"] = True      # 2026-12-24 FT — 카드 헤더가 채널명을 대신한다(영상 채널명이 카드 제목과 겹침 방지)
         if idx in _hold:            # 2026-12-21: 눈깜빡 3컷 최소 길이(1컷 3.2 · 2컷 15초 응시 · 3컷 7.2초)
             item["min_duration"] = _hold[idx]
-        if script.get("cardnews"):  # 2026-12-24 CN — 오늘의 한 장: 4:5 카드를 패드 배치 · 자막·채널명·베일 끔
+        if script.get("cardnews"):  # 2026-12-24 CN — 오늘의 한 장: 4:5 카드를 패드 배치 · 채널명·베일 끔
             item["crop_mode"] = "pad"
-            item["no_subtitle"] = True
             item["hide_channel"] = True
             item["no_veil"] = True
+            # 2026-12-25 CT — 카드뉴스도 하단 낭독 자막 박스를 켰다(no_subtitle 제거 · 자막 자리는 카드 본문·푸터 위)
         scenes_out.append(item)
     product_imgs = [str(p) for p in (script.get("product_images") or []) if str(p) and Path(str(p)).exists()]
     if product_imgs and scenes_out:
@@ -1258,11 +1259,14 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
                 images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products", "match": "verified"}
     if job and job.get("news_issue") and script.get("scene_shots"):
         # 2026-12-24 N10b — 뉴스 2채널 장면별 편집 옵션: 인물·카드 pad 크롭 · 카드/공식 장면 자막 끄기(카드 출처와 겹침 방지)
+        # 2026-12-25 CT — card_only(기본)에서는 카드 장면도 하단 낭독 자막 박스를 켠다(photo_mixed 카드 장면·공식 이미지 장면은 기존대로 끔)
+        _card_sub_on = news_visual_mode() == "card_only"
         for idx, sh in enumerate(script.get("scene_shots") or []):
             if idx >= len(scenes_out) or not isinstance(sh, dict):
                 break
             scenes_out[idx]["crop_mode"] = "pad"
-            if str(sh.get("shot") or "") in ("card", "official"):
+            _shot = str(sh.get("shot") or "")
+            if _shot == "official" or (_shot == "card" and not _card_sub_on):
                 scenes_out[idx]["no_subtitle"] = True
     script_json = {
         "title": script.get("title") or video_id,
@@ -1289,6 +1293,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
     if str(conf.get("key")) == "nyunkkambbak":
         # 2026-12-24 NM — 눈깜빡 착시 응시 흔들림 고정: 3컷 모두 줌 모션을 끈다(--no-motion). 응시 구간이 움직이면 착시가 깨진다.
         script_json["motion"] = False
+        # 2026-12-25 CT — 눈깜빡 컷 전환(1→2·2→3)은 하드컷 대신 0.35초 크로스디졸브(정지 도표라 흔들림 없음 · --no-motion 유지)
+        script_json["transition_sec"] = NYUN_TRANSITION_SEC
     _cfmt = (conf.get("comma_format") or {}) if conf["key"] in COMMA_FORMAT_CHANNELS else {}
     if _cfmt:
         script_json["style"] = _cfmt.get("style") or "comma"
