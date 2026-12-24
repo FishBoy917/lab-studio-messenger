@@ -103,11 +103,16 @@ check("3 card_only 등대 지시문: 전 장면 card·card_facts 필수",
       '모든 장면은 shot="card"' in ins_lh and "card_facts 필수" in ins_lh
       and "첫·마지막 장면은 50~70대 시니어 인물 실사 사진" not in ins_lh)
 check("3 card_only 등대 지시문: card_only 완성 예시 포함",
-      '"shot": "card", "image_mode": "card"' in ins_lh and '"card_facts": ["대상: 만 65세 이상"' in ins_lh)
+      '"shot": "card", "image_mode": "card"' in ins_lh and '"card_facts": ["만 65세 이상이면 대상"' in ins_lh)
 hand_v = {**hand, "channel": "vector", "channel_name": "벡터 라이더 랩"}
 ins_vt = T._news_instruction(hand_v, dl, hand["task_id"])
 check("3 card_only 벡터 지시문: 전 장면 card·card_facts 필수",
       '모든 장면은 shot="card"' in ins_vt and "card_facts 필수" in ins_vt and "첫 장면은 반드시 person" not in ins_vt)
+hand_g = {**hand, "channel": "gakkeum", "channel_name": "오늘의 한 장", "topic": "버스요금 인상 — 내년 상반기 10% 오른다"}
+ins_g = T._news_instruction(hand_g, dl, hand["task_id"])
+check("3 gakkeum 지시문: 카드뉴스 7장 규칙·완성 예시·템플릿",
+      "오늘의 한 장" in ins_g and "카드뉴스 7장" in ins_g and '"channel":"gakkeum"' in ins_g
+      and T._NEWS_EXAMPLE_GAKKEUM in ins_g and "tts 7줄" in ins_g, ins_g[:200])
 os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"
 ins_lh_p = T._news_instruction(hand, dl, hand["task_id"])
 check("3 photo_mixed 등대 지시문: 기존 인물 규칙 유지",
@@ -123,16 +128,23 @@ for name, ex, ch in (("등대", T._NEWS_EXAMPLE_LIGHTHOUSE_CARD, "lighthouse"),
     check(f"4 card_only {name} 완성 예시 validate ok", v == "ok" and all(s["shot"] == "card" for s in (out or {}).get("scenes", [])), str(out)[:120])
     check(f"4 card_only {name} 예시 card_facts 유지", v == "ok" and len(out.get("card_facts") or []) >= 1)
 
-# 5) 카드 장면별 불릿 — 대본 2줄 + card_facts 순환 중복 제거 · 최대 3불릿
-cf = ["대상: 만 65세 이상", "월 최대 34만 원", "주민센터에 신청"]
-f1 = I._news_scene_card_facts({"text": "기초연금 34만 원\n받으실 수 있어요"}, cf, 0)
-f2 = I._news_scene_card_facts({"text": "만 65세 이상\n월 최대 34만 원"}, cf, 1)
-f3 = I._news_scene_card_facts({"text": "신청은 주민센터에서\n하시면 돼요"}, cf, 2)
-check("5 카드 불릿 1번: 대본 2줄 + card_facts[0]", f1 == ["기초연금 34만 원", "받으실 수 있어요", "대상: 만 65세 이상"], str(f1))
-check("5 카드 불릿 2번: 중복 건너뛰고 card_facts[2]", f2 == ["만 65세 이상", "월 최대 34만 원", "주민센터에 신청"], str(f2))
-check("5 카드 불릿 3번: 순환(i=2→card_facts[2])", f3 == ["신청은 주민센터에서", "하시면 돼요", "주민센터에 신청"], str(f3))
-check("5 카드 불릿 최대 3개·56자", all(len(x) <= 56 for x in f1 + f2 + f3) and max(len(f1), len(f2), len(f3)) == 3)
+# 5) 카드 장면별 불릿 — 대본 2줄 + card_facts[장면 번호] · 카드 간 교차 중복 0 · 최대 3불릿
+cf = ["만 65세 이상이면 대상", "부부 합산도 받아요", "국민연금공단서도 신청", "소득인정액이 낮아야 대상"]
+f1 = I._news_scene_card_facts({"text": "65세 되셨다면\n받을 돈이 있어요"}, cf, 0)
+f2 = I._news_scene_card_facts({"text": "월 최대 34만 원\n기초연금 대상"}, cf, 1)
+f3 = I._news_scene_card_facts({"text": "주민센터 가서\n오늘 신청하세요"}, cf, 2)
+f4 = I._news_scene_card_facts({"text": "부모님도 받고 계신가요?\n구독도 눌러 주세요"}, cf, 3)
+check("5 카드 불릿 1번: 대본 2줄 + card_facts[0]", f1 == ["65세 되셨다면", "받을 돈이 있어요", "만 65세 이상이면 대상"], str(f1))
+check("5 카드 불릿 2번: card_facts[1]", f2 == ["월 최대 34만 원", "기초연금 대상", "부부 합산도 받아요"], str(f2))
+check("5 카드 불릿 3번: card_facts[2]", f3 == ["주민센터 가서", "오늘 신청하세요", "국민연금공단서도 신청"], str(f3))
+check("5 카드 불릿 4번: card_facts[3]", f4 == ["부모님도 받고 계신가요?", "구독도 눌러 주세요", "소득인정액이 낮아야 대상"], str(f4))
+check("5 카드 불릿 최대 3개·56자", all(len(x) <= 56 for x in f1 + f2 + f3 + f4) and max(len(f1), len(f2), len(f3), len(f4)) == 3)
 check("5 card_facts 없으면 대본 줄만", I._news_scene_card_facts({"text": "제목만"}, [], 0) == ["제목만"])
+_used = set()
+g1 = I._news_scene_card_facts({"text": "65세 되셨다면\n받을 돈이 있어요"}, cf, 0, _used)
+g2 = I._news_scene_card_facts({"text": "65세 되셨다면\n다른 줄"}, cf, 1, _used)
+check("5 교차 중복 0 — 앞 카드에서 쓴 줄은 건너뛴다", g1 == ["65세 되셨다면", "받을 돈이 있어요", "만 65세 이상이면 대상"]
+      and g2 == ["다른 줄", "부부 합산도 받아요", "국민연금공단서도 신청"], str(g2))
 
 # 6) 뉴스 카드 채널 테마 — 등대지기(기본) · 벡터(다크헤더+노랑)
 if not any(Path(p).is_file() for p in PC.NEWS_FONT_PATHS):
@@ -172,8 +184,9 @@ check("7 card_only 등대 4장면 → 카드 4장 verified", len(res) == 4 and a
 check("7 카드 index/total = 장면번호/전체 장면 수",
       [r["chart"]["parameters"]["index"] for r in res] == [1, 2, 3, 4]
       and all(r["chart"]["parameters"]["total"] == 4 for r in res))
-check("7 장면별 card_facts 기록", res[0].get("card_facts") == ["기초연금 34만 원", "받으실 수 있어요", "대상: 만 65세 이상"]
-      and res[1].get("card_facts")[:2] == ["만 65세 이상", "월 최대 34만 원"])
+check("7 장면별 card_facts 기록", res[0].get("card_facts") == ["65세 되셨다면", "받을 돈이 있어요", "만 65세 이상이면 대상"]
+      and res[1].get("card_facts")[:2] == ["월 최대 34만 원", "기초연금 대상"])
+check("7 카드 4장 불릿 교차 중복 0", len({b for r in res for b in (r.get("card_facts") or [])}) == 12, str([r.get("card_facts") for r in res]))
 check("7 카드 4장 서로 다른 파일", len({Path(r["path"]).read_bytes() for r in res}) == 4)
 p_vt = json.loads(T._NEWS_EXAMPLE_VECTOR_CARD)
 script_vt = {"title": p_vt["title"],
