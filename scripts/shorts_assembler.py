@@ -196,6 +196,7 @@ class Scene:
     crop_mode: str = ""          # 2026-12-24 N10 — 장면별 크롭(pad | center | pad_full), 빈 값이면 CLI 기본
     no_subtitle: bool = False    # 카드·공식 장면 자막 끄기(카드 출처와 겹침 방지)
     hide_channel: bool = False   # 2026-12-24 FT — 자체 뉴스 카드 장면은 상단 채널명 글자를 그리지 않는다(카드 제목과 겹침 방지)
+    no_veil: bool = False        # 2026-12-24 CN — 생활 카드뉴스 카드 장면은 자막용 하단 베일을 덮지 않는다(카드 글자 가림 방지)
     # 채워지는 값
     audio: Path | None = None
     audio_len: float = 0.0
@@ -288,6 +289,7 @@ def load_project(args: argparse.Namespace) -> Project:
             crop_mode=str(s.get("crop_mode") or ""),
             no_subtitle=bool(s.get("no_subtitle")),
             hide_channel=bool(s.get("hide_channel")),
+            no_veil=bool(s.get("no_veil")),
         ))
     if not p.scenes:
         die("scenes 가 비어 있습니다.")
@@ -612,12 +614,13 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
             bg = cover(src, width, height, sc.crop_mode or "pad")
             if src.size[0] < width or src.size[1] < height:
                 bg = bg.filter(ImageFilter.GaussianBlur(1.2))
-            veil = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            vd = ImageDraw.Draw(veil)
-            for y in range(height):                      # 아래로 갈수록 진하게
-                a = int(150 * max(0.0, (y - height * 0.35) / (height * 0.65)))
-                vd.line([(0, y), (width, y)], fill=(0, 0, 0, a))
-            bg = Image.alpha_composite(bg.convert("RGBA"), veil).convert("RGB")
+            if not sc.no_veil:                           # 2026-12-24 CN — 카드뉴스 카드 장면은 베일 없이 그대로 보여 준다
+                veil = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                vd = ImageDraw.Draw(veil)
+                for y in range(height):                  # 아래로 갈수록 진하게
+                    a = int(150 * max(0.0, (y - height * 0.35) / (height * 0.65)))
+                    vd.line([(0, y), (width, y)], fill=(0, 0, 0, a))
+                bg = Image.alpha_composite(bg.convert("RGBA"), veil).convert("RGB")
         else:
             bg = gradient_bg(width, height, accent)
 
