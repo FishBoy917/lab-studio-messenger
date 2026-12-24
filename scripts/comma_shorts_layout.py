@@ -31,8 +31,8 @@ CARD_Y = 270
 BADGE_Y = 92
 FOOTER_Y = 1256
 CAP_BOTTOM = 1570
-CAP_L = 62
-CAP_R = 920
+CAP_L = CARD_X            # 2026-12-24 ALIGN — 자막박스 좌우 = 카드 박스 좌우(같은 폭)
+CAP_R = CARD_X + CARD
 CAP_SIZE = 84
 CAP_MIN = 54
 PHOTO_PAD = 18
@@ -317,7 +317,7 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
 
 
 def draw_caption_box(img, lines, font_path):
-    """노란 테두리 자막박스 — x 62~920(폭 858) · bottom 1570 · radius 32 · fill (6,12,28,232) · outline (255,219,62,220) 3px.
+    """노란 테두리 자막박스 — x 70~1010(폭 940 · 카드 박스와 같은 좌우 폭) · bottom 1570 · radius 32 · fill (6,12,28,232) · outline (255,219,62,220) 3px.
     2줄: 1줄 흰색 / 2줄 노랑 · fit-to-box(FIT_BOX['caption'] 84→54px · 두 줄 공통 크기) · 줄높이 size*1.22 · 안쪽 여백 44 · 검정 3px 외곽선."""
     lines = [clean_text(str(l).strip()) for l in (lines or []) if str(l).strip()][:2]
     if not lines:
@@ -388,7 +388,8 @@ def layout_check():
     """자막·푸터·카드가 안전영역을 지키는지 수치로 확인(겹침 assert)."""
     cap_top_min = CAP_BOTTOM - (int(CAP_SIZE * 1.22) * 2 + 44)
     assert CAP_BOTTOM <= 1600, "자막 하단이 안전영역(1600) 침범"
-    assert CAP_R <= 920, "자막 우측이 안전영역(920) 침범"
+    assert CAP_L == CARD_X and CAP_R == CARD_X + CARD, "자막박스 좌우가 카드 박스와 다름(같은 폭이어야 함)"
+    assert 0 < CAP_L and CAP_R <= W - CARD_X, "자막박스가 화면 여백(70)을 넘음"
     assert cap_top_min > CARD_Y + CARD + 40, "자막이 카드와 겹침"
     assert FOOTER_Y + 60 < cap_top_min, "푸터가 자막과 겹침"
     assert FOOTER_Y > CARD_Y + CARD, "푸터가 카드와 겹침"
