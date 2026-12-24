@@ -198,22 +198,23 @@ CHANNEL_CONFIG = {
         "qm_tone": "따뜻하고 정중한 시니어 존댓말 — 다정한 해요체·짧은 단문('~입니다/~합니다' 공고문체·반말·과장 광고 톤 금지). 복지·제도·건강·경제 정보를 천천히, 공식 근거 중심으로 차분하게 안내한다. 한 화면 2줄 이하(한 줄 15~20자), 주변 안내 문구 2~3회, 첫 2초 숫자 훅, 마지막 2초 질문·구독. 경제 주제는 시니어 눈높이의 쉬운 생활 단어로 풀어 쓴다. BGM은 잔잔하고 신뢰감 있는 따뜻한 분위기. 공포·과장·광고 톤·어려운 행정 용어·의료 진단·투자 추천은 금지. 이미지 구성은 [앞: 인물 이미지] → [중간: 공식 이미지·자료] → [마지막: 인물 이미지]를 기본 전제로 한다.",
     },
     "gakkeum": {
-        "key": "gakkeum", "name": "가끔,상추", "name_en": "가끔,상추", "label": "가끔,상추",
+        "key": "gakkeum", "name": "오늘의 한 장", "name_en": "오늘의 한 장", "label": "오늘의 한 장",
         "language": "ko", "english": False, "shopping": False, "category_id": "22",
-        "target": "수경재배·반려식물을 좋아하는 40~50대 여성",
-        "tone": "40~50대 여성의 수경재배·반려식물 취미에 맞아야 pass.",
+        "target": "매일 뉴스 한 건을 카드로 정리해 읽는 20~60대",
+        "tone": "뉴스 소재를 3줄 훅으로 요약한 생활 카드뉴스여야 pass. 등대지기(시니어·연금·복지·금융)·벡터(배달·라이더·현장) 영역 소재·정치·갈등 소재는 fail.",
         "voice": "ko-KR-SunHiNeural", "rate": "-8%", "accent": "#96EC84",
-        "bgm": "sangchu", "min_s": 15, "max_s": 20, "lufs": -15,
-        "hashtags": ["#가끔상추", "#수경재배", "#상추키우기", "#집에서키우기"], "tags": [],
+        "bgm": "sangchu", "min_s": 20, "max_s": 27, "lufs": -15,
+        "hashtags": ["#오늘의한장", "#카드뉴스", "#뉴스요약", "#생활정보"], "tags": [],
         "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": KO_COMMENT, "visual": SCENE_VISUAL,
-        "image": {"theme": "fresh green lettuce growing in a hydroponic net cup, Korean apartment balcony, winter natural light, cozy healing mood",
-                  "queries": ["hydroponic lettuce", "hydroponic vegetables", "lettuce plants", "lettuce growing"]},
+        # 2026-12-24 CN(v1.2) — 오늘의 한 장은 자체 카드뉴스(CN-7)만 그린다. 수경재배 문구 제거 · queries 는 회의 시각자료 게이트(_auto_scene_available)용 자리만 유지
+        "image": {"theme": "clean Korean life cardnews, neutral paper background, simple flat home and daily-life icons, no text",
+                  "queries": ["korean life tips", "daily life infographic", "home living tips", "korean lifestyle card"]},
         "account": "fishboy917", "shop23": False,
         "publish": {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "", "slot_title": ""},
-        "sns": {"handle": "@가끔상추", "label": "가끔,상추", "audience": "수경재배·반려식물을 좋아하는 40~50대 여성"},
+        "sns": {"handle": "@comma.seat", "label": "오늘의 한 장", "audience": "생활·경제 뉴스를 카드 한 장으로 읽는 20~60대"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
-        "qm_tone": "잔잔한 일상 감성과 겨울·식물 정서. 수경재배·상추 성장의 작은 변화를 다정하고 느긋한 말투로 기록한다. BGM은 포근하고 차분한 힐링 분위기. 자극적 판매 멘트·과장·급한 톤은 금지.",
+        "qm_tone": "차분하고 담백한 생활 카드뉴스 톤. 뉴스 한 건을 7장 카드(표지·본문 4·요약·마무리)로 나눠 핵심만 짧은 문장으로 정리한다. BGM은 기존 상추 분위기의 잔잔한 힐링 톤을 유지한다. 과장·최상급·공포 마케팅·정치·갈등·의료·법률 단정·기사 원문 복사는 금지.",
     },
     "nyunkkambbak": {
         "key": "nyunkkambbak", "name": "눈깜빡", "name_en": "Blink Lab", "label": "BLINK LAB",
@@ -258,7 +259,7 @@ _IMAGE_POLICY_BASE = {
     "commafinds":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad_full"},
     "vector":       {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
     "lighthouse":   {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
-    "gakkeum":      {"allow_svg": False, "allow_pollinations": True,  "reuse_zoom_ok": False, "crop_mode": "pad"},
+    "gakkeum":      {"allow_svg": False, "allow_pollinations": False, "reuse_zoom_ok": False, "crop_mode": "pad"},   # 2026-12-24 CN(v1.2) — 오늘의 한 장: 자체 카드뉴스(이미지 소싱 0)
     "nyunkkambbak": {"allow_svg": True,  "allow_pollinations": False, "reuse_zoom_ok": True, "crop_mode": "pad"},
 }
 _BGM_VOLUME_BASE = {k: 0.10 for k in CHANNEL_ORDER}
@@ -276,7 +277,8 @@ DEFAULT_BGM_VOLUME = 0.10
 SCRIPT_RULES = {k: dict(CHANNEL_CONFIG[k]["script_rules"]) for k in CHANNEL_ORDER}
 
 NAME_TO_KEY = {
-    "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "벡터 라이더 랩": "vector", "벡터": "vector",
+    "가끔,상추": "gakkeum", "가끔상추": "gakkeum", "오늘의 한 장": "gakkeum", "오늘의한장": "gakkeum",
+    "벡터 라이더 랩": "vector", "벡터": "vector",
     "등대지기": "lighthouse", "등대": "lighthouse", "쉼표의자리": "comma", "쉼표 직구템": "commafinds",
     "쉼표직구템": "commafinds", "눈깜빡": "nyunkkambbak",
 }
@@ -663,7 +665,7 @@ def channel_name(key: str) -> str:
 
 # 2026-12-22 대표님 지시 — 주간시간표·#mp4 카드용 짧은 채널 이름(약칭). 좁은 칸에 맞춘 표기 한곳 관리.
 CHANNEL_SHORT_NAME = {"comma": "쉼표", "commafinds": "직구", "vector": "벡터",
-                      "lighthouse": "등대", "gakkeum": "상추", "nyunkkambbak": "눈깜빡"}
+                      "lighthouse": "등대", "gakkeum": "한장", "nyunkkambbak": "눈깜빡"}
 
 
 def short_name(key_or_name: str = "") -> str:
@@ -873,3 +875,20 @@ for _shop_key in ("comma", "commafinds"):
         "⑧ 스펙·가격은 상품 정보와 일치해야 하며, 대본·자막·설명에 '확인 필요'·'AI에 의해 생성' 같은 빈칸·면책 문구가 나오면 fail.",
         "⑤ 첫 3초 안에 훅(화면·음성)이 있으면 통과한다(숫자 없는 훅 허용 — 캐비넷 영상 훅 기준).",
     ]
+
+# 2026-12-24 CN — 오늘의 한 장(가끔): 자체 Pillow 생활 카드뉴스 7장(QM ⑨·⑨-b·노트를 카드 기준으로 전환)
+CARDNEWS_QM_ITEM9 = (
+    "⑨ 생활 카드뉴스 카드: 장면마다 자체 Pillow 생활 카드(1080×1350 카드가 1080×1920 화면 중앙에 전체 보이게 패드 배치)가 실제로 보이는가? "
+    "배경 그라데이션·단색 바탕에 자막만 있고 카드가 보이지 않는 장면이 하나라도 있으면 **무조건 fail**이다. "
+    "카드 안 제목·불릿·쪽번호(n/7)가 선명하고 읽기 쉬워야 한다(잘림·겹침·흐림·□ 깨진 글자는 fail). "
+    "카드가 좌우로 잘려 일부만 보이면 fail.")
+CHANNEL_CONFIG["gakkeum"]["qm"]["items"]["item9"] = CARDNEWS_QM_ITEM9
+CHANNEL_CONFIG["gakkeum"]["qm"]["items"]["item9b"] = (
+    QM_ITEM9B + " 생활 카드뉴스 카드 장면은 장면 표의 '기대'와 카드 제목·불릿·쪽번호가 실제 화면과 일치하면 통과다.")
+CHANNEL_CONFIG["gakkeum"]["qm"]["notes"] = [
+    "② 길이: 20~27초가 정상이다(공백 제외 tts 92~124자).",
+    "④ 음성: 카드 글을 그대로 읽지 않고 해설하는 낭독이 또렷하면 정상이다. 카드 장면의 자막 없음·카드 내 텍스트 안내는 fail 아님.",
+    "⑤ 첫 2초 훅: 표지 카드의 제목·부제로 훅을 걸면 숫자가 없어도 허용한다(단, 내용에 숫자가 있으면 첫 컷에 쓰는 것이 원칙).",
+    "⑦ 움직임: 카드뉴스는 7장 카드를 정적으로 넘기는 구성이라 줌·전환이 없어도 정상이다(정지 카드 전환은 의도된 연출).",
+    "⑨ 카드뉴스 카드 장면은 카드 안 텍스트로 안내한다(자막 없음은 fail 아님).",
+]
