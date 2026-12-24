@@ -634,7 +634,7 @@ def _comma_facts(job: dict) -> str:
         og = job.get("origin") or pi.get("origin")
         if og:
             parts.append(f"원산지 {og}")
-        specs = [str(x).strip() for x in (pi.get("specs") or []) if str(x).strip()]
+        specs = _comma_public_specs(pi)
         points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
         cautions = [str(x).strip() for x in (pi.get("cautions") or []) if str(x).strip()]
         if specs:
@@ -713,7 +713,8 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
         "상품 사실에 있는 규격 수치(예: \"6.3M\")로 대신한다. 상품 사실에 정가·할인 근거가 있을 때만 둘째 줄에 절약액·할인율을 "
         "선노출하고 \"deal\" 에도 넣어라(근거가 없으면 숫자를 지어내지 말고 생략). 첫 장면은 상품 실물 전체 컷이다.\n"
         "- ② 둘째 장면: 특징·스펙 1~2개를 리뷰어 화법으로. 스펙 표·나열 금지. WHY(내가 이걸 고른 이유) 1문장을 tts 에 자연스럽게 넣는다.\n"
-        "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실의 주의사항·스펙에 있는 것만 쓰고 지어내지 마라.\n"
+        "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실의 주의사항·스펙에 있는 것만 쓰고 지어내지 마라. "
+        "옵션 표기(예: '옵션 검정색')는 단점이 아니므로 쓰지 말고, 주의사항이 없으면 '사용 전 확인'처럼 확인 안내 1문장으로 써라.\n"
         "- ④ 넷째 장면: 절약 금액(근거 있을 때만) 또는 핵심 정리를 첫 줄, 대상 맞춤 구체 질문(예 \"옷장에 뭐가 쌓였나요?\")을 둘째 줄. "
         "tts 는 그 질문 뒤에 \"구독과 좋아요 부탁드립니다.\" 로 끝낸다.\n"
         f"- CTA 칩 문구는 \"{cta['chip']}\" 이다.\n"
@@ -729,38 +730,68 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
     )
 
 
+_COMMA_INTERNAL_SPEC_RE = re.compile(
+    r"^(?:제휴용|사입용|직구용|도매용|옵션(?:\s|$)|이미지\s*\d|평점\s*\d|상품평\s*\d|리뷰\s*\d|배송|무료배송|원가|도매가|기준가)|"
+    r"(?:무료배송|HTTP\s*200|이미지\s*\d+\s*장|\d[\d,]*\s*원\s*(?:\(|$))")
+
+
+def _comma_public_specs(pi: dict) -> list:
+    """공개 스펙 목록 — 내부 표기(제휴용·사입용·직구용·옵션 …)와 검수용 메모(이미지 200…·평점…·상품평…·배송·원가·가격 표기)를 뺀다.
+    시청자에게 보여 줄 상품 사실만 남긴다(템플릿 폴백 특징 선택·LLM 사실 근거 공용)."""
+    out = []
+    for x in (pi.get("specs") or []):
+        s = str(x or "").strip()
+        if s and not _COMMA_INTERNAL_SPEC_RE.search(s):
+            out.append(s)
+    return out
+
+
+def _comma_weak_text(pi: dict) -> str:
+    """템플릿 폴백 '딱 하나 아쉬운 점' 1문구 — 상품 사실의 주의사항(cautions)만 쓴다.
+    cautions 가 없으면 스펙·옵션 표기(예: '옵션 검정색')를 단점으로 단정하지 않고 '사용 전 확인' 안내로 둔다(지어내기 금지)."""
+    for c in (pi.get("cautions") or []):
+        s = str(c or "").strip()
+        if s:
+            return s
+    return "사용 전 확인"
+
+
 def _comma_fallback_script(job: dict, conf: dict) -> dict:
     """LLM 전 경로 실패 시 쉼표 4구간 골격 — 상품 사실에서만 채운다(지어내기 금지).
     _comma_validate(구조 하드검증)를 통과하도록 만든다 — 품질(QM ⑬~⑰)은 보장하지 않는다."""
     pi = job.get("product_info") or {}
     topic = str(job.get("topic") or job.get("title") or "").strip()
     price = job.get("price")
-    m_cnt = re.search(r"\d+\s*(?:개|세트|입|매|장|롤|팩)", topic)
+    m_cnt = COMMA_NUM_UNIT_RE.search(topic)
     count = m_cnt.group(0).replace(" ", "") if m_cnt else ""
     p_txt = f"{int(price):,}원" if price not in (None, "") else ""
-    first = f"{count} {p_txt}".strip() if (count and p_txt) else (p_txt or topic[:10] or "오늘의 꿀템")
+    first = f"{count} {p_txt}".strip() if (count and p_txt) else (p_txt or _cut_words(topic, 12) or "오늘의 꿀템")
     points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
-    specs = [str(x).strip() for x in (pi.get("specs") or []) if str(x).strip()]
-    cautions = [str(x).strip() for x in (pi.get("cautions") or []) if str(x).strip()]
-    feature = (points or specs or [topic or "특징"])[0][:10] or "특징"
-    weak = (cautions or specs or ["사용 전 확인"])[0][:10] or "사용 전 확인"
+    specs = _comma_public_specs(pi)
+    feature = _cut_words((points or specs or [topic or "특징"])[0], 10) or "특징"
+    weak = _cut_words(_comma_weak_text(pi), 10) or "사용 전 확인"
     question = "뭐가 궁금하세요?"          # 9자 완성형 — _comma_validate 질문 마커('?','요') 통과
     if _comma_title_ok(topic[:80]):
         title = topic[:80]
     elif COMMA_NUM_UNIT_RE.search(topic) and p_txt:
-        title = f"{topic[:60]} {p_txt}".strip()          # 예: "무선 청소기 2개" + "19,900원" → "무선 청소기 2개 19,900원"
+        title = f"{_cut_words(topic, 60)} {p_txt}".strip()          # 예: "무선 청소기 2개" + "19,900원" → "무선 청소기 2개 19,900원"
     else:
-        title = f"{topic[:40]} {first}".strip()
+        title = f"{_cut_words(topic, 40)} {first}".strip()
     if not _comma_title_ok(title):
-        title = f"{first} {topic[:40]}".strip()
+        title = f"{first} {_cut_words(topic, 40)}".strip()
+    if len(first) <= 12:
+        cap1, cap2 = first, (_cut_words(topic, 10) or "꿀템 정리")
+    else:
+        # 규격 수치가 길면(예: 10000mAh 19,900원) 한 줄 12자에 다 안 들어간다 — 규격·가격을 두 줄로 나눠 잘림 없이 보여 준다.
+        cap1, cap2 = (_cut_words(count, 12) or _cut_words(first, 12)), (p_txt or _cut_words(topic, 10) or "꿀템 정리")
     return {"title": title[:90], "scenes": [
-        {"text": f"{first[:12]}\n{topic[:10] or '꿀템 정리'}", "tts": f"{first}. {topic}.",
+        {"text": f"{cap1}\n{cap2}", "tts": f"{first}. {topic}.",
          "image_query": "product photo", "image_prompt": "product photo",
-         "badge": (topic[:8] or "오늘의 꿀템"), "sub": count, "head": (topic[:12] or "꿀템 정리")},
+         "badge": (_cut_words(topic, 8) or "오늘의 꿀템"), "sub": count, "head": (_cut_words(topic, 12) or "꿀템 정리")},
         {"text": f"특징 하나\n{feature}", "tts": f"{feature} — 이걸로 고른 이유예요. 스펙표 말고 딱 하나만 봤어요.",
-         "image_query": "product detail", "image_prompt": "product detail", "head": feature[:12]},
+         "image_query": "product detail", "image_prompt": "product detail", "head": _cut_words(feature, 12)},
         {"text": f"딱 하나 아쉬움\n{weak}", "tts": f"딱 하나 아쉬운 점은 {weak} 쪽이에요. 주문 전에 한 번 봐 주세요.",
-         "image_query": "product check", "image_prompt": "product check", "head": weak[:12], "sub": weak[:14]},
+         "image_query": "product check", "image_prompt": "product check", "head": _cut_words(weak, 12), "sub": _cut_words(weak, 14)},
         {"text": f"핵심만 정리\n{question}", "tts": f"핵심만 정리하면 {first}. {question} 구독과 좋아요 부탁드립니다.",
          "image_query": "product photo", "image_prompt": "product photo", "head": "핵심만 정리"},
     ]}
@@ -829,7 +860,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         if not _facts:
             try:
                 _pi = job.get("product_info") or {}
-                _facts = " / ".join(str(x) for x in ((_pi.get("specs") or []) + (_pi.get("selling_points") or [])) if str(x).strip())[:300]
+                _facts = " / ".join(str(x) for x in (_comma_public_specs(_pi) + (_pi.get("selling_points") or [])) if str(x).strip())[:300]
             except Exception:
                 _facts = ""
         extra_hint = ((extra_hint + " / ") if extra_hint else "") + (
