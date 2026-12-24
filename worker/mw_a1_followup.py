@@ -208,6 +208,7 @@ def _run_approved(db) -> int:
       from public.mp4_reviews
       where status = 'approved' and upload_status = ''
         and followup_state in ('', 'approved_ready')
+        and coalesce(meta->>'manual_check_required', '') <> 'true'   /* 2026-12-24 DS: 재기동 회수된 행 — 사람 확인 전까지 자동 재시도 금지 */
       order by updated_at limit 2
     ) r
     """)
@@ -477,15 +478,69 @@ def _clear_schedule_slot(db, row: dict) -> dict:
     return result
 
 
+UPLOAD_STALE_MIN = 10   # 2026-12-24 DS: 승인 업로드 claim('uploading')이 이만큼 지나면 재기동 중단으로 보고 회수
+
+
+def _recover_stale_uploads(db) -> int:
+    """2026-12-24 DS: 개발 모드에서도 승인 업로드가 돌다가 워커 재기동으로 끊기면 followup_state='uploading' 이 영구히 남는다.
+    upload_status 가 아직 빈(업로드 결과 미기록) 오래된 uploading 행을 approved_ready 로 되돌리되,
+    meta.manual_check_required=true 로 잠가 둔다 — _run_approved 는 이 표시가 있는 행을 자동 재시도하지 않는다.
+    (유튜브에 이미 올라갔는데 DB 기록 전에 끊긴 경우 중복 업로드를 막기 위해 사람 확인 전까지 자동 재시도 차단 · 알림 1회)"""
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, channel, title
+      from public.mp4_reviews
+      where status = 'approved' and upload_status = '' and followup_state = 'uploading'
+        and updated_at < now() - interval '10 minutes'
+      order by updated_at limit 2) r
+    """)
+    done = 0
+    for row in rows or []:
+        rid = str(row.get("id") or "")
+        claimed = db.q(
+            "update public.mp4_reviews set followup_state = 'approved_ready', updated_at = now(), "
+            "meta = coalesce(meta, '{}'::jsonb) || '{\"upload_recovered\": true, \"manual_check_required\": true}'::jsonb "
+            f"where id = {lit(rid)}::uuid and status = 'approved' and upload_status = '' and followup_state = 'uploading' "
+            "returning id::text as id"
+        )
+        if not isinstance(claimed, list) or not claimed:
+            continue
+        done += 1
+        log("WARN", f"P2 승인 업로드 회수(재기동 중단) {rid[:8]} — approved_ready + manual_check_required(자동 재시도 멈춤) · 유튜브 중복 확인 필요")
+        try:
+            from mw_affiliate_link import notify_once
+            notify_once(db, "upload_recover:" + rid[:8],
+                        "⚠️ [업로드 확인 필요] " + str(row.get("channel") or "") + " · " + str(row.get("title") or "")[:60]
+                        + " — 승인 업로드가 재기동으로 끊겨 자동 재시도를 멈춰 뒀습니다. 유튜브에 이미 올라갔는지 확인해 주세요. "
+                        + "안 올라갔으면 다시 올리도록 풀어 드립니다.")
+        except Exception as error:  # noqa: BLE001 - 알림 실패가 회수를 막지 않는다
+            log("WARN", f"업로드 회수 알림 실패: {str(error)[:120]}")
+    return done
+
+
 def tick_followup(db) -> dict:
-    """mw_routines.tick 끝에서 매 tick(≈20초) 호출."""
+    """mw_routines.tick 끝에서 매 tick(≈20초) 호출.
+
+    2026-12-24 DS: 개발 모드에서도 승인 업로드·고정댓글·폐기 정리는 계속 돈다.
+    MP4 를 다시 렌더하는 수정 재제작(_run_revisions)만 개발 모드에서 보류한다.
+    """
     rev = 0
     app = 0
     dis = 0
     try:
-        rev = _run_revisions(db)
+        import mw_mode
+        dev_paused = bool(mw_mode.routines_paused())
+    except Exception:  # noqa: BLE001 - 모드 확인 실패 시 기존처럼 진행
+        dev_paused = False
+    if not dev_paused:   # 개발 모드(dev_paused)면 _run_revisions(MP4 재제작)만 보류 — 매 tick(20초)마다 로그를 남기지 않는다
+        try:
+            rev = _run_revisions(db)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"P2 후속(revision) 오류: {str(error)[:160]}")
+    try:  # 2026-12-24 DS: 재기동으로 끊긴 승인 업로드 claim 회수
+        _recover_stale_uploads(db)
     except Exception as error:  # noqa: BLE001
-        log("WARN", f"P2 후속(revision) 오류: {str(error)[:160]}")
+        log("WARN", f"P2 후속(승인 업로드 회수) 오류: {str(error)[:160]}")
     try:
         app = _run_approved(db)
     except Exception as error:  # noqa: BLE001
