@@ -3,8 +3,8 @@
    연결: core.js(supabase) · data.js(subscribe/refreshAll) · tabs.js(setTab) · iot-controls.js(loadIotCommands)
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
-import { setLive, subscribe, refreshAll } from './data.js?v=64';
-import { setTab } from './tabs.js?v=12';
+import { setLive, subscribe, refreshAll } from './data.js?v=65';
+import { setTab } from './tabs.js?v=13';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { startNotify, stopNotify } from './notify.js?v=1';
 
