@@ -120,6 +120,20 @@ function fmtSize(b) {
 function channelName(r) {
   return r.channel_name || CHANNEL_NAMES[r.channel] || r.channel || '-';
 }
+/* ---------- 쇼츠(S)·롱폼(L) 형식 표기 (2026-12-24 대표님 확정 · mp4_reviews.format) ---------- */
+function fmtTag(r) { return (r && r.format === 'longform') ? 'L' : 'S'; }
+function fmtBadge(r) {
+  const t = fmtTag(r);
+  return '<span class="mp4-fmt" title="' + (t === 'L' ? '롱폼' : '쇼츠') + '">(' + t + ')</span>';
+}
+function longformInfo(r) {
+  if (fmtTag(r) !== 'L') return '';
+  const m = r.meta || {};
+  const bits = [];
+  if (Array.isArray(m.clips)) bits.push('🧩 클립 ' + m.clips.length + '개');
+  if (Array.isArray(m.chapters)) bits.push('📑 챕터 ' + m.chapters.length + '개');
+  return bits.length ? '<span>' + esc(bits.join(' · ')) + '</span>' : '';
+}
 // 사유를 체크했거나 기타 내용을 입력·녹음 중인 카드가 있으면 15초 자동 새로고침을 건너뛴다
 function isEditing() {
   if (Object.values(state.revs).some((a) => a && a.length)) return true;
@@ -608,7 +622,7 @@ function cardHtml(r) {
     + '<div class="mp4-media">' + video + '</div>'
     + '<div class="mp4-body">'
     +   '<div class="mp4-head">'
-    +     '<span class="mp4-ch">' + esc(channelName(r)) + '</span>'
+    +     '<span class="mp4-ch">' + esc(channelName(r)) + fmtBadge(r) + '</span>'
     +     '<span class="mp4-st st-' + esc(st.cls) + '">' + st.icon + ' ' + esc(st.label) + '</span>'
     +     rev
     +   '</div>'
@@ -619,6 +633,7 @@ function cardHtml(r) {
     +     '<span>⏱ ' + esc(fmtDur(r.duration_sec)) + '</span>'
     +     '<span>💾 ' + esc(fmtSize(r.size_bytes)) + '</span>'
     +     (r.meta && r.meta.format_version ? '<span>🏷 ' + esc(r.meta.format_version) + '</span>' : '')
+    +     longformInfo(r)
     +     slot
     +   '</div>'
     +   (r.file_path ? '<div class="mp4-path">' + esc(r.file_path) + '</div>' : '')
