@@ -289,14 +289,14 @@ check("v5: 핵심 수치 단위(원·%·명·개·회·시간·분·초·세)는
       len(set(M.capped_number_tokens("34만 원 32% 3명 2개 5회 1시간 20분 15초 65세"))) == 9)
 check("v5: 한글 수사(한 푼·두 분)는 숫자 토큰 아님", M.capped_number_tokens("한 푼도 두 분 모두") == [])
 n3 = json.loads(VT_CARD_EXAMPLE)
-n3["scenes"][0]["tts"] = n3["scenes"][0]["tts"] + " 200원 300원"
+n3["scenes"][0]["tts"] = n3["scenes"][0]["tts"].replace("손해 봐.", "200원 300원.")
 n3["card_facts"][0] = "200원 인상"
 n3h = _handoff(VT_CARD_EXAMPLE)
 n3h["facts"] = list(n3h.get("facts") or []) + ["200원 인상", "300원 인상"]
 v, out = M.validate_and_fix(n3, {"key": "vector"}, None, n3h)
 check("v5: 숫자 3개 이상 → skip(숫자 N개·상한 초과)", v == "skip" and "숫자" in str(out) and "상한" in str(out), str(out)[:80])
 dt = json.loads(VT_CARD_EXAMPLE)
-dt["scenes"][1]["tts"] = dt["scenes"][1]["tts"] + " 2026년 12월 31일 3개월 2주 3일까지 적용돼."
+dt["scenes"][1]["tts"] = "2026년 12월 31일 3개월 2주 3일까지 적용돼. 정산표 챙겨 봐."
 dth = _handoff(VT_CARD_EXAMPLE)
 dth["facts"] = list(dth.get("facts") or []) + ["2026년 12월 31일", "3개월", "2주", "3일"]
 v, out = M.validate_and_fix(dt, {"key": "vector"}, None, dth)
