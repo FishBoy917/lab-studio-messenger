@@ -803,7 +803,13 @@ def _comma_verdict_backstop(verdict: dict, conf: dict | None = None) -> dict:
 
 
 def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_hint: str = "") -> tuple[dict, str]:
-    """LLM(Gemini 무료 텍스트)로 대본 JSON 을 만들고, 검증 실패 시 템플릿으로 폴백한다."""
+    """LLM(Gemini 무료 텍스트)로 대본 JSON 을 만들고, 검증 실패 시 템플릿으로 폴백한다.
+
+    2026-12-24 DS(대표님 — 대사(대본) 생성은 뮤즈 전담): 뉴스 2채널(news_issue)은 이미 이 함수를 부르지 않는다
+    (뮤즈 대본 _news_muse_script — produce_video 의 news_issue 분기). 남은 이 함수는 뉴스 외 4채널(눈깜빡·쉼표의자리·
+    쉼표 직구템·오늘의 한 장)이 쓰는 구형 서버 대본 경로로, 뮤즈 대본 계약(확장) 전까지 예외적으로 유지한다.
+    새 채널·새 경로에 서버 대본 생성을 다시 붙이지 않는다.
+    """
     if target_sec is None:
         target_sec = int(round((conf["min_s"] + conf["max_s"]) / 2))
     topic = job.get("topic") or job.get("title") or job.get("slot_title") or ""
