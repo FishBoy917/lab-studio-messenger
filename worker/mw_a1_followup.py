@@ -225,6 +225,23 @@ def _run_approved(db) -> int:
         try:
             from mw_upload import upload_review, promo_followup
             res = upload_review(db, row)
+            if not res.get("ok") and res.get("skip"):
+                # 2026-12-24 AL: 제휴 링크 미확인 등 안전 중단 — 업로드하지 않고 skipped 로 남긴다(원본 URL 게시 금지)
+                reason = str(res.get("reason") or "업로드 안전 중단")
+                db.q(
+                    "update public.mp4_reviews set upload_status = 'skipped', followup_state = 'approved_ready', "
+                    "updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                    f"{_jsonb({'upload_skipped': True, 'upload_error': reason[:300]})} where id = {lit(rid)}::uuid"
+                )
+                try:
+                    from mw_affiliate_link import notify_once
+                    notify_once(db, "upload_skip:" + rid[:8],
+                                "⛔ [업로드 안전 중단] " + str(row.get("channel") or "") + " · "
+                                + str(row.get("title") or "")[:60] + " — " + reason[:200])
+                except Exception as error:  # noqa: BLE001 - 알림 실패가 중단 기록을 막지 않는다
+                    log("WARN", f"업로드 안전 중단 알림 실패: {str(error)[:120]}")
+                log("WARN", f"P2 업로드 안전 중단(skipped) {rid[:8]} — {reason[:160]}")
+                continue
             if not res.get("ok"):
                 reason = str(res.get("reason") or "업로드 실패")
                 db.q(
