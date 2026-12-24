@@ -1182,22 +1182,84 @@ def _news_article_text(url: str, timeout: int = 15) -> str:
     return " / ".join(parts)[:NEWS_ARTICLE_TEXT_MAX + 400]
 
 
-def _parse_mark_picks(text: str) -> list[dict]:
-    """마크 판독 JSON({"picks":[…]}) → picks 목록. JSON 추출 실패 시 [] (호출부가 한 줄 파서로 폴백)."""
+_MARK_FENCE_RE = re.compile(r"```[ \t]*(?:json)?[ \t]*\r?\n?(.*?)```", re.S | re.I)
+_MARK_FENCE_LINE_RE = re.compile(r"`{3,}[ \t]*(?:json)?", re.I)
+
+
+def _strip_mark_fence(text: str) -> str:
+    """마크다운 코드펜스(```json … ``` / ``` … ```) 제거 → 안쪽 텍스트. 펜스가 없으면 원문 그대로."""
     t = str(text or "").strip()
     if not t:
-        return []
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", t, re.S | re.I)
-    raw = m.group(1) if m else ""
+        return ""
+    m = _MARK_FENCE_RE.search(t)
+    if m:
+        return (m.group(1) or "").strip()
+    if t.startswith("```") or t.endswith("```"):
+        return t.strip("`").strip()
+    return t
+
+
+def _balanced_json_object(text: str) -> str:
+    """첫 '{'부터 문자열 안의 중괄호를 건너뛰며 짝이 맞는 '}'까지 잘라낸다(중첩·문자열 이스케이프 처리)."""
+    t = str(text or "")
+    start = t.find("{")
+    while start >= 0:
+        depth, in_str, esc = 0, False, False
+        for i in range(start, len(t)):
+            ch = t[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return t[start:i + 1]
+        start = t.find("{", start + 1)
+    return ""
+
+
+def _loads_mark_json(raw: str):
+    """관대 JSON 파싱 — strict=False(문자열 안 제어문자 허용) · 끝 쉼표 제거 · 뒤 잡문은 raw_decode."""
+    raw = str(raw or "").strip()
     if not raw:
-        s, e = t.find("{"), t.rfind("}")
-        raw = t[s:e + 1] if 0 <= s < e else ""
-    if not raw:
+        return None
+    for cand in (raw, re.sub(r",\s*([}\]])", r"\1", raw)):
+        try:
+            return json.loads(cand, strict=False)
+        except ValueError:
+            pass
+        try:
+            obj, _ = json.JSONDecoder(strict=False).raw_decode(cand)
+            return obj
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_mark_picks(text: str) -> list[dict]:
+    """마크 판독 JSON({"picks":[…]}) → picks 목록. JSON 추출 실패 시 [] (호출부가 한 줄 파서로 폴백).
+
+    2026-12-24 — 마크 응답이 ```json 코드펜스로 감싸이거나 안쪽에 줄바꿈/끝 쉼표가 섞여 json.loads 가
+    깨지면 판독 0건이 되던 문제 대응: 펜스 제거 → 문자열 인식 중괄호 균형 추출 → 관대 파싱.
+    """
+    t = _strip_mark_fence(text)
+    if not t:
         return []
-    try:
-        obj = json.loads(raw)
-    except ValueError:
-        return []
+    s, e = t.find("{"), t.rfind("}")
+    obj = None
+    for cand in (_balanced_json_object(t), (t[s:e + 1] if 0 <= s < e else ""), t):
+        obj = _loads_mark_json(cand) if cand else None
+        if isinstance(obj, dict):
+            break
     picks = obj.get("picks") if isinstance(obj, dict) else None
     if not isinstance(picks, list):
         return []
@@ -1393,7 +1455,8 @@ def handle_news(ctx: dict) -> dict:
         # JSON 추출 실패 → 기존 한 줄 형식 폴백 → 그래도 실패면 NONE
         for line in mark_text.splitlines():
             line = line.strip()
-            if line and "NONE" not in line.upper() and "{" not in line and "}" not in line:
+            if line and "NONE" not in line.upper() and "{" not in line and "}" not in line \
+                    and not _MARK_FENCE_LINE_RE.fullmatch(line):
                 urgent_lines.append(line[:200])
         urgent_lines = urgent_lines[:5]
         parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
