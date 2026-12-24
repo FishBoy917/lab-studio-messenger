@@ -1008,6 +1008,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         f"메모: {memo or '(없음)'}\n"
         + (f"참고 링크: {link}\n" if link else "")
         + (f"대표 수정 코멘트(반드시 반영): {comment}\n" if comment else "")
+        + _revision_script_block(job)
         + (f"추가 지시: {extra_hint}\n" if extra_hint else "")
     )
     image_rule = (
@@ -1529,6 +1530,113 @@ def _valid_images(images_meta) -> list:
                  or str(row.get("match") or "") == "custom_ok")]
 
 
+# 2026-12-24 RV — 대표 수정 요청(revision_round>0) 재제작: 이전 대본 전달·프롬프트 최우선 규칙·마크 QM 반영 확인.
+REVISION_QM_KEY = "revision_compliance"
+
+
+def _revision_note_of(job: dict) -> str:
+    """재제작 job 의 대표 수정 요청 원문 — revision_round>0 이고 요청이 비어 있지 않을 때만. 아니면 ''."""
+    if int((job or {}).get("revision_round") or 0) <= 0:
+        return ""
+    return str((job or {}).get("revision_note") or (job or {}).get("comment") or "").strip()
+
+
+def _script_snapshot(script: dict | None) -> dict:
+    """mp4_reviews.meta.script_text — 다음 수정 재제작이 '이전 대본'으로 쓰는 제목·장면 자막/낭독 원문."""
+    if not isinstance(script, dict):
+        return {}
+    scenes = []
+    for sc in (script.get("scenes") or [])[:12]:
+        if not isinstance(sc, dict):
+            continue
+        scenes.append({"text": str(sc.get("text") or "")[:200], "tts": str(sc.get("tts") or "")[:300]})
+    title = str(script.get("title") or "")[:200]
+    return {"title": title, "scenes": scenes} if (title or scenes) else {}
+
+
+def _revision_script_block(job: dict) -> str:
+    """대본 프롬프트 '최우선 규칙' 블록 — 이전 대본 원문 + 대표 수정 요청. 재제작이 아니면 ''."""
+    if int((job or {}).get("revision_round") or 0) <= 0:
+        return ""
+    note = str(job.get("revision_note") or job.get("comment") or "").strip()
+    prev = job.get("prev_script") if isinstance(job.get("prev_script"), dict) else {}
+    raw_scenes = prev.get("scenes") if isinstance(prev.get("scenes"), list) else []
+    scenes = [sc for sc in raw_scenes if isinstance(sc, dict)][:12]   # 저장 상한(_script_snapshot 12)과 같은 12
+    if not note and not scenes:
+        return ""
+    lines = [
+        "\n[최우선 규칙 — 대표 수정 요청을 반영한 재제작] 이 영상은 이미 결재에 올라간 영상을 대표가 수정 요청해 다시 만드는 것이다. "
+        "아래 규칙이 이 프롬프트의 다른 모든 조건보다 우선한다."
+    ]
+    if note:
+        lines.append(f"- 대표 수정 요청(원문): {note}")
+    if prev.get("title"):
+        lines.append(f"- 이전 대본 제목: {prev.get('title')}")
+    for i, sc in enumerate(scenes, 1):
+        lines.append(f"  {i}) 자막: {str(sc.get('text') or '').replace(chr(10), ' / ')} | 낭독: {str(sc.get('tts') or '')}")
+    if scenes:
+        lines.append("- 규칙: ① 대표 수정 요청에서 바꾸라고 한 문구·표현은 제목·자막(text)·낭독(tts) 모두에서 빠짐없이 고쳐 써라. "
+                     "② 바꾸라고 한 옛 표현을 제목·자막·낭독 어디에도 남기지 마라. "
+                     "③ 수정 요청에 없던 부분은 위 이전 대본의 주제·구성·흐름을 그대로 유지하라(맨땅에서 새로 쓰지 말 것). "
+                     "④ 채널의 장면 수·글자 수 같은 형식 규칙은 지키되, 이 수정 요청 반영이 항상 먼저다.\n")
+    else:
+        lines.append("- 규칙: ① 대표 수정 요청에서 바꾸라고 한 문구·표현은 제목·자막(text)·낭독(tts) 모두에서 빠짐없이 고쳐 써라. "
+                     "② 바꾸라고 한 옛 표현을 제목·자막·낭독 어디에도 남기지 마라. "
+                     "③ 주제·핵심 소재는 유지하되 대표 수정 요청을 반영해 다시 써라. "
+                     "④ 채널의 장면 수·글자 수 같은 형식 규칙은 지키되, 이 수정 요청 반영이 항상 먼저다.\n")
+    return "\n".join(lines) + "\n"
+
+
+def _revision_qm_block(note: str) -> str:
+    """마크 QM 프롬프트에 붙이는 '대표 수정 요청 반영 확인'(revision_compliance) 블록 — 요청 원문 그대로 주입."""
+    if not note:
+        return ""
+    return (
+        "\n[필수 검수 — 대표 수정 요청 반영 확인 (revision_compliance) · 위 판정 규칙에 더해 이 항목도 반드시 pass 여야 overall=\"pass\" 이며, "
+        "아래 키를 items 객체 안에 추가해 판정하세요]\n"
+        f"대표 수정 요청 원문: \"{note}\"\n"
+        "이 영상은 위 대표 수정 요청을 받고 다시 만든 재제작본이다. 실제 영상의 자막·TTS·화면에 위 수정 요청이 100% 반영되었는지"
+        "(예: 바꾸라고 한 문구가 그대로 남아 있지 않은지) 직접 확인하라. 하나라도 미반영이거나 예전 표현이 그대로면 무조건 fail 처리하라. "
+        "요청이 모두 반영되어 예전 표현이 사라졌으면 pass=true, evidence 에 반영된 장면과 문구를 반드시 적어라(evidence 가 비면 fail).\n"
+        f"출력 JSON 의 items 안에 추가할 키: \"{REVISION_QM_KEY}\":{{\"pass\":true,\"evidence\":\"..\"}}\n"
+    )
+
+
+def _revision_verdict_backstop(verdict: dict, job: dict) -> dict:
+    """재제작(revision_round>0·수정 요청 있음)인데 revision_compliance 가 빠졌거나 pass 가 아니거나 반영 근거(evidence)가 비면 강제 반려."""
+    if not isinstance(verdict, dict) or not _revision_note_of(job):
+        return verdict
+    items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
+    got = items.get(REVISION_QM_KEY)
+    ev = got.get("evidence") if isinstance(got, dict) else None
+    ok = isinstance(got, dict) and got.get("pass") is True and isinstance(ev, str) and bool(ev.strip())
+    if ok:
+        return verdict
+    verdict["overall"] = "fail"
+    fatal = _fatal_list(verdict)
+    if REVISION_QM_KEY not in fatal:
+        fatal.append(REVISION_QM_KEY)
+    verdict["fatal_defects"] = fatal
+    return verdict
+
+
+def _revision_ctx_clear(job: dict) -> dict:
+    """신규 제작(revision_round=0) — 입력 job 에 남은 재제작 키(revision_round·revision_note·prev_script)를 제거한다."""
+    for k in ("revision_round", "revision_note", "prev_script"):
+        job.pop(k, None)
+    return job
+
+
+def _revision_ctx_set(job: dict, revision_round: int, revision_note: str, comment: str, prev_script: dict | None) -> dict:
+    """재제작 컨텍스트를 job 에 싣는다 — 잔존 prev_script 는 먼저 제거하고, 유효한 이전 대본(dict·비어 있지 않음)이 있을 때만 세팅한다."""
+    job["revision_round"] = int(revision_round or 0)
+    job["revision_note"] = str(revision_note or comment or job.get("comment") or "").strip()
+    job.pop("prev_script", None)
+    if isinstance(prev_script, dict) and prev_script:
+        job["prev_script"] = prev_script
+    return job
+
+
 def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str:
     """마크 검수 프롬프트 조립(LLM 호출 없음) — audit_video·selfcheck_qm_tone 공용."""
     images_meta = [im for im in (images_meta or []) if isinstance(im, dict)]
@@ -1581,6 +1689,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
     prompt += QM_FRAME_BLOCK          # 2026-12-24 FT — 마크 QM ⑱~⑳ (깨진 글자·잘림/겹침·옵션 일치)
     if job.get("news_issue"):
         prompt += QM_NEWS_BLOCK       # 2026-12-24 N3 — 뉴스 2채널 QM ㉑~㉓ (news_issue 한정)
+    prompt += _revision_qm_block(_revision_note_of(job))   # 2026-12-24 RV — 수정 재제작 반영 확인(요청 원문 주입)
     return prompt
 
 
@@ -1661,6 +1770,7 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
             verdict = _frame_verdict_backstop(verdict)          # 2026-12-24 FT — ⑱~⑳ 백스톱(누락·fail → 자동 반려)
             if job.get("news_issue"):
                 verdict = _news_verdict_backstop(verdict)       # 2026-12-24 N3 — 뉴스 2채널 ㉑~㉓ 백스톱
+            verdict = _revision_verdict_backstop(verdict, job)  # 2026-12-24 RV — 수정 요청 반영 확인(누락·fail → 자동 반려)
             verdict["summary"] = str(verdict.get("summary") or "")[:600]
             verdict["model"] = model
             verdict["duration_probe"] = round(duration or 0, 2)
@@ -1748,7 +1858,7 @@ def register_pending_slot(db, review_id: str, job: dict, conf: dict | None = Non
 def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: Path,
                   video_url: str, verdict: dict, duration: float, sha: str,
                   revision_round: int = 0, parent_id: str = "", revision_note: str = "",
-                  source: str = "", thumb_url: str = "") -> str:
+                  source: str = "", thumb_url: str = "", script: dict | None = None) -> str:
     """Insert new mp4_reviews row and clean up parent revision if needed.
     
     For revisions (parent_id exists):
@@ -1758,6 +1868,7 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
     """
     meta = {
         "video_id": video_id, "script": job.get("script_meta") or {},
+        "script_text": _script_snapshot(script),   # 2026-12-24 RV — 다음 수정 재제작에 넘길 이전 대본 원문(제목·자막·낭독)
         "topic": job.get("topic") or "", "memo": job.get("memo") or "", "link": job.get("link") or "",
         "task_id": job.get("task_id") or "", "slot_title": slot_card_title(job, conf),
         "publish_track": str(job.get("publish_track") or ""),
@@ -1924,7 +2035,8 @@ def _reserve_cabinet_edit_retry(db, job: dict, slot_key: str = "") -> dict:
 
 def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = "",
                   revision_note: str = "", comment: str = "", extra_hint: str = "",
-                  bypass_meeting: bool = False, meeting: dict | None = None) -> dict:
+                  bypass_meeting: bool = False, meeting: dict | None = None,
+                  prev_script: dict | None = None) -> dict:
     """job 1건 → [제작회의 게이트] → 대본 → 렌더 → Storage → 마크 검수 → (pass) mp4_reviews pending.
 
     2026-12-19(#56661): 렌더링 전에 제작회의 게이트(mw_a1_meeting)를 거친다 — 기준 미달이면
@@ -1934,6 +2046,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     conf = _channel(job.get("channel") or "vector")
     channel_name = job.get("channel_name") or conf["name"]
     job = {**job, "channel": conf["key"], "channel_name": channel_name, "comment": comment or job.get("comment") or ""}
+    if int(revision_round or 0) > 0:   # 2026-12-24 RV — 수정 재제작 컨텍스트를 job 에 실어 대본 프롬프트·마크 QM 이 함께 쓴다
+        _revision_ctx_set(job, revision_round, revision_note, comment, prev_script)
+    else:   # 2026-12-24 RV — 신규 제작: 입력 job 에 남은 재제작 키가 있으면 제거(프롬프트·QM 무변경 보장)
+        _revision_ctx_clear(job)
     topic = job.get("topic") or job.get("title") or job.get("slot_title") or "새 영상"
 
     # 2026-12-22: 캐비넷 상품은 제작 시작 시점에 '사용완료' 표시(실패 시 0.5초 간격 1회 재시도, 둘 다 실패면 WARN만)
@@ -2325,6 +2441,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         db, video_id=video_id, job=job, conf=conf, title=title, mp4=mp4, video_url=video_url,
         verdict=verdict, duration=duration, sha=sha, revision_round=revision_round,
         parent_id=parent_id, revision_note=revision_note, thumb_url=thumb_url,
+        script=script,
     )
     return {"ok": True, "review_id": review_id, "video_id": video_id, "video_url": video_url,
             "thumb_url": thumb_url, "duration": duration, "verdict": verdict, "title": title,
