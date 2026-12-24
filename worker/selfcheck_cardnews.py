@@ -18,6 +18,15 @@ import mw_a1_producer as P
 import mw_a1_images as I
 import mw_sns as S
 from PIL import Image
+from PIL import ImageDraw, ImageFont
+
+# 2026-12-25 CT — 로컬(비 Windows) 사본에서도 카드 렌더 검사를 돌릴 수 있게 한글 폰트 대체 경로를 붙인다(서버 Windows 는 malgunbd 우선 그대로)
+if not any(Path(p).is_file() for p in PC.NEWS_FONT_PATHS):
+    for _cand in ("/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf",
+                  "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf"):
+        if Path(_cand).is_file():
+            PC.NEWS_FONT_PATHS = (_cand,) + tuple(PC.NEWS_FONT_PATHS)
+            break
 
 F, N = [], 0
 
@@ -206,6 +215,40 @@ ck("8", 'elif conf["key"] == "gakkeum":' in srcP and 'script_src = "muse-cardnew
 # ⑨ mw_sns — 32주제 · 14일 창 · 회당 일상 1건
 srcS = inspect.getsource(S)
 ck("9", len(S.TOPIC_POOL) == 32 and "interval '14 days'" in srcS and "generate_daily_drafts(db, 1, ch)" in srcS)
+
+# ⑩ 2026-12-25 CT(v2) — 상단 그린 헤더 바(#96EC84 + 잠은 글자 #1F2430) · 가운데 정렬·세로 중앙 배치 · 표지 제목 어절 군형 · 1080×1920 상단(0) 패드 · 자막 켜기
+srcLC = inspect.getsource(PC.generate_life_card)
+_srcP_cn = srcP.split('if script.get("cardnews"):')[1].split("scenes_out.append(item)")[0] if 'if script.get("cardnews"):' in srcP else ""
+with tempfile.TemporaryDirectory() as td10:
+    td10 = Path(td10)
+    _fdir = next(p for p in PC.NEWS_FONT_PATHS if Path(p).is_file())
+    evc = PC.generate_life_card("cover", SAMPLE["cover"], td10 / "cv.jpg", index=1)
+    with Image.open(td10 / "cv.jpg") as _im0:
+        _im0 = _im0.convert("RGB")
+        _hpx, _bpx = _im0.getpixel((8, 8)), _im0.getpixel((8, _im0.height - 8))
+    _dr = []
+    _ot = ImageDraw.ImageDraw.text
+    ImageDraw.ImageDraw.text = lambda s, xy, t, *a, **k: (_dr.append((str(t), xy[0], xy[1])), _ot(s, xy, t, *a, **k))[1]
+    try:
+        PC.generate_life_card("body", SAMPLE["cards"][0], td10 / "bd.jpg", index=2)
+    finally:
+        ImageDraw.ImageDraw.text = _ot
+    _hd = [x for x in _dr if x[0] == SAMPLE["cards"][0]["head"]][0]
+    _hdw = ImageDraw.Draw(Image.new("RGB", (10, 10))).textlength(_hd[0], font=ImageFont.truetype(_fdir, 92))
+    _head_center_x = _hd[1] + _hdw / 2
+    _tw = PC._life_title_wrap(ImageDraw.Draw(Image.new("RGB", (10, 10))), "2027년 복권 확 바뀐다",
+                              ImageFont.truetype(_fdir, 128), 960, 12)
+    _pc = I._life_card_pad(td10 / "cv.jpg", td10 / "pad.jpg")
+    with Image.open(td10 / "pad.jpg") as _im1:
+        _im1 = _im1.convert("RGB")
+        _ppx, _rpx = _im1.getpixel((8, 8)), _im1.getpixel((8, 1800))
+    ck("10", evc.get("template_version") == "2026-12-25.v2"
+       and all(abs(a - b) <= 3 for a, b in zip(_hpx, PC.LIFE_CARD_ACCENT)) and _bpx == PC.LIFE_CARD_BG
+       and abs(_head_center_x - 540) < 1 and abs(_hd[2] - 504) <= 2 and _tw == ["2027년 복권", "확 바뀐다"]
+       and _pc and all(abs(a - b) <= 3 for a, b in zip(_ppx, PC.LIFE_CARD_ACCENT)) and _rpx == PC.LIFE_CARD_BG
+       and "d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)" in srcLC and "fill=(255, 255, 255)" not in srcLC
+       and 'item["no_subtitle"] = True' not in _srcP_cn,
+       f"head={_hpx} body={_bpx} cx={_head_center_x:.1f} hy={_hd[2]} tw={_tw} pad={_ppx}/{_rpx}")
 
 if F:
     print("FAIL")
