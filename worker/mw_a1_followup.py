@@ -111,11 +111,56 @@ def _jsonb(value) -> str:
     return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
 
 
+REV_PREFIXES = ("사유:", "편집 문제:")   # 2026-12-24 RV — 결재 UI 저장 접두어: 비쇼핑 '사유:' · 쇼핑 2채널 '편집 문제:'
+
+
+def parse_revision_comment(raw: str) -> dict:
+    """#mp4 수정 요청 코멘트 파싱 — '사유: ...'·'편집 문제: ...' 두 접두어를 모두 처리한다.
+
+    저장 형식(js/mp4-review.js): '<접두어> <사유 라벨 ,/> [ / <대표 자유 입력>]'
+    → {"prefix": 접두어(없으면 ""), "labels": [라벨...], "note": 대표 자유 입력(없으면 "")}
+    접두어가 없는 코멘트(구버전·직접 입력)는 원문 전체를 note 에 둔다.
+    """
+    text = str(raw or "").strip()
+    for pre in REV_PREFIXES:
+        if text.startswith(pre):
+            body = text[len(pre):].strip()
+            head, sep, tail = body.partition("/")
+            labels = [x.strip() for x in head.split(",") if x.strip()]
+            return {"prefix": pre, "labels": labels, "note": tail.strip() if sep else ""}
+    return {"prefix": "", "labels": [], "note": text}
+
+
+def revision_hint(parsed: dict) -> tuple[bool, str]:
+    """수정 사유 라벨 → (bypass_meeting, extra_hint). 두 접두어·쇼핑 라벨('기타(편집)') 공통."""
+    labels = [str(x) for x in ((parsed or {}).get("labels") or [])]
+    etc = ("기타", "기타(편집)", "기타(상품)")
+    if any(x in labels for x in ("주제·소재 부적합", "대본·훅 부족")):
+        return False, "대표 수정 사유가 소재·대본이다. 같은 구성에 머물지 말고 새 각도·새 훅의 대본으로 다시 기획하라."
+    if labels and all(x == "음성·BGM 이상" for x in labels):
+        return True, "대표 수정 사유가 음성·BGM이다. 대본·장면 구성은 유지하고 TTS 발음·속도와 BGM 품질만 바로잡아라."
+    if labels and any(x not in etc for x in labels):
+        return True, "대표 수정 사유가 장면 조립이다. 주제·대본은 유지하고 장면 구도·자막·전환·화질만 다시 잡아라."
+    return True, ""
+
+
+def accumulate_revision_note(prev_note: str, comment: str) -> str:
+    """2차 이상 재제작 — 직전 수정 요청(revision_note)이 있고 새 코멘트와 다르면 누적해 전달한다(3차 이후에도 이어짐)."""
+    prev = str(prev_note or "").strip()
+    cur = str(comment or "").strip()
+    if prev and cur:
+        if prev == cur or cur in prev:
+            return prev
+        return prev + "\n[추가 수정 요청]\n" + cur
+    return cur or prev
+
+
 # ---------------------------------------------------------------- ① 수정 요청 → 재제작
 def _run_revisions(db) -> int:
     rows = _rows(db, """
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
       select id::text as id, channel, channel_name, title, coalesce(comment,'') as comment,
+             coalesce(revision_note,'') as revision_note,
              revision_round, coalesce(slot_key,'') as slot_key, coalesce(run_date::text,'') as run_date,
              coalesce(meta,'{}'::jsonb) as meta
       from public.mp4_reviews
@@ -155,24 +200,16 @@ def _run_revisions(db) -> int:
                 **{k: v for k, v in _cab_detail.items() if k not in ("topic", "memo", "link")},
             }
             log("INFO", f"P2 수정 요청 {rid[:8]} → 재제작 시작 · 코멘트: {comment[:60]!r}")
-            # 2026-12-20(대표님): #mp4 정형 수정 사유("사유: ...") → 재제작 분기 (모아·마크 합의)
-            bypass_meeting = True
-            extra_hint = ""
-            raw_c = str(comment or "").strip()
-            if raw_c.startswith("사유:"):
-                head = raw_c.split("사유:", 1)[1].split("/")[0]
-                labels = [x.strip() for x in head.split(",") if x.strip()]
-                if any(x in labels for x in ("주제·소재 부적합", "대본·훅 부족")):
-                    bypass_meeting = False
-                    extra_hint = "대표 수정 사유가 소재·대본이다. 같은 구성에 머물지 말고 새 각도·새 훅의 대본으로 다시 기획하라."
-                elif labels and all(x == "음성·BGM 이상" for x in labels):
-                    extra_hint = "대표 수정 사유가 음성·BGM이다. 대본·장면 구성은 유지하고 TTS 발음·속도와 BGM 품질만 바로잡아라."
-                elif labels and not all(x == "기타" for x in labels):
-                    extra_hint = "대표 수정 사유가 장면 조립이다. 주제·대본은 유지하고 장면 구도·자막·전환·화질만 다시 잡아라."
+            # 2026-12-24 RV: 결재 UI 는 쇼핑 2채널에 '편집 문제: ...' · 그 외에 '사유: ...' 로 저장한다(둘 다 파싱).
+            #   이전 대본 원문(meta.script_text)을 넘기고, 2차 이상이면 직전 수정 요청도 누적해 전달한다(라벨·힌트는 새 코멘트 기준).
+            bypass_meeting, extra_hint = revision_hint(parse_revision_comment(comment))
+            rev_note = accumulate_revision_note(row.get("revision_note"), comment)
+            prev_script = meta.get("script_text") if isinstance(meta.get("script_text"), dict) else {}
             result = produce_video(
                 db, job, revision_round=int(row.get("revision_round") or 0) + 1,
-                parent_id=rid, revision_note=comment, comment=comment,
+                parent_id=rid, revision_note=rev_note, comment=comment,
                 bypass_meeting=bypass_meeting, extra_hint=extra_hint,
+                prev_script=prev_script,
             )
             if result.get("ok"):
                 db.q(
