@@ -41,6 +41,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -194,6 +195,7 @@ class Scene:
     deal: str = ""
     crop_mode: str = ""          # 2026-12-24 N10 — 장면별 크롭(pad | center | pad_full), 빈 값이면 CLI 기본
     no_subtitle: bool = False    # 카드·공식 장면 자막 끄기(카드 출처와 겹침 방지)
+    hide_channel: bool = False   # 2026-12-24 FT — 자체 뉴스 카드 장면은 상단 채널명 글자를 그리지 않는다(카드 제목과 겹침 방지)
     # 채워지는 값
     audio: Path | None = None
     audio_len: float = 0.0
@@ -285,6 +287,7 @@ def load_project(args: argparse.Namespace) -> Project:
             deal=str(s.get("deal") or ""),
             crop_mode=str(s.get("crop_mode") or ""),
             no_subtitle=bool(s.get("no_subtitle")),
+            hide_channel=bool(s.get("hide_channel")),
         ))
     if not p.scenes:
         die("scenes 가 비어 있습니다.")
@@ -440,11 +443,114 @@ def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDr
     return lines
 
 
+# ============================================================ 공통 글자 틀 (2026-12-24 FT)
+# □(두부) 방지 — 맑은 고딕(Malgun Gothic)이 못 그리는 문자를 렌더 전에 지원 문자로 바꾸고, 남으면 렌더를 멈춘다.
+#   · 줄바꿈·치환 함수를 이 파일에 둔다 — shorts_assembler 는 최상단에서 comma_shorts_layout 을 import 하지 않으므로
+#     (render_frames·write_srt 안에서만 import) comma_shorts_layout 이 이 파일을 import 해도 순환은 없다.
+DASH_CHARS = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"
+TOFU_MAP = {"\u2026": "...", "\u00b7": "·", "\u2022": "·", "\u25cf": "·", "\u25a0": "·", "\u25a1": " ", "\u25af": " ",
+            "\u26a0": "!", "\u2714": "O", "\u2705": "O", "\u2716": "X", "\u274c": "X", "\u00a0": " ",
+            "\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'", "\u21d2": "=>", "\u21d4": "<=>"}
+# 맑은 고딕이 그리는 문자 범위(실측 + KS X 1001 완성형 기호) — ASCII·한글·아래 범위 밖의 비ASCII 문자는 모두 위험으로 본다.
+TOFU_SAFE_RANGES = ((0x00A0, 0x00FF),   # ° ± × ÷ ½ ¼ ¾ ² ³ · 등 라틴-1 기호
+                    (0x2100, 0x213F),   # ℃ ℉ ℓ № 등
+                    (0x2190, 0x2193),   # ← ↑ → ↓
+                    (0x2460, 0x2473),   # ①~⑮
+                    (0x25A0, 0x25CF),   # ■ □ ▲ △ ◆ ◇ ○ ● 등 도형
+                    (0x2605, 0x2606),   # ★ ☆
+                    (0x3131, 0x318E),   # 한글 자모
+                    (0xAC00, 0xD7A3),   # 한글 음절
+                    (0x3390, 0x33FF))   # ㎀~㎿ 단위 기호
+
+
+def _is_tofu_char(ch: str) -> bool:
+    """맑은 고딕이 못 그리는 문자인가 — 위험 범위 밖의 비ASCII 는 전부 위험(이모지·딩뱃·화살표 등)."""
+    o = ord(ch)
+    if o < 0x80:
+        return False
+    for lo, hi in TOFU_SAFE_RANGES:
+        if lo <= o <= hi:
+            return False
+    return True
+
+
+def tofu_risk(text: str) -> list:
+    """아직 □ 로 깨질 위험이 남은 문자 목록 — 렌더 전 검사용."""
+    return [ch for ch in str(text or "") if _is_tofu_char(ch)]
+
+
+def safe_text(text: str) -> str:
+    """□ 깨짐 방지 — 대시·말줄임·주의표시·스마트따옴표를 지원 문자로 바꾼다(그 밖의 위험 문자는 지우지 않는다 — clean_text 가 세운다)."""
+    s = str(text or "")
+    for ch in DASH_CHARS:
+        s = s.replace(ch, "-")
+    for k, v in TOFU_MAP.items():
+        s = s.replace(k, v)
+    return s.replace("\ufe0e", "").replace("\ufe0f", "").replace("\u200d", "")
+
+
+def clean_text(text: str) -> str:
+    """렌더 직전 공통 검사 — safe_text 로 바꾸고도 위험 문자가 남으면 ValueError 로 렌더를 멈춘다(□ 금지 · 무음 삭제 없음)."""
+    s = safe_text(text)
+    bad = sorted(set(tofu_risk(s)))
+    if bad:
+        raise ValueError("두부(□) 위험 문자: " + " ".join(bad))
+    return s
+
+
+def dedupe_lines(lines, limit: int = 3) -> list:
+    """카드 불릿 중복 제거 — 공백·문장부호를 뺀 키가 같거나, 한쪽을 담으면서 길이비 0.8 이상·숫자까지 같을 때만 버린다."""
+    out, keys, nums = [], [], []
+    for ln in (lines or []):
+        t = str(ln or "").strip()
+        k = re.sub(r"[\s.,·!?%~…\-\[\](){}'\"]+", "", t).lower()
+        ns = set(re.findall(r"\d+", t))
+        if not k:
+            continue
+        if any(k == pk or ((k in pk or pk in k) and min(len(k), len(pk)) >= 0.8 * max(len(k), len(pk)) and ns == pn)
+               for pk, pn in zip(keys, nums)):
+            continue
+        keys.append(k); nums.append(ns); out.append(t)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def wrap_words(text: str, font: ImageFont.FreeTypeFont, max_w: int, draw: ImageDraw.ImageDraw,
+               max_chars: int = 0, max_lines: int = 0) -> list[str]:
+    """한글 어절(단어) 단위 줄바꿈 — 어절이 폭/글자 수를 넘으면 그 어절만 글자로 나눈다(예: 자/식 금지)."""
+    out: list[str] = []
+    cur = ""
+    for tk in str(text or "").replace("\n", " ").split():
+        cand = f"{cur} {tk}".strip()
+        if draw.textlength(cand, font=font) <= max_w and (not max_chars or len(cand) <= max_chars):
+            cur = cand
+            continue
+        if cur:
+            out.append(cur); cur = ""
+        if draw.textlength(tk, font=font) <= max_w and (not max_chars or len(tk) <= max_chars):
+            cur = tk
+        else:
+            piece = ""
+            for ch in tk:
+                if draw.textlength(piece + ch, font=font) <= max_w and (not max_chars or len(piece) + 1 <= max_chars):
+                    piece += ch
+                else:
+                    if piece:
+                        out.append(piece)
+                    piece = ch
+            cur = piece
+    if cur:
+        out.append(cur)
+    return out[:max_lines] if max_lines else out
+
+
 def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[int, int, int],
                     max_lines: int = 3, min_font: int = 48, max_chars: int = 0) -> bool:
     """자막 블록 — 2026-12-24 N10: min_font 밑으로 자동 축소하지 않는다. 줄 수·한 줄 글자 수에 안 맞으면 False(검증 실패)."""
     if not text.strip():
         return True
+    text = clean_text(text)      # 2026-12-24 FT — □ 깨짐 문자 사전 치환 + 렌더 전 검사
     w, h = img.size
     max_w = w - SAFE_LEFT - SAFE_RIGHT
     draw = ImageDraw.Draw(img)
@@ -518,7 +624,7 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
         img = bg.convert("RGBA")
         d = ImageDraw.Draw(img)
         # 2026-12-20(대표님): 상단 장면 진행 표시바(노란 가로선) 제거 · 상단 채널명은 부드러운 상단 그라데이션 + soft drop shadow로 부각(박스·테두리 없음)
-        if channel:
+        if channel and not sc.hide_channel:
             grad = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             gd = ImageDraw.Draw(grad)
             top_h = int(height * 0.22)
