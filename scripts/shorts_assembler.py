@@ -228,6 +228,7 @@ class Project:
     sub_max_lines: int = 3       # 2026-12-24 N10 — 자막 최대 줄 수(등대·벡터 2줄)
     sub_min_font: int = 48       # 이 크기 밑으로는 자동 축소하지 않고 검증 실패로 반환
     sub_max_chars: int = 0       # 한 줄 최대 글자 수(0 = 제한 없음 · 등대 16 · 벡터 18)
+    transition_sec: float = 0.0  # 2026-12-25 CT — 정지 컷 전환 크로스디졸브 길이(초) · 0이면 기존 하드컷
     scenes: list[Scene] = field(default_factory=list)
 
 
@@ -263,6 +264,7 @@ def load_project(args: argparse.Namespace) -> Project:
         sub_max_lines=int(raw.get("sub_max_lines") or 3),
         sub_min_font=int(raw.get("sub_min_font") or 48),
         sub_max_chars=int(raw.get("sub_max_chars") or 0),
+        transition_sec=float(raw.get("transition_sec") or 0.0),
     )
     base = Path(args.script).resolve().parent
     for i, s in enumerate(raw.get("scenes") or []):
@@ -653,7 +655,7 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
 # ---------------------------------------------------------------- mux
 def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
                 fps: int, bgm: str | None, bgm_volume: float, motion: bool = False,
-                motion_zoom: float | None = None) -> None:
+                motion_zoom: float | None = None, transition: float = 0.0) -> None:
     ff = need_tool("ffmpeg")
     vlist = work / "video_list.txt"
     vlist.write_text("".join(
@@ -680,10 +682,32 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
             vf += (f",zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                    f":d=1:s={_SIZE['w']}x{_SIZE['h']}:fps={fps}")
     
-    run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
-         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
-         "-t", f"{total:.3f}", str(tmp_v)],
-        "영상 프레임 합치기(1-pass)")
+    xf = max(0.0, float(transition or 0.0))
+    if xf > 0 and not motion and len(scenes) > 1:
+        # 2026-12-25 CT — 정지 컷 전환 크로스디졸브: 컷 경계 xf 초 전에 앞 컷 끝·뒷 컷 처음이 겹쳐 바뀐다(전체 길이는 그대로).
+        #   i번 컷 스틸 길이 = sc.length + xf(i>0) → xfade offset = 지금까지 누적 길이 - xf · 총 길이 = sum(sc.length)
+        xin, xparts, xacc = [], [], 0.0
+        for i, sc in enumerate(scenes):
+            xdur = sc.length + (xf if i > 0 else 0.0)
+            xin += ["-loop", "1", "-framerate", str(fps), "-t", f"{xdur:.3f}", "-i", str(sc.frame)]
+            xparts.append(f"[{i}:v]scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p,setsar=1,settb=AVTB[v{i}]")
+        xlast = "v0"
+        for i, sc in enumerate(scenes):
+            if i == 0:
+                xacc = sc.length
+                continue
+            xparts.append(f"[{xlast}][v{i}]xfade=transition=fade:duration={xf:.3f}:offset={max(0.0, xacc - xf):.3f}[x{i}]")
+            xlast = f"x{i}"
+            xacc += sc.length
+        run([ff, "-y", "-v", "error", *xin, "-filter_complex", ";".join(xparts), "-map", f"[{xlast}]",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+             "-t", f"{total:.3f}", str(tmp_v)],
+            "영상 프레임 합치기(1-pass · 크로스디졸브)")
+    else:
+        run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist),
+             "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+             "-t", f"{total:.3f}", str(tmp_v)],
+            "영상 프레임 합치기(1-pass)")
 
     have_audio = any(sc.audio for sc in scenes)
     tmp_a = work / "audio_only.m4a"
@@ -807,7 +831,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
     build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume,
-                motion=(args.motion and not args.no_motion), motion_zoom=p.motion_zoom)
+                motion=(args.motion and not args.no_motion), motion_zoom=p.motion_zoom,
+                transition=p.transition_sec)
 
     if args.lufs is not None:
         ff = need_tool("ffmpeg")
