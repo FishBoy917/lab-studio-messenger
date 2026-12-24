@@ -2214,6 +2214,310 @@ def finish_cli_changes(db, task: dict, member: str, engine_label: str, changed: 
     return "review"
 
 
+# ---------------------------------------------------------------- ⚡ Fast Path (exact-patch · 신규 파일 전문)
+# 2026-12-24 — 마크·뮤즈 합의가 끝난 카드에 들어 있는 [찾기 N]/[바꾸기 N] 블록(각각 정확히 1번 일치)
+# 또는 [새 파일 전체 내용]/[신규 파일 전문] 코드블록을 LLM(aider) 없이 Python 이 그대로 반영한다.
+# 진입 조건이 하나라도 어긋나면 변경 0건으로 기존 aider 경로에 넘긴다(fail-closed · ROGI_FASTPATH=0 킬스위치).
+FASTPATH_LABEL = "exact-patch"
+FASTPATH_MAX_PAIRS = 20
+FP_FIND_RE = re.compile(r"^\s*(?:\*\*)?\[찾기\s*(\d+)\](?:\*\*)?\s*$")
+FP_REPL_RE = re.compile(r"^\s*(?:\*\*)?\[바꾸기\s*(\d+)\](?:\*\*)?\s*$")
+FP_NEW_RE = re.compile(r"^\s*(?:\*\*)?\[(?:새 파일 전체 내용|신규 파일 전문)[^\]]*\]\s*$")
+FP_FENCE_RE = re.compile(r"^\s*(`{3,})[A-Za-z0-9_+.\-]*\s*$")
+FP_MARK_HEADS = ("[찾기", "[바꾸기", "[새 파일 전체 내용", "[신규 파일 전문")
+
+
+def _fp_block(lines: list[str], start: int) -> tuple[str, int] | None:
+    """start 다음 줄부터 코드펜스 블록 하나를 꺼낸다 — (내용, 다음 줄 인덱스), 없으면 None.
+
+    여는 펜스의 백틱 개수 N(3 이상)을 세고, 닫는 펜스는 백틱 N개 이상인 줄만 인정한다.
+    내용에 ``` 줄이 들어 있으면 카드가 ```` 4개 펜스로 감싸면 그대로 보존된다.
+    """
+    i = start
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i >= len(lines):
+        return None
+    match = FP_FENCE_RE.match(lines[i])
+    if not match:
+        return None
+    close_re = re.compile(r"^\s*`{%d,}\s*$" % len(match.group(1)))
+    i += 1
+    body: list[str] = []
+    while i < len(lines):
+        if close_re.match(lines[i]):
+            return "\n".join(body), i + 1
+        body.append(lines[i])
+        i += 1
+    return None
+
+
+def parse_fastpath(instruction: str) -> dict:
+    """카드 본문의 Fast Path 블록을 읽는다 → {"mode": "patch"|"new"|"", "pairs": [(찾기, 바꾸기)], "content", "reason"}."""
+    lines = (instruction or "").splitlines()
+    items: list[tuple[str, int, str]] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        fam, ram, nam = FP_FIND_RE.match(line), FP_REPL_RE.match(line), FP_NEW_RE.match(line)
+        if fam or ram or nam:
+            kind = "find" if fam else "repl" if ram else "new"
+            num = int((fam or ram).group(1)) if (fam or ram) else 0
+            got = _fp_block(lines, i + 1)
+            if not got:
+                return {"mode": "", "reason": f"[{kind} {num}] 코드블록 없음"}
+            items.append((kind, num, got[0]))
+            i = got[1]
+            continue
+        if FP_FENCE_RE.match(line):  # 마커가 아닌 설명용 코드블록 — 안의 마커처럼 보이는 줄은 무시하고 건너뛴다
+            got = _fp_block(lines, i)
+            i = got[1] if got else i + 1
+            continue
+        bare = line.strip().strip("*").strip()
+        if bare.startswith(FP_MARK_HEADS):
+            return {"mode": "", "reason": f"마커 형식 불명확: {bare[:40]}"}
+        i += 1
+    if not items:
+        return {"mode": "", "reason": "블록 없음"}
+    if any(kind == "new" for kind, _num, _c in items):
+        if len(items) != 1 or not items[0][2].strip():
+            return {"mode": "", "reason": "신규 파일 마커 혼재 또는 빈 블록"}
+        return {"mode": "new", "pairs": [], "content": items[0][2], "reason": ""}
+    if len(items) % 2:
+        return {"mode": "", "reason": "찾기/바꾸기 짝 불일치"}
+    if len(items) // 2 > FASTPATH_MAX_PAIRS:
+        return {"mode": "", "reason": f"찾기/바꾸기 {FASTPATH_MAX_PAIRS}쌍 초과"}
+    pairs: list[tuple[str, str]] = []
+    for k in range(0, len(items), 2):
+        (fk, fn, fc), (rk, rn, rc) = items[k], items[k + 1]
+        if fk != "find" or rk != "repl" or fn != k // 2 + 1 or rn != fn or not fc or fc == rc:
+            return {"mode": "", "reason": f"찾기/바꾸기 짝 불일치 ({fn})"}
+        pairs.append((fc, rc))
+    return {"mode": "patch", "pairs": pairs, "content": "", "reason": ""}
+
+
+def fp_apply(text: str, plan: dict) -> str:
+    """메모리에서 정확 치환 — [찾기 N]이 순서대로 정확히 1번씩 일치해야 한다(아니면 ValueError)."""
+    if plan.get("mode") == "new":
+        return plan["content"] + "\n"
+    out = text or ""
+    for n, (find, repl) in enumerate(plan.get("pairs") or [], 1):
+        count = out.count(find)
+        if count != 1:
+            raise ValueError(f"[찾기 {n}] {count}번 일치(정확히 1번이어야 함)")
+        out = out.replace(find, repl, 1)
+    return out
+
+
+def fastpath_plan(instruction: str, repo: Path, hint: dict) -> dict:
+    """Fast Path 진입 판정 — 통과면 {"ok": True, ...}, 아니면 {"ok": False, "reason"}."""
+    if not env_flag("ROGI_FASTPATH", True):
+        return {"ok": False, "reason": "ROGI_FASTPATH=0"}
+    rel = (hint or {}).get("rel") or ""
+    kind = (hint or {}).get("kind") or ""
+    target_lines = [ln for ln in (instruction or "").splitlines() if TARGET_HINT_LINE_RE.match(ln)]
+    if not rel or kind not in ("existing", "new") or len(target_lines) != 1:
+        return {"ok": False, "reason": "대상 파일 1개 확정 불가"}
+    if safe_relpath(rel) != rel or not _inside_repo(repo, rel):
+        return {"ok": False, "reason": f"허용되지 않는 경로: {rel[:60]}"}
+    parsed = parse_fastpath(instruction)
+    if not parsed.get("mode"):
+        return {"ok": False, "reason": parsed.get("reason") or "블록 없음"}
+    path = repo / rel
+    if parsed["mode"] == "new":
+        if kind != "new" or path.exists():
+            return {"ok": False, "reason": "신규 파일 상태 불일치(이미 있음)"}
+    elif kind != "existing" or not path.exists():
+        return {"ok": False, "reason": "기존 파일 상태 불일치(없음)"}
+    plan = dict(parsed)
+    plan.update(ok=True, rel=rel, kind=kind)
+    return plan
+
+
+def _fp_restore(repo: Path, rel: str, bak: Path, original: str | None) -> bool:
+    """Fast Path 쓰기 전 상태로 원복 — 신규 파일은 삭제, 기존 파일은 원본 바이트 복원 + git checkout. 성공 여부."""
+    target = repo / rel
+    try:
+        if original is None:
+            if target.exists():
+                target.unlink()
+        elif bak.exists():
+            target.write_bytes(bak.read_bytes())
+    except OSError as error:
+        log("ERROR", f"Fast Path 원복 실패 {rel}: {str(error)[:160]}")
+    if original is not None:
+        git(repo, "checkout", "--", rel)
+    try:
+        ok = (not target.exists()) if original is None else (
+            target.exists() and target.read_text(encoding="utf-8-sig", errors="replace") == original)
+    except OSError:
+        ok = False
+    log("INFO", f"Fast Path 원복 {'완료' if ok else '실패 — 백업 보존'} — {rel}")
+    return ok
+
+
+def run_exact_patch(db, task: dict, member: str, repo: Path, repo_name: str,
+                    instruction: str, title: str, state: dict) -> str | None:
+    """⚡ Fast Path 실행 — 진입 조건이 어긋나면 None(변경 0건 · 기존 aider 경로), 반영하면 결과 상태."""
+    task_id = task["id"]
+    member_name = TEAM_MEMBERS.get(member, AGENT_NAME)
+    t0 = time.time()
+    hint = target_file_hint(instruction, repo, list_repo_files(repo))
+    plan = fastpath_plan(instruction, repo, hint)
+    if not plan.get("ok"):
+        log("INFO", f"Fast Path 미진입 {task_id[:8]} — {plan.get('reason')} → 기존 경로")
+        return None
+    rel = plan["rel"]
+    path = repo / rel
+    original = path.read_text(encoding="utf-8-sig") if path.exists() else None
+    try:
+        if original is not None and len(original.encode("utf-8")) > MAX_FILE_BYTES:
+            raise ValueError(f"파일이 {MAX_FILE_BYTES} bytes 초과")
+        updated = fp_apply(original or "", plan)
+    except ValueError as error:
+        log("INFO", f"Fast Path 미진입 {task_id[:8]} — {error} → 기존 경로")
+        return None
+    if updated == (original or "") or len(updated.encode("utf-8")) > MAX_FILE_BYTES:
+        log("INFO", f"Fast Path 미진입 {task_id[:8]} — 변경 0줄 또는 크기 초과 → 기존 경로")
+        return None
+    stopped = stopped_or_none(db, task_id)
+    if stopped:
+        return "stopped"
+    # 임시 백업(원본 바이트) → 쓰기 → 구문 검증 통과 필수 → 커밋·푸시. 실패하면 즉시 원복 + on_hold.
+    bak_dir = procs_path().parent / "fastpath_backup"
+    bak = bak_dir / f"{task_id[:8]}_{Path(rel).name}.bak"
+    try:
+        bak_dir.mkdir(parents=True, exist_ok=True)
+        if original is not None:
+            bak.write_bytes(path.read_bytes())
+    except OSError as error:
+        log("WARN", f"Fast Path 백업 실패({task_id[:8]}) — {str(error)[:120]} → 기존 경로")
+        return None
+    tmpdir = Path(os.environ.get("TEMP") or "/tmp") / f"rogi_{task_id[:8]}"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    changed = [rel]
+    settled = False    # True = 커밋·푸시 완료 또는 원복 성공 → 백업 파일 삭제
+    committed = False  # True = 커밋·푸시 완료 — 뒤에서 예외가 나도 작업트리를 되돌리지 않는다
+    sha = ""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(updated, encoding="utf-8", newline="")
+        log("INFO", f"Fast Path 파일 씀 {rel} ({len(updated)}자 · {plan['mode']} · 쌍 {len(plan.get('pairs') or [])}개)")
+        problems = []
+        if not has_real_content(rel, updated):
+            problems.append(f"{rel}: 비어 있음(자리표시자만)")
+        check = verify(rel, updated, tmpdir)
+        if check != "ok":
+            problems.append(f"{rel}: {check}")
+        if problems:
+            reason = "[Fast Path] 구문 검증 실패 — " + " | ".join(problems)[:300]
+            settled = _fp_restore(repo, rel, bak, original)
+            reason += "" if settled else f" · 원복 실패 — 백업 보존: {bak}"
+            log("ERROR", f"{reason} ({task_id[:8]})")
+            set_status(db, task_id, "on_hold", {"reason": reason[:400], "safety": "fastpath_verify_failed",
+                                                "model": FASTPATH_LABEL, "repo": repo_name, "files": [rel],
+                                                "restored": settled}, from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] Fast Path({FASTPATH_LABEL}) 구문 검증을 통과하지 못해 되돌렸습니다 — "
+                    f"{problems[0][:120]}", task_id, agent_key=member)
+            return "on_hold"
+        ds_note = ""
+        marked = mark_dev_status_review(repo, task_id)
+        if marked:
+            ds_rel, ds_code, ds_text = marked
+            changed.append(ds_rel)
+            json.loads(ds_text)  # dev-status.json 도 JSON 검증 (실패하면 아래 except 가 원복·on_hold)
+            (repo / ds_rel).write_text(ds_text, encoding="utf-8", newline="")
+            ds_note = f" · {ds_code} 검수대기"
+        hits = find_truncated_files(repo)
+        if hits:
+            detail = truncation_summary(hits)
+            revert_truncated(repo, changed, hits)
+            settled = _fp_restore(repo, rel, bak, original)
+            reason = f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail}"
+            reason += "" if settled else f" · 원복 실패 — 백업 보존: {bak}"
+            log("ERROR", f"{reason} ({task_id[:8]})")
+            set_status(db, task_id, "on_hold", {"reason": reason[:400], "safety": "truncation_guard",
+                                                "lines": hits, "files": [hit["path"] for hit in hits],
+                                                "model": FASTPATH_LABEL, "repo": repo_name, "restored": settled},
+                       from_status="in_progress", agent_key=member)
+            say(db, f"[안전장치] 파일 절단 감지로 커밋 차단 — {detail} · 원복 완료 · [{member_name}] {FASTPATH_LABEL}",
+                task_id, agent_key=member)
+            return "on_hold"
+        if stopped_or_none(db, task_id):
+            revert_tree(repo, changed)
+            settled = _fp_restore(repo, rel, bak, original)
+            return "stopped"
+        message = (f"{member}({FASTPATH_LABEL}): {title[:100]}"
+                   f"\n\n{FASTPATH_LABEL} 자동 반영 · task #{task_id[:8]}")
+        ok, sha, detail = commit_and_push(repo, changed, message)
+        if not ok:
+            settled = _fp_restore(repo, rel, bak, original)
+            for extra in changed[1:]:
+                git(repo, "checkout", "--", extra)
+            reason = (f"[안전장치] 빈 커밋 차단 — {detail[len(EMPTY_COMMIT_PREFIX):]}"
+                      if detail.startswith(EMPTY_COMMIT_PREFIX) else detail[:300])
+            reason += "" if settled else f" · 원복 실패 — 백업 보존: {bak}"
+            log("ERROR", f"Fast Path 커밋·푸시 실패 {task_id[:8]}: {detail[:200]}")
+            set_status(db, task_id, "on_hold", {"reason": reason[:400], "safety": "fastpath_commit_failed",
+                                                "model": FASTPATH_LABEL, "repo": repo_name, "files": changed,
+                                                "restored": settled}, from_status="in_progress", agent_key=member)
+            say(db, f"[{member_name}] Fast Path({FASTPATH_LABEL}) 커밋·푸시에서 막혔습니다 — {detail[:140]}. "
+                    f"파일은 원래대로 되돌렸습니다.", task_id, agent_key=member)
+            return "on_hold"
+        committed = True
+        settled = True
+        summary = (f"{FASTPATH_LABEL} 정확 치환 {len(plan['pairs'])}쌍" if plan["mode"] == "patch"
+                   else f"{FASTPATH_LABEL} 신규 파일 전문")
+        set_status(db, task_id, "in_progress", {"review": "검수대기", "commit": sha, "model": FASTPATH_LABEL,
+                                                "repo": repo_name, "files": changed, "summary": summary},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[{member_name}] 개발완료({FASTPATH_LABEL}) — {title[:60]} · 커밋 {sha} · "
+                f"{', '.join(changed)}{ds_note} | 루다 검수대기(전산팀은 다음 순위로 넘어감)",
+            task_id, agent_key=member)
+        touch_agent(db, "idle", "개발 완료 · 검수 대기", agent_key=member)
+        state["last_commit"] = {"commit": sha, "files": changed, "at": now_iso(), "engine": FASTPATH_LABEL}
+        elapsed = round(time.time() - t0, 1)
+        state["last_fastpath"] = {"task": task_id[:8], "mode": plan["mode"],
+                                  "pairs": len(plan.get("pairs") or []), "sec": elapsed, "at": now_iso()}
+        log("INFO", f"개발완료·검수대기({FASTPATH_LABEL}) {task_id[:8]} → 커밋 {sha} ({', '.join(changed)}) · {elapsed}s")
+        return "review"
+    except Exception as error:  # noqa: BLE001 — 예외가 나도 쓰기 전 상태로 되돌린다(커밋 뒤에는 되돌리지 않는다)
+        if committed:
+            log("ERROR", f"Fast Path 커밋 뒤 기록 실패 {task_id[:8]}: {type(error).__name__}: {str(error)[:200]}")
+            try:
+                set_status(db, task_id, "on_hold",
+                           {"reason": f"커밋·푸시 완료({sha}) 뒤 상태 기록 실패: {type(error).__name__}: {str(error)[:160]}",
+                            "safety": "fastpath_post_commit_error", "commit": sha,
+                            "model": FASTPATH_LABEL, "repo": repo_name, "files": changed},
+                           from_status="in_progress", agent_key=member)
+                say(db, f"[{member_name}] Fast Path({FASTPATH_LABEL}) 커밋({sha})·푸시는 끝났지만 상태 기록 중 오류 — "
+                        f"{str(error)[:120]}", task_id, agent_key=member)
+            except Exception:  # noqa: BLE001
+                pass
+            return "on_hold"
+        log("ERROR", f"Fast Path 예외 {task_id[:8]}: {type(error).__name__}: {str(error)[:200]}")
+        settled = _fp_restore(repo, rel, bak, original)
+        for extra in changed[1:]:
+            git(repo, "checkout", "--", extra)
+        reason = f"Fast Path 예외: {type(error).__name__}: {str(error)[:200]}"
+        reason += "" if settled else f" · 원복 실패 — 백업 보존: {bak}"
+        set_status(db, task_id, "on_hold", {"reason": reason[:400], "safety": "fastpath_exception",
+                                            "model": FASTPATH_LABEL, "repo": repo_name, "files": changed,
+                                            "restored": settled},
+                   from_status="in_progress", agent_key=member)
+        say(db, f"[{member_name}] Fast Path({FASTPATH_LABEL}) 처리 중 오류로 되돌렸습니다 — {str(error)[:120]}",
+            task_id, agent_key=member)
+        return "on_hold"
+    finally:
+        if settled:
+            try:
+                bak.unlink()
+            except OSError:
+                pass
+        elif original is not None:
+            log("WARN", f"Fast Path 원복 실패 — 백업 보존: {bak}")
+
+
 def cli_engine_specs() -> list[tuple[str, str]]:
     """무료 CLI 엔진 순서 — 코디(프론트) OpenCode 무료 모델 → agy → gemini-cli."""
     specs: list[tuple[str, str]] = [("opencode", model) for model in opencode_models()]
@@ -2597,6 +2901,12 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     if direct_newfile:
         log("INFO", f"신규 파일 카드 OpenRouter aider 직행 {task_id[:8]} — {newfile_hint} "
                     f"({NEWFILE_DIRECT_ENV}=1·실패 시 Gemini JSON 경로로 내리지 않고 {NEWFILE_RETRY_DELAY}초 간격 재시도 {NEWFILE_MAX_RETRIES}회)")
+
+    # ⚡ Fast Path — 합의된 [찾기 N]/[바꾸기 N]·신규 파일 전문 카드는 LLM(aider) 없이 즉시 반영한다.
+    #    조건이 하나라도 어긋나면 None 을 돌려주고(변경 0건) 아래 기존 aider 경로가 그대로 이어간다.
+    fp_result = run_exact_patch(db, task, member, repo, repo_name, instruction, title, state)
+    if fp_result:
+        return fp_result
 
     # ① 임시 유료 프리랜서(Aider + OpenRouter) — 대표님 지시(2026-12-18):
     #    UI·대형파일(app.js·index.html·Rider Log) 및 기존 실패 이력이 있는 건은
