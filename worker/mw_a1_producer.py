@@ -468,6 +468,126 @@ def _news_muse_script(job: dict, payload: dict) -> dict:
     return script
 
 
+# ---------------------------------------------------------------- 2026-12-24 CN — 오늘의 한 장(가끔) 카드뉴스 대본
+# 대표님 확정(2026-12-24): 소재·대본 생성은 뮤즈 전담 — 집 서버 LLM(compose_script)으로 카드뉴스 대본을 만들지 않는다.
+CARDNEWS_TOTAL = 7                             # 표지 1 + 본문 4 + 요약 1 + 마무리 1
+CARDNEWS_TTS_MIN, CARDNEWS_TTS_MAX = 92, 124   # 공백 제외 글자 수 (4.6자/초 × 20~27초)
+CARDNEWS_BANNED_WORDS = ("무료", "0원")
+# 2026-12-24 CN(v1.2) — 확정 규격표(N3 계약 §2-7 · N3-2 _validate_cardnews 와 같은 기준)
+CARDNEWS_COVER_TITLE_MAX = 18
+CARDNEWS_COVER_SUB_MAX = 26
+CARDNEWS_HEAD_MAX = 16
+CARDNEWS_LINE_MAX = 20
+CARDNEWS_CTA_MAX = 20
+_CARDNEWS_ZERO_RE = re.compile(r"(?<![\d.,])0\s*원")     # 단독 '0원' 만 — '150원' 금액 오탐 금지
+
+
+def _cardnews_tts_chars(cardnews: dict) -> int:
+    """카드뉴스 tts 7줄의 전체 글자 수(공백 제외)."""
+    return sum(len(re.sub(r"\s+", "", str(x or ""))) for x in ((cardnews or {}).get("tts") or []))
+
+
+def _cardnews_validate(cardnews: dict, conf: dict | None = None) -> bool:
+    """오늘의 한 장 카드뉴스 대본(뮤즈 반환 JSON) 검증 — 확정 규격표(§2-7) · N3-2 _validate_cardnews 와 같은 기준.
+
+    표지 1(제목 1~18자·부제 1~26자) + 본문 4(제목 1~16자·불릿 정확히 2줄·줄당 ≤20자) + 요약 3줄(≤20자)
+    + 마무리(cta_sns.line — '저장' 정확히 1개·≤20자) + tts 7줄(공백 제외 92~124자, 마지막 줄에 질문·구독)
+    + 출처 1개 이상(name·date 둘 다 필수) + 금지어(무료·단독 0원) 없음.
+    """
+    cn = cardnews if isinstance(cardnews, dict) else {}
+    cover = cn.get("cover") if isinstance(cn.get("cover"), dict) else {}
+    cards = cn.get("cards") if isinstance(cn.get("cards"), list) else []
+    summary = cn.get("summary") if isinstance(cn.get("summary"), list) else []
+    cta = cn.get("cta_sns") if isinstance(cn.get("cta_sns"), dict) else {}
+    tts = cn.get("tts") if isinstance(cn.get("tts"), list) else []
+    sources = [x for x in (cn.get("sources") or []) if isinstance(x, dict)
+               and str(x.get("name") or "").strip() and str(x.get("date") or "").strip()]
+    cover_t = str(cover.get("title") or "").strip()
+    cover_sub = str(cover.get("sub") or "").strip()
+    if not cover_t or len(cover_t) > CARDNEWS_COVER_TITLE_MAX or not cover_sub or len(cover_sub) > CARDNEWS_COVER_SUB_MAX:
+        return False
+    if len(cards) != 4 or len(summary) != 3 or len(tts) != CARDNEWS_TOTAL or not sources:
+        return False
+    for c in cards:
+        c = c if isinstance(c, dict) else {}
+        head = str(c.get("head") or "").strip()
+        lines = [str(x).strip() for x in (c.get("lines") or []) if str(x).strip()]
+        if not head or len(head) > CARDNEWS_HEAD_MAX or len(lines) != 2 or any(len(x) > CARDNEWS_LINE_MAX for x in lines):
+            return False
+    if any(len(str(x or "").strip()) > CARDNEWS_LINE_MAX or not str(x or "").strip() for x in summary):
+        return False
+    cta_line = str(cta.get("line") or "").strip()
+    if cta_line.count("저장") != 1 or len(cta_line) > CARDNEWS_CTA_MAX:
+        return False
+    if not all(str(x or "").strip() for x in tts):
+        return False
+    if not (CARDNEWS_TTS_MIN <= _cardnews_tts_chars(cn) <= CARDNEWS_TTS_MAX):
+        return False
+    tail = str(tts[-1] or "")
+    if "구독" not in tail or not any(m in tail for m in ("?", "요?", "까?", "나요", "세요")):
+        return False
+    blob = json.dumps({"cover": cover, "cards": cards, "summary": summary, "cta_sns": cta, "tts": tts,
+                       "caption": cn.get("caption"), "title": cn.get("title")}, ensure_ascii=False)
+    if "무료" in blob or _CARDNEWS_ZERO_RE.search(blob):
+        return False
+    return True
+
+
+def _cardnews_scenes(cn: dict) -> list[dict]:
+    """카드뉴스 대본(뮤즈 JSON) → 7장면 대본(scenes). 카드 글(text)과 해설 낭독(tts)을 분리한다."""
+    cover = cn.get("cover") or {}
+    cards = [c if isinstance(c, dict) else {} for c in (cn.get("cards") or [])][:4]
+    summary = [str(x).strip() for x in (cn.get("summary") or [])][:3]
+    cta = cn.get("cta_sns") if isinstance(cn.get("cta_sns"), dict) else {}
+    tts = [str(x).strip() for x in (cn.get("tts") or [])]
+    texts = [str(cover.get("title") or "").strip()] + [str(c.get("head") or "").strip() for c in cards] \
+        + [summary[0] if summary else ""] + [str(cta.get("line") or "").strip()]
+    scenes = []
+    for i in range(CARDNEWS_TOTAL):
+        scenes.append({"text": (texts[i] if i < len(texts) else "")[:90], "tts": (tts[i] if i < len(tts) else "")[:220],
+                       "image_query": "life cardnews", "image_prompt": ""})
+    return scenes
+
+
+def _cardnews_muse_script(job: dict, payload: dict) -> dict:
+    """오늘의 한 장 카드뉴스 — 뮤즈가 준 대본 JSON 만으로 script 를 만든다(집 서버 LLM 생성 금지)."""
+    cn = payload if isinstance(payload, dict) else {}
+    if not cn.get("sources"):
+        src_n, src_d = str(job.get("news_source_name") or ""), str(job.get("news_source_date") or "")
+        if src_n:
+            cn = {**cn, "sources": [{"name": src_n, "date": src_d}]}
+    return {"title": str(cn.get("title") or job.get("topic") or "").strip()[:90], "scenes": _cardnews_scenes(cn), "cardnews": cn}
+
+
+def _cardnews_compose_blocked(job: dict, where: str = "") -> dict:
+    """오늘의 한 장 카드뉴스 대본 없음·규칙 위반 — 서버 대체 대본 없이 deterministic 실패."""
+    log("WARN", f"A1 카드뉴스 대본 차단({where}) — {job.get('channel_name') or job.get('channel')} · {str(job.get('topic') or '')[:40]}")
+    return {"ok": False, "reason": "cardnews_script_invalid", "failure_class": "deterministic",
+            "fail_cause": "cardnews_script_invalid",
+            "verdict": {"overall": "fail", "summary": "뮤즈 카드뉴스 대본이 없거나 규칙에 맞지 않아 제작하지 않습니다(cardnews_script_invalid)",
+                        "items": {}, "fatal_defects": ["cardnews_script_invalid"], "model": "precheck:cardnews_script_invalid",
+                        "duration_probe": 0},
+            "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+            "title": str(job.get("topic") or "")[:120]}
+
+
+def _cardnews_render_blocked(job: dict, bad: list | None = None, where: str = "render") -> dict:
+    """오늘의 한 장 카드뉴스 카드 렌더 실패(하한 넘침·금지어·출처 없음 등) — 대체 이미지 소싱 없이 deterministic 차단.
+
+    2026-12-24 CN(v1.2): 카드뉴스 장면은 generate_life_card(1080×1350) → 1080×1920 패드만 쓴다. 실패한 장면은
+    match='mismatch'/'none' + 빈 path 로 돌아오고 여기서 끝낸다(Commons·Pollinations·사진 풀 대체 0 · 같은 대본 재시도 무의미).
+    """
+    log("WARN", f"A1 카드뉴스 렌더 차단({where}) — {job.get('channel_name') or job.get('channel')} · {str(job.get('topic') or '')[:40]} — "
+                + ", ".join(f"#{r.get('scene')} {r.get('match')}" for r in (bad or []))[:140])
+    return {"ok": False, "reason": "cardnews_render_failed", "failure_class": "deterministic",
+            "fail_cause": "cardnews_render_failed",
+            "verdict": {"overall": "fail", "summary": "카드뉴스 카드를 그리지 못해 제작하지 않습니다(cardnews_render_failed — 대체 이미지 소싱 없음)",
+                        "items": {}, "fatal_defects": ["cardnews_render_failed"], "model": "precheck:cardnews_render_failed",
+                        "duration_probe": 0},
+            "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+            "title": str(job.get("topic") or "")[:120]}
+
+
 def _news_compose_blocked(job: dict, where: str = "") -> dict:
     """뉴스 경로 compose_script 금지(v4 확정 — 폴백 폐지): 대체 대본 대신 deterministic 실패를 돌려준다."""
     log("WARN", f"A1 뉴스 경로 compose_script 금지({where}) — {job.get('channel_name') or job.get('channel')} · {str(job.get('topic') or '')[:40]}")
@@ -1111,6 +1231,11 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             item["hide_channel"] = True      # 2026-12-24 FT — 카드 헤더가 채널명을 대신한다(영상 채널명이 카드 제목과 겹침 방지)
         if idx in _hold:            # 2026-12-21: 눈깜빡 3컷 최소 길이(1컷 3.2 · 2컷 15초 응시 · 3컷 7.2초)
             item["min_duration"] = _hold[idx]
+        if script.get("cardnews"):  # 2026-12-24 CN — 오늘의 한 장: 4:5 카드를 패드 배치 · 자막·채널명·베일 끔
+            item["crop_mode"] = "pad"
+            item["no_subtitle"] = True
+            item["hide_channel"] = True
+            item["no_veil"] = True
         scenes_out.append(item)
     product_imgs = [str(p) for p in (script.get("product_images") or []) if str(p) and Path(str(p)).exists()]
     if product_imgs and scenes_out:
@@ -1137,6 +1262,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         "lufs": conf.get("lufs"),      # 채널 LUFS 목표 (등대·벡터·눈깜빡 -16 / 쉼표·가끔 -15)
         "scenes": scenes_out,
     }
+    if script.get("cardnews"):
+        script_json["motion"] = False      # 2026-12-24 CN — 카드뉴스 7장은 정적 카드 전환(줌 모션 끔)
     if job and job.get("news_issue"):
         # 2026-12-24 N10b — 뉴스 2채널 자막 상한(등대 2줄·52px·16자 / 벡터 2줄·18자) · 카드/공식 장면이 있으면 모션 끔
         if str(conf["key"]) == "lighthouse":
@@ -1882,6 +2009,14 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         script, script_src = _news_muse_script(job, job.get("muse_prepared") or {}), "muse"
         if not script.get("scenes") or not _validate_script(script, conf=conf, news=True):
             return {**_news_compose_blocked(job, "muse"), "channel": conf["key"], "topic": topic}
+    elif conf["key"] == "gakkeum":
+        # 2026-12-24 CN — 오늘의 한 장: 소재·대본은 뮤즈 전담(job["cardnews_prepared"]). 서버 LLM 대본 생성 금지.
+        script = _cardnews_muse_script(job, job.get("cardnews_prepared") or {})
+        script_src = "muse-cardnews"
+        # 2026-12-24 CN(v1.2) — 마지막 장면 text 는 cta_sns.line('저장') 이고 구독·질문은 마지막 tts 줄에 있다
+        # → _validate_script(news=True) 로 낭독 tts 의 구독 안내를 인정한다(뉴스 경로와 같은 플래그 · found TASK-146 필수 보완 1)
+        if not _cardnews_validate(script.get("cardnews")) or not _validate_script(script, conf=conf, news=True):
+            return {**_cardnews_compose_blocked(job, "muse_cardnews"), "channel": conf["key"], "topic": topic}
     else:
         script, script_src = compose_script(job, conf, extra_hint=extra_hint)
         script = _apply_mandatory_line(script, mandatory_line)
@@ -1961,6 +2096,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
         bad = [r for r in (pre_images or []) if str(r.get("match") or "") not in ("verified", "custom_ok")]
         if bad or not pre_images:
+            if str(conf.get("key") or "") == "gakkeum" and isinstance(script.get("cardnews"), dict):
+                # 2026-12-24 CN(v1.2) — 카드뉴스 카드 렌더 실패는 대체 이미지 소싱·재시도 없이 deterministic 차단
+                return {**_cardnews_render_blocked(job, bad or pre_images or []), "channel": conf["key"], "topic": topic}
             err_bad = [r for r in (pre_images or []) if str(r.get("match") or "") == "error"]
             cause = "image_verify_error" if err_bad else "mismatch_images"
             verdict = {"overall": "fail",
@@ -2035,8 +2173,8 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                 duration = ffprobe_duration(mp4)
                 log("INFO", f"A1 렌더 재시도 {video_id[:8]} · 속도 {rate_pct:+d}% · {duration:.2f}초")
                 continue
-        if job.get("news_issue"):
-            break   # 뉴스는 뮤즈 대본 재작성(compose_script) 금지 — 말 속도 보정 1회 뒤에도 범위 밖이면 그대로 마크 검수로 넘긴다
+        if job.get("news_issue") or conf["key"] == "gakkeum":
+            break   # 뉴스·오늘의 한 장은 뮤즈 대본 재작성(compose_script) 금지 — 말 속도 보정 1회 뒤에도 범위 밖이면 그대로 마크 검수로 넘긴다
         chars = int(round(target * _char_rate(conf)))
         prev_chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or ""))) for s in (script.get("scenes") or []))
         verb = "늘려라" if duration < conf["min_s"] else "줄여라"
