@@ -1062,7 +1062,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
     elif not english and _ck_kr == "vector":
         prompt += ("\n[벡터 라이더 랩 대본·이미지 기준 — 필수]\n"
                    "- 주제 3트랙: A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰.\n"
-                   "- 전체 길이 20~25초(절대 35초 초과 금지), 전체 tts 는 공백 포함 200~260자.\n"
+                   "- 전체 길이 20~25초(절대 35초 초과 금지), 전체 tts 는 공백 제외 108~124자.\n"
                    "- 말투: 현장감 있는 동료 말투(짧고 직설, 공감 먼저).\n"
                    "- 장면 이미지는 9:16 실사 사진 · 한국 도시 거리 · 헬멧 쓴 라이더 · 한글 간판. 그림체(일러스트·만화·3D) 금지.\n"
                    "- 첫 컷(첫 이미지)에는 반드시 인물(헬멧 쓴 라이더)이 있어야 한다 — 첫 장면 image_prompt 에 헬멧 쓴 라이더 인물을 실사 사진으로 명시하라.\n")
@@ -2230,13 +2230,13 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                     "fail_cause": "no_concrete_number", "mp4": "", "video_url": "", "thumb_url": "", "duration": 0,
                     "job": job, "title": topic[:120], "script": script}
     if conf["key"] == "vector":
-        _vt_chars = sum(len(str(s.get("tts") or s.get("text") or "")) for s in (script.get("scenes") or []))
-        if _vt_chars < 200 or _vt_chars > 260:
+        _vt_chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or ""))) for s in (script.get("scenes") or []))
+        if _vt_chars < 108 or _vt_chars > 124:
             if job.get("news_issue"):
                 return {**_news_compose_blocked(job, "vector_chars"), "channel": conf["key"], "topic": topic}
             _prev_script = script
             script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
-                                                f"전체 tts 글자 수(공백 포함)가 {_vt_chars}자다. 20~25초(절대 35초 초과 금지)에 맞게 공백 포함 200~260자로 다시 맞춰라.")
+                                                f"전체 tts 글자 수(공백 제외)가 {_vt_chars}자다. 20~25초(절대 35초 초과 금지)에 맞게 공백 제외 108~124자로 다시 맞춰라.")
             script = _carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))
             job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
     if custom_pre and len(script.get("scenes") or []) != len(custom_pre):
