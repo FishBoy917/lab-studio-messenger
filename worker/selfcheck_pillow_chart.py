@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """selfcheck_pillow_chart.py — 눈깜빡 체감형 Pillow 착시 도표 생성기 자체 점검 (DB·네트워크 없음, Pillow 필요).
-활성 14종 전부 3컷(1컷 훅 0.94배 · 2컷 응시 도표 · 3컷 결과 확인 화면) 실제 이미지 생성 +
+활성 14종 전부 3컷(1컷 훅 1.0배 = 2컷과 같은 전체 응시 도표 · 2컷 응시 도표 · 3컷 결과 확인 화면) 실제 이미지 생성 +
 크기(1080×1920 JPEG) · 빈 화면 아님 · 정중앙 응시점(540,960) · 하단 자막 안전 여백(≤1300) · pick_chart 힌트/제외.
 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 """
@@ -99,8 +99,8 @@ for key in TYPES:
                     check(f"{key} {tag} red fixation at center", _close(center_px, (232, 28, 28), 40), str(center_px))
         except Exception as e:  # noqa: BLE001
             check(f"{key} {tag} open", False, str(e))
-    check(f"{key} 3 cuts distinct", ev1["sha256"] != ev2["sha256"] and ev2["sha256"] != ev3["sha256"] and ev1["sha256"] != ev3["sha256"])
-    check(f"{key} hook zoom 0.94", ev1["parameters"].get("zoom") == 0.94 and ev1["parameters"].get("fit") == "full")
+    check(f"{key} 1·2컷 같은 응시 도표 · 3컷 결과와 다름", ev1["sha256"] == ev2["sha256"] and ev2["sha256"] != ev3["sha256"])
+    check(f"{key} hook zoom 1.0", ev1["parameters"].get("zoom") == 1.0 and ev1["parameters"].get("fit") == "full")
     check(f"{key} result stage", ev3["parameters"].get("stage") == "result" and ev3["parameters"].get("cut") == 2)
     check(f"{key} fixation center", ev2["parameters"].get("fix_x") == 540 and ev2["parameters"].get("fix_y") == 960)
     check(f"{key} has result screen", callable((C.CHARTS.get(key) or {}).get("result")))
