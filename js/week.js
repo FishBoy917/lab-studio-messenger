@@ -8,7 +8,7 @@
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
-import { setTab } from './tabs.js?v=11';
+import { setTab } from './tabs.js?v=13';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const CHANNELS = [
@@ -58,6 +58,7 @@ const state = {
   planMap: new Map(),
   runMap: new Map(),
   mp4Map: new Map(),   // 2026-12-19: mp4_reviews 상태 일괄 조회(셀마다 개별 await → 표 지연 방지)
+  fmtMap: new Map(),   // 2026-12-24: mp4_reviews.format (S/L 표시용 — id → 'shorts'|'longform')
   selectedDay: 0,
   loadSeq: 0,
   emg: { date: '', hour: 0, startMin: null, saving: false },
@@ -165,6 +166,34 @@ function shortTitle(t) {
   // 2026-12-22(#76072): '(홍보)'·'(1차)' 같은 짧은 구분 괄호는 화면에 남긴다 — 그 밖의 끝 괄호만 정리.
   if (!/\((?:홍보|\d+차)\)$/.test(s)) s = s.replace(/\s*\([^)]*\)\s*$/, '').trim();
   return s.length > 26 ? s.slice(0, 25) + '…' : s;
+}
+
+/* ---------- 쇼츠(S)·롱폼(L) 형식 표기 (2026-12-24 대표님 확정) ----------
+   #week 슬롯 표시 이름: 채널 영상 슬롯(제작·긴급제작·홍보·업로드)에만 (S)/(L)을 붙인다.
+   형식은 그 슬롯에 연결된 mp4_reviews.format (없으면 기본 shorts). `(홍보)` 꼬리 앞에 넣는다. */
+const FMT_CATEGORIES = new Set(['제작', '긴급제작', '홍보', '업로드']);
+function slotReviewId(it) {
+  const d = (it.plan && it.plan.detail) || {};
+  if (d.mp4_review_id) return String(d.mp4_review_id);
+  const ev = (it.run && it.run.evidence) || {};
+  return ev.mp4_review_id ? String(ev.mp4_review_id) : '';
+}
+function slotFmtTag(it) {
+  const r = (it && it.row) || {};
+  const d = (it && it.plan && it.plan.detail) || {};
+  if (r.kind !== 'slot' || !FMT_CATEGORIES.has(r.category)) return '';
+  if (!(d.channel || d.role === 'promo' || d.role === 'mp4_pending')) return '';
+  const rid = slotReviewId(it);
+  const fmt = rid ? (state.fmtMap.get(rid) || 'shorts') : (d.format === 'longform' ? 'longform' : 'shorts');
+  return fmt === 'longform' ? 'L' : 'S';
+}
+function withFmtTag(title, tag) {
+  if (!tag) return title;
+  if (/\(홍보\)$/.test(title)) return title.replace(/\(홍보\)$/, '(' + tag + ')(홍보)');
+  return title + '(' + tag + ')';
+}
+function slotTitleText(it) {
+  return withFmtTag(shortTitle(it.row.title), slotFmtTag(it));
 }
 
 /* ---------- 초기화 ---------- */
@@ -286,11 +315,19 @@ async function loadWeek() {
       const id0 = r0 && r0.evidence && r0.evidence.mp4_review_id ? String(r0.evidence.mp4_review_id) : '';
       if (id0 && !mp4Ids.includes(id0)) mp4Ids.push(id0);
     }
+    // 2026-12-24: 대기·홍보 슬롯(detail.mp4_review_id)의 형식도 읽는다 — 표시 이름 (S)/(L)용
+    for (const p0 of state.planMap.values()) {
+      const d0 = (p0 && p0.detail) || {};
+      const id1 = d0.mp4_review_id ? String(d0.mp4_review_id) : '';
+      if (id1 && !mp4Ids.includes(id1)) mp4Ids.push(id1);
+    }
     if (mp4Ids.length) {
-      const mp4Res = await supabase.from('mp4_reviews').select('id,status').in('id', mp4Ids.slice(0, 80));
+      const mp4Res = await supabase.from('mp4_reviews').select('id,status,format').in('id', mp4Ids.slice(0, 80));
       state.mp4Map = new Map((mp4Res.data || []).map((m0) => [String(m0.id), m0.status]));
+      state.fmtMap = new Map((mp4Res.data || []).map((m0) => [String(m0.id), String(m0.format || 'shorts')]));
     } else {
       state.mp4Map = new Map();
+      state.fmtMap = new Map();
     }
     const byDate = new Map();
     for (const r of state.rpcRows) {
@@ -415,8 +452,8 @@ async function cellInner(items) {
   const chips = items.map((it) => {
     const v = slotVisual(it);
     const time = it.row.start_min != null ? '<span class="week-slot-time">' + fmtHM(it.row.start_min) + '</span> ' : '';
-    return '<div class="week-slot state-' + v.cls + '" title="' + esc(it.row.title) + '">'
-      + time + '<span class="week-slot-title">' + v.icon + ' ' + esc(shortTitle(it.row.title)) + '</span></div>';
+    return '<div class="week-slot state-' + v.cls + '" title="' + esc(slotTitleText(it)) + '">'
+      + time + '<span class="week-slot-title">' + v.icon + ' ' + esc(slotTitleText(it)) + '</span></div>';
   }).join('');
   return '<div class="week-cell-head sig-' + s.signal + '"><span class="week-cell-sig">' + sigEmoji + '</span>' + count + '</div>' + chips;
 }
@@ -546,7 +583,7 @@ function slotDetailHtml(it) {
     ? dateLabel(String(r.run_date).slice(0, 10)) + ' ' + fmtHM(r.start_min) + '~' + fmtHM(r.end_min)
     : dateLabel(String(r.run_date).slice(0, 10)) + ' 상시 (24시간)';
   parts.push('<div class="drawer-section">'
-    + '<div class="wk-d-title">' + esc(r.title) + '</div>'
+    + '<div class="wk-d-title">' + esc(slotTitleText(it)) + '</div>'
     + '<div class="wk-d-badges">'
     + '<span class="wk-badge state-' + v.cls + '">' + v.icon + ' ' + esc(v.label) + '</span>'
     + '<span class="wk-badge">' + esc(KIND_LABEL[r.kind] || r.kind) + '</span>'
