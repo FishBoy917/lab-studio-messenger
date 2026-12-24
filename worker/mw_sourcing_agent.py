@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """Lab Studio 소싱 에이전트 헬퍼 모듈 (카테고리 필터·요청 파싱·브라우저 도구·환율·키워드 생성).
 
+2026-12-24 DS(대표님 — 소싱은 뮤즈 전담): 구형 자체 소싱(run_sourcing_task·generate_keywords)은
+캐비넷 모드에서 호출 0인 구형 잔재다(다시 붙이지 않는다). 지금 살아 있는 사용처는
+mw_cabinet.recheck_price_stock → browser_tool 하나뿐이다(가격·품절 재확인).
+
 주요 기능:
 - category_ok: 채널별 카테고리 필터링
 - parse_request: 소싱 태스크 요청 파싱
@@ -562,7 +566,6 @@ def run_sourcing_task(db, task, agent_key="moa"):
 
     counts = {"total": 0, "naver": 0, "itemscout": 0, "1688": 0, "domeggook": 0, "aliexpress": 0, "temu": 0}
     blocked, needs_login, notes, saved = [], [], [], []
-    pre_source_rerun = None
 
     for ch in channels:
         cats = list(categories_from_settings(db).get(ch) or [])
@@ -825,15 +828,6 @@ def run_sourcing_task(db, task, agent_key="moa"):
                 blocked.append({"keyword": kw, "title": product.get("title"),
                                 "reason": "upsert_failed: " + ",".join(r.get("missing") or [])})
 
-    if (saved and (req.get("source") == "pre-source-2100" or "[소싱 보완]" in title)):
-        try:
-            from mw_routine_handlers import handle_pre_source
-            now = datetime.now(KST)
-            rr = handle_pre_source({"db": db, "now": now, "run_date": now.date()})
-            pre_source_rerun = {"status": rr.get("status"), "note": rr.get("note")}
-        except Exception as e:
-            pre_source_rerun = {"error": str(e)[:200]}
-
     from mw_messages import insert_reply, touch_agent
     from mw_task_report import set_task_status_event
 
@@ -855,7 +849,6 @@ def run_sourcing_task(db, task, agent_key="moa"):
         "saved": saved,
         "blocked": blocked,
         "needs_login": sorted(set(needs_login)),
-        "pre_source_rerun": pre_source_rerun,
     }
     status = "completed" if saved else "on_hold"
     set_task_status_event(db, task_id, status, details, "moa")
