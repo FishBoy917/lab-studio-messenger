@@ -110,7 +110,8 @@ def test_3_download_images_alie_original_two():
         with patch.object(C, "__file__", str(fake_file)):
             res = C.download_images(row, fetch=fake_fetch)
     ok = (res.get("ok") is True and len(res.get("paths") or []) == 2
-          and res.get("rel") == ["hub-img/cab-pid12345-1.jpg", "hub-img/cab-pid12345-2.jpg"]
+          and res.get("rel") == ["hub-img/cab-pid12345000000000000000000000000-1.jpg",
+                                 "hub-img/cab-pid12345000000000000000000000000-2.jpg"]
           and bool(seen) and seen[0] == CLEAN_A)
     check("download_images 알리 원본 2장", ok,
           f"ok={res.get('ok')} rel={res.get('rel')} seen0={seen[:1]} reason={res.get('reason')}")
