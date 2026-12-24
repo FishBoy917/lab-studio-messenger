@@ -1115,6 +1115,9 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             script_json["sub_max_chars"] = 18
         if any(str((sh or {}).get("shot") or "") in ("card", "official") for sh in (script.get("scene_shots") or [])):
             script_json["motion"] = False
+    if str(conf.get("key")) == "nyunkkambbak":
+        # 2026-12-24 NM — 눈깜빡 착시 응시 흔들림 고정: 3컷 모두 줌 모션을 끈다(--no-motion). 응시 구간이 움직이면 착시가 깨진다.
+        script_json["motion"] = False
     _cfmt = (conf.get("comma_format") or {}) if conf["key"] in COMMA_FORMAT_CHANNELS else {}
     if _cfmt:
         script_json["style"] = _cfmt.get("style") or "comma"
