@@ -920,18 +920,13 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
 
     return result
 
-def _affiliate_switch_on() -> bool:
-    """2026-12-24 AL: mw_affiliate_link 없이 읽는 최소 스위치 판정 — AFFILIATE_*_MODE 가 browser|api 인가.
-    v1.3(뮤즈 TASK-123): 스위치 ON 인데 모듈 로드에 실패하면 원본 비제휴 URL 로 내보내지 않도록(출고 보류) 쓰인다."""
-    for key in ("AFFILIATE_LINK_MODE", "AFFILIATE_ALIEXPRESS_MODE", "AFFILIATE_COUPANG_MODE"):
-        if str(os.environ.get(key, "") or "").strip().lower() in ("browser", "api"):
-            return True
-    return False
+# 2026-12-24 AL(발급 시점 이동): 제휴 링크 발급은 출고(checkout)에서 하지 않는다 — 업로드 직전(mw_upload.ensure_affiliate_link).
+#   출고는 원본 판매처 주소만 fields["link"] 로 넘기고, 발급 실패로 인한 출고 보류(link_deferred)는 생기지 않는다.
 
 # P1-1c additions start here
 _CHECKOUT_LOCK = threading.RLock()
 
-def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6, link_fn=None) -> dict:
+def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6) -> dict:
     """Check out a product from the cabinet with thread-safe locking.
     
     Args:
@@ -941,7 +936,6 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
         fetch: Optional image download function (url) -> bytes
         exclude_page_ids: List of page IDs to exclude
         max_tries: Maximum number of candidates to try
-        link_fn: Optional affiliate-link resolver (url, channel=) -> dict (기본 mw_affiliate_link.resolve)
         
     Returns:
         dict: {
@@ -950,7 +944,7 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
             "row": dict|None,     # Selected row if ok
             "rejected": list,     # List of rejected candidates (영구 탈락 — 상태 '탈락' 기록)
             "deferred": list,     # List of transient-deferred candidates (상태 '대기' 유지 — 다음 실행 재시도)
-            "link_deferred": list, # 2026-12-24 AL: 제휴 링크 발급 실패로 보류된 후보(재입고 요청 대상 아님)
+            "link_deferred": list, # 2026-12-24 AL: 항상 빈 목록 — 발급 시점 이동으로 출고 보류 없음(호환용 필드)
             "reason": str,        # Failure reason if not ok
             "failure_class": str  # "transient" or "permanent"
         }
@@ -958,7 +952,7 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
     today = today or datetime.date.today().isoformat()
     rejected = []
     deferred = []
-    link_deferred = []   # 2026-12-24 AL: 제휴 링크 발급 실패로 보류(원본 비제휴 URL 게시 금지)
+    link_deferred = []   # 2026-12-24 AL: 발급 시점 이동으로 항상 빈 목록(호환용 — 아래 분기들은 그대로 동작)
     result = None
 
     def _done(res):
@@ -975,21 +969,9 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
         with _CHECKOUT_LOCK:
             dups = recent_duplicates(today)
             exclude = set(exclude_page_ids or [])
-            # 2026-12-24 AL: 제휴 기준 + 자동 발급 스위치 ON 일 때만 판매처 주소를 제휴 추적 링크로 바꾼다
-            #   v1.3(뮤즈 TASK-123): 스위치 판정은 모듈 없이도 읽는다 — 스위치 ON 인데 모듈을 못 불러오면
-            #   원본 링크로 내보내지 않고 출고 보류한다(현행 유지로 통과시키지 않는다).
-            aff_enabled = False
-            _resolve_affiliate = None
-            _is_affiliate_url = None
-            if commerce_mode() == "affiliate" and _affiliate_switch_on():
-                try:
-                    from mw_affiliate_link import affiliate_link_enabled, is_affiliate_link, resolve as _resolve_affiliate
-                    _is_affiliate_url = is_affiliate_link
-                    aff_enabled = bool(affiliate_link_enabled())
-                except Exception as error:  # noqa: BLE001 - 스위치 ON + 모듈 없음 = 출고 보류
-                    print(f"WARN: mw_affiliate_link 로드 실패 — 스위치 ON 상태라 출고 보류: {type(error).__name__}: {str(error)[:120]}")
-                    aff_enabled = True
-            
+            # 2026-12-24 AL(발급 시점 이동): 출고 시점에는 제휴 링크를 발급하지 않는다 — 원본 판매처 주소(link)만 보존한다.
+            #   발급은 승인 통과 뒤 업로드 직전(mw_upload.ensure_affiliate_link)에서 한 번만 한다.
+
             for _ in range(max_tries):
                 try:
                     row = pick_ready(channel, today, dups=dups, exclude_ids=exclude)
@@ -1069,33 +1051,6 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                                          "link": row.get("link") or "", "reason": img_result["reason"]})
                         continue
                 
-                # 2026-12-24 AL: 제휴 링크 자동 변환 — 판매처 원본 주소 → 제휴 추적 링크(s.click·link.coupang.com).
-                #   실패하면 원본 비제휴 URL로 내보내지 않는다 — 상태 '대기' 유지 + 출고 보류(다음 실행 재시도).
-                if aff_enabled:
-                    resolver = link_fn or _resolve_affiliate
-                    if resolver is None:
-                        aff = {"ok": False, "reason": "module_load_failed"}
-                    elif not callable(resolver):
-                        aff = {"ok": False, "reason": "resolver_not_callable"}
-                    else:
-                        try:
-                            aff = resolver(str(row.get("link") or ""), channel=str(row.get("channel") or ""))
-                        except Exception as error:  # noqa: BLE001
-                            aff = {"ok": False, "reason": "resolver_error:" + type(error).__name__}
-                    if not isinstance(aff, dict):
-                        aff = {"ok": False, "reason": "resolver_bad_result"}
-                    link_out = str(aff.get("affiliate_url") or "").strip()
-                    valid = bool(aff.get("ok") and link_out and _is_affiliate_url is not None and _is_affiliate_url(link_out))
-                    if valid:
-                        row = {**row, "link": link_out}
-                    else:
-                        why = str(aff.get("reason") or ("invalid_affiliate_url" if aff.get("ok") else "unknown"))
-                        reason = "제휴 링크 발급 실패 — " + why
-                        link_deferred.append({"page_id": row["page_id"], "title": row.get("title") or "",
-                                              "link": row.get("link") or "", "stage": "affiliate", "reason": reason})
-                        print(f"WARN: 캐비넷 출고 보류 — {row.get('title') or row['page_id']} · affiliate · {reason[:120]}")
-                        continue
-                
                 # Convert to job fields
                 fields = row_to_job_fields(row, img_result["paths"])
                 result = {
@@ -1118,7 +1073,7 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                 break
             
             else:                 # max_tries 전부 시도(전부 탈락·보류) 또는 후보 없음 → break 없이 끝남
-                if deferred or link_deferred:          # 시도 상한(기본 6건)까지 모두 일시 오류·링크 발급 실패로 보류 → 다음 실행에서 재시도
+                if deferred or link_deferred:          # 시도 상한(기본 6건)까지 모두 일시 오류로 보류 → 다음 실행에서 재시도
                     result = {
                         "ok": False,
                         "reason": "transient",
