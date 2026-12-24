@@ -8,7 +8,7 @@
 import { supabase, kstDayStartIso } from './core.js';
 
 const CHANNEL_NAMES = {
-  gakkeum: '가끔,상추', vector: '벡터 라이더 랩', lighthouse: '등대지기',
+  gakkeum: '오늘의 한 장', vector: '벡터 라이더 랩', lighthouse: '등대지기',
   comma: '쉼표의자리', nyunkkambbak: '눈깜빡', commafinds: '쉼표 직구템'
 };
 const STATUS_META = {
