@@ -4,9 +4,9 @@
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
 import { setLive, subscribe, refreshAll } from './data.js?v=65';
-import { setTab } from './tabs.js?v=13';
+import { setTab } from './tabs.js?v=14';
 import { loadIotCommands } from './iot-controls.js?v=4';
-import { startNotify, stopNotify } from './notify.js?v=1';
+import { startNotify, stopNotify } from './notify.js?v=2';
 
 /* ---------- 로그인 ---------- */
 const EMAIL_COOLDOWN_SEC = 60;
