@@ -313,13 +313,24 @@ def _run_approved(db) -> int:
             )
             row2 = {**row, "upload_status": res.get("mode"), "upload_video_id": res.get("video_id")}
             promo = promo_followup(db, row2, res)
+            # 2026-12-25 SHP — 업로드 성공(uploaded) + 제휴 추적 링크면 자체 허브(commerce_products) 자동 등록(slug upsert)
+            hub = {"ok": False, "slug": ""}
+            try:
+                from mw_hub_register import register_hub_product
+                hub = register_hub_product(db, row2, res)
+            except Exception as error:  # noqa: BLE001 - 허브 등록 실패가 업로드·홍보 후속을 되돌리지 않는다
+                log("WARN", f"P2 자체 허브 등록 건너뜀 {rid[:8]}: {type(error).__name__}: {str(error)[:120]}")
             db.q(
                 "update public.mp4_reviews set promo_task_id = " + (lit(promo["task_id"]) + "::uuid" if promo.get("task_id") else "null")
-                + ", promoted_at = now(), followup_state = 'promo_done', updated_at = now() where id = " + lit(rid) + "::uuid"
+                + ", promoted_at = now(), followup_state = 'promo_done', updated_at = now()"
+                + (", meta = coalesce(meta, '{}'::jsonb) || " + _jsonb({"hub": {"slug": hub.get("slug") or "", "ok": bool(hub.get("ok"))}})
+                   if hub.get("slug") else "")
+                + " where id = " + lit(rid) + "::uuid"
             )
             log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')})"
                         + (f" · 예약공개 {res.get('publish_at')}" if res.get("publish_at") else "")
-                        + f" → 홍보 후속 task #{str(promo.get('task_id'))[:8]}")
+                        + f" → 홍보 후속 task #{str(promo.get('task_id'))[:8]}"
+                        + (f" · 자체 허브 {hub.get('slug')}" if hub.get("ok") else ""))
         except Exception as error:  # noqa: BLE001
             log("ERROR", f"P2 승인 후속 실패 {rid[:8]}: {type(error).__name__}: {str(error)[:200]}")
             db.q(
