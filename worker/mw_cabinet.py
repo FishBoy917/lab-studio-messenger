@@ -27,7 +27,9 @@ PRICE_TOLERANCE_PCT = 10
 MIN_MARGIN_PCT = 25        # 재확인 가격 기준 마진율이 이 아래면 탈락
 STOCK_OUT_MARKERS = ("품절", "판매 종료", "판매종료", "판매 중지", "판매중지", "일시 품절", "out of stock", "sold out")
 # 단 "품절 임박"은 제외(오탐 방지)
-_URL_RE = re.compile(r"""https?://[^\s<>"']+""")   # URL 추출 안전 정규식 — `r"..."` 안에 `"`를 쓰지 않는다
+# 2026-12-24 AL-3: 마크다운 링크 `[https://…png](https://…png)`에서 `](…)`까지 붙어 URL이 깨지던 문제 수정
+#  — URL 끝을 닫는 `)`·`]`·인용부호·공백에서 끊는다(`_URL_RE` 하나로 계속 통일 — 따옴표 규약 유지).
+_URL_RE = re.compile(r"""https?://[^\s<>"')\]]+""")   # URL 추출 안전 정규식 — `r"..."` 안에 `"`를 쓰지 않는다
 
 def cabinet_mode() -> bool:
     """CABINET_MODE 미설정=False. `1/true/yes/on`만 True"""
@@ -86,7 +88,8 @@ def _urls_from_rich(prop) -> list[str]:
         
         for source in [item_text, href]:
             for url in _URL_RE.findall(source or ""):
-                if url not in urls:
+                url = url.rstrip(".,;:!?")     # 2026-12-24 AL-3: 문장 끝 문장부호 제거
+                if url and url not in urls:
                     urls.add(url)
                     result.append(url)
     return result
