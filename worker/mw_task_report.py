@@ -219,23 +219,9 @@ def format_task_report_message(task: dict, agent_name: str, text: str, model: st
 
 
 def process_claimed_task(db: DB, task: dict, agent_key: str) -> None:
-    """이미 in_progress 로 잡은 지시 1건 — 조사 보고서 생성 → 메신저 보고 → completed."""
-    if agent_key == "moa":
-        from mw_sourcing_agent import is_sourcing_task, run_sourcing_task
-        if is_sourcing_task(task):
-            from mw_cabinet import cabinet_mode
-            if cabinet_mode():
-                # 자체 소싱 비활성 — 태스크를 on_hold 로 남기고 조사 보고로 넘기지 않는다
-                task_id = str(task.get("id") or "")
-                try:
-                    set_task_status_event(db, task_id, "on_hold", {
-                        "source": "messenger_worker", "mode": "task_poll", "agent_key": agent_key,
-                        "reason": "cabinet_mode — 자체 소싱 비활성(캐비넷 출고 사용)"}, agent_key)
-                    touch_agent(db, agent_key, "idle", "자체 소싱 비활성(캐비넷 모드)")
-                except Exception as error:  # noqa: BLE001
-                    log("WARN", f"자체 소싱 비활성 처리 실패 {task_id[:8]}: {str(error)[:140]}")
-                return
-            return run_sourcing_task(db, task, agent_key)
+    """이미 in_progress 로 잡은 지시 1건 — 조사 보고서 생성 → 메신저 보고 → completed.
+    2026-12-24 DS(대표님 — 소싱은 뮤즈 전담): 구형 소싱 태스크 분기([SOURCING_TASK] → run_sourcing_task) 제거 —
+    어느 직원이든 조사 보고 경로 하나로 돈다."""
     task_id = str(task.get("id") or "")
     agent_name = AGENTS[agent_key]["name"]
     title = (task.get("title") or "").strip()
