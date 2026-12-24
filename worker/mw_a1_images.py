@@ -691,18 +691,27 @@ def _news_card_image(script, conf, sc, out: Path, src_name: str, src_date: str, 
         _log(log_fn, "WARN", f"A1 뉴스 카드 생성 실패: {str(err)[:140]}")
         return {"path": "", "source": "chart", "match": "mismatch"}
 
-def _news_scene_card_facts(sc, card_facts, i: int) -> list[str]:
-    """card_only 카드 불릿 — ① 그 장면 대본 text 줄(≤2) ② 남은 자리(최대 3불릿)는 card_facts 를 i번째부터 순환하며 중복 아니면 채움."""
-    lines = [ln.strip() for ln in str((sc or {}).get("text") or "").split("\n") if ln.strip()][:2]
-    facts = list(lines)
+def _news_scene_card_facts(sc, card_facts, i: int, used: set | None = None) -> list[str]:
+    """card_only 카드 불릿 — ① 그 장면 대본 text 줄(≤2) ② card_facts[장면 번호] 1줄(+남은 자리 보충)
+    2026-12-24 N3 — 카드 간 교차 중복 0: used(앞 카드에서 이미 쓴 불릿)에 있는 줄은 건너뛴다."""
+    used = used if isinstance(used, set) else set()
+    norm = lambda x: " ".join(str(x or "").split())
+    facts: list[str] = []
+    for ln in [ln.strip() for ln in str((sc or {}).get("text") or "").split("\n") if ln.strip()][:2]:
+        if norm(ln) in used or ln in facts:
+            continue
+        facts.append(ln)
+        used.add(norm(ln))
     cf = [str(x).strip() for x in (card_facts or []) if str(x).strip()]
     if cf:
-        k = i % len(cf)
+        k = i % len(cf)          # card_facts = 장면 수면 그 장면 몫(i) · 아니면 순환
         for f in cf[k:] + cf[:k]:
             if len(facts) >= 3:
                 break
-            if f not in facts:
-                facts.append(f)
+            if f in facts or norm(f) in used:
+                continue
+            facts.append(f)
+            used.add(norm(f))
     if not facts:
         facts = [str((sc or {}).get("text") or (sc or {}).get("tts") or "")[:28]]
     return [f[:56] for f in facts[:3]]
@@ -729,6 +738,7 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
     total_scenes = max(1, len(scenes))
     outdir.mkdir(parents=True, exist_ok=True)
     results, assigned, used_tags = [], {}, set()
+    _used_bullets: set = set()      # 2026-12-24 N3 — 카드 간 교차 중복 0(앞 카드 불릿 기억)
     for i, sc in enumerate(scenes):
         sh = shots[i] if i < len(shots) and isinstance(shots[i], dict) else {}
         shot = str(sh.get("shot") or "person")
@@ -744,7 +754,7 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
                     results.append(rec)
                     continue
             rec.update(_news_card_image(script, conf, sc, out, src_name, src_date,
-                                        _news_scene_card_facts(sc, card_facts, i), i + 1, total_scenes, log_fn))
+                                        _news_scene_card_facts(sc, card_facts, i, _used_bullets), i + 1, total_scenes, log_fn))
             results.append(rec)
             _log(log_fn, "INFO", f"A1 뉴스 카드 이미지 {video_id[:8]} #{i + 1} ← news_infographic(card_only {i + 1}/{total_scenes})")
             continue
