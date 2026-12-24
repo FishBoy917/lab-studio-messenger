@@ -112,8 +112,14 @@ PINNED_PERSONA = (
     "(지시에 준 대가성 고지 문구를 글자 그대로 한 줄 넣는다 — 다른 플랫폼 문구로 바꾸지 않는다). "
     "4) 정보성 채널은 공감·구독 유도 톤으로 쓴다. "
     "5) 링크 주소는 쓰지 않는다(링크는 시스템이 붙인다). 6) 400자 이내. "
-    "7) 결과는 고정댓글 본문 하나만 출력한다(설명·따옴표·코드블록 없이)."
+    "7) 결과는 고정댓글 본문 하나만 출력한다(설명·따옴표·코드블록 없이). "
+    "8) 원산지는 지시에 준 값만 쓰고, 없으면 원산지 문구를 만들지 않는다('원산지는 별도 표기되지 않았습니다'·'원산지 미표시' 같은 문구 금지)."
 )
+
+# 2026-12-25 SHP — 원산지 정보가 없는 상품에서 모델이 '원산지 미표기' 문구를 지어내면 템플릿으로 폴백한다.
+ORIGIN_MISSING_PHRASES = ("별도 표기되지 않", "원산지가 별도", "원산지 미표시", "원산지 미표기",
+                          "원산지는 표기되지", "원산지 정보 없음", "원산지 상단 미",
+                          "원산지 미상", "원산지 확인되지", "원산지가 확인되지", "원산지 정보가 없")
 
 
 def pinned_channel_kind(channel: str, shop23: bool = False, resale: bool = False) -> str:
@@ -144,6 +150,12 @@ def build_pinned_prompt(data: dict) -> str:
     link = str(data.get("link") or "").strip()
     if link:
         lines.append(f"참고 링크(본문에 쓰지 말고 시스템이 붙임): {link}")
+    # 2026-12-25 SHP — 원산지(고시 정보): 있으면 그 값만 쓰게 하고, 없으면 원산지 문구 자체를 금지한다
+    origin = str(data.get("origin") or "").strip()
+    if origin:
+        lines.append(f"원산지(고시 정보): {origin} — 이 값만 쓰세요(다른 나라로 바꾸지 마세요).")
+    elif kind in ("shopping", "shop23", "resale"):
+        lines.append("원산지 정보 없음 — 원산지를 언급하지 마세요. '원산지는 별도 표기되지 않았습니다' 같은 문구도 쓰지 마세요.")
     hint = str((conf.get("pinned") or {}).get("comment_prompt") or "").strip()
     if kind == "english":
         lines.append(hint or "Write in English only. No Korean characters at all.")
@@ -186,6 +198,8 @@ def generate_pinned_comment(data: dict, template: str) -> dict:
         return _fallback("영어 채널에 한글 포함")
     if kind in ("shopping", "shop23") and not ("수수료" in text and any(w in text for w in ("쿠팡", "파트너스", "어필리에이트", "제휴"))):
         return _fallback("쇼핑 대가성 문구 누락")   # 2026-12-24 CF: '수수료' + 제휴 표현이 함께 있어야 통과
+    if not str(data.get("origin") or "").strip() and any(p in text for p in ORIGIN_MISSING_PHRASES):
+        return _fallback("원산지 정보 없는 상품에 원산지 미표기 문구 생성")   # 2026-12-25 SHP — 추측 문구 차단
     link = str(data.get("link") or "").strip()
     if link and link not in text:
         text = (text + "\n" + link)[:500]
