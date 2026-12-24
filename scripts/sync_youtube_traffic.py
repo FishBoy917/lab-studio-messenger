@@ -41,7 +41,7 @@ SUPABASE_KEY = os.getenv("LAB_MESSENGER_SUPABASE_KEY", "sb_publishable_C-tvYUG7d
 
 # 화면 카드 순서 그대로 — key 는 app.js 가 쓰는 채널 식별자
 CHANNELS = [
-    {"key": "gakkeum", "name": "가끔,상추", "handle": "@가끔상추"},
+    {"key": "gakkeum", "name": "오늘의 한 장", "handle": "@오늘의_한장"},
     {"key": "vector", "name": "벡터 라이더 랩", "handle": "@VectorRider3"},
     {"key": "lighthouse", "name": "등대지기", "handle": "@등대지기-c4m"},
     {"key": "comma", "name": "쉼표의자리", "handle": "@쉼표의자리"},
