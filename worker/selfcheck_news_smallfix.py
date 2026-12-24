@@ -65,7 +65,8 @@ check("8 길이 보정 hint 뒤 carry 배선(길이 보정 재합성)",
       "script, script_src = compose_script(job, conf, extra_hint=hint)" in _psrc
       and "_carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))\n        if conf[\"key\"] == \"nyunkkambbak\"" in _psrc)
 check("9 news_issue 경로 compose_script 금지 유지(길이 보정 break)",
-      'if job.get("news_issue"):\n            break' in _psrc)
+      'if job.get("news_issue"):\n            break' in _psrc
+      or 'if job.get("news_issue") or conf["key"] == "gakkeum":\n            break' in _psrc)   # 2026-12-24 N3 — CN-6(gakkeum 분기) 정렬 대비
 check("10 _carry_script_meta 정의 위치(렌더 섹션 앞)",
       P.__file__.endswith("mw_a1_producer.py") and inspect.getsourcefile(P._carry_script_meta).endswith("mw_a1_producer.py"))
 
@@ -74,7 +75,7 @@ _lh = C.get_channel("lighthouse")
 _lh_rate = P._char_rate(_lh)
 _lh_min = int(round(float(_lh["min_s"]) * _lh_rate))
 _lh_max = int(round(float(_lh["max_s"]) * _lh_rate))
-_lh_tgt = int(round((float(_lh["min_s"]) + float(_lh["max_s"])) / 2 * _lh_rate))
+_lh_tgt = int(round(int(round((float(_lh["min_s"]) + float(_lh["max_s"])) / 2)) * _lh_rate))
 _lh_script = {
     "title": "노인 소득 10년 새 79% 늘었다, 공적연금이 자녀 용돈을 대신",
     "scenes": [
@@ -102,12 +103,14 @@ finally:
     G.call_gemini = _orig_call
 _lp = _captured[0] if _captured else ""
 check("11 등대 대본 LLM 호출 성공(모의)", bool(_s.get("scenes")) and str(_src).startswith("gemini:"), str(_src))
-check("12 등대 프롬프트: 장면 6~8개·8개 초과 금지", "장면은 6~8개(8개 초과 금지)" in _lp)
+check("12 등대 프롬프트: 장면 5~6개·6개 초과 금지", "장면은 5~6개(6개 초과 금지)" in _lp)
 check("13 등대 프롬프트: 목표 글자수 범위(최소~최대·목표)",
       f"{_lh_min}~{_lh_max}자(목표 {_lh_tgt}자)" in _lp, f"min={_lh_min} max={_lh_max} tgt={_lh_tgt}")
-check("14 등대 프롬프트: 공통 '3~5장면·40자' 상한보다 우선 명시",
-      "장면 3~5개·tts 40자 이내'보다 이 분량 기준이 우선한다" in _lp)
-check("15 등대 프롬프트: 최소 글자수 미달 시 폐기 경고", f"전체가 {_lh_min}자보다 짧으면 50초에 못 미쳐" in _lp)
+check("14 등대 프롬프트: 자동 계산 목표가 가이드보다 우선 명시",
+      "자동 계산 목표 글자수(이 범위)가 위 공통 조건의 '장면 3~5개·tts 40자 이내'와 이 가이드보다 우선한다" in _lp)
+check("15 등대 프롬프트: 최소 글자수 미달 시 폐기 경고", f"전체가 {_lh_min}자보다 짧으면 {_lh['min_s']}초에 못 미쳐" in _lp)
+check("15b 등대 프롬프트: 3초 손익 훅·숫자 ≤2·16자 자막·행동 1줄", all(x in _lp for x in ("첫 3초는 시청자 상황·손익", "숫자는 2개까지", "자막 한 줄 16자 이하", "실익·행동 1줄")))
+check("14b 등대 프롬프트: 자동 계산 목표 우선 문구", "자동 계산 목표 글자수(이 범위)가 위 공통 조건의 '장면 3~5개·tts 40자 이내'와 이 가이드보다 우선한다" in _lp)
 check("16 등대 프롬프트: 기존 기준 유지", all(x in _lp for x in ("등대지기 대본·이미지 기준", "다정한 해요체", "기사·공식 발표 본문에 명시된 숫자 외의")))
 _vec = C.get_channel("vector")
 _vscript = {"title": "배달 수수료 상한제 무산", "scenes": [
@@ -176,6 +179,14 @@ check("38 장면 수가 바뀐 재합성에도 scene_shots 는 따라오지 않�
                                                 {"scenes": [{"text": "a"}, {"text": "b"}]}))
 check("39 메타 보존: 원본에 있던 scene_shots 는 새 대본에 새로 생기지 않고 news_source 만 보존",
       set(P._carry_script_meta({"scene_shots": [{"shot": "card"}], "news_source": _ns}, {}).keys()) == {"news_source"})
+# 2026-12-24 N3 — 오늘의 한 장 카드뉴스 잡이 CN-6 없이 compose_script 로 새지 않게 deterministic 차단
+_gk = P._gakkeum_cardnews_blocked({"cardnews_prepared": {"x": 1}, "topic": "t"}, C.get_channel("gakkeum"))
+_has_cn6 = "_cardnews_muse_script" in vars(P)
+check("40 gakkeum 카드뉴스 가드: CN-6 없으면 deterministic 차단(muse_script_invalid) · 있으면 CN-6 분기로 통과",
+      (isinstance(_gk, dict) and _gk.get("reason") == "muse_script_invalid" and _gk.get("failure_class") == "deterministic") if not _has_cn6 else _gk is None)
+check("40b gakkeum 카드뉴스 가드: 다른 채널·일반 gakkeum(대본 없음)은 None",
+      P._gakkeum_cardnews_blocked({"cardnews_prepared": {"x": 1}}, C.get_channel("lighthouse")) is None
+      and P._gakkeum_cardnews_blocked({"topic": "일반"}, C.get_channel("gakkeum")) is None)
 
 print(f"SELFCHECK {'OK' if not fails else 'FAIL'} {len(CHECKED) - len(fails)}/{len(CHECKED)}")
 if fails:
