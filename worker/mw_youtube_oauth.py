@@ -5,7 +5,7 @@ P2 승인본 업로드(mw_upload.py)의 live 경로가 쓴다. 추가 패키지 
 비밀값(토큰·시크릿)은 로그·DB·메시지·예외문에 절대 남기지 않는다.
 
 계정 매핑 (메모리 기준 6채널 소유 계정 2개)
-  fishboy917@gmail.com         → lighthouse(등대지기) · vector(벡터 라이더 랩) · comma(쉼표의자리) · gakkeum(가끔,상추)
+  fishboy917@gmail.com         → lighthouse(등대지기) · vector(벡터 라이더 랩) · comma(쉼표의자리) · gakkeum(오늘의 한 장)
   lighthouse.brother@gmail.com → nyunkkambbak(눈깜빡) · commafinds(쉼표 직구템)
 
 자격 증명 두 가지 방식(둘 다 지원, 환경변수가 파일보다 우선)
