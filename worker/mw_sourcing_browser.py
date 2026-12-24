@@ -771,6 +771,120 @@ def aliexpress_search(ctx, params, deadline):
             pass
 
 
+# ---------------------------------------------------------------- 2026-12-25 SHP: 알리 판매가 파싱 (원가·미선택 옵션가 오탐 수정)
+#  2026-12-25 실측(ko.aliexpress.com):
+#   · Ortizan 스피커: 본문 첫 통화가 '원가 ₩67,500'(줄그은 원가) → 매출가 ₩32,400 대신 67,500 을 읽어 탈락.
+#   · UGREEN 마우스: '원가 ₩38,777' → 매출가 ₩22,922 대신 38,777 을 읽어 탈락.
+#   · 로코렌 파워뱅크: SKU '배터리 용량(mAh)' 기본 선택이 5000mAh → 10000mAh(34,336원) 행인데 5000mAh 원가 23,830 을 읽어 탈락.
+#  해법: ① 현재가 전용 요소([class*="price-kr--current--"])에서 읽는다 ② 원가·'할인됨' 줄은 판매가로 읽지 않는다
+#        ③ option_tokens(캐비넷 제목·상세의 용량·사이즈 토큰)가 현재 선택 SKU와 다르면 그 옵션을 클릭한 뒤 다시 읽는다.
+ALI_PRICE_JS = """() => {
+  const txt = (el) => String((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, ' ').trim();
+  const q = (sels) => { for (const s of sels) { const els = [...document.querySelectorAll(s)].map(txt).filter(Boolean); if (els.length) return els; } return []; };
+  const selected = [...document.querySelectorAll('[class*="sku-item--selected"]')].map(e => (e.getAttribute('title') || txt(e))).filter(Boolean);
+  const skus = [...document.querySelectorAll('[class*="sku-item--text"], [class*="sku-item"] [title]')].map(e => (e.getAttribute('title') || txt(e))).filter(Boolean).slice(0, 80);
+  return {
+    current: q(['[class*="price-kr--current--"]', '[class*="price--current--"]', '[class*="currentPrice"]', '[class*="price--currentPriceText"]']),
+    origin: q(['[class*="price-kr--originWrap"]', '[class*="originPrice"]', '[class*="price--originPrice"]']),
+    selected: selected,
+    skus: [...new Set(skus)],
+    body: String(document.body.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean).slice(0, 120)
+  };
+}"""
+
+ALI_CLICK_OPTION_JS = """(tokens) => {
+  const norm = (s) => String(s || '').toLowerCase().replace(/\\s+/g, '').replace(/,/g, '');
+  const hasTok = (hay, tok) => {
+    let i = hay.indexOf(tok);
+    while (i >= 0) {
+      const before = i === 0 ? '' : hay[i - 1];
+      const after = i + tok.length >= hay.length ? '' : hay[i + tok.length];
+      if (!/[0-9.]/.test(before) && !/[0-9a-z]/.test(after)) return true;
+      i = hay.indexOf(tok, i + 1);
+    }
+    return false;
+  };
+  const els = [...document.querySelectorAll('[class*="sku-item"] [title], [class*="sku-item--text"]')];
+  const clicked = [];
+  for (const tok of (tokens || [])) {
+    const t = norm(tok);
+    if (!t) continue;
+    const hit = els.find(e => hasTok(norm(e.getAttribute('title') || e.innerText), t));
+    if (hit) { hit.click(); clicked.push(hit.getAttribute('title') || hit.innerText || ''); }
+  }
+  return clicked;
+}"""
+
+_ALI_MONEY_RE = re.compile(r"[₩$¥￥]\s*([0-9][0-9.,]*)")
+
+
+def _ali_amount(text):
+    """문자열에서 첫 통화 금액(float)만 꺼낸다."""
+    m = _ALI_MONEY_RE.search(str(text or ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", "").strip(".,"))
+    except ValueError:
+        return None
+
+
+def ali_price_from_info(info: dict):
+    """ALI_PRICE_JS 결과 → (판매가 float|None, 출처). 원가(strikethrough)·'할인됨' 금액은 판매가로 읽지 않는다.
+    ① 현재가 전용 요소(price-kr--current--) 우선 ② 본문 줄 중 '원가'·'할인' 줄(과 '원가' 바로 다음 줄)을 뺀 단독 통화 금액 줄."""
+    info = info if isinstance(info, dict) else {}
+    for t in (info.get("current") or []):
+        amt = _ali_amount(t)
+        if amt is not None:
+            return amt, "current"
+    prev = ""
+    for line in (info.get("body") or []):
+        s = str(line or "").strip()
+        if not s:
+            continue
+        if "원가" in s or "할인" in s:
+            prev = s
+            continue
+        if prev == "원가":          # innerText 가 '원가' 와 '₩38,777' 을 다른 줄로 나눈 페이지(UGREEN 실측)
+            prev = s
+            continue
+        if re.fullmatch(r"[₩$¥￥]\s?[0-9][0-9.,]*", s):
+            amt = _ali_amount(s)
+            if amt is not None:
+                return amt, "body"
+        prev = s
+    return None, ""
+
+
+def ali_option_selected(info: dict, tokens) -> bool:
+    """현재 선택된 SKU(selected)가 목표 토큰(tokens) **전부**와 맞는가 — tokens 가 비면 True(옵션 지정 없음).
+    2026-12-25 SHP v1.1(뮤즈 TASK-189 필수 보완 4): 하나만 맞아도 통과시키면 5000/10000mAh 나열 상품에서
+    기본 선택 5000mAh 를 '맞음'으로 보고 클릭하지 않는다 → 목표 토큰 전부 일치(용량·사이즈 두 축이면 둘 다) 기준."""
+    toks = [str(t or "").strip().lower().replace(" ", "").replace(",", "") for t in (tokens or []) if str(t or "").strip()]
+    if not toks:
+        return True
+    sel = " ".join(str(x or "") for x in ((info or {}).get("selected") or [])).lower().replace(",", "")   # 품목 사이 공백은 남긴다(경계 검사용)
+    return all(_ali_tok_in_text(t, sel) for t in toks)
+
+
+def _ali_tok_in_text(tok: str, hay: str) -> bool:
+    """부분 문자열 경계 매칭 — 앞 글자가 숫자·점이 아니고 뒤 글자가 숫자·영소문자가 아니어야 '맞음'.
+    ('5000mAh' 가 선택 '15000mAh' 에 · '72L' 이 '172L' 에 · '2매' 가 '12매' 에 맞는 오탐을 막는다.)"""
+    tok = str(tok or "").lower()
+    hay = str(hay or "").lower()
+    start = 0
+    while tok:
+        i = hay.find(tok, start)
+        if i < 0:
+            return False
+        before = hay[i - 1] if i > 0 else ""
+        after = hay[i + len(tok)] if i + len(tok) < len(hay) else ""
+        if not re.match(r"[0-9.]", before) and not re.match(r"[0-9a-z]", after):
+            return True
+        start = i + 1
+    return False
+
+
 def aliexpress_product(ctx, params, deadline):
     """AliExpress 상품 상세 페이지 파싱"""
     url = (params or {}).get("url", "") or ""
@@ -804,14 +918,22 @@ def aliexpress_product(ctx, params, deadline):
         else:
             currency = "USD"
 
-        price = None
-        m_price = re.search(r"[₩$¥￥]\s*([0-9][0-9.,]*)", body_text)
-        if m_price:
-            raw = m_price.group(1).replace(",", "").strip(".,")
+        # 2026-12-25 SHP — 알리 판매가 파싱(원가·미선택 기본 옵션가 오탐 수정).
+        #   ① 가격 전용 요소(price-kr--current--)에서 현재가를 읽는다 ② 구매할 옵션(option_tokens)이 페이지에 있으면
+        #   그 옵션을 클릭한 뒤 현재가를 다시 읽는다(예: 10000mAh 행 → 기본 선택 5000mAh 가 아니라 10000mAh 가격).
+        option_tokens = [str(t).strip() for t in ((params or {}).get("option_tokens") or []) if str(t or "").strip()][:4]
+        info = page.evaluate(ALI_PRICE_JS)
+        option_clicked = ""
+        if option_tokens and not ali_option_selected(info, option_tokens):
             try:
-                price = float(raw)
-            except ValueError:
-                price = None
+                clicked = page.evaluate(ALI_CLICK_OPTION_JS, option_tokens) or []
+                option_clicked = " · ".join(str(x) for x in clicked)[:200]
+                if clicked:
+                    page.wait_for_timeout(1800)
+                    info = page.evaluate(ALI_PRICE_JS)
+            except Exception:  # noqa: BLE001 - 옵션 클릭 실패 → 처음 읽은 현재가로 계속
+                option_clicked = ""
+        price, price_source = ali_price_from_info(info)
 
         # 2026-12-21: '배송: 12월' 같은 날짜 문구를 배송비로 오인하지 않게 — 무료배송(0) 또는 통화기호·원 표기 금액만 인정
         shipping = None
@@ -865,6 +987,9 @@ def aliexpress_product(ctx, params, deadline):
             "shipping": shipping,
             "shipping_text": shipping_text,
             "price_krw": price_krw,
+            "price_source": price_source,
+            "option_selected": list(info.get("selected") or []),
+            "option_clicked": option_clicked,
             "images": images,
             "specs_text": specs_text,
             "url": final_url,
