@@ -8,11 +8,11 @@
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
-import { setTab } from './tabs.js?v=13';
+import { setTab } from './tabs.js?v=14';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const CHANNELS = [
-  { key: 'gakkeum', name: '가끔,상추', topicRequired: false },
+  { key: 'gakkeum', name: '오늘의 한 장', topicRequired: false },
   { key: 'vector', name: '벡터 라이더 랩', topicRequired: true },
   { key: 'lighthouse', name: '등대지기', topicRequired: true },
   { key: 'comma', name: '쉼표의자리', topicRequired: false },
@@ -165,7 +165,8 @@ function fmtTs(iso) {
 function shortTitle(t) {
   let s = String(t || '').trim();
   // 2026-12-22(#76072): '(홍보)'·'(1차)' 같은 짧은 구분 괄호는 화면에 남긴다 — 그 밖의 끝 괄호만 정리.
-  if (!/\((?:홍보|\d+차)\)$/.test(s)) s = s.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  // 2026-12-25 OHJ: '(검증)' 도 같은 구분 괄호로 남긴다 — 이슈(검증) 이 '이슈' 로 보이던 3중 표기 정리.
+  if (!/\((?:홍보|\d+차|검증)\)$/.test(s)) s = s.replace(/\s*\([^)]*\)\s*$/, '').trim();
   return s.length > 26 ? s.slice(0, 25) + '…' : s;
 }
 
@@ -193,48 +194,81 @@ function withFmtTag(title, tag) {
   if (/\(홍보\)$/.test(title)) return title.replace(/\(홍보\)$/, '(' + tag + ')(홍보)');
   return title + '(' + tag + ')';
 }
-/* ---------- 같은 날 같은 채널 제작↔홍보 짝 번호(#N) (2026-12-24 대표님 확정) ----------
+/* ---------- 같은 날 같은 채널 제작↔홍보 짝 번호(#N) (2026-12-24 대표님 확정 · 2026-12-25 OHJ 보완) ----------
    표시 이름에만 붙이는 번호다 — DB schedule_plan.title 은 건드리지 않는다.
-   · 같은 날 같은 채널의 제작·긴급제작 슬롯을 시각 순으로 #1, #2 …
+   · 같은 날 같은 채널의 제작·긴급제작 슬롯을 시각 순으로 #1, #2 … (이어서 업로드 대기 mp4-wait 도 같은 번호열에 포함)
    · 홍보 슬롯(detail.role='promo')은 detail.source_slot_key(없으면 mp4_review_id)로 짝 제작을 찾아 같은 번호.
+   · 짝 제작이 그 날 화면에 없어도(비활성·다른 날짜) 모든 날짜의 제작 번호(전역) → mp4_review_id(전역) 순으로 찾는다.
+   · 끝내 짝을 못 찾은 홍보는 그 날 이미 쓴 번호 다음 번호부터 시각 순으로 대체 부여 — 같은 날 같은 채널 홍보가 서로 겹치지 않는다.
    · 공백 없이 `눈깜빡#1` ↔ `눈깜빡#1(홍보)` (좁은 칸 유지). */
 const PROD_CATEGORIES = new Set(['제작', '긴급제작']);
 function slotPairKey(it) {
   const r = (it && it.row) || {};
   return String(r.run_date || '').slice(0, 10) + '|' + String(r.slot_key || '');
 }
+function pairTimeOrder(a, b) {
+  return (Number(a.row.start_min) - Number(b.row.start_min)) || String(a.row.slot_key).localeCompare(String(b.row.slot_key));
+}
 function buildPairNoMap() {
   const out = new Map();
-  for (const rows of state.rpcByDate.values()) {
+  const globalByKey = new Map();     // 모든 날짜의 제작·긴급제작·업로드 대기 slot_key → 번호
+  const globalByReview = new Map();  // 모든 날짜의 mp4_review_id → 번호
+  const groups = [];
+  for (const [date, rows] of state.rpcByDate.entries()) {
     const byCh = new Map();
     for (const r of rows) {
+      if (!r || r.kind !== 'slot') continue;
       const it = toItem(r);
       const d = (it.plan && it.plan.detail) || {};
-      if (!r || r.kind !== 'slot' || !d.channel) continue;
+      if (!d.channel) continue;
       const isProd = PROD_CATEGORIES.has(r.category);
+      const isWait = r.category === '업로드' && d.role === 'mp4_pending';   // 검수 통과 — 업로드·승인 대기(mp4-wait)
       const isPromo = r.category === '홍보' && d.role === 'promo';
-      if (!isProd && !isPromo) continue;
-      if (!byCh.has(d.channel)) byCh.set(d.channel, { prod: [], promo: [] });
-      (isProd ? byCh.get(d.channel).prod : byCh.get(d.channel).promo).push(it);
+      if (!isProd && !isWait && !isPromo) continue;
+      if (!byCh.has(d.channel)) byCh.set(d.channel, { prod: [], wait: [], promo: [] });
+      const grp = byCh.get(d.channel);
+      if (isProd) grp.prod.push(it);
+      else if (isWait) grp.wait.push(it);
+      else grp.promo.push(it);
     }
     for (const grp of byCh.values()) {
-      grp.prod.sort((a, b) => (Number(a.row.start_min) - Number(b.row.start_min)) || String(a.row.slot_key).localeCompare(String(b.row.slot_key)));
+      grp.prod.sort(pairTimeOrder);
+      grp.wait.sort(pairTimeOrder);
+      grp.promo.sort(pairTimeOrder);
       const byKey = new Map();
       const byReview = new Map();
-      grp.prod.forEach((it, i) => {
+      const numbered = grp.prod.concat(grp.wait);
+      numbered.forEach((it, i) => {
         const n = i + 1;
         byKey.set(String(it.row.slot_key), n);
+        globalByKey.set(String(it.row.slot_key), n);
         const rid = slotReviewId(it);
-        if (rid) byReview.set(rid, n);
+        if (rid) { byReview.set(rid, n); globalByReview.set(rid, n); }
         out.set(slotPairKey(it), n);
       });
-      for (const it of grp.promo) {
-        const d = (it.plan && it.plan.detail) || {};
-        let n = 0;
-        if (d.source_slot_key && byKey.has(String(d.source_slot_key))) n = byKey.get(String(d.source_slot_key));
-        else if (d.mp4_review_id && byReview.has(String(d.mp4_review_id))) n = byReview.get(String(d.mp4_review_id));
-        if (n) out.set(slotPairKey(it), n);
-      }
+      groups.push({ date, grp, byKey, byReview, numbered });
+    }
+  }
+  for (const g of groups) {
+    const used = new Set();   // 홍보에 배정한 번호 — 같은 날 같은 채널 홍보끼리 겹치지 않게
+    const orphan = [];
+    for (const it of g.grp.promo) {
+      const d = (it.plan && it.plan.detail) || {};
+      const src = String(d.source_slot_key || '');
+      const rid = String(slotReviewId(it) || '');
+      let n = 0;
+      if (src && g.byKey.has(src)) n = g.byKey.get(src);
+      else if (rid && g.byReview.has(rid)) n = g.byReview.get(rid);
+      else if (src && globalByKey.has(src)) n = globalByKey.get(src);
+      else if (rid && globalByReview.has(rid)) n = globalByReview.get(rid);
+      if (n && !used.has(n)) { used.add(n); out.set(slotPairKey(it), n); }
+      else orphan.push(it);
+    }
+    let next = Math.max(0, ...g.numbered.map((it) => g.byKey.get(String(it.row.slot_key))), ...used) + 1;
+    for (const it of orphan) {
+      used.add(next);
+      out.set(slotPairKey(it), next);
+      next += 1;
     }
   }
   return out;
