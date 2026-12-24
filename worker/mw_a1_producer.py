@@ -570,7 +570,9 @@ def _cabinet_facts(job: dict) -> str:
 # (COMMA_FORMAT_CHANNELS 는 mw_channel_config 에서 import)
 COMMA_PRICE_RE = re.compile(r"\d[\d,]*\s*원")
 COMMA_NUM_UNIT_RE = re.compile(
-    r"\d+\s*(?:개|세트|입|매|장|롤|팩|켤레|쌍|병|통|조|피스|포)|\d+(?:\.\d+)?\s*(?:m|M|cm|CM|mm|ml|mL|L|g|kg)")
+    r"\d+\s*(?:개|세트|입|매|장|롤|팩|켤레|쌍|병|통|조|피스|포)|"
+    r"\d+(?:\.\d+)?\s*(?:mAh|Wh|cm|CM|mm|ml|mL|kg|Hz|W|V|m|M|L|g|p|P|인치)(?![A-Za-z])|"
+    r"(?<![A-Za-z0-9])[AB][3-6](?![0-9A-Za-z])")
 COMMA_BAN_PHRASES = ("구성되어 있습니다", "되어 있습니다", "판매하고 있", "제공합니다",
                      "안내드립니다", "출시되었습니다", "소개합니다")
 COMMA_QM_KEYS = ("item12_first2s_price_count", "item13_one_weakness", "item14_reviewer_tone",
@@ -1248,10 +1250,13 @@ def _frame_verdict_backstop(verdict: dict) -> dict:
 
 
 def _cut_words(text: str, limit: int) -> str:
-    """표시 필드 글자 수 상한 자르기 — 단어 중간에서 자르지 않고 마지막 공백(어절 경계)에서 자른다."""
+    """표시 필드 글자 수 상한 자르기 — 단어 중간에서 자르지 않고 어절 경계에서 자른다.
+    t[:limit] 이 어절 경계(직전·직후가 공백)에서 끝나면 그대로 쓰고, 단어 중간이면 마지막 공백 앞까지 자른다."""
     t = str(text or "").strip()
     if len(t) <= limit:
         return t
+    if t[limit - 1] == " " or t[limit] == " ":
+        return t[:limit].strip()
     head = t[:limit]
     cut = head.rsplit(" ", 1)[0].strip() if " " in head else head
     return cut or head.strip()
