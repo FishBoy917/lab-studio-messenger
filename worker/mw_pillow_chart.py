@@ -878,7 +878,7 @@ def validate_evidence(ev: dict, path: str = "") -> list:
 
 # ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
 NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-24.v3"   # 2026-12-24 A안 — channel 테마 추가(등대지기 그림은 v2 와 동일 · 벡터=다크헤더+노랑)
+NEWS_TEMPLATE_VERSION = "2026-12-25.v4"   # 2026-12-25 CT — 본문 가운데 정렬·세로 중앙 배치(2026-12-24 A안 channel 테마 유지)
 # 채널별 뉴스 카드 테마 — lighthouse 는 v2 와 같은 색(출력 바이트 동일) · vector 는 채널 강조색 #FFCA2E
 NEWS_CARD_THEMES = {
     "lighthouse": {"tag": "등대지기 뉴스", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
@@ -893,6 +893,7 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
                               channel: str = "lighthouse") -> dict:
     """기사 사실 기반 1080×1920 인포그래픽 카드 — 하단에 출처(언론사명·기사일자) 필수 표기.
     2026-12-24 A안: channel 별 테마(lighthouse=기존 갈색 그대로 · vector=다크헤더+노랑 강조).
+    2026-12-25 CT: 본문(제목·불릿) 가운데 정렬 + 세로 중앙 배치 · 출처·푸터도 가운데 정렬.
     """
     from PIL import Image, ImageDraw, ImageFont
     import sys as _sys
@@ -915,37 +916,48 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     acc, ink = th["acc"], (33, 37, 45)
     d.rectangle([0, 0, W, 190], fill=acc)
     d.text((70, 62), str(tag), font=F(58), fill=th["header_txt"])
-    y = 250
+    # 2026-12-25 CT — 본문(제목·강조선·불릿) 가운데 정렬 + 세로 중앙 배치(헤더 190 ~ 출처 판 1030 사이)
     tsize = 78
     tlines = wrap(d, title, F(tsize), W - 140)
     while len(tlines) > 4 and tsize > 54:
         tsize -= 6
         tlines = wrap(d, title, F(tsize), W - 140)
-    for ln in tlines[:4]:
-        d.text((70, y), ln, font=F(tsize), fill=ink); y += 100
-    d.rectangle([70, y + 10, 220, y + 22], fill=acc); y += 70
+    tlines = tlines[:4]
     items = dedupe_lines([clean_text(x) for x in (facts or [])], 3) or [str(title or "")]
-    for i, fact in enumerate(items, 1):
+    blocks = []
+    for fact in items:
         fsz = 60
         _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
         while len(_lns) > 2 and fsz > 48:
             fsz -= 6
             _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
-        _lns = _lns[:2]
+        blocks.append((fsz, _lns[:2]))
+    block_h = 100 * len(tlines) + 70 + sum(int(fsz * 1.4) * len(_lns) + 40 for fsz, _lns in blocks)
+    y = 190 + max(24, (1010 - 190 - block_h) // 2)
+    for ln in tlines:
+        _tw = d.textlength(ln, font=F(tsize))
+        d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink); y += 100
+    d.rectangle([W // 2 - 75, y + 10, W // 2 + 75, y + 22], fill=acc); y += 70
+    for i, (fsz, _lns) in enumerate(blocks, 1):
         _step = int(fsz * 1.4)
         if y + _step * len(_lns) > 1010:      # 2026-12-24 FT — 불릿 끝 좌표 기준(출처 판 1030 침범 방지)
             break
-        d.ellipse([70, y + 16, 118, y + 64], fill=acc)
-        d.text((106, y + 14), str(i), font=F(40), fill=th["num_txt"])
+        _w = max(d.textlength(ln, font=F(fsz)) for ln in _lns)
+        _tx = int((W - _w) / 2)                # 2026-12-25 CT — 불릿 줄 가운데 정렬 · 번호 원은 왼쪽에
+        d.ellipse([_tx - 70, y + 16, _tx - 22, y + 64], fill=acc)
+        _nw = d.textlength(str(i), font=F(40))
+        d.text((_tx - 46 - _nw / 2, y + 19), str(i), font=F(40), fill=th["num_txt"])
         for ln in _lns:
-            d.text((140, y), ln, font=F(fsz), fill=ink); y += _step
+            d.text((_tx, y), ln, font=F(fsz), fill=ink); y += _step
         y += 40
     # 출처 플레이트는 편집기 하단 베일(화면 35% 아래)·자막 구역(SAFE_BOTTOM 1560) 위 — 1030~1270
     d.rectangle([0, 1030, W, 1270], fill=th["plate"])
     src = clean_text("출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상"))
     for k, ln in enumerate(wrap(d, src, F(52), W - 140)[:2]):
-        d.text((70, 1046 + k * 64), ln, font=F(52), fill=ink)
-    d.text((70, 1198), f"자체 인포그래픽 · {th['label']} {index}/{total}", font=F(40), fill=(110, 104, 96))
+        _sw = d.textlength(ln, font=F(52))
+        d.text(((W - _sw) / 2, 1046 + k * 64), ln, font=F(52), fill=ink)
+    _ft = f"자체 인포그래픽 · {th['label']} {index}/{total}"
+    d.text(((W - d.textlength(_ft, font=F(40))) / 2, 1198), _ft, font=F(40), fill=(110, 104, 96))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, "JPEG", quality=95)
