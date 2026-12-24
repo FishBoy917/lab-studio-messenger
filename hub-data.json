@@ -30,11 +30,11 @@
    "emoji": "🏮"
   },
   "gakkeum": {
-   "name": "가끔,상추",
+   "name": "오늘의 한 장",
    "handle": "",
-   "tagline": "수경재배·베란다 텃밭 전문몰",
+   "tagline": "생활 카드뉴스 채널 — 소개할 상품을 준비 중입니다",
    "color": "#3e8e41",
-   "emoji": "🥬"
+   "emoji": "📰"
   },
   "nyunkkambbak": {
    "name": "눈깜빡",
@@ -1046,146 +1046,6 @@
     "hub-img/p26.jpg"
    ],
    "sort_order": 126,
-   "badge": "",
-   "active": true,
-   "inpock_compatible": true,
-   "original_price": null
-  },
-  {
-   "slug": "gakkeum-27",
-   "channel": "gakkeum",
-   "emoji": "🌱",
-   "title": "실제로 쓰는 액비 · 네오 솔루션 1 부스터 1L",
-   "subtitle": "질소·인산·칼륨·마그네슘+유기탄소 · 40L당 10cc, 3일마다 · 1,000ml",
-   "price": 18600,
-   "shipping_fee": null,
-   "shipping_days": "",
-   "detail_status": "basic",
-   "specs": {
-    "상품 설명": "질소·인산·칼륨·마그네슘+유기탄소 · 40L당 10cc, 3일마다 · 1,000ml"
-   },
-   "selling_points": [],
-   "cautions": [],
-   "origin": "",
-   "affiliate_url": "https://link.coupang.com/a/jtEvO6s3SS",
-   "affiliate_platform": "coupang",
-   "source": "인포크 life.market 2026-12-19 실측",
-   "images": [
-    "hub-img/p27.jpg"
-   ],
-   "sort_order": 127,
-   "badge": "",
-   "active": true,
-   "inpock_compatible": true,
-   "original_price": 25000
-  },
-  {
-   "slug": "gakkeum-28",
-   "channel": "gakkeum",
-   "emoji": "💡",
-   "title": "AI 시대 필수템! 앱으로 키우는 스마트 수경재배 키트",
-   "subtitle": "🌿 물만 부으면 끝! 시니어/초보도 실패 없는 스마트 농장",
-   "price": null,
-   "shipping_fee": null,
-   "shipping_days": "",
-   "detail_status": "basic",
-   "specs": {
-    "상품 설명": "🌿 물만 부으면 끝! 시니어/초보도 실패 없는 스마트 농장"
-   },
-   "selling_points": [],
-   "cautions": [],
-   "origin": "",
-   "affiliate_url": "https://link.coupang.com/a/cYSAeO",
-   "affiliate_platform": "coupang",
-   "source": "인포크 life.market 2026-12-19 실측",
-   "images": [
-    "hub-img/p28.jpg"
-   ],
-   "sort_order": 128,
-   "badge": "",
-   "active": true,
-   "inpock_compatible": true,
-   "original_price": null
-  },
-  {
-   "slug": "gakkeum-29",
-   "channel": "gakkeum",
-   "emoji": "🌿",
-   "title": "수경재배 꿀수확템",
-   "subtitle": "수경재배/텃밭 수확용 '엄지칼 손가락칼 골무' 세트",
-   "price": null,
-   "shipping_fee": null,
-   "shipping_days": "",
-   "detail_status": "basic",
-   "specs": {
-    "상품 설명": "수경재배/텃밭 수확용 '엄지칼 손가락칼 골무' 세트"
-   },
-   "selling_points": [],
-   "cautions": [],
-   "origin": "",
-   "affiliate_url": "https://link.coupang.com/a/cZ20sF",
-   "affiliate_platform": "coupang",
-   "source": "인포크 life.market 2026-12-19 실측",
-   "images": [
-    "hub-img/p29.jpg"
-   ],
-   "sort_order": 129,
-   "badge": "",
-   "active": true,
-   "inpock_compatible": true,
-   "original_price": null
-  },
-  {
-   "slug": "gakkeum-30",
-   "channel": "gakkeum",
-   "emoji": "💧",
-   "title": "진짜 전문가들이 쓰는 영양제! 물푸레 수경재배 양액 (A/B액)",
-   "subtitle": "🌱 잎채소부터 화훼까지! 영양 성분 완벽 밸런스",
-   "price": null,
-   "shipping_fee": null,
-   "shipping_days": "",
-   "detail_status": "basic",
-   "specs": {
-    "상품 설명": "🌱 잎채소부터 화훼까지! 영양 성분 완벽 밸런스"
-   },
-   "selling_points": [],
-   "cautions": [],
-   "origin": "",
-   "affiliate_url": "https://link.coupang.com/a/cYXpPF",
-   "affiliate_platform": "coupang",
-   "source": "인포크 life.market 2026-12-19 실측",
-   "images": [
-    "hub-img/p30.jpg"
-   ],
-   "sort_order": 130,
-   "badge": "",
-   "active": true,
-   "inpock_compatible": true,
-   "original_price": null
-  },
-  {
-   "slug": "gakkeum-31",
-   "channel": "gakkeum",
-   "emoji": "💧",
-   "title": "[필수템] 전동 물 교체 펌프",
-   "subtitle": "수경재배 시 물 교환 할 때 꼭 필요해요.\n\n스위치 On/Off 하나로 물 교체 끝!",
-   "price": null,
-   "shipping_fee": null,
-   "shipping_days": "",
-   "detail_status": "basic",
-   "specs": {
-    "상품 설명": "수경재배 시 물 교환 할 때 꼭 필요해요.\n\n스위치 On/Off 하나로 물 교체 끝!"
-   },
-   "selling_points": [],
-   "cautions": [],
-   "origin": "",
-   "affiliate_url": "https://link.coupang.com/a/cYXAB1",
-   "affiliate_platform": "coupang",
-   "source": "인포크 life.market 2026-12-19 실측",
-   "images": [
-    "hub-img/p31.jpg"
-   ],
-   "sort_order": 131,
    "badge": "",
    "active": true,
    "inpock_compatible": true,
