@@ -755,6 +755,78 @@ def _stock_out_hit(text):
     return None
 
 
+# ---------------------------------------------------------------- 2026-12-25 SHP: 직구(알리) 옵션 토큰
+# 알리 상품 페이지는 SKU 옵션마다 가격이 다르고 첫 화면은 '기본 선택 옵션' 가격이다
+# (예: 로코렌 10000mAh 행인데 기본 선택 5000mAh — 10000mAh 가격을 읽으려면 그 옵션을 골라야 한다).
+# 캐비넷 제목·상세의 용량·사이즈 토큰을 aliexpress_product(option_tokens=…)에 넘긴다.
+ALI_OPTION_TOKEN_RE = re.compile(r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?(mah|ml|gb|tb|겹|매|입|인치|cm|mm|l)(?![a-z0-9])", re.I)
+
+
+_CALC_CAP = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s?(?:mah|ml|gb|tb|겹|매|입|인치|cm|mm|l)"
+
+
+def _ali_calc_context(text: str, start: int, end: int) -> bool:
+    """합산·곱셈 **표현식** 안의 용량 토큰인가(토큰 *추출*에서 빼기 위한 정밀 판정 — v1.3).
+    맞음: '5000mAh×2' · '5000mAh x2' · '5000mAh+5000mAh' · '5000mAh×2=10000mAh' · '5000mAh x2 = 10000mAh' · '5000mAh+5000mAh=10000mAh'
+    아님: '10000mAh + 케이스' · '10000mAh + 22.5W'(구성·스펙 나열) · '용량=10000mAh'"""
+    s = str(text or "")
+    after = s[end:end + 24]
+    before = s[max(0, start - 32):start]
+    if re.match(r"\s*[×*]\s*\d+", after) or re.match(r"\s*[xX]\s*\d+", after):          # 토큰 뒤 곱셈 '×2' · 'x2'
+        return True
+    if re.match(r"\s*\+\s*" + _CALC_CAP + r"(?![a-z0-9])", after, re.I):                # 토큰 뒤 '+ 용량 토큰'
+        return True
+    if re.search(r"=\s*$", before) and re.search(r"[+×*]|[xX]\s*\d", before):           # '…연산자 =' 직전의 결과 토큰
+        return True
+    if re.search(r"[+×*]\s*$", before) and re.search(_CALC_CAP, before, re.I):          # 앞 용량 토큰과 연산자로 이어진 토큰
+        return True
+    return False
+
+
+def _ali_toks_in(text: str) -> list:
+    """텍스트의 용량·사이즈 토큰 — 쉼표 숫자 정규화('10,000mAh' → '10000mAh') · 합산 표기(×2·=·+·x2) 토큰 제외."""
+    out = []
+    s = str(text or "")
+    for m in ALI_OPTION_TOKEN_RE.finditer(s):
+        if _ali_calc_context(s, m.start(), m.end()):
+            continue
+        tok = (m.group(1).replace(",", "") + m.group(2)).replace(" ", "")
+        if tok.lower() not in [x.lower() for x in out]:
+            out.append(tok)
+    return out
+
+
+def _ali_has_raw_token(text: str) -> bool:
+    return ALI_OPTION_TOKEN_RE.search(str(text or "")) is not None
+
+
+def _ali_unit_of(tok: str) -> str:
+    return re.sub(r"^[0-9.]+", "", str(tok or "")).lower()
+
+
+def ali_option_tokens(row: dict) -> list:
+    """알리 SKU 옵션 **목표** 토큰(단위별 1개) — 제목 우선, 제목에 없을 때만 상세 첫 토큰.
+    2026-12-25 SHP v1.1(뮤즈 TASK-189 필수 보완 4): 상세에 '옵션 5000mAh/10000mAh' 처럼 다른 옵션이 나열돼 있어도
+    목표가 흔들리지 않게 **상세 나열 토큰은 목표에서 제외**한다. 같은 단위(예: mAh) 토큰이 여럿이면 첫 토큰을 목표로 삼는다.
+    예: '로코렌 10000mAh …'(상세에 5000mAh/10000mAh 나열) → ['10000mAh'] · 'SEAMETAL 72L' → ['72L'] · 'Ortizan 40W' → []."""
+    row = row or {}
+    title = row.get("title") or ""
+    title_toks = _ali_toks_in(title)
+    # v1.2 — 제목에 토큰이 보이는데 전부 합산 표기(예: '5000mAh×2=10000mAh')면 목표 없음(상세 나열로 흘러가지 않는다)
+    if title_toks or _ali_has_raw_token(title):
+        source = title_toks
+    else:
+        source = _ali_toks_in(" ".join(str(row.get(k) or "") for k in ("detail_raw", "summary")))
+    out, units = [], set()
+    for tok in source:
+        u = _ali_unit_of(tok)
+        if u in units:
+            continue
+        units.add(u)
+        out.append(tok)
+    return out[:4]
+
+
 def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> dict:
     """Recheck product price and stock status from source.
 
@@ -837,7 +909,7 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
     # Aliexpress product check
     if row.get("channel") == "commafinds" or "aliexpress" in row["link"].lower():
         try:
-            ai_resp = tool("aliexpress_product", {"url": row["link"]})
+            ai_resp = tool("aliexpress_product", {"url": row["link"], "option_tokens": ali_option_tokens(row)})
             data = _tool_payload(ai_resp)  # 2026-12-23 TASK-076: browser_tool 래퍼 언랩
             if not data:
                 return result
