@@ -8,7 +8,7 @@ import { renderIot } from './iot-board.js?v=4';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { renderTraffic } from './traffic.js?v=2';
 import { renderDev } from './dev.js?v=1';
-import { renderMp4Review } from './mp4-review.js?v=14';
+import { renderMp4Review } from './mp4-review.js?v=15';
 
 /* ---------- 탭 ---------- */
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
@@ -101,7 +101,7 @@ for (const btn of document.querySelectorAll(".tab")) {
 }
 
 /* ⚙️ 설정 화면 (tabs.js 인라인, 2026-12-21) */
-const SET_CH = [['lighthouse', '등대지기'], ['vector', '벡터 라이더 랩'], ['comma', '쉼표의자리'], ['commafinds', '쉼표 직구템'], ['nyunkkambbak', '눈깜빡'], ['gakkeum', '가끔,상추']];
+const SET_CH = [['lighthouse', '등대지기'], ['vector', '벡터 라이더 랩'], ['comma', '쉼표의자리'], ['commafinds', '쉼표 직구템'], ['nyunkkambbak', '눈깜빡'], ['gakkeum', '오늘의 한 장']];
 const escS = (s) => String(s == null ? '' : s).replace(/[&<>\u0022']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\u0022': '&quot;', '\'': '&#39;' }[c]));
 const SET_CATS = ['올리브영 뷰티', '반려견/반려동물', '캠핑/아웃도어', '차량/바이크', '데스크/가젯', '패션/잡화', '육아'];
 const SET_CAT_DEF = { comma: ['올리브영 뷰티', '반려견/반려동물'], commafinds: ['캠핑/아웃도어', '차량/바이크'] };
