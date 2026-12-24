@@ -1192,6 +1192,57 @@ AUDIT_PROMPT = channel_audit_template("comma")   # 호환용(기본 채널 템�
 # ⑨ 실사 사물 — 코드 백스톱: 장면 이미지가 하나도 실제 사진이 아니면(배경·그라데이션만) 마크 호출 전에 반려.
 REAL_IMAGE_SOURCES = ("wikimedia", "pollinations", "pool", "reused", "product", "chart")
 
+# 2026-12-24 FT — 마크 QM 3항목(깨진 글자·잘림/겹침·옵션 일치). 2026-12-24 루다 1차 눈 검수 반려 3건에서 도출.
+FRAME_QM_KEYS = ("item18_no_tofu", "item19_no_truncation", "item20_option_match")
+QM_FRAME_BLOCK = (
+    "\n[공통 글자 틀·옵션 검수 — ⑱~⑳ · 위 [판정 규칙]의 ①~⑪(쉼표는 ⑫~⑰까지) 에 더해 ⑱~⑳ 도 모두 pass 여야 overall=\"pass\" 이며, "
+    "아래 키를 items 객체 안에 추가해 판정하세요]\n"
+    "⑱ 깨진 글자 금지(no_tofu): 자막·배지·카드·출처 어디에도 □·▯ 같은 깨진 글자(폰트가 못 그려 네모로 나온 문자)가 하나라도 보이면 fail. "
+    "기호는 '!', '-', '~', '·' 처럼 읽히는 문자여야 한다.\n"
+    "⑲ 글자 잘림·겹침·단어 깨짐 금지(no_truncation): 제목·배지·자막·카드 글자가 화면 밖으로 잘리거나 다른 글자와 겹치거나, "
+    "한글 단어가 중간에서 줄바꿈(예: '자/식', '시/대')으로 끊겨 있으면 fail. 폭이 넘쳐 글씨를 자동으로 줄인 것(배지·제목 축소)은 잘림이 아니므로 fail 아님.\n"
+    "⑳ 상품 옵션·색상 일치(option_match): 상품 사진이 나오는 영상은 제목·대본의 상품명(개수·슬롯 수·모델·색상)과 실제 장면 사진의 상품·문구·색상이 같아야 한다. "
+    "다른 옵션 사진(예: 3슬롯 상품에 'Dual Slots' 2슬롯 사진)이나 다른 색상(예: 민트 상품에 블랙·그레이 사진)이 한 장면이라도 섞이면 fail. "
+    "상품 사진이 없는 주제면 pass=true 로 하고 evidence 에 '해당 없음'이라 적어라.\n"
+    "출력 JSON 의 items 안에 추가할 키: \"item18_no_tofu\":{\"pass\":true,\"evidence\":\"..\"}, \"item19_no_truncation\":{\"pass\":true,\"evidence\":\"..\"}, \"item20_option_match\":{\"pass\":true,\"evidence\":\"..\"}\n"
+)
+
+
+def _fatal_list(verdict: dict) -> list:
+    """fatal_defects 정규화 — 문자열이면 통째로 1개, 리스트면 문자열 12개까지, 그 밖은 빈 목록."""
+    f = (verdict or {}).get("fatal_defects") if isinstance(verdict, dict) else None
+    if isinstance(f, str):
+        return [f][:12] if f.strip() else []
+    if isinstance(f, list):
+        return [str(x) for x in f][:12]
+    return []
+
+
+def _frame_verdict_backstop(verdict: dict) -> dict:
+    """2026-12-24 FT — ⑱~⑳ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail)하고 사유(fatal_defects)를 남긴다."""
+    if not isinstance(verdict, dict):
+        return verdict
+    items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
+    missing = [k for k in FRAME_QM_KEYS if not (isinstance(items.get(k), dict) and items[k].get("pass") is True)]
+    if missing:
+        verdict["overall"] = "fail"
+        fatal = _fatal_list(verdict)
+        for k in missing:
+            if k not in fatal:
+                fatal.append(k)
+        verdict["fatal_defects"] = fatal
+    return verdict
+
+
+def _cut_words(text: str, limit: int) -> str:
+    """표시 필드 글자 수 상한 자르기 — 단어 중간에서 자르지 않고 마지막 공백(어절 경계)에서 자른다."""
+    t = str(text or "").strip()
+    if len(t) <= limit:
+        return t
+    head = t[:limit]
+    cut = head.rsplit(" ", 1)[0].strip() if " " in head else head
+    return cut or head.strip()
+
 
 def _gemini_key() -> str:
     key = _env("GEMINI_API_KEY_MARK") or _env("GEMINI_API_KEY")
