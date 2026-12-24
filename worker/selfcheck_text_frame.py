@@ -64,7 +64,8 @@ ck("10", P._cut_words("가나다 라마바 사아자차", 8) == "가나다 라�
    and "_frame_verdict_backstop(verdict)" in inspect.getsource(P.audit_video) and Ps.count("_fatal_list(verdict)") >= 2
    and 'item["hide_channel"] = True' in inspect.getsource(P.render_video)
    and "단어 중간에서 자르지 마라" in P.comma_script_rules_text({"topic": "x", "price": 1}, P._channel("comma"))
-   and "hide_channel: bool = False" in inspect.getsource(A) and inspect.getsource(L).count("while size > 22:") >= 2)
+   and "hide_channel: bool = False" in inspect.getsource(A) and inspect.getsource(L).count("fit_to_box(") >= 8
+   and "FIT_BOX = {" in inspect.getsource(L) and "while size > 22:" not in inspect.getsource(L))
 if F:
     print("FAIL", F); sys.exit(1)
 print(f"OK ({N}/{N})")
