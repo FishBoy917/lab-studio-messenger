@@ -895,19 +895,20 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     2026-12-24 A안: channel 별 테마(lighthouse=기존 갈색 그대로 · vector=다크헤더+노랑 강조).
     """
     from PIL import Image, ImageDraw, ImageFont
+    import sys as _sys
+    _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+    if _scripts not in _sys.path:
+        _sys.path.insert(0, _scripts)
+    from shorts_assembler import clean_text, dedupe_lines, wrap_words   # 2026-12-24 FT — 공통 글자 틀 헬퍼
     font_path = next((fp for fp in NEWS_FONT_PATHS if Path(fp).is_file()), "")
     F = lambda sz: ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
     th = NEWS_CARD_THEMES.get(str(channel or "lighthouse"), NEWS_CARD_THEMES["lighthouse"])
-    tag = str(tag or "").strip() or th["tag"]
+    tag = clean_text(str(tag or "").strip() or th["tag"])
+    title = clean_text(str(title or ""))
 
     def wrap(d, text, f, max_w, max_chars: int = 0):
-        out, cur = [], ""
-        for ch in str(text or ""):
-            if (d.textlength(cur + ch, font=f) > max_w or (max_chars and len(cur) + 1 > max_chars)) and cur:
-                out.append(cur); cur = ch
-            else:
-                cur += ch
-        return out + ([cur] if cur else [])
+        # 2026-12-24 FT — 글자 단위 → 어절(단어) 단위 줄바꿈(자/식·시/대 강제 개행 제거)
+        return wrap_words(text, f, max_w, d, max_chars)
 
     img = Image.new("RGB", (W, H), th["bg"])
     d = ImageDraw.Draw(img)
@@ -915,22 +916,33 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     d.rectangle([0, 0, W, 190], fill=acc)
     d.text((70, 62), str(tag), font=F(58), fill=th["header_txt"])
     y = 250
-    for ln in wrap(d, str(title or "")[:60], F(78), W - 140)[:4]:
-        d.text((70, y), ln, font=F(78), fill=ink); y += 100
+    tsize = 78
+    tlines = wrap(d, title, F(tsize), W - 140)
+    while len(tlines) > 4 and tsize > 54:
+        tsize -= 6
+        tlines = wrap(d, title, F(tsize), W - 140)
+    for ln in tlines[:4]:
+        d.text((70, y), ln, font=F(tsize), fill=ink); y += 100
     d.rectangle([70, y + 10, 220, y + 22], fill=acc); y += 70
-    items = [str(x).strip() for x in (facts or []) if str(x or "").strip()][:3] or [str(title or "")]
+    items = dedupe_lines([clean_text(x) for x in (facts or [])], 3) or [str(title or "")]
     for i, fact in enumerate(items, 1):
+        fsz = 60
+        _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
+        while len(_lns) > 2 and fsz > 48:
+            fsz -= 6
+            _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
+        _lns = _lns[:2]
+        _step = int(fsz * 1.4)
+        if y + _step * len(_lns) > 1010:      # 2026-12-24 FT — 불릿 끝 좌표 기준(출처 판 1030 침범 방지)
+            break
         d.ellipse([70, y + 16, 118, y + 64], fill=acc)
         d.text((106, y + 14), str(i), font=F(40), fill=th["num_txt"])
-        # 불릿은 60px 기준 한 줄 28자·최대 2줄(≈28자×2 = 56자)
-        for ln in wrap(d, str(fact)[:56], F(60), W - 220, 28)[:2]:
-            d.text((140, y), ln, font=F(60), fill=ink); y += 84
+        for ln in _lns:
+            d.text((140, y), ln, font=F(fsz), fill=ink); y += _step
         y += 40
-        if y > 1010:
-            break
     # 출처 플레이트는 편집기 하단 베일(화면 35% 아래)·자막 구역(SAFE_BOTTOM 1560) 위 — 1030~1270
     d.rectangle([0, 1030, W, 1270], fill=th["plate"])
-    src = "출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상")
+    src = clean_text("출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상"))
     for k, ln in enumerate(wrap(d, src, F(52), W - 140)[:2]):
         d.text((70, 1046 + k * 64), ln, font=F(52), fill=ink)
     d.text((70, 1198), f"자체 인포그래픽 · {th['label']} {index}/{total}", font=F(40), fill=(110, 104, 96))
