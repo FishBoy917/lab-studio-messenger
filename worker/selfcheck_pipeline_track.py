@@ -1,0 +1,300 @@
+# -*- coding: utf-8 -*-
+"""selfcheck_pipeline_track.py — 쇼핑 2채널 업로드·후속 단계 '실제 완료' 기록(pipeline_tracking) + 노션 동기화 (2026-12-25 SHP) 자체 점검.
+
+통과 → SELFCHECK OK n/n · exit 0, 실패 → FAIL (n건 ...) · exit 1
+"""
+import inspect
+import json
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+os.chdir(HERE)
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
+import mw_pipeline_track as T  # noqa: E402
+
+fails = []
+passed = 0
+total = 0
+
+
+def check(name, ok, detail=""):
+    global passed, total
+    total += 1
+    if ok:
+        passed += 1
+    else:
+        fails.append(str(name) + (f" — {detail}" if detail else ""))
+
+
+RID = "32f2d67e-ee24-451c-9fce-a7283d094f34"
+SLUG = "cab-43f670c13c75819aae70d4ea53fe754c"
+
+
+def _row_uploaded():
+    """실제 업로드 성공 행(32f2d67e · CRNK 피클볼 · 2026-12-25 06:29~07:01 KST) meta 구조 그대로."""
+    return {"id": RID, "channel": "comma", "title": "패들2개 29,800원이면, 오늘 바로 코트로 끝",
+            "upload_status": "uploaded", "upload_video_id": "B6jBVO6RQOw",
+            "upload_url": "https://www.youtube.com/shorts/B6jBVO6RQOw", "uploaded_at": "2026-12-24 21:29:39.457367+00",
+            "meta": {"link": "https://link.coupang.com/a/jKNkwcK1me",
+                     "publish_at": "2026-12-25T06:59:32.047029+09:00", "publish_at_utc": "2026-12-24T21:59:32Z",
+                     "pinned_status": "posted", "comment_id": "Ugx_o0abYwuhhBbckCd4AaABAg",
+                     "pinned_at": "2026-12-25T07:01:03+09:00", "pinned_due_at": "2026-12-24T22:00:32Z",
+                     "pinned_pending": False, "pinned_error": "",
+                     "cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c", "channel": "comma"}}}
+
+
+HUB_OK = {SLUG: {"slug": SLUG, "channel": "comma", "active": True, "updated_at": "2026-12-25 07:00:00+00"}}
+INPOCK = {"link.coupang.com/a/jKNkwcK1me"}
+INPOCK_AT = "2026-12-24 21:33:18.108628+00"
+SNS_POSTED = [{"id": "sns-1", "platform": "threads", "status": "posted", "topic": "쉼표 · 패들",
+               "posted_url": "https://www.threads.com/@comma.seat/post/abc", "created_at": "2026-12-24 21:30:00+00",
+               "evidence": {"video_id": "B6jBVO6RQOw", "post": {"at": "2026-12-25T07:02:00+09:00"}}}]
+SNS_SKIPPED = [{"id": "sns-2", "platform": "threads", "status": "skipped", "topic": "쉼표 · 패들",
+                "posted_url": "", "created_at": "2026-12-24 21:29:49+00",
+                "evidence": {"video_id": "B6jBVO6RQOw", "decision": "skipped_ai_review",
+                             "review": {"issues": ["구매 유도 문구 포함"]}}}]
+
+
+def test_stage_records():
+    from datetime import datetime
+    now = datetime(2026, 12, 25, 8, 0, 0, tzinfo=T.KST)
+    recs = T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED, now=now)
+    by = {(r["stage"], r["platform"]): r for r in recs}
+    ok = (len(recs) == 7 and by[("affiliate_link", "")]["ok"] is True
+          and by[("affiliate_link", "")]["evidence_url"] == "https://link.coupang.com/a/jKNkwcK1me"
+          and by[("affiliate_link", "")]["evidence_id"] == "coupang"
+          and by[("youtube_upload", "")]["ok"] is True and by[("youtube_upload", "")]["evidence_id"] == "B6jBVO6RQOw"
+          and by[("youtube_upload", "")]["evidence_at"] == "2026-12-24T21:29:39.457367+00:00"
+          and by[("schedule_publish", "")]["ok"] is True and by[("schedule_publish", "")]["evidence_at"].startswith("2026-12-25T06:59:32")
+          and by[("schedule_publish", "")]["detail"]["due_passed"] is True
+          and by[("pinned_comment", "")]["ok"] is True and by[("pinned_comment", "")]["evidence_id"] == "Ugx_o0abYwuhhBbckCd4AaABAg"
+          and by[("hub_register", "")]["ok"] is True and by[("hub_register", "")]["evidence_id"] == SLUG
+          and by[("hub_register", "")]["evidence_url"] == "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma&p=" + SLUG
+          and by[("inpock", "")]["ok"] is True and by[("inpock", "")]["evidence_id"] == "link.coupang.com/a/jKNkwcK1me"
+          and by[("sns", "threads")]["ok"] is True
+          and by[("sns", "threads")]["evidence_url"] == "https://www.threads.com/@comma.seat/post/abc"
+          and by[("sns", "threads")]["evidence_at"] == "2026-12-25T07:02:00+09:00")
+    check("stage_records: 실제 업로드 행 — 7단계 전부 O(제휴 링크·업로드·예약 공개·고정댓글·허브·인포크·SNS) + 증거 URL·ID·시각",
+          ok, " | ".join(f"{r['stage']}={r['ok']}" for r in recs))
+
+    # SNS 가 skipped(대표 06:29 실측: skipped_ai_review) → X + 사유·decision
+    r2 = T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_SKIPPED, now=now)
+    sns2 = [r for r in r2 if r["stage"] == "sns"][0]
+    check("stage_records: SNS skipped → ok False · decision·사유 기록 · posted_url 없음",
+          sns2["ok"] is False and sns2["detail"]["decision"] == "skipped_ai_review" and sns2["evidence_url"] == ""
+          and "구매 유도" in " ".join(sns2["detail"]["issues"]), json.dumps(sns2["detail"], ensure_ascii=False)[:120])
+
+    # 미업로드(폐기) 행 — 업로드·예약·고정댓글 X, 허브 없음 X, 인포크 없음 X
+    row0 = {"id": "a38f8541-6c2c-44a9-bd1b-1da93fd1759c", "channel": "commafinds", "title": "25,600원 카본 플레이트 러닝화",
+            "upload_status": "", "upload_video_id": "", "upload_url": "", "uploaded_at": "",
+            "meta": {"link": "https://ko.aliexpress.com/item/1005013807975609.html",
+                     "cabinet": {"page_id": "43f670c1-3c75-8128-ba46-f038b23541ad"}}}
+    r3 = T.stage_records(row0, {}, set(), "", [])
+    by3 = {r["stage"]: r for r in r3}
+    row_mix = _row_uploaded(); row_mix["meta"]["link"] = "https://s.click.aliexpress.com/e/_c38qOY8t"   # 국내 채널에 알리 링크
+    mix = {r["stage"]: r for r in T.stage_records(row_mix, HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED, now=now)}
+    row_cf = _row_uploaded(); row_cf["channel"] = "commafinds"; row_cf["meta"]["link"] = "https://s.click.aliexpress.com/e/_c38qOY8t"
+    cf = {r["stage"]: r for r in T.stage_records(row_cf, HUB_OK, set(), INPOCK_AT, SNS_POSTED, now=now)}
+    check("stage_records v1.1: 제휴 링크는 채널-몰 짝까지 — comma+알리 링크 → X(채널-몰 짝 불일치) · commafinds+s.click → O",
+          mix["affiliate_link"]["ok"] is False and "채널-몰 짝 불일치" in mix["affiliate_link"]["detail"]["note"]
+          and cf["affiliate_link"]["ok"] is True, f"{mix['affiliate_link']['ok']}/{mix['affiliate_link']['detail']['note'][:40]}")
+    check("stage_records: 미업로드(폐기) 행 — 제휴 링크 X(추적 링크 아님) · 업로드·예약·고정댓글·허브·인포크·SNS 모두 X + 사유",
+          by3["affiliate_link"]["ok"] is False and by3["youtube_upload"]["ok"] is False
+          and by3["schedule_publish"]["ok"] is False and by3["pinned_comment"]["ok"] is False
+          and by3["hub_register"]["ok"] is False and by3["inpock"]["ok"] is False and by3["sns"]["ok"] is False
+          and "제휴 추적 링크 아님" in by3["affiliate_link"]["detail"]["note"]
+          and "SNS 게시 기록 없음" in by3["sns"]["detail"]["note"])
+
+    # 예약 공개 시각이 아직 안 지났으면 due_passed False (O 는 유지)
+    early = T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED,
+                            now=datetime(2026, 12, 25, 6, 30, 0, tzinfo=T.KST))
+    sp = [r for r in early if r["stage"] == "schedule_publish"][0]
+    check("stage_records: 예약 공개 시각 전이면 due_passed=False (O 는 유지)", sp["ok"] is True and sp["detail"]["due_passed"] is False)
+
+
+def test_helpers():
+    ok = (T._iso_norm("2026-12-24 21:29:39.4+00") == "2026-12-24T21:29:39.4+00:00"
+          and T._iso_norm("2026-12-25T06:59:32.047029+09:00") == "2026-12-25T06:59:32.047029+09:00"
+          and T._iso_norm("") == ""
+          and T._link_key("https://link.coupang.com/a/jKNkwcK1me?x=1") == "link.coupang.com/a/jKNkwcK1me"
+          and T._link_key("https://s.click.aliexpress.com/e/_c38qOY8t") == "s.click.aliexpress.com/e/_c38qOY8t"
+          and T._is_tracking_link("https://link.coupang.com/a/x") is True
+          and T._is_tracking_link("https://www.coupang.com/vp/products/1") is False
+          and T.hub_slug_of({"hub": {"slug": "cab-x"}}) == "cab-x"
+          and T.hub_slug_of({"cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c"}}) == SLUG)
+    check("도우미: 시각 정규화 · 인포크 링크 키 · 제휴 추적 링크 판별 · 허브 slug(meta.hub 우선, 없으면 캐비넷 page_id)", ok)
+
+
+def test_record_and_sync():
+    class DB:
+        def __init__(self, out=None, fail=False):
+            self.sqls, self.out, self.fail = [], out, fail
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if self.fail:
+                raise RuntimeError("db down")
+            if sql.strip().startswith("select"):
+                return [{"rows": self.out or []}]
+            return [{"id": "row-1"}]
+
+    db = DB()
+    ok1 = T.record_stage(db, RID, "youtube_upload", True, channel="comma", title="t", video_id="B6jBVO6RQOw",
+                         video_url="https://www.youtube.com/shorts/B6jBVO6RQOw", evidence_id="B6jBVO6RQOw",
+                         evidence_at="2026-12-24 21:29:39.457367+00", detail={"upload_status": "uploaded"})
+    sql = db.sqls[0] if db.sqls else ""
+    ok_sql = ("insert into public.pipeline_tracking" in sql and "on conflict (mp4_review_id, stage, platform) do update" in sql
+              and "'youtube_upload'" in sql and "true" in sql and "::timestamptz" in sql and "::uuid" in sql
+              and "where public.pipeline_tracking.ok is distinct from excluded.ok" in sql
+              and "or public.pipeline_tracking.detail is distinct from excluded.detail" in sql)
+    bad_stage = T.record_stage(DB(), RID, "unknown_stage", True)
+    bad_err = T.record_stage(DB(fail=True), RID, "sns", False, platform="threads")
+    check("record_stage: upsert SQL(키 mp4_review_id·stage·platform · v1.1 값이 바뀐 행만 갱신하는 WHERE 가드) · 모르는 단계 False · DB 오류여도 예외 없이 False",
+          ok1 and ok_sql and bad_stage is False and bad_err is False, sql[:80])
+
+    class DB_nochange(DB):
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("insert"):
+                return []      # WHERE 가드에 걸려 갱신 행 없음(값 동일)
+            return [{"rows": []}]
+
+    chk = T.record_stage(DB_nochange(), RID, "sns", True, platform="threads")
+    check("record_stage v1.1: 값이 그대로면(on conflict … where 불일치 없음) 갱신 행 0 → ok False(변경 없음으로 처리)",
+          chk is False)
+
+    # 노션 동기화 — env 없으면 생략, 있으면 /pages POST + notion_page_id 저장
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": ""}):
+        r_no = T.sync_notion(DB())
+    calls = []
+
+    def fake_notion(method, path, body=None):
+        calls.append((method, path, body))
+        return {"id": "notion-page-1"}
+
+    rows = [{"id": "11111111-1111-1111-1111-111111111111", "channel": "comma", "title": "패들 세트", "stage": "hub_register",
+             "platform": "", "ok": True, "evidence_url": "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma&p=" + SLUG,
+             "evidence_id": SLUG, "evidence_at": "2026-12-25T07:00:00+00:00", "detail": {"note": ""}}]
+    db2 = DB(out=rows)
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", fake_notion):
+        r_ok = T.sync_notion(db2)
+    body = calls[0][2] if calls else {}
+    props = (body or {}).get("properties", {})
+    upd = [s for s in db2.sqls if "update public.pipeline_tracking set notion_page_id" in s]
+    sel_sql = next((s for s in db2.sqls if "from public.pipeline_tracking" in s), "")
+    check("sync_notion: NOTION_TRACKING_DB_ID 없으면 생략 · 새 행은 POST /pages 로 생성(parent database_id·이름·단계·결과·증거 URL·시각) 후 notion_page_id 저장",
+          r_no.get("skipped") is True and r_ok.get("ok") is True and r_ok.get("synced") == 1
+          and calls and calls[0][0] == "POST" and calls[0][1] == "/pages"
+          and (body.get("parent") or {}).get("database_id") == "db-1234"
+          and props.get("이름", {}).get("title") and "[O]" in props["이름"]["title"][0]["text"]["content"]
+          and props.get("단계", {}).get("rich_text", [{}])[0].get("text", {}).get("content") == "자체 허브 등록"
+          and props.get("결과", {}).get("rich_text", [{}])[0].get("text", {}).get("content") == "O"
+          and (props.get("증거 URL") or {}).get("url", "").startswith("https://fishboy917.github.io/")
+          and (props.get("시각") or {}).get("date", {}).get("start") == "2026-12-25T07:00:00+00:00"
+          and len(upd) == 1 and "notion_page_id = 'notion-page-1'" in upd[0] and "notion_synced_at = now()" in upd[0],
+          f"synced={r_ok.get('synced')} props={list(props)[:6]}")
+
+    # v1.1(뮤즈 TASK-189 필수 보완 1) — 대상 조회: 미생성 행 + 변경된 행(notion_synced_at < updated_at) · 오래된 것부터
+    check("sync_notion v1.1 대상 조회: 노션 행 없는 행 or 변경된 행(notion_synced_at < updated_at) · updated_at 오름차순(오래된 것부터)",
+          "coalesce(notion_page_id,'') = '' or notion_synced_at is null or notion_synced_at < updated_at" in sel_sql
+          and "order by updated_at asc" in sel_sql, sel_sql[:160])
+
+    # 이미 노션 행이 있는데 값이 바뀐 행(X→O) → POST 가 아니라 PATCH 로 갱신
+    calls2 = []
+
+    def fake_notion2(method, path, body=None):
+        calls2.append((method, path, body))
+        return {"id": "notion-page-1"}
+
+    rows_changed = [{"id": "22222222-2222-2222-2222-222222222222", "channel": "commafinds", "title": "러닝화",
+                     "stage": "sns", "platform": "threads", "ok": True, "evidence_url": "https://www.threads.com/@x/post/1",
+                     "evidence_id": "sns-9", "evidence_at": "2026-12-25T08:00:00+09:00",
+                     "detail": {"status": "posted"}, "notion_page_id": "notion-page-1"}]
+    db3 = DB(out=rows_changed)
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", fake_notion2):
+        r_patch = T.sync_notion(db3)
+    p_upd = [s for s in db3.sqls if "update public.pipeline_tracking" in s]
+    check("sync_notion v1.1: X→O 로 바뀐 행(notion_page_id 있음) → PATCH /pages/{id} 로 속성 갱신(결과 O) + notion_synced_at 기록(POST 0)",
+          r_patch.get("synced") == 1 and len(calls2) == 1 and calls2[0][0] == "PATCH" and calls2[0][1] == "/pages/notion-page-1"
+          and calls2[0][2]["properties"]["결과"]["rich_text"][0]["text"]["content"] == "O"
+          and "notion_page_id =" not in p_upd[0] and "notion_synced_at = now()" in p_upd[0],
+          f"{calls2[0][0] if calls2 else None} {calls2[0][1] if calls2 else ''}")
+
+    # v1.2(뮤즈 TASK-190 필수 보완 2) — O→X 로 바뀐 행 PATCH: 증거 URL·시각을 null 로 명시해 비운다
+    calls3 = []
+
+    def fake_notion3(method, path, body=None):
+        calls3.append((method, path, body))
+        return {"id": "notion-page-1"}
+
+    rows_o2x = [{"id": "33333333-3333-3333-3333-333333333333", "channel": "comma", "title": "패들 세트",
+                 "stage": "hub_register", "platform": "", "ok": False, "evidence_url": "", "evidence_id": "",
+                 "evidence_at": None, "detail": {"note": "허브 미등록"}, "notion_page_id": "notion-page-1"}]
+    db4 = DB(out=rows_o2x)
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", fake_notion3):
+        r_o2x = T.sync_notion(db4)
+    p3 = calls3[0][2]["properties"] if calls3 else {}
+    check("sync_notion v1.2: O→X 로 바뀐 행 PATCH 에서 '증거 URL'·'시각' 을 null 로 비운다 · 결과 X",
+          r_o2x.get("synced") == 1 and calls3 and calls3[0][0] == "PATCH"
+          and p3.get("증거 URL") == {"url": None} and p3.get("시각") == {"date": None}
+          and p3.get("결과", {}).get("rich_text", [{}])[0].get("text", {}).get("content") == "X",
+          f"{p3.get('증거 URL')} {p3.get('시각')}")
+
+    # 비고: schedule_publish 는 '예약 설정 완료' 임을 적는다
+    sch = T._notion_props({"stage": "schedule_publish", "title": "t", "detail": {"due_passed": True}}, "쉼표의자리", "예약 공개", True)
+    note_txt = (sch.get("비고") or {}).get("rich_text", [{}])[0].get("text", {}).get("content", "")
+    check("_notion_props v1.1 비고: 예약 공개는 '예약 공개 설정 · 공개 시각 경과' 로 적어 실제 공개와 구분", "예약 공개 설정" in note_txt and "경과" in note_txt, note_txt)
+
+
+def test_tick_and_wiring():
+    T._LAST_TICK["at"] = 0.0
+    calls = []
+    with patch.object(T, "reconcile", lambda db, **k: (calls.append("reconcile") or {"rows": 1, "records": 7})), \
+         patch.object(T, "sync_notion", lambda db, **k: (calls.append("notion") or {"synced": 0})):
+        a = T.tick(object(), now=1000.0)
+        b = T.tick(object(), now=1001.0)
+        c = T.tick(object(), now=1000.0 + T.TICK_INTERVAL_S + 1)
+    check("tick: 180초 간격 게이트 — 첫 호출 reconcile+notion · 1초 뒤 생략 · 181초 뒤 다시 실행",
+          "reconcile" in a and "notion" in a and b == {"skipped": True} and "reconcile" in c and calls.count("reconcile") == 2)
+
+    import mw_routines as R
+    src = inspect.getsource(R.tick)
+    check("mw_routines.tick: mw_pipeline_track.tick(db) 호출 연결(180초 게이트는 모듈 안)",
+          "from mw_pipeline_track import tick as tick_pipeline_track" in src and "tick_pipeline_track(db)" in src)
+
+    p = ROOT / "sql" / "2026-12-25_0730_pipeline_tracking.sql"
+    sql = p.read_text(encoding="utf-8") if p.is_file() else ""
+    ok_sql = (p.is_file() and "create table if not exists public.pipeline_tracking" in sql
+              and "unique (mp4_review_id, stage, platform)" in sql
+              and all(s in sql for s in ("affiliate_link", "youtube_upload", "schedule_publish", "pinned_comment",
+                                          "hub_register", "inpock", "sns"))
+              and "enable row level security" in sql and "service_role" in sql and "되돌리기" in sql)
+    check("SQL 카드(별도): pipeline_tracking 테이블 · 7단계 CHECK · (mp4_review_id, stage, platform) unique · RLS · 되돌리기", ok_sql)
+
+    reconcile_src = inspect.getsource(T.reconcile)
+    check("reconcile: 실측 결과 행(mp4_reviews · commerce_products · channel_counts · sns_logs)을 다시 읽어 O/X 를 만든다",
+          all(x in reconcile_src for x in ("public.mp4_reviews", "public.commerce_products", "public.channel_counts",
+                                            "public.sns_logs", "stage_records(")))
+
+
+test_stage_records()
+test_helpers()
+test_record_and_sync()
+test_tick_and_wiring()
+
+if fails:
+    print("FAIL (%d건 / %d)" % (len(fails), total))
+    for f in fails:
+        print(" -", f)
+    sys.exit(1)
+print(f"SELFCHECK OK {passed}/{total}")
