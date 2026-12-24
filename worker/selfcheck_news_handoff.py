@@ -30,51 +30,14 @@ def check(name, ok, detail=""):
         fails.append(str(name) + (f" — {detail}" if detail else ""))
 
 
-LH_EXAMPLE = r'''{
-  "version": 4,
-  "status": "ok",
-  "reject_reason": "",
-  "task_id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b",
-  "slot_key": "news-0900",
-  "run_date": "2026-12-23",
-  "channel": "lighthouse",
-  "track": "",
-  "topic": "기초연금 인상 — 월 최대 34만 원",
-  "keywords": ["기초연금", "인상", "2026"],
-  "facts": ["2026년 기초연금은 만 65세 이상 어르신에게 월 최대 34만 원까지 지급된다.", "부부 두 분이 함께 받으면 합산 월 최대 54만 4천 원이다.", "신청은 주소지 읍·면·동 주민센터나 국민연금공단 지사에서 할 수 있다.", "소득인정액이 기준 중위소득의 32% 이하인 단독가구가 대상이다."],
-  "source": {"name": "보건복지부", "date": "2026-12-23", "time": "09:10", "url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_image_url": ""},
-  "title": "기초연금 최대 34만 원 신청 조건 한눈에",
-  "card_facts": ["대상: 만 65세 이상", "월 최대 34만 원", "주민센터에 신청"],
-  "scenes": [
-    {"text": "기초연금 34만 원\n받으실 수 있어요", "tts": "2026년 기초연금, 최대 월 34만 원까지 받으실 수 있어요. 대상부터 신청 방법까지 차근차근 알려 드릴게요. 지금 바로 확인해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "70대 한국 여성, 밝은 집 거실", "must_not_show": "글자·간판·로고·번호판", "image_query": "senior Korean woman smiling at home", "image_prompt": "realistic photo of a Korean woman in her 70s sitting in a bright living room, no text"},
-    {"text": "만 65세 이상\n월 최대 34만 원", "tts": "대상은 만 65세 이상 어르신이에요. 월 최대 34만 원, 부부는 합쳐서 54만 4천 원까지 받으실 수 있어요. 소득인정액이 기준 중위소득의 32% 이하이면 받으실 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "신청은 주민센터에서\n하시면 돼요", "tts": "신청은 주소지 주민센터나 국민연금공단 지사에서 하시면 돼요. 소득인정액이 기준 중위소득의 32% 이하면 받으실 수 있어요. 어렵지 않으니까 꼭 신청해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""},
-    {"text": "부모님께도\n꼭 알려 드려요", "tts": "부모님께도 꼭 알려 드리세요. 부모님이 지금 받고 계신가요? 헷갈리는 부분은 댓글로 남겨 주시고, 구독도 눌러 주세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
-  ],
-  "notes": ""
-}'''
-VT_EXAMPLE = r'''{
-  "version": 4,
-  "status": "ok",
-  "reject_reason": "",
-  "task_id": "3c9e5b1a-7d2f-4a8c-b6e0-9f1d3a5c7e2b",
-  "slot_key": "news-1300",
-  "run_date": "2026-12-23",
-  "channel": "vector",
-  "track": "B",
-  "topic": "배달 수수료 인상 — 라이더 정산 변화",
-  "keywords": ["배달", "수수료", "정산"],
-  "facts": ["배달 앱 수수료가 내년 1월부터 건당 100원 인상된다.", "라이더 정산 주기가 주 단위에서 격주 단위로 바뀐다.", "배달의민족과 쿠팡이츠 모두 같은 기준을 적용한다."],
-  "source": {"name": "한국경제", "date": "2026-12-23", "time": "11:40", "url": "https://www.hankyung.com/article/2026122312345", "official_url": "", "official_image_url": ""},
-  "title": "배달 수수료 인상 — 라이더 정산 달라진다",
-  "card_facts": [],
-  "scenes": [
-    {"text": "수수료 100원 인상", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 이거 모르면 손해 보는 거야. 내 정산은 어떻게 바뀌는지 지금부터 한 번 보자.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "Korean delivery rider black helmet city street", "image_prompt": "realistic photo of a delivery rider in a black helmet on a Korean city street, no text"},
-    {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까. 다음 달부터는 급여명세서 꼼꼼히 챙겨 봐야 할 듯.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "delivery rider scooter Korean street", "image_prompt": "realistic photo of a delivery scooter on a Korean street, no text"},
-    {"text": "너네 회사는 어때?", "tts": "너네 회사는 어때? 정산 제때 들어와? 요즘 라이더들 다 힘들다고 하던데, 너희는 좀 나아? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 라이더", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
-  ],
-  "notes": ""
-}'''
+# 2026-12-24 N3 — 계약 v5 완성 예시(지시문 예시와 같은 문자열 그대로 재사용)
+import mw_moa_trigger as T  # noqa: E402
+
+LH_EXAMPLE = T._NEWS_EXAMPLE_LIGHTHOUSE            # photo_mixed 예시(person 실사 · 4장면)
+VT_EXAMPLE = T._NEWS_EXAMPLE_VECTOR                # photo_mixed 예시(3장면)
+LH_CARD_EXAMPLE = T._NEWS_EXAMPLE_LIGHTHOUSE_CARD  # card_only 예시(4장면)
+VT_CARD_EXAMPLE = T._NEWS_EXAMPLE_VECTOR_CARD      # card_only 예시(3장면)
+GAKKEUM_EXAMPLE = T._NEWS_EXAMPLE_GAKKEUM          # 오늘의 한 장 카드뉴스 7장 예시
 
 
 def _handoff(ex):
@@ -128,25 +91,17 @@ for name, ex in (("등대", LH_EXAMPLE), ("벡터", VT_EXAMPLE)):
             check("골든 등대: 4장면 고정 person→card→person→person",
                   [s["shot"] for s in out["scenes"]] == ["person", "card", "person", "person"])
             check("골든 등대: reuse_of ③④→1", [s["reuse_of"] for s in out["scenes"]] == [0, 0, 1, 1])
-            check("골든 등대: tts 공백 제외 253자", sum(len("".join(s["tts"].split())) for s in out["scenes"]) == 253)
+            check("골든 등대: tts 공백 제외 192자", sum(len("".join(s["tts"].split())) for s in out["scenes"]) == 192)
         else:
             check("골든 벡터: 첫 장면 person", out["scenes"][0]["shot"] == "person")
             check("골든 벡터: track B", out.get("track") == "B")
 
-# 2-b) 교체 전 v5 예시(짧은 tts·숫자 훅 없음)는 skip
+# 2-b) 계약 전(v4) 기준 예시는 skip — tts 가 142자 미달
 v5_lh = json.loads(LH_EXAMPLE)
-v5_lh["scenes"][0]["tts"] = "기초연금, 최대 월 34만 원까지 받으실 수 있어요. 지금 바로 확인해 보세요."
-v5_lh["scenes"][0]["text"] = "기초연금\n받으실 수 있어요"
-for sc in v5_lh["scenes"][1:]:
+for sc in v5_lh["scenes"]:
     sc["tts"] = "짧은 낭독입니다."
-v5_lh["title"] = "기초연금 최대 34만 원 신청 조건 한눈에"
 v5v, v5o = M.validate_and_fix(v5_lh, {"key": "lighthouse"}, None, _handoff(LH_EXAMPLE))
 check("v5 예시(짧은 tts) → skip(invalid_result)", v5v == "skip" and str(v5o).startswith("invalid_result"), str(v5o)[:80])
-v5_h = json.loads(LH_EXAMPLE)
-v5_h["scenes"][0]["tts"] = v5_h["scenes"][0]["tts"].replace("34만 원", "34만 원")
-v5_h["scenes"] = v5_h["scenes"][:3] + [{**v5_h["scenes"][3], "tts": "짧아요."}]
-v5v2, v5o2 = M.validate_and_fix(v5_h, {"key": "lighthouse"}, None, _handoff(LH_EXAMPLE))
-check("v5 예시(tts 길이 부족) → skip", v5v2 == "skip", str(v5o2)[:80])
 
 # 3) reject → skip(muse_reject)
 rej = json.loads(VT_EXAMPLE)
@@ -294,30 +249,176 @@ except Exception as err:  # noqa: BLE001
 
 # 15) 2026-12-24 A안 — card_only 모드(기본): 인물 실사 없이 전 장면 card 로 정리 · card_facts 필수 · official 조건
 os.environ["NEWS_VISUAL_MODE"] = "card_only"
-co_lh = json.loads(LH_EXAMPLE)
-cv, co = M.validate_and_fix(co_lh, {"key": "lighthouse"}, None, _handoff(LH_EXAMPLE))
+co_lh = json.loads(LH_CARD_EXAMPLE)
+cv, co = M.validate_and_fix(co_lh, {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
 check("card_only 등대: 전 장면 card 정리", cv == "ok" and [s["shot"] for s in co["scenes"]] == ["card"] * 4, str(co)[:120])
 check("card_only 등대: reuse_of 전부 0", cv == "ok" and [s["reuse_of"] for s in co["scenes"]] == [0, 0, 0, 0])
-co_vt = json.loads(VT_EXAMPLE)
-co_vt["card_facts"] = ["수수료 100원 인상", "정산 격주 단위 변경", "배민·쿠팡이츠 동일 기준"]
-vv, vo = M.validate_and_fix(co_vt, {"key": "vector"}, None, _handoff(VT_EXAMPLE))
+co_vt = json.loads(VT_CARD_EXAMPLE)
+vv, vo = M.validate_and_fix(co_vt, {"key": "vector"}, None, _handoff(VT_CARD_EXAMPLE))
 check("card_only 벡터: 전 장면 card 정리", vv == "ok" and [s["shot"] for s in vo["scenes"]] == ["card"] * 3, str(vo)[:120])
-nf = json.loads(VT_EXAMPLE)
+nf = json.loads(VT_CARD_EXAMPLE)
 nf["card_facts"] = []
-nv, no = M.validate_and_fix(nf, {"key": "vector"}, None, _handoff(VT_EXAMPLE))
+nv, no = M.validate_and_fix(nf, {"key": "vector"}, None, _handoff(VT_CARD_EXAMPLE))
 check("card_only: card_facts 없음 → skip", nv == "skip" and "card_facts" in str(no), str(no)[:80])
-offc = json.loads(LH_EXAMPLE)
+offc = json.loads(LH_CARD_EXAMPLE)
 offc["scenes"][1]["shot"] = "official"
 offc["scenes"][1]["image_url"] = "https://www.mohw.go.kr/img/poster.jpg"
-offc_h = _handoff(LH_EXAMPLE)
+offc_h = _handoff(LH_CARD_EXAMPLE)
 offc_h["source"] = {**(offc_h.get("source") or {}), "official_image_url": "https://www.mohw.go.kr/img/poster.jpg"}
 ov2, oo2 = M.validate_and_fix(offc, {"key": "lighthouse"}, None, offc_h)
 check("card_only: official_image_url 있으면 ② official 유지", ov2 == "ok" and [s["shot"] for s in oo2["scenes"]] == ["card", "official", "card", "card"], str(oo2)[:120])
-offc2 = json.loads(LH_EXAMPLE)
+offc2 = json.loads(LH_CARD_EXAMPLE)
 offc2["scenes"][1]["shot"] = "official"
-offc2["scenes"][1]["image_url"] = "https://www.mohw.go.kr/img/poster.jpg"
-ov3, oo3 = M.validate_and_fix(offc2, {"key": "lighthouse"}, None, _handoff(LH_EXAMPLE))
+ov3, oo3 = M.validate_and_fix(offc2, {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
 check("card_only: official_image_url 없으면 card 로 정리", ov3 == "ok" and oo3["scenes"][1]["shot"] == "card", str(oo3)[:120])
+offc3 = json.loads(LH_CARD_EXAMPLE)
+offc3["scenes"][1]["shot"] = "official"            # image_url 비움 → 서버가 인계 값으로 채움(C2)
+offc3_h = _handoff(LH_CARD_EXAMPLE)
+offc3_h["source"] = {**(offc3_h.get("source") or {}), "official_image_url": "https://www.mohw.go.kr/img/poster.jpg"}
+ov4, oo4 = M.validate_and_fix(offc3, {"key": "lighthouse"}, None, offc3_h)
+check("card_only: official·image_url 빈값 → 서버 자동 채움(C2)",
+      ov4 == "ok" and oo4["scenes"][1]["shot"] == "official"
+      and oo4["scenes"][1].get("image_url") == "https://www.mohw.go.kr/img/poster.jpg", str(oo4)[:120])
+
+# 16) 2026-12-24 N3 — 계약 v5: 숫자 상한 ≤2 · 날짜·기간 제외 · card_facts=장면 수 · 카드 불릿 교차 중복 0 · tts 142~200 경계
+check("v5: card_only 등대 예시 tts 공백 제외 192자",
+      sum(len("".join(s["tts"].split())) for s in json.loads(LH_CARD_EXAMPLE)["scenes"]) == 192)
+check("v5: 날짜·기간 제외 패턴 5종 단일 목록 — 2026년·12월 31일·3개월·2주·3일·1월·YYYY-MM-DD 제외",
+      M.capped_number_tokens("2026년 12월 31일 3개월 2주 3일 1월 2026-12-23 34만 원 65세") == ["34", "65"])
+check("v5: 핵심 수치 단위(원·%·명·개·회·시간·분·초·세)는 센다",
+      len(set(M.capped_number_tokens("34만 원 32% 3명 2개 5회 1시간 20분 15초 65세"))) == 9)
+check("v5: 한글 수사(한 푼·두 분)는 숫자 토큰 아님", M.capped_number_tokens("한 푼도 두 분 모두") == [])
+n3 = json.loads(VT_CARD_EXAMPLE)
+n3["scenes"][0]["tts"] = n3["scenes"][0]["tts"] + " 200원 300원"
+n3["card_facts"][0] = "200원 인상"
+n3h = _handoff(VT_CARD_EXAMPLE)
+n3h["facts"] = list(n3h.get("facts") or []) + ["200원 인상", "300원 인상"]
+v, out = M.validate_and_fix(n3, {"key": "vector"}, None, n3h)
+check("v5: 숫자 3개 이상 → skip(숫자 N개·상한 초과)", v == "skip" and "숫자" in str(out) and "상한" in str(out), str(out)[:80])
+dt = json.loads(VT_CARD_EXAMPLE)
+dt["scenes"][1]["tts"] = dt["scenes"][1]["tts"] + " 2026년 12월 31일 3개월 2주 3일까지 적용돼."
+dth = _handoff(VT_CARD_EXAMPLE)
+dth["facts"] = list(dth.get("facts") or []) + ["2026년 12월 31일", "3개월", "2주", "3일"]
+v, out = M.validate_and_fix(dt, {"key": "vector"}, None, dth)
+check("v5: 날짜·기간 표현은 숫자 상한에서 제외 → ok", v == "ok", str(out)[:120])
+cfn = json.loads(LH_CARD_EXAMPLE)
+cfn["card_facts"] = cfn["card_facts"][:3]
+v, out = M.validate_and_fix(cfn, {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: card_facts 개수 ≠ 장면 수 → skip", v == "skip" and "card_facts 개수" in str(out), str(out)[:80])
+dup = json.loads(LH_CARD_EXAMPLE)
+dup["card_facts"][1] = dup["card_facts"][0]
+v, out = M.validate_and_fix(dup, {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: 카드 불릿 교차 중복 → skip", v == "skip" and "중복" in str(out), str(out)[:80])
+dup2 = json.loads(LH_CARD_EXAMPLE)
+dup2["scenes"][2]["text"] = dup2["scenes"][0]["text"]
+v, out = M.validate_and_fix(dup2, {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: 장면 text 줄 교차 중복 → skip", v == "skip" and "중복" in str(out), str(out)[:80])
+
+
+def _fit_tts(p, total):
+    """등대 tts 총량을 정확히 total 자(공백 제외)로 맞춘 검증용 대본 — 0~2번은 숫자 없는 문장, 4번은 질문·구독."""
+    sc = p["scenes"]
+    tail = "부모님도 받고 계신가요? 구독해 주세요."
+    fixed = len("".join(tail.split()))
+    remain = int(total) - fixed
+    for idx in (0, 1, 2):
+        n = remain // 3 + (1 if idx < remain % 3 else 0)
+        sc[idx]["tts"] = ("확인하세요." * 40)[:n]
+    sc[3]["tts"] = tail
+    return p
+
+
+v, out = M.validate_and_fix(_fit_tts(json.loads(LH_CARD_EXAMPLE), 142), {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: 등대 tts 142자 경계 → ok", v == "ok", str(out)[:80])
+lo_bad = json.loads(LH_CARD_EXAMPLE)
+for s in lo_bad["scenes"]:
+    s["tts"] = "짧아요."
+lo_bad["scenes"][3]["tts"] = "구독해 주세요?"
+v, out = M.validate_and_fix(lo_bad, {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: 등대 tts 142자 미달 → skip", v == "skip" and "142~200" in str(out), str(out)[:80])
+v, out = M.validate_and_fix(_fit_tts(json.loads(LH_CARD_EXAMPLE), 200), {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: 등대 tts 200자 경계 → ok", v == "ok", str(out)[:80])
+v, out = M.validate_and_fix(_fit_tts(json.loads(LH_CARD_EXAMPLE), 201), {"key": "lighthouse"}, None, _handoff(LH_CARD_EXAMPLE))
+check("v5: 등대 tts 200자 초과 → skip", v == "skip" and "142~200" in str(out), str(out)[:80])
+
+# 17) 2026-12-24 N3 — 오늘의 한 장(gakkeum) 카드뉴스 7장 계약 분기
+def _gk_handoff():
+    p = json.loads(GAKKEUM_EXAMPLE)
+    return {"task_id": p["task_id"], "slot_key": p["slot_key"], "run_date": p["run_date"],
+            "channel": "gakkeum", "topic": p["topic"], "facts": ["버스요금 10% 인상"],
+            "source": {"name": "서울신문", "date": "2026-12-24", "url": "https://x"}}
+
+
+gkv, gko = M.validate_and_fix(json.loads(GAKKEUM_EXAMPLE), {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: 카드뉴스 완성 예시 validate → ok · version 5",
+      gkv == "ok" and gko.get("version") == 5 and gko.get("channel") == "gakkeum", str(gko)[:120])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["status"] = "reject"; bad["reject_reason"] = "범위 밖"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: reject → skip(muse_reject)", v == "skip" and str(out).startswith("muse_reject"), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["channel"] = "vector"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: channel 불일치 → skip", v == "skip" and "channel" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cards"] = bad["cards"][:3]
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: cards 4 아님 → skip", v == "skip" and "카드뉴스" in str(out), str(out)[:80])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["tts"] = bad["tts"][:6]
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: tts 7줄 아님 → skip", v == "skip", str(out)[:80])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["tts"][0] = bad["tts"][0] + " 가나다라마바사아자차카타파하가나다라마바사아자차카타파하"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: tts 92~124자 밖 → skip", v == "skip" and "92~124" in str(out), str(out)[:80])
+okamt = json.loads(GAKKEUM_EXAMPLE); okamt["tts"][0] = okamt["tts"][0] + " 150원 차이예요."
+v, out = M.validate_and_fix(okamt, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: 금액 '150원' 은 금지어 '0원' 오탐 아님 → ok", v == "ok", str(out)[:80])
+bad0 = json.loads(GAKKEUM_EXAMPLE); bad0["tts"][0] = "배송비 0원 이벤트가 시작됐어요."
+v, out = M.validate_and_fix(bad0, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: 단독 '0원' 금지어 → skip", v == "skip" and "금지어" in str(out), str(out)[:60])
+# 2026-12-24 N3(v1.2) — 정렬 규격(표지 sub ≤26 · 불릿 정확히 2줄 · 저장 정확히 1개 · cta ≤20자 · sources name+date)
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cover"]["sub"] = "가" * 27
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum(정렬): 표지 부제 26자 초과 → skip", v == "skip" and "부제" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cards"][0]["lines"] = bad["cards"][0]["lines"] + ["셋째 줄"]
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum(정렬): 불릿 3줄 → skip(정확히 2줄)", v == "skip" and "2줄" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "저장하고 저장해 두세요"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum(정렬): '저장' 2개 → skip", v == "skip" and "저장" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "다음에도 보려면 꼭 저장해 두세요 여러분"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum(정렬): cta 20자 초과 → skip", v == "skip" and "마무리" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["sources"] = [{"name": "서울신문"}]
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum(정렬): sources 날짜 없음 → skip", v == "skip" and "sources" in str(out), str(out)[:60])
+check("v5: 날짜 제외 정규식 적용 순서 — 긴 패턴(YYYY-MM-DD → M월 D일 → N개월 → N주 → N년 → M월 → N일)",
+      M._strip_date_period("2026-12-23 12월 31일 3개월 2주 2026년 1월 3일 99원").split() == ["99원"],
+      str(M._strip_date_period("2026-12-23 12월 31일 3개월 2주 2026년 1월 3일 99원")))
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"] = {"line": "다음에 또 보세요"}
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: cta '저장' 없음 → skip", v == "skip" and "저장" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["sources"] = []
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: sources 없음 → skip", v == "skip", str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cover"]["title"] = "무료 겨울 정보"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: 금지어(무료) → skip", v == "skip" and "금지어" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["topic"] = "바꿔치기"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum: topic 교체 금지 → skip", v == "skip" and "topic" in str(out), str(out)[:60])
+db5 = FakeDB()
+gk_entry = {"task_id": "5b2c7d1e-3a4f-4b6c-8d9e-0f1a2b3c4d5e", "key": "news:task:5b2c7d1e-3a4f-4b6c-8d9e-0f1a2b3c4d5e",
+            "task_no": "TASK-902", "block_id": "blk-g1", "title": "[뮤즈 뉴스 자료] 오늘의 한 장 — 버스요금",
+            "channel": "gakkeum", "topic": json.loads(GAKKEUM_EXAMPLE)["topic"],
+            "run_date": "2026-12-24", "handoff": _gk_handoff(), "meeting": {"result": "pass"}}
+gsk = M.register_produce_slot(db5, gk_entry, json.loads(GAKKEUM_EXAMPLE), None)
+gsql = db5.sqls[-1]
+check("gakkeum slot: slot_key muse-news-<task8>", gsk == "muse-news-5b2c7d1e", gsk)
+check("gakkeum slot: detail cardnews_prepared · news_issue false · channel_name 오늘의 한 장",
+      "cardnews_prepared" in gsql and '"news_issue": false' in gsql and "오늘의 한 장" in gsql
+      and "muse_prepared" not in gsql.replace("cardnews_prepared", ""), gsql[:200])
+check("lighthouse slot: news_issue true · muse_prepared 유지", '"news_issue": true' in sql and "muse_prepared" in sql)
+gv, go = M.handle_result(FakeDB(), gk_entry, json.loads(GAKKEUM_EXAMPLE), "https://notion.so/result", None)
+check("gakkeum handle_result → ok slot", gv == "ok" and go == "muse-news-5b2c7d1e", f"{gv} {go}")
+
 os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"
 
 if fails:
