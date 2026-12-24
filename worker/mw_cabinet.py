@@ -23,6 +23,22 @@ LABEL_CHANNELS = {v: k for k, v in CHANNEL_LABELS.items()}
 MIN_IMAGES = 2; MAX_IMAGES = 4; PREFERRED_IMAGES = 4
 DUPLICATE_DAYS = 30
 EXPIRE_REJECT_REASON = "유효기간 만료(7일 경과)"   # 2026-12-23 C-dup: 만료 스윕 탈락 사유 상수(문구 고정)
+# 2026-12-25 DUP: 재입고(수정 입고)를 막지 않는 '입고·출고 단계 탈락 사유' 접두어.
+# 만료·가격 변동·품절·마진 미달·이미지 불량·옵션 혼입은 상품을 고쳐 다시 넣을 수 있으므로 30일 중복에서 뺀다.
+# 이 목록에 없는 탈락 사유(편집:·상품 문제:·반복 편집 차단·포맷 확인 실측 반려·검수 반려·대표 폐기 등 실제 영상 제작·승인·폐기 단계)와
+# 사용완료 행은 기존대로 30일 중복 차단을 유지한다(목록에 없는 사유는 차단 유지 — 안전).
+# '포맷 확인 실측 반려(Dual Slots 혼입 포함)'는 제목 잘림·아이콘 깨짐 등 포맷 결함이 섞여 있어 차단 유지.
+RESTOCKABLE_REJECT_PREFIXES = (
+    "유효기간 만료",
+    "가격 변동",
+    "품절",
+    "마진율 25% 미만",
+    "이미지 주소 접속 불가",
+    "이미지 부족",
+    "제휴 이미지 4장 기준 미달",
+    "실물 이미지",
+    "옵션 혼입",
+)
 PRICE_TOLERANCE_PCT = 10
 MIN_MARGIN_PCT = 25        # 재확인 가격 기준 마진율이 이 아래면 탈락
 STOCK_OUT_MARKERS = ("품절", "판매 종료", "판매종료", "판매 중지", "판매중지", "일시 품절", "out of stock", "sold out")
@@ -183,8 +199,20 @@ def link_key(url) -> str:
     path = parts.path.rstrip("/")
     return f"{netloc}{path}"
 
+def restockable_reject(row) -> bool:
+    """재입고(수정 입고) 가능한 탈락인가 — True면 30일 중복에서 뺀다.
+
+    True: 상태 '탈락'이고 탈락 사유가 RESTOCKABLE_REJECT_PREFIXES(만료·가격 변동·품절·마진 미달·이미지 불량·옵션 혼입 등
+    입고·출고 단계 사유)로 시작하는 행 → 상품을 고쳐 다시 넣어도 30일 중복으로 막지 않는다.
+    False: 사용완료 행 · 영상 제작/검수/폐기 단계 탈락 · 사유 없음 → 기존대로 30일 중복 차단.
+    """
+    if row.get("status") != STATUS_REJECTED:
+        return False
+    reason = str(row.get("reject_reason") or "").strip()
+    return any(reason.startswith(prefix) for prefix in RESTOCKABLE_REJECT_PREFIXES)
+
 def recent_duplicates(today=None, days=DUPLICATE_DAYS) -> tuple[set, set]:
-    """(title_keys, link_keys) — 최근 30일 사용완료/탈락 행"""
+    """(title_keys, link_keys) — 최근 30일 사용완료/탈락 행(재입고 가능한 탈락은 제외)"""
     today = today or datetime.date.today().isoformat()
     start = (datetime.date.fromisoformat(today) - datetime.timedelta(days=days)).isoformat()
     filter_body = {
@@ -200,8 +228,9 @@ def recent_duplicates(today=None, days=DUPLICATE_DAYS) -> tuple[set, set]:
     title_keys = set()
     link_keys = set()
     for row in rows:
-        # 2026-12-23 C-dup: 유효기간 만료로 탈락한 행은 상품 문제가 아니다 — 30일 중복에서 제외
-        if row.get("status") == STATUS_REJECTED and str(row.get("reject_reason") or "").startswith(EXPIRE_REJECT_REASON):
+        # 2026-12-25 DUP: 만료·가격 변동·품절·이미지 불량·옵션 혼입 등 재입고(수정 입고) 가능한 탈락 행은 30일 중복에서 제외
+        # (2026-12-23 C-dup 만료 예외를 일반화 — 사용완료·영상 제작/검수/폐기 탈락은 기존대로 차단)
+        if restockable_reject(row):
             continue
         if row["title"]:
             title_keys.add(title_key(row["title"]))
