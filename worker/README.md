@@ -113,7 +113,7 @@ python worker\rogi_runner.py                         # 단독 상시 (30초)
 | 점검 | 방식 | 기준 |
 |---|---|---|
 | ① 유효기간 | 하드 규칙 | `detail.valid_until`(또는 `expires_at`·`deadline`)이 오늘(KST)보다 이전이면 차단 |
-| ② 시각 자료 | 하드 규칙 | **쉼표의자리·쉼표 직구템** = 실물 상품 사진(`product`) 1장 이상 필수 · **등대지기** = 정부·지자체 공식 포스터/공고문(`official`) 1장 이상 필수 · **벡터·가끔,상추·눈깜빡** = 확보 이미지 또는 `mw_a1_images.CHANNEL_QUERIES` 자동 실사 소싱 |
+| ② 시각 자료 | 하드 규칙 | **쉼표의자리·쉼표 직구템** = 실물 상품 사진(`product`) 1장 이상 필수 · **등대지기** = 정부·지자체 공식 포스터/공고문(`official`) 1장 이상 필수 · **벡터·오늘의 한 장·눈깜빡** = 확보 이미지 또는 `mw_a1_images.CHANNEL_QUERIES` 자동 실사 소싱 |
 | ③ 시의성·적합성 | Gemini 무료 텍스트 판독 (전부 실패 시 보수적 차단) | 시기·유행·시의성(지금 올려도 되는지) + 채널 타겟·수익/조회 적합성. **벡터 = 뉴스 헤드라인 요약이면 fail, 배달 노동자 생계·현장 영향 다각도 검증이어야 pass** |
 
 - 입력은 `schedule_plan.detail` 의 선택 필드 `images`(`["경로 또는 URL", …]` 또는 `[{"src","kind","note"}]`) · `image_kind`(`product`/`official`/`scene`) · `valid_until`(YYYY-MM-DD) · `image` · `poster_url` · `official_image_url`.
