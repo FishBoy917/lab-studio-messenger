@@ -185,6 +185,87 @@ def test_recent_duplicates():
           dup1 and dup2 and no_dup,
           f"title_keys={title_keys} link_keys={link_keys}")
 
+
+def test_recent_duplicates_restockable_reject():
+    """4b. 30일 중복 — 재입고 가능한 탈락(접두어 9종)은 제외 · 사용완료와 영상 제작/검수/폐기 탈락·사유 없음은 차단 유지"""
+    today = "2026-12-25"
+    recent = "2026-12-24T10:00:00Z"
+
+    def _row(pid, title, link, status, reason=""):
+        return {"id": pid, "created_time": recent,
+                "properties": {
+                    "상품명": {"title": [{"text": {"content": title}}]},
+                    "구분": {"select": {"name": "직구(쉼표 직구템)"}},
+                    "판매처 주소": {"url": link},
+                    "상태": {"select": {"name": status}},
+                    "탈락 사유": {"rich_text": [{"text": {"content": reason}}]}}}
+
+    restock_rows = [
+        ("가격 변동 상품", "가격 변동 — 캐비넷 15,192원 → 판매처 17,163원 (2026-12-23T13:31)"),
+        ("품절 상품", "품절 — 판매처 페이지에서 품절 확인 (2026-12-24T10:00 재확인)"),
+        ("이미지 불량 상품", "이미지 주소 접속 불가 — 2장 모두 실패 (thumbnail.coupangcdn.com: 주소 형식 오류)"),
+        ("만료 상품", "유효기간 만료(7일 경과)"),
+        ("옵션 혼입 상품", "옵션 혼입: 장면 2(36L)·장면 4(110L) 타 용량 사진 혼입 — 72L 전용 4장 재입고 필요"),
+    ]
+    block_rows = [
+        ("편집 반려 상품", "탈락", "편집: 1컷 잘림 (루다 1fps 눈 검수 반려)"),
+        ("상품 문제 상품", "탈락", "상품 문제: 기타(상품) / 편집: 화면 잘림·구도"),
+        ("사유 없음 상품", "탈락", ""),
+        ("포맷 반려 상품", "탈락", "포맷 확인 실측 반려(2026-12-24 09:05): ② 2번째 이미지 Dual Slots(2슬롯) 타 옵션 혼입"),
+        ("반복 차단 상품", "탈락", "반복 편집 차단 — 제작회의(대본·훅·사진) 차단"),
+        ("규격 반려 상품", "탈락", "루다 1차 규격 검수 반려(2026-12-24 10:08): ① 빨간 □ 소재 표기 혼재"),
+        ("대표 폐기 상품", "탈락", "대표 폐기"),
+        ("사용완료 상품", "사용완료", ""),
+    ]
+    mock_pages = []
+    for i, (t, r) in enumerate(restock_rows):
+        mock_pages.append(_row(f"p-ok{i}", t, f"https://ko.aliexpress.com/item/10050000000000{i:02d}.html", "탈락", r))
+    for i, (t, st, r) in enumerate(block_rows):
+        mock_pages.append(_row(f"p-bl{i}", t, f"https://ko.aliexpress.com/item/10050000000001{i:02d}.html", st, r))
+
+    def fake_notion(m, p, b=None):
+        flt = json.dumps((b or {}).get("filter") or {}, ensure_ascii=False)
+        mo = re.search(r'"on_or_after"\s*:\s*"([0-9-]{10})"', flt)
+        onset = mo.group(1) if mo else ""
+        return {"results": [pg for pg in mock_pages
+                            if not onset or str(pg.get("created_time") or "")[:10] >= onset],
+                "has_more": False}
+
+    with patch.object(C, 'notion_call', side_effect=fake_notion):
+        title_keys, link_keys = C.recent_duplicates(today)
+
+    def _dup(title, link):
+        return C.is_duplicate({"title": title, "link": link}, (title_keys, link_keys))
+
+    restock_ok = all(
+        (C.title_key(t) not in title_keys) and (C.link_key("https://" + l) not in link_keys) and not _dup(t, l)
+        for t, l in [(t, f"ko.aliexpress.com/item/10050000000000{i:02d}.html") for i, (t, _r) in enumerate(restock_rows)])
+    block_ok = all(
+        (C.title_key(t) in title_keys) and (C.link_key("https://" + l) in link_keys) and _dup(t, l)
+        for t, l in [(t, f"ko.aliexpress.com/item/10050000000001{i:02d}.html") for i, (t, _st, _r) in enumerate(block_rows)])
+    prefixes = [
+        "유효기간 만료(7일 경과)", "가격 변동 — x", "품절 — x", "마진율 25% 미만 — x",
+        "이미지 주소 접속 불가 — x", "이미지 부족 — 1장 확보(최소 2장)", "제휴 이미지 4장 기준 미달: x",
+        "실물 이미지 2개 모두 접속 불가", "옵션 혼입: x",
+    ]
+    unit_ok = (
+        len(C.RESTOCKABLE_REJECT_PREFIXES) == 9
+        and all(C.restockable_reject({"status": "탈락", "reject_reason": p}) is True for p in prefixes)
+        and all(C.restockable_reject({"status": "탈락", "reject_reason": r}) is False for r in [
+            "편집: 1컷 잘림", "상품 문제: 기타(상품) / 편집: 화면 잘림·구도", "반복 편집 차단 — 제작회의 차단",
+            "포맷 확인 실측 반려(2026-12-24 09:05): ② 2번째 이미지 Dual Slots(2슬롯) 타 옵션 혼입",
+            "루다 1차 규격 검수 반려(2026-12-24 10:08): ① 빨간 □ 소재", "대표 폐기", "",
+            "2026-12-24 대표님 지시: 사입→제휴 기준 전환"])
+        and C.restockable_reject({"status": "사용완료", "reject_reason": "가격 변동 — x"}) is False
+        and C.restockable_reject({"status": "대기", "reject_reason": "가격 변동 — x"}) is False
+    )
+    check("recent_duplicates 재입고 가능 탈락 제외(접두어 9종)", restock_ok,
+          f"title_keys={sorted(title_keys)} link_keys={sorted(link_keys)}")
+    check("recent_duplicates 사용완료·제작/검수/폐기 탈락 차단 유지", block_ok,
+          f"title_keys={sorted(title_keys)} link_keys={sorted(link_keys)}")
+    check("restockable_reject 단위(접두어 9종 + 차단 사유 전수)", unit_ok, f"unit_ok={unit_ok}")
+
+
 def test_mark_used():
     """5. mark_used PATCH 경로/body 확인"""
     calls = []
@@ -1249,6 +1330,7 @@ def main():
         test_parse_page,
         test_valid_until_filter,
         test_recent_duplicates,
+        test_recent_duplicates_restockable_reject,
         test_mark_used,
         test_mark_rejected,
         test_parse_shipping_detail,
