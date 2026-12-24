@@ -189,6 +189,41 @@ def is_cabinet_affiliate(row: dict) -> bool:
     return isinstance(cab, dict) and bool(cab) and not is_resale_row(row)
 
 
+def _affiliate_switch_on() -> bool:
+    """2026-12-24 AL v1.3: mw_affiliate_link 없이 읽는 최소 스위치 판정 — AFFILIATE_*_MODE 가 browser|api 인가."""
+    for key in ("AFFILIATE_LINK_MODE", "AFFILIATE_ALIEXPRESS_MODE", "AFFILIATE_COUPANG_MODE"):
+        if str(os.environ.get(key, "") or "").strip().lower() in ("browser", "api"):
+            return True
+    return False
+
+
+def affiliate_link_guard(row: dict) -> str:
+    """2026-12-24 AL: 캐비넷 제휴 행인데 링크가 제휴 추적 링크가 아니면 사유 반환(안전 중단).
+
+    원본 비제휴 URL로는 게시하지 않는다(수수료 0 + 제휴 표시와 실제가 어긋남).
+    · 스위치가 꺼져 있으면 기존 동작 그대로 빈 문자열.
+    · v1.3(뮤즈 TASK-123): 스위치 ON 인데 mw_affiliate_link 를 못 불러오면 통과시키지 않고 사유를 돌려준다.
+    """
+    if not is_cabinet_affiliate(row):
+        return ""
+    switch_on = _affiliate_switch_on()
+    try:
+        from mw_affiliate_link import affiliate_link_enabled, is_affiliate_link
+    except Exception:  # noqa: BLE001
+        if switch_on:
+            return "제휴 링크 모듈 로드 실패 — 원본 비제휴 URL 게시 금지(안전 중단)"
+        return ""
+    if not affiliate_link_enabled():
+        return ""
+    m = (row or {}).get("meta")
+    link = str((m if isinstance(m, dict) else {}).get("link") or "").strip()
+    if not link:
+        return "제휴 링크 없음 — 원본 비제휴 URL 게시 금지(안전 중단)"
+    if not is_affiliate_link(link):
+        return "제휴 링크 발급 미확인 — 원본 비제휴 URL 게시 금지(안전 중단): " + link[:140]
+    return ""
+
+
 def build_pinned_comment(row: dict) -> str:
     """업로드 후 홍보팀이 고정댓글로 달 초안."""
     meta = _meta(row.get("channel"))
@@ -326,6 +361,13 @@ def post_due_pinned_comments(db) -> int:
         ch = str(row.get("channel") or "")
         if not video_id:
             continue
+        guard = affiliate_link_guard(row)   # 2026-12-24 AL: 제휴 링크가 아니면 고정댓글도 달지 않는다
+        if guard:
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb({"pinned_status": "blocked", "pinned_pending": False, "pinned_error": guard[:200]})
+                 + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+            log("WARN", f"고정댓글 안전 중단 {video_id} — {guard[:120]}")
+            continue
         # 이 시점에 홍보팀 카피라이터가 고정댓글 문구를 쓴다(실패 시 기본 템플릿 폴백)
         pinned, pinned_model = build_pinned_for_upload(row)
         if bool(_meta(ch).get("english")) and HANGUL_RE.search(pinned):
@@ -382,6 +424,9 @@ def upload_review(db, row: dict) -> dict:
     pre = mw_youtube.upload_precheck(db, review_id)
     if not pre.get("ok"):
         return {"ok": False, "reason": pre.get("reason") or "업로드 게이트 불통과"}
+    guard = affiliate_link_guard(row)
+    if guard:   # 2026-12-24 AL: 제휴 링크가 아닌 캐비넷 행은 업로드하지 않는다(안전 중단 — 호출부가 skipped 기록)
+        return {"ok": False, "skip": True, "reason": guard}
     english = bool(_meta(row.get("channel")).get("english"))
     payload = build_upload_payload(row)
     errors = validate_payload(payload, english=english)
