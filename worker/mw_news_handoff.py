@@ -2,7 +2,7 @@
 """mw_news_handoff.py — 비쇼핑 뉴스 3채널(등대지기·벡터 라이더 랩·오늘의 한 장): 뮤즈 결과 JSON 파싱·검증·보정.
 
 2026-12-24 N3 — 뉴스 대본 계약 v5(협의안 v1.3 + 오늘의 한 장 카드뉴스 분기):
- · version 5 · 등대 낭독 공백 제외 142~200자(30~45초) · card_facts = 장면 수(등대 4 · 벡터 3~4) · 카드 불릿 교차 중복 0
+ · version 5 · 등대 낭독 공백 제외 142~200자(30~45초) · 벡터 낭독 공백 제외 108~124자(20~25초) · card_facts = 장면 수(등대 4 · 벡터 3~4) · 카드 불릿 교차 중복 0
  · 영상 전체 서로 다른 숫자 토큰 ≤2(날짜·기간 표현 5종 제외 · 등대·벡터 공통) · official 장면 image_url 자동 채움
  · gakkeum(오늘의 한 장) = 7장 카드뉴스 JSON 계약(_validate_cardnews · CN-6 _cardnews_validate 와 같은 기준)
  · gakkeum 제작 슬롯 detail 은 muse_prepared 대신 cardnews_prepared · news_issue=False
@@ -30,8 +30,8 @@ LH_TEXT_MAX_LINE = 16
 VT_TEXT_MAX_LINE = 18
 LH_TTS_MIN = 142          # 공백 제외 — 30~45초(4.75자/초 · --pad 0.35×4장면 1.4초 반영)
 LH_TTS_MAX = 200
-VT_TTS_MIN = 200          # 공백 포함
-VT_TTS_MAX = 260
+VT_TTS_MIN = 108          # 공백 제외 — 20~25초(실측 5.4자/초 · ko-KR-InJoonNeural +12% · --pad 0.35×3~4장면 1.05~1.4초 반영)
+VT_TTS_MAX = 124
 TITLE_MAX = 40
 CARD_FACTS_MAX = 4
 CARD_FACT_MAX_LEN = 28
@@ -192,7 +192,7 @@ def _allowed_tokens(handoff: dict) -> set:
 
 def _tts_len(tts: str, channel: str) -> int:
     s = str(tts or "")
-    if channel == "lighthouse":
+    if channel in ("lighthouse", "vector"):
         return len(re.sub(r"\s", "", s))
     return len(s)
 
@@ -422,7 +422,7 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
             return ("skip", "invalid_result: 등대 해요체 아님")
     else:
         if not (VT_TTS_MIN <= total <= VT_TTS_MAX):
-            return ("skip", f"invalid_result: 벡터 tts {total}자(200~260 밖)")
+            return ("skip", f"invalid_result: 벡터 tts {total}자(108~124 밖)")
         last_blob = str(scenes[-1].get("text") or "") + " " + str(scenes[-1].get("tts") or "")
         if "?" not in last_blob:
             return ("skip", "invalid_result: 벡터 마지막 장면 질문 없음")
