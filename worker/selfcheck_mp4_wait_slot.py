@@ -67,7 +67,7 @@ try:
     check("short nyunkkambbak", C.short_name("nyunkkambbak") == "눈깜빡")
     check("short comma", C.short_name("comma") == "쉼표")
     check("short commafinds", C.short_name("commafinds") == "직구", C.short_name("commafinds"))
-    check("short gakkeum", C.short_name("gakkeum") == "상추")
+    check("short gakkeum", C.short_name("gakkeum") == "한장")
     check("short by name", C.short_name("등대지기") == "등대")
     check("slot_card_title nyun", P.slot_card_title({"slot_start_min": 180, "channel": "nyunkkambbak"}) == "03:00 눈깜빡")
     check("slot_card_title vector", P.slot_card_title({"slot_start_min": 600, "channel": "vector"}) == "10:00 벡터")
