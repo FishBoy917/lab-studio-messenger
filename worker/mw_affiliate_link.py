@@ -5,7 +5,9 @@
   캐비넷 `판매처 주소`(원본 상품 URL)를 제휴 추적 링크로 바꾼다.
     · 알리익스프레스  https://ko.aliexpress.com/item/<id>.html → https://s.click.aliexpress.com/e/_xxx
     · 쿠팡 파트너스    https://www.coupang.com/vp/products/<id>… → https://link.coupang.com/a/xxx
-  바뀐 링크는 출고 fields["link"] → mp4_reviews.meta.link → 설명란·고정댓글에 그대로 들어간다.
+  2026-12-24 AL(발급 시점 이동): 발급은 캐비넷 출고가 아니라 업로드 직전(mw_upload.ensure_affiliate_link — 승인 통과 뒤)에 한다.
+  출고 때는 원본 판매처 주소만 meta.link 에 남기고(MP4 실패·반려분 발급 호출 0), 업로드 직전에 이 모듈의 resolve 로
+  바꿔 mp4_reviews.meta.link 에 저장 → 설명란 첫 줄·공개 +1분 고정댓글에 그대로 들어간다.
 
 스위치(환경변수)
   · AFFILIATE_LINK_MODE = off(기본) | browser | api
@@ -27,7 +29,7 @@
 안전 가드
   · 발급은 최대 2회 시도(1회 재시도). fatal(로그인 벽·캡차·정책 차단·상한)은 재시도하지 않는다.
   · browser 모드는 **시도마다** 잠금 안에서 하루 상한 확인 + 호출 수 기록을 한 번에 한다(원자적).
-  · 실패하면 ok=False — 호출부(mw_cabinet.checkout)가 출고를 보류한다(원본 비제휴 URL로 게시하지 않는다).
+  · 실패하면 ok=False — 호출부(mw_upload.ensure_affiliate_link)가 업로드 직전에 안전 중단(skipped)한다(원본 비제휴 URL로 게시하지 않는다).
   · 같은 실패는 하루 1회만 사내 메신저로 알린다(notify_once · 루다 명의 1줄).
   · 발급한 링크는 worker/state/affiliate_links.json 에 캐시(원본 URL 정규화 키 → 제휴 링크, 300일).
 
@@ -121,6 +123,16 @@ def link_mode(platform: str = "") -> str:
 def affiliate_link_enabled() -> bool:
     """제휴 링크 자동 발급이 하나라도 켜져 있는가(off = 현행 유지)."""
     return any(link_mode(p) != "off" for p in PER_ENV)
+
+
+def platform_enabled(platform: str) -> bool:
+    """2026-12-24 AL(몰별 스위치 분리): 그 몰(aliexpress|coupang)의 자동 발급이 켜져 있는가.
+
+    알리만 AFFILIATE_ALIEXPRESS_MODE=api 로 켜고 쿠팡은 off 로 두면, 업로드 가드는
+    알리 행에만 제휴 링크를 요구하고 쿠팡(국내) 행은 현행(원본 URL) 그대로 통과시킨다.
+    """
+    p = str(platform or "").strip().lower()
+    return p in PER_ENV and link_mode(p) != "off"
 
 
 def ali_tracking_id() -> str:
@@ -532,10 +544,12 @@ def _ali_api(url: str) -> dict:
     secret = _env("ALIEXPRESS_APP_SECRET")
     if not app_key or not secret:
         return {"ok": False, "reason": "api_not_configured", "fatal": False}
+    # 2026-12-24 AL(실호출 검증 수정): source_values·tracking_id·promotion_link_type 은 "param" JSON 으로
+    # 싸지 않고 TOP 공통 파라미터와 같은 최상위 레벨에 넣어 서명한다 — 싸서 보내면 실제 API 가
+    # MissingParameter: promotion_link_type 을 돌려준다(실호출 resp_code 200 확인 형식).
     params = {"method": "aliexpress.affiliate.link.generate", "app_key": app_key,
               "timestamp": str(int(time.time() * 1000)), "sign_method": "md5", "v": "2.0", "format": "json",
-              "param": json.dumps({"source_values": [url], "tracking_id": ali_tracking_id(),
-                                   "promotion_link_type": 0}, ensure_ascii=False)}
+              "promotion_link_type": "0", "source_values": url, "tracking_id": ali_tracking_id()}
     params["sign"] = ali_sign(params, secret)
     body = urllib.parse.urlencode(params).encode("utf-8")
     req = urllib.request.Request(ALIEXPRESS_API_URL, data=body, method="POST",
@@ -636,7 +650,7 @@ def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=N
     반환: {"ok", "affiliate_url", "platform", "method", "reason", "attempts", "skipped", "queued"}
       · ok=True  → affiliate_url 을 링크로 쓴다.
       · ok=False & skipped=True → 변환 대상이 아님(모드 off) — 호출부는 현행(원본 링크) 유지.
-      · ok=False → 발급 실패 — 호출부는 출고 보류(원본 비제휴 URL 로 게시하지 않는다).
+      · ok=False → 발급 실패 — 호출부(mw_upload.ensure_affiliate_link)는 업로드를 건너뛴다(원본 비제휴 URL 로 게시하지 않는다).
     """
     src = str(url or "").strip()
     day = _today(today)
@@ -702,7 +716,7 @@ def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=N
     try:
         label = PLATFORM_LABELS.get(platform, platform or "제휴")
         notify_once(db, f"affiliate_link:{platform}:{reason}",
-                    f"🔗 [제휴 링크 발급 실패] {label} — {reason} · 출고 보류(원본 링크 게시 안 함)"
+                    f"🔗 [제휴 링크 발급 실패] {label} — {reason} · 업로드 보류(원본 링크 게시 안 함)"
                     + (f" · 수동 대기열 {queued}건" if queued else ""), today=day)
     except Exception as error:  # noqa: BLE001 - 알림 실패가 발급 결과를 막지 않는다
         log("WARN", f"제휴 링크 실패 알림 오류: {str(error)[:120]}")
