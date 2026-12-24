@@ -4,8 +4,10 @@
 DB·네트워크 없음. 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 점검: mw_moa_trigger 카드 규칙이 N3(4줄·142~200자)인가(옛 A안 ≤3줄·238~276자 부활 금지) ·
       _news_instruction(card_only 등대·벡터) 지시문에 N3 규칙 · 소스 중복 정의 1회 ·
-      mw_tasks.fetch_pending_task SQL 에 [MUSE_NEWS]·[MUSE_REVIEW]·[MOA_REVIEW] 3종 제외
+      mw_tasks.fetch_pending_task SQL 에 [MUSE_NEWS]·[MUSE_REVIEW]·[MOA_REVIEW] 3종 제외 ·
+      벡터 tts 계약 공백 제외 108~124자(20~25초 · +12% InJoonNeural 실측) · 벡터 완성 예시 2종 범위 안
 """
+import json
 import os
 import re
 import sys
@@ -39,8 +41,9 @@ check("1 등대 카드 규칙 N3: 4장면·card_facts 4줄·tts 142~200자",
       and "첫 3초 손익 훅" in lh and "숫자 ≤2개" in lh, lh[:160])
 check("1 등대 카드 규칙 옛 A안 부활 금지: ≤3줄·238~276자 없음",
       "≤3줄" not in lh and "238~276자" not in lh and "의미상 부분집합" not in lh)
-check("1 벡터 카드 규칙 N3: 3~4줄·tts 200~260자·현장 불편 훅",
-      "3~4장면" in vt and "장면 수와 같은 3~4줄" in vt and "200~260자" in vt
+check("1 벡터 카드 규칙 N3: 3~4줄·tts 공백 제외 108~124자·현장 불편 훅",
+      "3~4장면" in vt and "장면 수와 같은 3~4줄" in vt and "공백 제외 108~124자" in vt
+      and "200~260" not in vt
       and "현장 불편·문제 1문장(기사 요약·헤드라인 금지)" in vt and "숫자 ≤2개" in vt, vt[:160])
 check("1 벡터 카드 규칙 옛 A안 부활 금지: ≤3줄·의미상 부분집합 없음",
       "≤3줄" not in vt and "의미상 부분집합" not in vt)
@@ -99,6 +102,56 @@ w = m.group(1) if m else ""
 check("4 제외 조건 AND 결합(where~order by) · or 없음",
       "not like '%[MUSE_NEWS]%'" in w and "not like '%[MUSE_REVIEW]%'" in w
       and "not like '%[MOA_REVIEW]%'" in w and " or " not in w.lower())
+
+# 5) 2026-12-25 — 벡터 tts 길이 계약: 공백 제외 108~124자(20~25초 · ko-KR-InJoonNeural +12% 실측 5.4자/초)
+import mw_news_handoff as H  # noqa: E402
+
+check("5 벡터 tts 계약 상수: 공백 제외 108~124자", H.VT_TTS_MIN == 108 and H.VT_TTS_MAX == 124,
+      f"{H.VT_TTS_MIN}~{H.VT_TTS_MAX}")
+check("5 벡터 tts 셈 기준: 공백 제외(_tts_len 등대·벡터 같은 기준)",
+      H._tts_len("가 나 다", "vector") == 3 and H._tts_len("가 나 다", "lighthouse") == 3
+      and H._tts_len("가 나", "vector") == 2)
+check("5 벡터 규칙(photo_mixed)도 공백 제외 108~124자 · 옛 200~260 없음",
+      "공백 제외 108~124자" in T._NEWS_RULES_VECTOR and "200~260" not in T._NEWS_RULES_VECTOR)
+check("5 벡터 card_only 지시문에 tts 공백 제외 108~124자",
+      "공백 제외 108~124자" in ins_vt and "200~260" not in ins_vt)
+for _nm, _ex in (("card_only", T._NEWS_EXAMPLE_VECTOR_CARD), ("photo_mixed", T._NEWS_EXAMPLE_VECTOR)):
+    _p = json.loads(_ex)
+    _tot = sum(H._tts_len(s.get("tts"), "vector") for s in _p["scenes"])
+    check(f"5 벡터 {_nm} 완성 예시 tts 공백 제외 {_tot}자(108~124 안)", 108 <= _tot <= 124, str(_tot))
+
+
+def _fit_vt_tts(p, total):
+    """벡터 tts 총량을 정확히 total 자(공백 제외)로 맞춘 검증용 대본 — 0·1번은 숫자 없는 문장, 마지막은 질문·구독."""
+    sc = p["scenes"]
+    tail = "너네 회사는 어때? 구독도 눌러 줘."
+    remain = int(total) - len("".join(tail.split()))
+    for idx in (0, 1):
+        n = remain // 2 + (1 if idx < remain % 2 else 0)
+        sc[idx]["tts"] = ("확인하세요." * 40)[:n]
+    sc[2]["tts"] = tail
+    return p
+
+
+def _vt_handoff(ex):
+    p = json.loads(ex)
+    return {k: p.get(k) for k in ("task_id", "slot_key", "run_date", "channel", "topic", "facts", "source")}
+
+
+_v, _o = H.validate_and_fix(_fit_vt_tts(json.loads(T._NEWS_EXAMPLE_VECTOR_CARD), 108), {"key": "vector"}, None, _vt_handoff(T._NEWS_EXAMPLE_VECTOR_CARD))
+check("5 벡터 tts 108자 경계 → ok", _v == "ok", str(_o)[:80])
+_v, _o = H.validate_and_fix(_fit_vt_tts(json.loads(T._NEWS_EXAMPLE_VECTOR_CARD), 107), {"key": "vector"}, None, _vt_handoff(T._NEWS_EXAMPLE_VECTOR_CARD))
+check("5 벡터 tts 107자 미달 → skip", _v == "skip" and "108~124" in str(_o), str(_o)[:80])
+_v, _o = H.validate_and_fix(_fit_vt_tts(json.loads(T._NEWS_EXAMPLE_VECTOR_CARD), 124), {"key": "vector"}, None, _vt_handoff(T._NEWS_EXAMPLE_VECTOR_CARD))
+check("5 벡터 tts 124자 경계 → ok", _v == "ok", str(_o)[:80])
+_v, _o = H.validate_and_fix(_fit_vt_tts(json.loads(T._NEWS_EXAMPLE_VECTOR_CARD), 125), {"key": "vector"}, None, _vt_handoff(T._NEWS_EXAMPLE_VECTOR_CARD))
+check("5 벡터 tts 125자 초과 → skip", _v == "skip" and "108~124" in str(_o), str(_o)[:80])
+_psrc = (HERE / "mw_a1_producer.py").read_text(encoding="utf-8")
+check("5 producer 벡터 분량 사전차단 108~124 · 공백 제외",
+      '_vt_chars = sum(len(re.sub(r"\\s", "", str(s.get("tts") or s.get("text") or "")))' in _psrc
+      and "_vt_chars < 108 or _vt_chars > 124" in _psrc and "_vt_chars < 200 or _vt_chars > 260" not in _psrc)
+for _fn in ("mw_news_handoff.py", "mw_moa_trigger.py", "mw_a1_producer.py", "mw_a1_meeting.py", "mw_channel_config.py"):
+    check(f"5 {_fn} 옛 벡터 계약 200~260 잔재 없음", "200~260" not in (HERE / _fn).read_text(encoding="utf-8"))
 
 if fails:
     print("FAIL")
