@@ -401,7 +401,7 @@ def _validate_script(data: dict, english: bool = False, conf: dict | None = None
         for _k in (COMMA_SCENE_EXTRA_KEYS if _comma_conf(conf) else ()):
             _v = str(s.get(_k) or "").strip()
             if _v:
-                item[_k] = _v[:24]
+                item[_k] = _cut_words(_v, 24)      # 2026-12-24 FT — 단어 중간 잘림 방지(어절 경계)
         clean.append(item)
     
     data["scenes"] = clean
@@ -721,6 +721,8 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
         "- 제목(title)은 개수(또는 규격 수치)와 가격을 포함한 리뷰어 문장으로(예: \"이불 쌓인 옷장 위, 2개 12,370원이면 끝\"). 해시태그·EP 번호 금지.\n"
         "- 각 장면에 표시용 필드를 함께 넣는다: \"badge\"(≤10자: ①·②만 — 예 \"누빔 방한 커튼\"), \"sub\"(≤14자: ①·②만), "
         "\"head\"(≤12자: 카드 상단 큰 문구 — 예 \"이불 더미 끝\"), \"deal\"(①만, 정가 근거 있을 때만 — 예 \"13,530원 절약 (52%)\").\n"
+        "- 글자 수를 맞추려고 단어 중간에서 자르지 마라(나쁜 예: 'UGREEN 트리플 슬롯' -> 'UGREEN 트'). "
+        "상품명이 길면 브랜드·핵심 명사만 골라 단어 경계에서 줄여 써라(예: \"UGREEN 스탠드\", \"트리플 스탠드\"). 말줄임표(...) 금지.\n"
         "- ③ 구간 badge 는 고정 \"딱 하나 아쉬운 점\", ④ 구간은 CTA 배지로 대체되므로 badge·sub 를 쓰지 않아도 된다.\n"
     )
 
@@ -1066,6 +1068,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         item = dict(sc)
         if idx < len(images) and images[idx].get("path"):
             item["image"] = images[idx]["path"]
+        if idx < len(images) and str(((images[idx] or {}).get("chart") or {}).get("type") or "") == "news_infographic":
+            item["hide_channel"] = True      # 2026-12-24 FT — 카드 헤더가 채널명을 대신한다(영상 채널명이 카드 제목과 겹침 방지)
         if idx in _hold:            # 2026-12-21: 눈깜빡 3컷 최소 길이(1컷 3.2 · 2컷 15초 응시 · 3컷 7.2초)
             item["min_duration"] = _hold[idx]
         scenes_out.append(item)
@@ -2252,6 +2256,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
             item = {"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
                     "reason": f"마크 1차 검수 불합격({verdict.get('overall') or 'fail'})",
                     "cause": cause, "failure_class": fclass,
+                    "fatal_defects": _fatal_list(verdict),
                     "summary": str(verdict.get("summary") or "")[:200]}
             (transient if fclass == "transient" else skipped).append(item)
             if fclass != "transient" and cause in ("empty_cut", "no_concrete_number"):
@@ -2533,7 +2538,9 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                 "note": f"마크 1차 검수 불합격({verdict.get('overall')}) — {str(verdict.get('summary') or '')[:200]} · 승인 대기로 올리지 않음",
                 "link": result.get("video_url") or "",
                 "evidence": {"mp4_review_id": "", "purged": purged, "mark_overall": verdict.get("overall") or "fail",
-                             "mark_model": verdict.get("model") or "", "video_url": result.get("video_url") or "",
+                             "mark_model": verdict.get("model") or "",
+                             "fatal_defects": _fatal_list(verdict),
+                             "video_url": result.get("video_url") or "",
                              "duration_sec": round(result.get("duration") or 0, 2), "channel": job.get("channel") or "",
                              "slot_key": slot_key, "mark_failed": True,
                              "failure_class": result.get("failure_class") or "deterministic",
