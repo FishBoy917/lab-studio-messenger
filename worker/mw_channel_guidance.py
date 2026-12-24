@@ -29,7 +29,7 @@ from mw_core import DB, KST, lit, load_env, log
 CHANNELS = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
 CHANNEL_NAMES = {
     "comma": "쉼표의자리", "commafinds": "쉼표 직구템", "vector": "벡터 라이더 랩",
-    "lighthouse": "등대지기", "gakkeum": "가끔,상추", "nyunkkambbak": "눈깜빡",
+    "lighthouse": "등대지기", "gakkeum": "오늘의 한 장", "nyunkkambbak": "눈깜빡",
 }
 SCOPES = ("topic", "script", "meeting")
 SCOPE_LABELS = {"topic": "주제", "script": "대본", "meeting": "회의"}
