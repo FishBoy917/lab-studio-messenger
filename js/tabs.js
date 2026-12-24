@@ -6,9 +6,9 @@ import { $, state, kstDayStartIso, statusLabels, easyTitle, supabase } from './c
 import { selectThread } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
 import { loadIotCommands } from './iot-controls.js?v=4';
-import { renderTraffic } from './traffic.js?v=1';
+import { renderTraffic } from './traffic.js?v=2';
 import { renderDev } from './dev.js?v=1';
-import { renderMp4Review } from './mp4-review.js?v=13';
+import { renderMp4Review } from './mp4-review.js?v=14';
 
 /* ---------- 탭 ---------- */
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
