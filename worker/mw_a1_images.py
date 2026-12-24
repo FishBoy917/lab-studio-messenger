@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -593,6 +594,100 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
             pass
             
     return images
+
+# ============================================================ 2026-12-25 SHP — 렌더 전 상품 옵션 일관성 사전 검수
+OPTION_CHECK_CHANNELS = ("comma", "commafinds")
+
+
+def option_consistency_paths(images: list) -> list:
+    """검수할 상품 사진 경로 목록 [(scene, path)] — custom(대표 제공·캐비넷 실물 컷) 또는 source='product' 만, 장면 순서대로."""
+    out = []
+    for rec in (images or []):
+        if not isinstance(rec, dict):
+            continue
+        path = str(rec.get("path") or "").strip()
+        if not path:
+            continue
+        src = str(rec.get("source") or "").strip().lower()
+        if rec.get("custom") or src == "product":
+            out.append((int(rec.get("scene") or (len(out) + 1)), path))
+    return out
+
+
+def _option_vision_check(paths: list, title: str, key: str) -> dict | None:
+    """Gemini 비전 1회 호출 — 사진 전부가 같은 옵션(색상·용량·사이즈·모델·브랜드)인지. 못 하면 None(통과 위임)."""
+    parts = []
+    for i, (_scene, p) in enumerate(paths, 1):
+        try:
+            with open(p, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("utf-8")
+        except OSError:
+            continue
+        parts.append({"text": f"사진 {i}:"})
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
+    if len(parts) < 2:
+        return None
+    prompt = (
+        "You are checking whether the product photos of one YouTube Shorts video all show the SAME product option.\n"
+        f"Product title (cabinet): {title}\n"
+        "All photos must show the same color, capacity/size (e.g. 36L vs 72L, 5000mAh vs 10000mAh), model and brand.\n"
+        "If any photo shows a different color, a different capacity/size, a different option (e.g. 'Dual Slots' 2-slot vs 3-slot), "
+        "or another brand/model, consistent=false.\n"
+        'Reply only JSON: {"consistent": true|false, "reason": "short reason (Korean ok)"}'
+    )
+    parts.append({"text": prompt})
+    for model in ("gemini-3.5-flash-lite", "gemini-3-flash-preview"):
+        try:
+            payload = {"contents": [{"role": "user", "parts": parts}],
+                       "generationConfig": {"temperature": 0, "maxOutputTokens": 512}}
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+            text = "".join(p.get("text", "") for p in result.get("candidates", [{}])[0].get("content", {}).get("parts", []))
+            m = re.search(r"\{.*\}", text, re.S)
+            data = json.loads(m.group(0)) if m else None
+            if isinstance(data, dict) and "consistent" in data:
+                return {"consistent": bool(data.get("consistent")), "reason": str(data.get("reason") or "")[:240], "model": model}
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 404, 400):   # 한도·모델 없음·잘못된 요청 → 다음 모델로
+                time.sleep(1)
+                continue
+            return None
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def check_option_consistency(script: dict, images: list, conf: dict | None = None, video_id: str = "", log_fn=None) -> dict:
+    """렌더 전 상품 사진 옵션·색상·용량 일관성 사전 검수 — 쇼핑 2채널(comma·commafinds) 상품 사진 2장 이상만.
+    반환 {"checked": bool, "ok": bool, "reason": str, "model": str}.
+    키 없음·호출 실패는 통과 위임(fail-open) — 마크 QM ⑳·⑱~⑳ 백스톱이 후속 안전망이다."""
+    ch = str((conf or {}).get("key") or "").strip()
+    if ch not in OPTION_CHECK_CHANNELS:
+        return {"checked": False, "ok": True}
+    recs = option_consistency_paths(images)
+    if len(recs) < 2:
+        return {"checked": False, "ok": True}
+    key = os.environ.get("GEMINI_API_KEY_MARK") or os.environ.get("GEMINI_API_KEY")
+    if not key:
+        return {"checked": False, "ok": True}
+    seen = []
+    for _scene, p in recs:
+        if p not in seen:
+            seen.append(p)
+    res = _option_vision_check(seen[:4], str((script or {}).get("title") or ""), key)
+    if res is None:
+        return {"checked": False, "ok": True}
+    if log_fn:
+        _log(log_fn, "INFO" if res["consistent"] else "WARN",
+             f"옵션 일관성 사전검수 {video_id[:8]} → {'일치' if res['consistent'] else '혼입: ' + res['reason'][:80]}")
+    return {"checked": True, "ok": res["consistent"],
+            "reason": "" if res["consistent"] else (res["reason"] or "서로 다른 옵션 사진"),
+            "model": res.get("model") or ""}
+
 
 # ============================================================ 비쇼핑 뉴스 2채널(등대·벡터) 장면 이미지 (2026-12-24 N8a)
 NEWS_POOL_CREDIT_PREFIX = "AI 생성 이미지(가상 인물) · "
