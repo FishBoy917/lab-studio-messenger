@@ -312,7 +312,10 @@ def test_download_images():
     ok1 = (
         result1["ok"] and 
         len(result1["paths"]) == 2 and 
-        "hub-img/cab-pid12345-1.jpg" in result1["paths"][0]
+        result1["rel"] == [
+            "hub-img/cab-pid12345000000000000000000000000-1.jpg",
+            "hub-img/cab-pid12345000000000000000000000000-2.jpg",
+        ]
     )
     ok2 = (
         not result2["ok"] and 
@@ -327,6 +330,32 @@ def test_download_images():
     
     check("download_images", ok1 and ok2 and ok3,
           f"result1={result1} result2={result2} result3={result3}")
+
+def test_download_images_filename_unique():
+    """9c. download_images 파일명 고유화 — 앞 8자가 같은 두 노션 페이지가 서로 다른 파일명으로 저장된다(하이픈 뺀 32자)"""
+    temp_dir = tempfile.mkdtemp()
+    (Path(temp_dir) / "hub-img").mkdir()
+    good_a = b"\xff\xd8\xff\xe0" + b"A" * 5000
+    good_b = b"\xff\xd8\xff\xe0" + b"B" * 5000
+    row_a = {"page_id": "43f670c1-3c75-81e4-bb7a-d039676a07bf",
+             "image_urls": ["https://example.com/a.jpg", "https://example.com/b.jpg"]}
+    row_b = {"page_id": "43f670c1-3c75-81e4-bb7a-d039676a07c0",
+             "image_urls": ["https://example.com/a.jpg", "https://example.com/b.jpg"]}
+    fake_file = str(Path(temp_dir) / "worker" / "mw_cabinet.py")
+    with patch.object(C, "__file__", fake_file):
+        res_a = C.download_images(row_a, fetch=lambda url: good_a)
+        res_b = C.download_images(row_b, fetch=lambda url: good_b)
+    rel_a, rel_b = res_a["rel"], res_b["rel"]
+    ok = (
+        rel_a == ["hub-img/cab-43f670c13c7581e4bb7ad039676a07bf-1.jpg",
+                  "hub-img/cab-43f670c13c7581e4bb7ad039676a07bf-2.jpg"]
+        and rel_b == ["hub-img/cab-43f670c13c7581e4bb7ad039676a07c0-1.jpg",
+                      "hub-img/cab-43f670c13c7581e4bb7ad039676a07c0-2.jpg"]
+        and Path(res_a["paths"][0]).read_bytes() == good_a    # B 출고가 A 사진을 덮어쓰지 않는다
+        and Path(res_b["paths"][0]).read_bytes() == good_b
+    )
+    check("download_images 파일명 고유화(같은 8자 접두)", ok, f"rel_a={rel_a} rel_b={rel_b}")
+
 
 def test_image_error_kinds():
     """9b. download_images 이미지 오류 영구/일시 분류 — DNS·404 영구 / 503·타임아웃 일시 / 부분 일시 보류"""
@@ -1225,6 +1254,7 @@ def main():
         test_parse_shipping_detail,
         test_row_to_job_fields,
         test_download_images,
+        test_download_images_filename_unique,
         test_image_error_kinds,
         test_recheck_price_stock,
         test_tool_payload_unit,
