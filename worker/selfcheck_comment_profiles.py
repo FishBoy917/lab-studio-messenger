@@ -46,7 +46,9 @@ check("nyunkkambbak 영문 전용 표기", "영어" in profiles["nyunkkambbak"][
 check("lighthouse 수치·자격 hold 경계", "hold" in " ".join(profiles["lighthouse"]["examples"]) and "수치" in profiles["lighthouse"]["allow"])
 check("comma/commafinds 배송·환불·효능·가격 hold 경계",
       all("hold" in " ".join(profiles[k]["examples"]) for k in ("comma", "commafinds")))
-check("gakkeum 성장 응원", "응원" in profiles["gakkeum"]["allow"])
+check("gakkeum 생활 카드뉴스 프로필", "오늘의 한 장" in profiles["gakkeum"]["persona"] and "카드뉴스" in profiles["gakkeum"]["persona"])
+check("gakkeum 옛 상추·수경재배 잔재 없음", "상추" not in str(profiles["gakkeum"]) and "수경재배" not in str(profiles["gakkeum"]))
+check("gakkeum 감사 답글 옛 상추 없음", "상추" not in " ".join(C.THANKS_REPLIES["gakkeum"]["ko"] + C.THANKS_REPLIES["gakkeum"]["en"]))
 check("_reply_profile 모르는 채널 → comma", C._reply_profile("no_such") is profiles["comma"])
 
 # ---------------------------------------------------------------- 2) 조립 프롬프트 (Groq)
