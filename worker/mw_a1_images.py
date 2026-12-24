@@ -9,7 +9,7 @@
   1) Wikimedia Commons — 실사 사진. 사진(jpg/png) + CC0/PD/CC BY/BY-SA(NC·ND 제외) 라이선스, 출처·라이선스 기록.
   2) Pollinations image API — 무료 AI 실사풍 생성(무료 한도 45초에 1장 → 한 번만 대기·재시도).
      1080×2048 요청 → 상단 정렬 1080×1920 크롭으로 하단 워터마크 제거. nologo/model 인자는 유료(402)라 안 씀.
-  3) 로컬 실사 풀 — D:\\LabStudio\\videos\\assets\\pool\\<channel>\\*.jpg (예: 가끔,상추 Pexels License 실사 2장).
+  3) 로컬 실사 풀 — D:\\LabStudio\\videos\\assets\\pool\\<channel>\\*.jpg (예: 오늘의 한 장 Pexels License 실사 2장).
   4) 모두 실패 → 이미지 없음(source='none') → 호출부는 기존 그라데이션으로 렌더하고 WARN 로그.
 
 산출물: D:\\LabStudio\\videos\\03_assets\\<video_id>\\scene_0N.jpg + images.json(manifest)
@@ -864,7 +864,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
                         force: bool = False, pre_images: list | None = None, alt: bool = False) -> list[dict]:
     """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도).
 
-    pre_images: 대표님이 제공/편집한 실사 컷 경로 목록(custom_sources, 2026-12-19 가끔,상추 2탄) —
+    pre_images: 대표님이 제공/편집한 실사 컷 경로 목록(custom_sources, 2026-12-19 오늘의 한 장 2탄 전신) —
     있으면 자동 소싱(Wikimedia·Pollinations·pool) 대신 이 파일들을 장면 순서대로 그대로 쓴다
     (1080×1920 세로 크롭 → scene_0N.jpg, source='pool', match='verified', custom=True).
     """
