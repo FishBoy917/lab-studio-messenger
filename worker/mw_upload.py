@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 import json
-from mw_channel_config import CHANNEL_CONFIG, affiliate_disclosure, commerce_mode, short_name
+from mw_channel_config import CHANNEL_CONFIG, affiliate_disclosure, affiliate_platform, commerce_mode, short_name
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -189,39 +189,133 @@ def is_cabinet_affiliate(row: dict) -> bool:
     return isinstance(cab, dict) and bool(cab) and not is_resale_row(row)
 
 
-def _affiliate_switch_on() -> bool:
-    """2026-12-24 AL v1.3: mw_affiliate_link 없이 읽는 최소 스위치 판정 — AFFILIATE_*_MODE 가 browser|api 인가."""
-    for key in ("AFFILIATE_LINK_MODE", "AFFILIATE_ALIEXPRESS_MODE", "AFFILIATE_COUPANG_MODE"):
-        if str(os.environ.get(key, "") or "").strip().lower() in ("browser", "api"):
-            return True
-    return False
+def _upload_is_live() -> bool:
+    """2026-12-24 AL(발급 시점 이동): 실제 업로드(live)인가 — dry-run 검증에서는 발급·가드를 하지 않는다."""
+    return (os.environ.get("LAB_UPLOAD_MODE") or "dry").strip().lower() == "live"
 
 
-def affiliate_link_guard(row: dict) -> str:
+def _affiliate_switch_on(platform: str = "") -> bool:
+    """2026-12-24 AL(몰별 스위치 분리): 그 몰의 자동 발급 스위치 — mw_affiliate_link 없이 env 만으로 판정한다.
+    link_mode 와 같은 우선순위 — 플랫폼별 env(AFFILIATE_ALIEXPRESS_MODE·AFFILIATE_COUPANG_MODE)가 있으면
+    그 값(오타 = off), 없으면 전체 AFFILIATE_LINK_MODE. platform 이 지원 몰이 아니면 전체 스위치."""
+    if platform in ("aliexpress", "coupang"):
+        key = "AFFILIATE_ALIEXPRESS_MODE" if platform == "aliexpress" else "AFFILIATE_COUPANG_MODE"
+        per = str(os.environ.get(key, "") or "").strip().lower()
+        if per:
+            return per in ("browser", "api")
+    return str(os.environ.get("AFFILIATE_LINK_MODE", "") or "").strip().lower() in ("browser", "api")
+
+
+def _any_affiliate_switch_on() -> bool:
+    """어느 몰이든 자동 발급 스위치가 하나라도 켜져 있는가(링크가 비었거나 지원 밖 몰일 때 판정)."""
+    return any(_affiliate_switch_on(p) for p in ("aliexpress", "coupang"))
+
+
+def affiliate_link_guard(row: dict, upload_validation: bool = False) -> str:
     """2026-12-24 AL: 캐비넷 제휴 행인데 링크가 제휴 추적 링크가 아니면 사유 반환(안전 중단).
 
     원본 비제휴 URL로는 게시하지 않는다(수수료 0 + 제휴 표시와 실제가 어긋남).
     · 스위치가 꺼져 있으면 기존 동작 그대로 빈 문자열.
     · v1.3(뮤즈 TASK-123): 스위치 ON 인데 mw_affiliate_link 를 못 불러오면 통과시키지 않고 사유를 돌려준다.
+    · 2026-12-24 AL(몰별 스위치 분리): 그 행의 링크 몰(알리·쿠팡) 자동 발급이 켜져 있을 때만 제휴 링크를 요구한다.
+      꺼진 몰(예: 알리만 api — 쿠팡은 승인 전)은 현행 유지 — 원본 URL 그대로 통과.
+    · 2026-12-24 AL(발급 시점 이동): 발급은 live 업로드 직전(ensure_affiliate_link)에만 하므로 upload_review 의
+      dry-run payload 검증(upload_validation=True)은 가드도 요구하지 않는다(원본 URL 그대로 검증만).
+    · 2026-12-24 AL v1.2(고정댓글 경로 분리 · 뮤즈 TASK-144 필수 보완): 가드 완화는 upload_review dry-run 검증에만
+      한정한다. 고정댓글(post_due_pinned_comments) 등 나머지 경로(upload_validation=False)는 모드와 무관하게 제휴 링크를
+      요구한다 — live 업로드 뒤 환경이 dry 로 바뀌어도 원본 비제휴 URL 이 고정댓글로 게시되지 않는다.
     """
     if not is_cabinet_affiliate(row):
         return ""
-    switch_on = _affiliate_switch_on()
+    if upload_validation and not _upload_is_live():
+        return ""                        # upload_review dry-run 검증만 — 발급(live 전용)을 하지 않으므로 가드도 요구하지 않는다
+    m = (row or {}).get("meta")
+    link = str((m if isinstance(m, dict) else {}).get("link") or "").strip()
+    platform = affiliate_platform(link) if link else ""
+    known = platform in ("aliexpress", "coupang")
+    switch_on = _affiliate_switch_on(platform) if known else _any_affiliate_switch_on()
     try:
-        from mw_affiliate_link import affiliate_link_enabled, is_affiliate_link
+        from mw_affiliate_link import affiliate_link_enabled, is_affiliate_link, platform_enabled
     except Exception:  # noqa: BLE001
         if switch_on:
             return "제휴 링크 모듈 로드 실패 — 원본 비제휴 URL 게시 금지(안전 중단)"
         return ""
-    if not affiliate_link_enabled():
+    enabled = platform_enabled(platform) if known else bool(affiliate_link_enabled())
+    if not enabled:
         return ""
-    m = (row or {}).get("meta")
-    link = str((m if isinstance(m, dict) else {}).get("link") or "").strip()
     if not link:
         return "제휴 링크 없음 — 원본 비제휴 URL 게시 금지(안전 중단)"
     if not is_affiliate_link(link):
         return "제휴 링크 발급 미확인 — 원본 비제휴 URL 게시 금지(안전 중단): " + link[:140]
     return ""
+
+
+def ensure_affiliate_link(db, row: dict):
+    """2026-12-24 AL(발급 시점 이동): 업로드 직전 제휴 링크 발급 — 캐비넷 제휴 행의 원본 판매처 주소를
+    제휴 추적 링크로 바꿔 mp4_reviews.meta.link 에 저장한다(출고 시점 호출 없음 → MP4 실패·반려분 호출 0).
+    live 업로드(LAB_UPLOAD_MODE=live)에서만 발급한다 — dry-run 검증은 API 호출·DB 변경 없이 그대로 통과.
+
+    반환: None = 통과(발급 성공 · 대상 아님 · 이미 제휴 링크 · 그 몰 스위치 off · dry-run — 현행 유지)
+          {"ok": False, "skip": True, "reason": 사유} = 발급·저장 실패 → 호출부(mw_a1_followup._run_approved)가
+          기존 안전 가드 그대로 upload_status='skipped' + 알림으로 중단한다.
+    성공하면 meta.link 를 제휴 링크로 UPDATE 하고 row["meta"] 도 바꾼다(같은 행을 이어 쓰는 설명란·홍보 후속).
+    """
+    if not is_cabinet_affiliate(row):
+        return None
+    if not _upload_is_live():
+        return None                      # dry-run 검증 — 실 API 호출·DB UPDATE 0 (발급은 live 전용)
+    m = (row or {}).get("meta")
+    meta = dict(m) if isinstance(m, dict) else {}
+    link = str(meta.get("link") or "").strip()
+    if not link:
+        return None                      # 링크 없음은 기존 affiliate_link_guard 가 막는다
+    platform = affiliate_platform(link)
+    if platform not in ("aliexpress", "coupang"):
+        return None                      # 지원 밖 판매처 — 기존 가드 규칙(스위치 ON 이면 차단)에 맡긴다
+    switch_on = _affiliate_switch_on(platform)
+    try:
+        from mw_affiliate_link import is_affiliate_link, platform_enabled, resolve
+    except Exception:  # noqa: BLE001
+        if switch_on:
+            return {"ok": False, "skip": True,
+                    "reason": "제휴 링크 모듈 로드 실패 — 원본 비제휴 URL 게시 금지(안전 중단)"}
+        return None
+    if is_affiliate_link(link):
+        return None                      # 이미 제휴 링크(기발급·수동 등록) — 그대로
+    if not platform_enabled(platform):
+        return None                      # 그 몰 스위치 off — 현행 유지(원본 URL 그대로, 발급 호출 0)
+    try:
+        res = resolve(link, channel=str(row.get("channel") or ""), db=db)
+    except Exception as error:  # noqa: BLE001
+        res = {"ok": False, "reason": "resolve_error:" + type(error).__name__}
+    if not isinstance(res, dict):
+        res = {"ok": False, "reason": "resolver_bad_result"}
+    out = str(res.get("affiliate_url") or "").strip() if res.get("ok") else ""
+    if res.get("ok") and is_affiliate_link(out):
+        upd = {"link": out,
+               "affiliate_issue": {"platform": platform, "method": str(res.get("method") or ""),
+                                   "source_url": link[:300]}}
+        try:
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb(upd) + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+        except Exception as error:  # noqa: BLE001 - DB 저장 실패 → 기존 안전 가드와 같은 skip 경로로 반환
+            log("WARN", f"제휴 링크 저장 실패(업로드 직전) {str(row.get('id') or '')[:8]} — "
+                        f"{type(error).__name__}: {str(error)[:120]}")
+            return {"ok": False, "skip": True,
+                    "reason": "제휴 링크 저장 실패 — " + type(error).__name__
+                              + " · 원본 비제휴 URL 게시 금지(안전 중단)"}
+        meta["link"] = out
+        meta["affiliate_issue"] = upd["affiliate_issue"]
+        row["meta"] = meta
+        log("INFO", f"제휴 링크 발급(업로드 직전) {str(row.get('id') or '')[:8]} — {platform} · "
+                    f"{str(res.get('method') or '')} · {out[:80]}")
+        return None
+    if res.get("skipped"):
+        return None                      # mode_off — 발급 대상 아님(현행 유지: 원본 URL 그대로)
+    reason = str(res.get("reason") or "unknown")[:160]
+    log("WARN", f"제휴 링크 발급 실패(업로드 직전) {str(row.get('id') or '')[:8]} — {platform} · {reason}")
+    return {"ok": False, "skip": True,
+            "reason": "제휴 링크 발급 실패 — " + reason + " · 원본 비제휴 URL 게시 금지(안전 중단)"}
 
 
 def build_pinned_comment(row: dict) -> str:
@@ -424,7 +518,7 @@ def upload_review(db, row: dict) -> dict:
     pre = mw_youtube.upload_precheck(db, review_id)
     if not pre.get("ok"):
         return {"ok": False, "reason": pre.get("reason") or "업로드 게이트 불통과"}
-    guard = affiliate_link_guard(row)
+    guard = affiliate_link_guard(row, upload_validation=True)
     if guard:   # 2026-12-24 AL: 제휴 링크가 아닌 캐비넷 행은 업로드하지 않는다(안전 중단 — 호출부가 skipped 기록)
         return {"ok": False, "skip": True, "reason": guard}
     english = bool(_meta(row.get("channel")).get("english"))
