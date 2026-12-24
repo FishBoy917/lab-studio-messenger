@@ -797,12 +797,13 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
 
 
 def _life_card_pad(card_path: Path, out: Path, bg=(247, 246, 241)) -> bool:
-    """1080×1350 생활 카드를 1080×1920 세로 캔버스 중앙에 패드 배치(크롭 없음 · 상하 여백은 카드 배경색)."""
+    """1080×1350 생활 카드를 1080×1920 세로 캔버스 맨 위(상단 채널 헤더가 프레임 꼭대기)에 패드 배치(크롭 없음 · 아래는 카드 배경색 + 하단 낭독 자막 자리).
+    2026-12-25 CT — 세로 중앙(285) 패치 → 상단(0) 배치: 하단 낭독 자막 박스와 카드 본문·푸터가 겹치지 않게 한다."""
     try:
         with Image.open(card_path) as im:
             card = im.convert("RGB")
         canvas = Image.new("RGB", (1080, 1920), bg)
-        canvas.paste(card, (max(0, (1080 - card.width) // 2), max(0, (1920 - card.height) // 2)))
+        canvas.paste(card, (max(0, (1080 - card.width) // 2), 0))
         canvas.save(out, "JPEG", quality=95)
         return _valid_image(out)
     except Exception:  # noqa: BLE001
@@ -979,7 +980,7 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
                 rec = {"scene": i + 1, "path": "", "source": "chart", "prompt": prompt[:240], "credit": "", "match": ""}
                 try:
                     if i == 0:
-                        ev = _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=1)      # 1컷 훅 도표(0.94배)
+                        ev = _pc.generate_chart_zoom(chart_type, out, seed=seed, cut=1)      # 1컷 훅 도표(2컷과 같은 1.0배 전체)
                     elif i == 1:
                         ev = _pc.generate_chart(chart_type, out, seed=seed)                  # 2컷 응시 도표(중앙 응시점)
                     else:
