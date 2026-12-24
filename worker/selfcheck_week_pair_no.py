@@ -38,11 +38,15 @@ check("withPairNo 홍보 꼬리 앞", "if (/\\(홍보\\)$/.test(title)) return t
 check("withPairNo 공백 없음", "'#' + n + '(홍보)'" in wk and "'#' + n" in wk)
 check("slotTitleText 짝번호 → 형식 배지 순서",
       "function slotTitleText(it) {\n  let s = shortTitle(it.row.title);\n  s = withPairNo(s, slotPairNo(it));\n  return withFmtTag(s, slotFmtTag(it));\n}" in wk)
-check("짝 연결 source_slot_key 우선", "if (d.source_slot_key && byKey.has(String(d.source_slot_key))) n = byKey.get(String(d.source_slot_key));" in wk)
-check("짝 연결 mp4_review_id 폴백", "else if (d.mp4_review_id && byReview.has(String(d.mp4_review_id))) n = byReview.get(String(d.mp4_review_id));" in wk)
+check("짝 연결 source_slot_key 우선", "if (src && g.byKey.has(src)) n = g.byKey.get(src);" in wk)
+check("짝 연결 mp4_review_id 폴백", "else if (rid && g.byReview.has(rid)) n = g.byReview.get(rid);" in wk)
+check("다른 날·비활성 짝 — 전역 slot_key 폴백", "else if (src && globalByKey.has(src)) n = globalByKey.get(src);" in wk)
+check("다른 날·비활성 짝 — 전역 mp4_review_id 폴백", "else if (rid && globalByReview.has(rid)) n = globalByReview.get(rid);" in wk)
+check("업로드 대기(mp4-wait) 번호열 포함", "const isWait = r.category === '업로드' && d.role === 'mp4_pending';" in wk)
 check("홍보는 detail.role=promo 만", "const isPromo = r.category === '홍보' && d.role === 'promo';" in wk)
-check("채널 없는 슬롯 제외", "if (!r || r.kind !== 'slot' || !d.channel) continue;" in wk)
+check("채널 없는 슬롯 제외", "if (!d.channel) continue;" in wk)
 check("시각 순 정렬", "Number(a.row.start_min) - Number(b.row.start_min)" in wk)
+check("짝 못 찾은 홍보 대체 번호(다음 번호부터)", "let next = Math.max(0, ...g.numbered.map((it) => g.byKey.get(String(it.row.slot_key))), ...used) + 1;" in wk)
 check("DB 쓰기 없음(select 만)", ".update(" not in wk and ".insert(" not in wk)
 check("셀 제목 slotTitleText 사용", "esc(slotTitleText(it)) + '</span></div>'" in wk)
 
@@ -53,8 +57,16 @@ PROD = ("제작", "긴급제작")
 
 
 def build_pair_no_map(rows):
-    """rows: [{'run_date','slot_key','start_min','category','detail'}] → {'날짜|slot_key': n}"""
+    """rows: [{'run_date','slot_key','start_min','category','detail'}] → {'날짜|slot_key': n}
+
+    week.js buildPairNoMap() 와 같은 규칙(2026-12-25 OHJ 보완):
+      · 같은 날 같은 채널 제작·긴급제작을 시각 순 #1… → 이어서 업로드 대기(업로드·role=mp4_pending)를 같은 번호열에
+      · 홍보는 ① 같은 날 제작 key ② 같은 날 제작 review_id ③ 다른 날 제작 key(전역) ④ 다른 날 review_id(전역)
+        순으로 짝 번호를 찾고, 이미 쓰인 번호면(충돌) 대체 번호로
+      · 짝을 못 찾은 홍보는 그 날 이미 쓴 번호 다음 번호부터 시각 순으로 대체 부여
+    """
     out = {}
+    global_by_key, global_by_review, groups = {}, {}, []
     by_date = {}
     for r in rows:
         by_date.setdefault(str(r.get("run_date") or "")[:10], []).append(r)
@@ -70,25 +82,50 @@ def build_pair_no_map(rows):
         for r in rs:
             d = r.get("detail") or {}
             ch = d.get("channel")
-            if not ch or r.get("category") not in PROD and not (r.get("category") == "홍보" and d.get("role") == "promo"):
+            cat = r.get("category")
+            is_prod = cat in PROD
+            is_wait = cat == "업로드" and d.get("role") == "mp4_pending"
+            is_promo = cat == "홍보" and d.get("role") == "promo"
+            if not ch or not (is_prod or is_wait or is_promo):
                 continue
-            grp = by_ch.setdefault(ch, {"prod": [], "promo": []})
-            (grp["prod"] if r.get("category") in PROD else grp["promo"]).append(r)
+            grp = by_ch.setdefault(ch, {"prod": [], "wait": [], "promo": []})
+            (grp["prod"] if is_prod else grp["wait"] if is_wait else grp["promo"]).append(r)
         for grp in by_ch.values():
-            grp["prod"].sort(key=lambda x: (int(x.get("start_min") or 0), str(x.get("slot_key") or "")))
+            key_f = lambda x: (int(x.get("start_min") or 0), str(x.get("slot_key") or ""))
+            for k in ("prod", "wait", "promo"):
+                grp[k].sort(key=key_f)
             by_key, by_review = {}, {}
-            for i, r in enumerate(grp["prod"]):
+            numbered = grp["prod"] + grp["wait"]
+            for i, r in enumerate(numbered):
                 n = i + 1
                 by_key[str(r["slot_key"])] = n
+                global_by_key[str(r["slot_key"])] = n
                 rid = rev_id(r)
                 if rid:
                     by_review[rid] = n
+                    global_by_review[rid] = n
                 out[f"{date}|{r['slot_key']}"] = n
-            for r in grp["promo"]:
-                d = r.get("detail") or {}
-                n = by_key.get(str(d.get("source_slot_key") or ""), 0) or by_review.get(str(d.get("mp4_review_id") or ""), 0)
-                if n:
-                    out[f"{date}|{r['slot_key']}"] = n
+            groups.append({"grp": grp, "by_key": by_key, "by_review": by_review, "numbered": numbered})
+    for g in groups:
+        used = set()
+        orphan = []
+        for r in g["grp"]["promo"]:
+            d = r.get("detail") or {}
+            src = str(d.get("source_slot_key") or "")
+            rid = rev_id(r)
+            n = (g["by_key"].get(src, 0) or g["by_review"].get(rid, 0)
+                 or global_by_key.get(src, 0) or global_by_review.get(rid, 0))
+            if n and n not in used:
+                used.add(n)
+                out[f"{str(r.get('run_date') or '')[:10]}|{r['slot_key']}"] = n
+            else:
+                orphan.append(r)
+        prod_nums = [g["by_key"][str(r["slot_key"])] for r in g["numbered"]]
+        nxt = max(prod_nums + list(used) or [0]) + 1
+        for r in orphan:
+            used.add(nxt)
+            out[f"{str(r.get('run_date') or '')[:10]}|{r['slot_key']}"] = nxt
+            nxt += 1
     return out
 
 
@@ -150,13 +187,45 @@ diff = [
 m4 = build_pair_no_map(diff)
 check("날짜별 따로 #1", m4.get("2026-12-24|p1") == 1 and m4.get("2026-12-25|p1") == 1)
 
-# 짝을 못 찾은 홍보는 번호 없음
+# 짝을 못 찾은 홍보 — 그 날 이미 쓴 번호 다음 번호부터 시각 순 대체 부여(서로 겹치지 않는다) · 2026-12-25 OHJ
 orphan = [
     R("p1", 100, "제작", "nyunkkambbak"),
-    R("d9", 200, "홍보", "nyunkkambbak", role="promo", source="unknown-slot"),
+    R("d8", 200, "홍보", "nyunkkambbak", role="promo", source="unknown-slot"),
+    R("d9", 220, "홍보", "nyunkkambbak", role="promo", source="unknown-slot2"),
 ]
 m5 = build_pair_no_map(orphan)
-check("짝 없는 홍보 번호 없음", "2026-12-24|d9" not in m5, str(m5))
+check("짝 없는 홍보 — 제작 다음 번호부터 대체(#2·#3)", m5.get("2026-12-24|d8") == 2 and m5.get("2026-12-24|d9") == 3, str(m5))
+check("짝 없는 홍보 — 번호 충돌 없음", len({m5.get("2026-12-24|p1"), m5.get("2026-12-24|d8"), m5.get("2026-12-24|d9")}) == 3)
+
+# 비활성·다른 날짜 제작 — 전역 slot_key 로 짝 번호를 찾는다(12-24 밤 제작 → 12-25 홍보)
+crossday = [
+    R("emg-20261224-2014", 1214, "긴급제작", "comma", run_date="2026-12-24"),
+    R("dyn-promo-32f2d67e", 30, "홍보", "comma", run_date="2026-12-25", role="promo",
+      source="emg-20261224-2014", review_id="32f2d67e-ee24-451c-9fce-a7283d094f34"),
+]
+m7 = build_pair_no_map(crossday)
+check("다른 날 제작 짝 — 12-25 홍보가 12-24 제작 #1 을 이어받는다", m7.get("2026-12-25|dyn-promo-32f2d67e") == 1, str(m7))
+
+# 짝 제작이 비활성(화면에 없음)이면 업로드 대기(mp4-wait)가 그 번호열을 잇는다
+waiting = [
+    R("mp4-wait-32f2d67e", 1393, "업로드", "comma", run_date="2026-12-24", role="mp4_pending",
+      review_id="32f2d67e-ee24-451c-9fce-a7283d094f34", source="emg-20261224-2014"),
+    R("dyn-promo-32f2d67e", 30, "홍보", "comma", run_date="2026-12-25", role="promo",
+      review_id="32f2d67e-ee24-451c-9fce-a7283d094f34", source="emg-20261224-2014"),
+]
+m8 = build_pair_no_map(waiting)
+check("mp4-wait 대기 슬롯 번호 — 쉼표#1", m8.get("2026-12-24|mp4-wait-32f2d67e") == 1, str(m8))
+check("mp4-wait 다음 날 홍보 — 같은 #1 (mp4_review_id 전역)", m8.get("2026-12-25|dyn-promo-32f2d67e") == 1, str(m8))
+
+# 같은 날 같은 채널: 제작 1개 + 짝 없는 홍보 1개 → 번호가 겹치지 않는다
+clash = [
+    R("p1", 100, "제작", "nyunkkambbak"),
+    R("d9", 200, "홍보", "nyunkkambbak", role="promo", source="p1"),          # 짝이면 #1 그대로
+    R("d10", 260, "홍보", "nyunkkambbak", role="promo", source="unknown-x"),  # 대체 번호 #2
+]
+m9 = build_pair_no_map(clash)
+check("짝 홍보는 제작 번호 그대로 #1", m9.get("2026-12-24|d9") == 1, str(m9))
+check("짝 없는 홍보는 다음 번호 #2", m9.get("2026-12-24|d10") == 2, str(m9))
 
 # 채널 없는 시드·공개 슬롯은 번호 없음
 seed = [
@@ -208,13 +277,13 @@ check("공백 없음 — #N 뒤에 공백 0", all(" " not in _label(r, n, t) for
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=17", "from './week.js?v=17'" in sb)
-check("main schedule-bridge.js v=15", "import './schedule-bridge.js?v=15';" in mj)
-check("index main.js v=70", "./js/main.js?v=70" in idx)
-check("구버전 잔존 0 (week v16)", "week.js?v=16" not in sb + mj + idx)
+check("schedule-bridge week.js v=18", "from './week.js?v=18'" in sb)
+check("main schedule-bridge.js v=16", "import './schedule-bridge.js?v=16';" in mj)
+check("index main.js v=71", "./js/main.js?v=71" in idx)
+check("구버전 잔존 0 (week v16/v17)", "week.js?v=16" not in sb + mj + idx and "week.js?v=17" not in sb + mj + idx)
 check("구버전 잔존 0 (schedule-bridge v14)", "schedule-bridge.js?v=14" not in mj + idx)
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 17/15/70", "./week.js?v=17" in mws and "./schedule-bridge.js?v=15" in mws and "./js/main.js?v=70" in mws)
+check("mp4_wait_slot 캐시 단언 18/16/71", "./week.js?v=18" in mws and "./schedule-bridge.js?v=16" in mws and "./js/main.js?v=71" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
