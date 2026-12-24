@@ -59,6 +59,7 @@ const state = {
   runMap: new Map(),
   mp4Map: new Map(),   // 2026-12-19: mp4_reviews 상태 일괄 조회(셀마다 개별 await → 표 지연 방지)
   fmtMap: new Map(),   // 2026-12-24: mp4_reviews.format (S/L 표시용 — id → 'shorts'|'longform')
+  pairNoMap: new Map(),   // 2026-12-24: 같은 날 같은 채널 제작↔홍보 짝 번호(#N) — '날짜|slot_key' → N
   selectedDay: 0,
   loadSeq: 0,
   emg: { date: '', hour: 0, startMin: null, saving: false },
@@ -192,8 +193,64 @@ function withFmtTag(title, tag) {
   if (/\(홍보\)$/.test(title)) return title.replace(/\(홍보\)$/, '(' + tag + ')(홍보)');
   return title + '(' + tag + ')';
 }
+/* ---------- 같은 날 같은 채널 제작↔홍보 짝 번호(#N) (2026-12-24 대표님 확정) ----------
+   표시 이름에만 붙이는 번호다 — DB schedule_plan.title 은 건드리지 않는다.
+   · 같은 날 같은 채널의 제작·긴급제작 슬롯을 시각 순으로 #1, #2 …
+   · 홍보 슬롯(detail.role='promo')은 detail.source_slot_key(없으면 mp4_review_id)로 짝 제작을 찾아 같은 번호.
+   · 공백 없이 `눈깜빡#1` ↔ `눈깜빡#1(홍보)` (좁은 칸 유지). */
+const PROD_CATEGORIES = new Set(['제작', '긴급제작']);
+function slotPairKey(it) {
+  const r = (it && it.row) || {};
+  return String(r.run_date || '').slice(0, 10) + '|' + String(r.slot_key || '');
+}
+function buildPairNoMap() {
+  const out = new Map();
+  for (const rows of state.rpcByDate.values()) {
+    const byCh = new Map();
+    for (const r of rows) {
+      const it = toItem(r);
+      const d = (it.plan && it.plan.detail) || {};
+      if (!r || r.kind !== 'slot' || !d.channel) continue;
+      const isProd = PROD_CATEGORIES.has(r.category);
+      const isPromo = r.category === '홍보' && d.role === 'promo';
+      if (!isProd && !isPromo) continue;
+      if (!byCh.has(d.channel)) byCh.set(d.channel, { prod: [], promo: [] });
+      (isProd ? byCh.get(d.channel).prod : byCh.get(d.channel).promo).push(it);
+    }
+    for (const grp of byCh.values()) {
+      grp.prod.sort((a, b) => (Number(a.row.start_min) - Number(b.row.start_min)) || String(a.row.slot_key).localeCompare(String(b.row.slot_key)));
+      const byKey = new Map();
+      const byReview = new Map();
+      grp.prod.forEach((it, i) => {
+        const n = i + 1;
+        byKey.set(String(it.row.slot_key), n);
+        const rid = slotReviewId(it);
+        if (rid) byReview.set(rid, n);
+        out.set(slotPairKey(it), n);
+      });
+      for (const it of grp.promo) {
+        const d = (it.plan && it.plan.detail) || {};
+        let n = 0;
+        if (d.source_slot_key && byKey.has(String(d.source_slot_key))) n = byKey.get(String(d.source_slot_key));
+        else if (d.mp4_review_id && byReview.has(String(d.mp4_review_id))) n = byReview.get(String(d.mp4_review_id));
+        if (n) out.set(slotPairKey(it), n);
+      }
+    }
+  }
+  return out;
+}
+function slotPairNo(it) {
+  return state.pairNoMap.get(slotPairKey(it)) || 0;
+}
+function withPairNo(title, n) {
+  if (!n) return title;
+  if (/\(홍보\)$/.test(title)) return title.replace(/\(홍보\)$/, '#' + n + '(홍보)');
+  return title + '#' + n;
+}
 function slotTitleText(it) {
-  return withFmtTag(shortTitle(it.row.title), slotFmtTag(it));
+  let s = shortTitle(it.row.title);
+  s = withPairNo(s, slotPairNo(it));
+  return withFmtTag(s, slotFmtTag(it));
 }
 
 /* ---------- 초기화 ---------- */
@@ -336,6 +393,7 @@ async function loadWeek() {
       byDate.get(d).push(r);
     }
     state.rpcByDate = byDate;
+    state.pairNoMap = buildPairNoMap();   // 2026-12-24: 제작↔홍보 짝 번호(#N)
     renderUI();
   } catch (err) {
     if (seq !== state.loadSeq) return;
