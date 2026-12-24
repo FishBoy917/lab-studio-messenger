@@ -27,6 +27,7 @@ import json
 from mw_channel_config import CHANNEL_CONFIG, affiliate_disclosure, affiliate_platform, commerce_mode, short_name
 import os
 import re
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 from mw_core import KST, lit, log
@@ -99,6 +100,9 @@ def build_upload_payload(row: dict) -> dict:
     elif is_cabinet_affiliate(row):
         # 2026-12-24 CF: 캐비넷 제휴 상품(국내·직구) — 공정위 '제목 또는 첫 부분' 표기에 따라 설명란 첫 줄에 경제적 이해관계 고지
         desc_lines = [affiliate_disclosure(link), ""] + desc_lines
+    if (meta["shopping"] or shop23) and product_origin(row):
+        # 2026-12-25 SHP — 원산지(고시 정보): 실제 값이 있을 때만 그대로 싣는다(빈 값은 문구 없음)
+        desc_lines.append("원산지: " + product_origin(row))
     # 2026-12-19: 장면 사진 라이선스 표기(CC BY/BY-SA 등은 저작자·라이선스 명시) — meta.images[].credit
     credits: list[str] = []
     for item in ((row.get("meta") or {}) or {}).get("images") or []:
@@ -209,6 +213,92 @@ def _affiliate_switch_on(platform: str = "") -> bool:
 def _any_affiliate_switch_on() -> bool:
     """어느 몰이든 자동 발급 스위치가 하나라도 켜져 있는가(링크가 비었거나 지원 밖 몰일 때 판정)."""
     return any(_affiliate_switch_on(p) for p in ("aliexpress", "coupang"))
+
+
+# ---------------------------------------------------------------- 수익화 전용 소싱 원칙 (2026-12-25 SHP)
+# 국내(쉼표의자리) = 쿠팡(coupang.com → link.coupang.com) · 직구(쉼표 직구템) = 알리익스프레스(aliexpress.com → s.click.aliexpress.com)
+# 구매 링크(meta.link)는 그 채널의 제휴 몰 링크만 허용한다 — 비제휴 네이버 단독 링크 등은 출고(checkout)·업로드 전에 차단.
+# 사진은 같은 브랜드·모델·옵션이면 다른 쇼핑몰 교차 출처를 허용한다(이 가드는 구매 링크만 본다 · 사진은 보지 않는다).
+MONETIZE_PLATFORM = {"comma": "coupang", "commafinds": "aliexpress"}
+MONETIZE_LABEL = {"coupang": "쿠팡", "aliexpress": "알리익스프레스"}
+
+
+def _link_host(link: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(str(link or "").strip()).hostname or "").lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _host_on(host: str, domain: str) -> bool:
+    h, d = str(host or "").strip("."), str(domain or "").strip(".")
+    return bool(h and d) and (h == d or h.endswith("." + d))
+
+
+def monetize_guard_active(channel: str) -> bool:
+    """이 채널에 수익화 링크 가드를 적용하는가 — 직구(commafinds)는 항상, 국내(comma)는 제휴 모드(COMMERCE_MODE=affiliate)일 때."""
+    ch = str(channel or "").strip()
+    if ch == "commafinds":
+        return True
+    if ch != "comma":
+        return False
+    return commerce_mode() == "affiliate"
+
+
+def monetizable_link_reason(channel: str, link: str) -> str:
+    """구매 링크가 그 채널의 수익화(제휴) 몰 링크인가 — 통과면 "", 아니면 차단 사유."""
+    ch = str(channel or "").strip()
+    want = MONETIZE_PLATFORM.get(ch)
+    if not want:
+        return ""
+    who = "국내(쉼표의자리)" if ch == "comma" else "직구(쉼표 직구템)"
+    raw = str(link or "").strip()
+    host = _link_host(raw)
+    if not raw or not host:
+        return f"수익화 링크 없음 — {who}는 {MONETIZE_LABEL[want]} 구매 링크만 허용"
+    if want == "coupang" and _host_on(host, "coupang.com"):
+        return ""
+    if want == "aliexpress" and (_host_on(host, "aliexpress.com") or _host_on(host, "aliexpress.us")):
+        return ""
+    return f"수익화 링크 아님 — {who}는 {MONETIZE_LABEL[want]} 구매 링크만 허용(현재 {host[:60]})"
+
+
+# 2026-12-25 SHP — 원산지(고시 정보): 캐비넷 상품 정보에 실제 원산지가 있을 때만 설명란·고정댓글에 그대로 전달한다.
+# 빈 값('상단 미'·'확인 필요' 등)은 문구를 만들지 않는다('원산지는 별도 표기되지 않았습니다' 같은 추측 문구 금지).
+ORIGIN_EMPTY_MARKERS = ("확인 필요", "미표시", "미표기", "상단 미", "미확인", "별도 표기", "표기 없음", "없음")
+
+
+def public_origin(value) -> str:
+    """원산지 표기 정제 — 실제 원산지(중국·국내산 등)만 통과, 미확인·빈 값은 ''(mw_a1_producer.public_origin 과 같은 규칙)."""
+    s = str(value or "").strip()
+    if not s or any(m in s for m in ORIGIN_EMPTY_MARKERS):
+        return ""
+    return s[:40]
+
+
+def product_origin(row: dict) -> str:
+    """mp4_reviews 행(meta.cabinet 스냅샷) → 실제 원산지(없으면 '')."""
+    m = (row or {}).get("meta")
+    m = m if isinstance(m, dict) else {}
+    cab = m.get("cabinet")
+    cab = cab if isinstance(cab, dict) else {}
+    detail = cab.get("detail")
+    detail = detail if isinstance(detail, dict) else {}
+    pi = detail.get("product_info")
+    pi = pi if isinstance(pi, dict) else {}
+    return public_origin(detail.get("origin")) or public_origin(pi.get("origin"))   # 정제 후 빈 값이면 다음 후보로('상단 미' 여도 product_info 에 실제 값이 있으면 쓴다)
+
+
+def monetizable_link_guard(row: dict) -> str:
+    """캐비넷 제휴 행(국내·직구)의 구매 링크가 수익화 몰 링크인지 — 아니면 사유 반환(업로드 안전 중단)."""
+    if not is_cabinet_affiliate(row):
+        return ""
+    ch = str((row or {}).get("channel") or "").strip()
+    if not monetize_guard_active(ch):
+        return ""
+    m = (row or {}).get("meta")
+    link = str((m if isinstance(m, dict) else {}).get("link") or "").strip()
+    return monetizable_link_reason(ch, link)
 
 
 def affiliate_link_guard(row: dict, upload_validation: bool = False) -> str:
@@ -331,7 +421,8 @@ def build_pinned_comment(row: dict) -> str:
     else:
         tail = meta["pinned"]["info_tail"]
     disclosure = ("\n" + affiliate_disclosure(link)) if (meta["shopping"] and is_cabinet_affiliate(row)) else ""
-    return f"📌 {title}\n{tail}{disclosure}" + (f"\n{link}" if link else "")
+    origin_line = ("\n원산지: " + product_origin(row)) if (meta["shopping"] and product_origin(row)) else ""
+    return f"📌 {title}\n{tail}{origin_line}{disclosure}" + (f"\n{link}" if link else "")
 
 
 def build_pinned_for_upload(row: dict) -> tuple[str, str]:
@@ -344,7 +435,8 @@ def build_pinned_for_upload(row: dict) -> tuple[str, str]:
     data = {"channel": str(row.get("channel") or ""), "channel_name": meta.get("name") or "",
             "title": str(row.get("title") or ""),
             "summary": str(meta_d.get("memo") or meta_d.get("topic") or meta_d.get("summary") or ""),
-            "link": str(meta_d.get("link") or ""), "shop23": is_shop23(row), "resale": is_resale_row(row)}
+            "link": str(meta_d.get("link") or ""), "shop23": is_shop23(row), "resale": is_resale_row(row),
+            "origin": product_origin(row)}
     try:
         from mw_sns import generate_pinned_comment
         res = generate_pinned_comment(data, template)
@@ -518,6 +610,9 @@ def upload_review(db, row: dict) -> dict:
     pre = mw_youtube.upload_precheck(db, review_id)
     if not pre.get("ok"):
         return {"ok": False, "reason": pre.get("reason") or "업로드 게이트 불통과"}
+    monet = monetizable_link_guard(row)   # 2026-12-25 SHP — 채널별 수익화 몰(국내=쿠팡 · 직구=알리) 구매 링크만 업로드
+    if monet:
+        return {"ok": False, "skip": True, "reason": monet}
     guard = affiliate_link_guard(row, upload_validation=True)
     if guard:   # 2026-12-24 AL: 제휴 링크가 아닌 캐비넷 행은 업로드하지 않는다(안전 중단 — 호출부가 skipped 기록)
         return {"ok": False, "skip": True, "reason": guard}
