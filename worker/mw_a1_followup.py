@@ -4,7 +4,7 @@
 ① status='revision' · followup_state='' → 대표 코멘트를 읽어 재제작(같은 채널) → 마크 재검수
    → 통과하면 새 mp4_reviews 행(status pending · revision_round+1 · parent_id=원본) 생성
    → 원본 followup_state='revised'. 실패면 원본 followup_state='failed'.
-② status='approved' · upload_status='' → upload_precheck → mw_upload.upload_review(dry-run 기본)
+② status='approved' · upload_status='' → ensure_affiliate_link(업로드 직전 제휴 링크 발급·meta.link 저장 — live 모드에서만) → upload_precheck → mw_upload.upload_review(dry-run 기본)
    → upload_status/upload_video_id/upload_url 기록 → promo_followup(홍보팀 task + W1 promo 슬롯 done 체크인)
    → followup_state='promo_done'.
 ③ hold · pending → 자동 동작 없음(대표 재결재 대기).
@@ -224,8 +224,11 @@ def _run_approved(db) -> int:
             continue
         done += 1
         try:
-            from mw_upload import upload_review, promo_followup
-            res = upload_review(db, row)
+            from mw_upload import ensure_affiliate_link, upload_review, promo_followup
+            # 2026-12-24 AL(발급 시점 이동): 업로드 직전에 제휴 링크를 발급해 meta.link 에 저장한다(출고 시점 호출 없음).
+            #   실패면 {"ok": False, "skip": True, "reason": ...} → 아래 skipped 가드 그대로 중단 + 알림.
+            pre_res = ensure_affiliate_link(db, row)
+            res = pre_res if pre_res else upload_review(db, row)
             if not res.get("ok") and res.get("skip"):
                 # 2026-12-24 AL: 제휴 링크 미확인 등 안전 중단 — 업로드하지 않고 skipped 로 남긴다(원본 URL 게시 금지)
                 reason = str(res.get("reason") or "업로드 안전 중단")
