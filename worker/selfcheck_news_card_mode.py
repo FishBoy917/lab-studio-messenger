@@ -85,8 +85,8 @@ check("2 벡터 card_only qm_tone: 이미지 문장 교체",
       "자체 뉴스 카드(인포그래픽·출처 표기)" in vt_tone and "헬멧 쓴 라이더·한글 간판" not in vt_tone, vt_tone[-120:])
 check("2 photo_mixed qm_tone: 등대 기존 이미지 문장 유지",
       "[앞: 인물 이미지]" in lh_photo.split("|||TONE|||")[-1])
-check("2 card_only QM: 카드 장면 자막 없음 정상 안내",
-      "자막 없음은 fail 아님" in lh_card and "자막 없음은 fail 아님" in vt_card)
+check("2 card_only QM: 카드 장면 하단 낭독 자막 안내",
+      "하단에 낭독 자막 박스가 표시된다" in lh_card and "하단에 낭독 자막 박스가 표시된다" in vt_card)
 for ch in ("comma", "commafinds", "gakkeum", "nyunkkambbak"):
     check(f"2 {ch} QM 두 모드 동일(무변경)", _tmpl("card_only", ch) == _tmpl("photo_mixed", ch))
 
@@ -161,8 +161,8 @@ ev_vt = PC.generate_news_infographic("기초연금 34만 원", ["기초연금 34
                                       "보건복지부", "2026-12-23", vt_out, index=1, total=4, channel="vector")
 check("6 등대 카드: news_infographic·1080×1920·파일", ev_lh["type"] == "news_infographic" and lh_out.exists()
       and ev_lh.get("width") == 1080 and ev_lh.get("height") == 1920 and lh_out.stat().st_size >= 4000)
-check("6 등대 카드: parameters.channel lighthouse·template v3",
-      ev_lh["parameters"].get("channel") == "lighthouse" and ev_lh.get("template_version") == "2026-12-24.v3")
+check("6 등대 카드: parameters.channel lighthouse·template v4",
+      ev_lh["parameters"].get("channel") == "lighthouse" and ev_lh.get("template_version") == "2026-12-25.v4")
 check("6 벡터 카드: parameters.channel vector·파일", ev_vt["parameters"].get("channel") == "vector"
       and vt_out.exists() and vt_out.stat().st_size >= 4000)
 check("6 같은 내용도 채널 테마로 그림이 다르다", ev_vt["sha256"] != ev_lh["sha256"])
