@@ -758,6 +758,13 @@ NEWS_QUERIES = [
     ("벡터", "배달 라이더 수입 when:2d"),
     ("벡터", "라이더 산재보험 when:2d"),
     ("벡터", "오토바이 교통법 when:2d"),
+    # 2026-12-24 N3 — 오늘의 한 장(gakkeum): 등대·벡터 제외 일반 생활·경제·트렌드 뉴스
+    ("오늘의 한 장", "생활경제 when:2d"),
+    ("오늘의 한 장", "생활 정보 when:2d"),
+    ("오늘의 한 장", "물가 인상 when:2d"),
+    ("오늘의 한 장", "대중교통 요금 when:2d"),
+    ("오늘의 한 장", "소비자 트렌드 when:2d"),
+    ("오늘의 한 장", "겨울 생활 소식 when:2d"),
 ]
 NEWS_KEYWORDS = (
     # 등대지기 — 전국 공통 복지·제도
@@ -770,6 +777,13 @@ NEWS_KEYWORDS = (
     # 벡터 라이더 랩 — 3트랙(수익·생존 / 뉴스·이슈 / 공감·썰)
     "배달", "배민", "쿠팡이츠", "라이더", "이륜차", "오토바이", "수수료", "배달료", "단가", "교통안전", "도로", "산재", "플랫폼",
     "천룡인", "아파트 갑질", "배달원", "화물엘리베이터", "출입 제한", "출입제한", "갑질", "입주민", "관리사무소",
+)
+# 2026-12-24 N3 — 오늘의 한 장(gakkeum) 전용 키워드: 등대(복지·연금)·벡터(배달·라이더) 영역은 제외 목록에서 거른다
+NEWS_KEYWORDS_GAKKEUM = (
+    "생활", "물가", "요금", "인상", "인하", "할인", "편의점", "마트", "장보기", "택배", "교통", "버스", "지하철", "기차",
+    "소비자", "트렌드", "신제품", "출시", "판매", "가격", "연말", "크리스마스", "겨울", "문화", "축제", "공연", "전시",
+    "여행", "캠핑", "날씨", "한파", "폭설", "휴대폰", "인터넷", "주차", "포인트", "적립", "최저임금", "환율", "금리",
+    "유가", "커피", "외식", "치킨", "빵", "과일", "채소", "장난감", "문구", "도서", "영화", "음악", "운동", "등산", "반려동물",
 )
 
 
@@ -786,7 +800,7 @@ YT_LIST_UNITS = 1
 _PUBLISHER_TAIL_RE = re.compile(r"\s[-–—|:]\s*[^-–—|:]{2,30}$")
 _BRACKET_RE = re.compile(r"[\[\(（].*?[\]\)）]")
 _TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}")
-_NEWS_CH_RE = re.compile(r"\[(등대지기|등대|벡터[^\]]*)\]")
+_NEWS_CH_RE = re.compile(r"\[(등대지기|등대|벡터[^\]]*|오늘의 한 장|한장)\]")
 _OFFICIAL_LINK_RE = re.compile(r"https?://[^\s\"'<>]*(?:go\.kr|or\.kr|gov\.kr|\.gov(?:\b|/))", re.I)
 
 
@@ -849,7 +863,7 @@ def _news_duplicate(topic_state: dict, title: str, channel: str) -> dict | None:
     """최근 7일 주제 또는 블랙리스트와 같은 사건이면 그 항목, 아니면 None."""
     for t in topic_state.get("topics") or []:
         ch = str(t.get("channel") or "")
-        if ch and ch not in (channel, "common"):
+        if ch and ch not in (channel, "common") and "gakkeum" not in (channel, ch):
             continue
         if _news_topic_similar(title, str(t.get("title") or "")):
             return t
@@ -893,7 +907,8 @@ def _parse_news_line(line: str) -> dict | None:
         if len(parts) < 2:
             return None
     if m:
-        ch = "lighthouse" if m.group(1).startswith("등대") else "vector"
+        _g = m.group(1)
+        ch = "lighthouse" if _g.startswith("등대") else ("gakkeum" if (_g.startswith("오늘") or _g == "한장") else "vector")
         topic = parts[0].replace(m.group(0), "").strip()
     else:
         # '[그룹]' 머리말 누락 보정 — 제목 키워드로 채널 추정(한쪽에만 걸릴 때만)
@@ -1081,7 +1096,7 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
     return out
 
 
-NEWS_GROUP_CHANNEL = {"등대지기": "lighthouse", "벡터": "vector"}
+NEWS_GROUP_CHANNEL = {"등대지기": "lighthouse", "벡터": "vector", "오늘의 한 장": "gakkeum"}
 NEWS_MAX_PER_CHANNEL = 5   # 2026-12-22 대표 지시 — "10건도 많아요 5건 씩"
 NEWS_CUTOFF_MAX_HOURS = 12  # 2026-12-22 대표 지시 — 직전 회차 성공 이후 새 기사만(첫 실행·장시간 공백 시 기본 창 12시간)
 # 2026-12-22 대표 확정 — 회차별 고정 시간 창(KST, 당일). 밀려 실행돼도 창이 겹치지 않아 중복 수집 0%.
@@ -1272,6 +1287,8 @@ def _parse_mark_picks(text: str) -> list[dict]:
             ch = "lighthouse"
         elif ch in ("벡터", "벡터 라이더 랩", "vector"):
             ch = "vector"
+        elif ch in ("오늘의 한 장", "오늘의한장", "가끔,상추", "가끔상추", "gakkeum"):
+            ch = "gakkeum"
         else:
             continue
         topic = str(item.get("topic") or "").strip()
@@ -1329,7 +1346,8 @@ def handle_news(ctx: dict) -> dict:
                     continue
             elif published and published < cutoff:
                 continue
-            if not any(kw in title for kw in NEWS_KEYWORDS):
+            _kws = NEWS_KEYWORDS_GAKKEUM if group == "오늘의 한 장" else NEWS_KEYWORDS
+            if not any(kw in title for kw in _kws):
                 continue
             key = _hash(item["link"] or title)
             if key in seen or key in fresh:
@@ -1411,9 +1429,11 @@ def handle_news(ctx: dict) -> dict:
                "핵심 키워드·확인된 사실·출처를 정리해 JSON 으로만 답한다. 기사에 없는 수치·추측은 절대 쓰지 않는다.")
     prompt = (
         "채널: ① 등대지기(lighthouse)(40~70대 시니어 — ① 건강(당뇨·치매 등) ② 경제(연금·상속 등) ③ 감성(인생 이야기) ④ 국뽕(한국 성과·자긍심: K-방산·누리호 등) ⑤ 전국 공통 복지·제도) "
-        "② 벡터 라이더 랩(vector)(배달 라이더 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰)\n"
+        "② 벡터 라이더 랩(vector)(배달 라이더 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰) "
+        "③ 오늘의 한 장(gakkeum)(20~60대 — 등대지기·벡터 영역을 뺀 일반 생활·경제·트렌드 뉴스, 정치·갈등 제외)\n"
         "· 타겟 제외(이런 제목은 고르지 말 것) — 등대지기: " + ", ".join(NEWS_TARGET_FILTER["lighthouse"]["exclude"])
-        + " / 벡터: " + ", ".join(NEWS_TARGET_FILTER["vector"]["exclude"]) + "\n"
+        + " / 벡터: " + ", ".join(NEWS_TARGET_FILTER["vector"]["exclude"])
+        + " / 오늘의 한 장: " + ", ".join(NEWS_TARGET_FILTER["gakkeum"]["exclude"]) + "\n"
         "· 등대지기 제외: 특정 시·군·구·읍면동 한정 모집·공고·지원(지자체 공고문)·지역 지원금은 고르지 말 것. 전국 제도라도 특정 지자체에서만 먼저 시행하는 지역 시범사업은 중앙부처·공공기관 공식 보도자료가 동반된 경우에만 허용. "
         "단순한 내용(물 마셔라·날씨 등)·해법 없는 우울한 주제·젊은 층 주제·의료 진단·치료 지시·투자 추천도 고르지 말 것. 경제 주제는 시니어 눈높이의 쉬운 생활 단어로 풀어 쓸 수 있어야 한다.\n"
         "· 메타 주제(채널 성장·구독자·유튜버·수익화 운영 등)는 즉시 탈락(DROP).\n"
@@ -1421,7 +1441,7 @@ def handle_news(ctx: dict) -> dict:
         + ("· 이미 다룬/폐기한 주제(최근 30개, 다시 고르지 말 것): " + " / ".join(blacklist) + "\n" if blacklist else "")
         + f"오늘 수집한 뉴스 제목·원문 요약:\n{listing}\n\n"
         "이 중 당일 새로 뜬 파급력 큰 것을 채널별로 골라 **JSON 객체 하나만** 출력해라(앞뒤 설명·코드펜스 밖 문장 금지). 형식:\n"
-        '{"picks":[{"channel":"lighthouse|vector","topic":"주제 한 줄","keywords":["키워드","키워드","키워드"],"facts":["확인된 사실 1","확인된 사실 2","확인된 사실 3"],"reason":"추천 이유 한 줄","urgency":1,"source":{"name":"언론사·기관명","date":"YYYY-MM-DD","time":"HH:MM","url":"기사 원문 URL","official_url":"공식 기관·정부·협회 페이지 링크(확인 못 하면 빈 문자열)","official_image_url":"공식 이미지 직접 주소(확인될 때만, 없으면 빈 문자열)"}}]}\n'
+        '{"picks":[{"channel":"lighthouse|vector|gakkeum","topic":"주제 한 줄","keywords":["키워드","키워드","키워드"],"facts":["확인된 사실 1","확인된 사실 2","확인된 사실 3"],"reason":"추천 이유 한 줄","urgency":1,"source":{"name":"언론사·기관명","date":"YYYY-MM-DD","time":"HH:MM","url":"기사 원문 URL","official_url":"공식 기관·정부·협회 페이지 링크(확인 못 하면 빈 문자열)","official_image_url":"공식 이미지 직접 주소(확인될 때만, 없으면 빈 문자열)"}}]}\n'
         "· 채널당 최대 5건, 긴급한 순. 쓸 만한 것이 없으면 {\"picks\":[]} 만 출력.\n"
         "· facts 는 원문 요약에 있는 사실만. 기사에 없는 수치·날짜·금액·추측 금지.\n"
         "· 등대지기 복지·정책 소재면 facts 에 대상·신청 기간·마감·금액을 반드시 포함.\n"
@@ -1461,7 +1481,8 @@ def handle_news(ctx: dict) -> dict:
         urgent_lines = urgent_lines[:5]
         parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
     if parsed:
-        urgent_lines = [f"[{'등대지기' if p['channel'] == 'lighthouse' else '벡터 라이더 랩'}] {p['topic']} — {p.get('reason', '')}"
+        _ulab = {"lighthouse": "등대지기", "vector": "벡터 라이더 랩", "gakkeum": "오늘의 한 장"}
+        urgent_lines = [f"[{_ulab.get(p['channel'], p['channel'])}] {p['topic']} — {p.get('reason', '')}"
                         for p in parsed][:5]
 
     urgent_lines = urgent_lines[:5]
@@ -1559,7 +1580,7 @@ def handle_news(ctx: dict) -> dict:
                     "source": selected.get("source") or {},
                     "reason": str(selected.get("reason") or "")[:200],
                     "deadline_at": "notion_row_sent_at+60",
-                    "template_version": 4,
+                    "template_version": 5,
                     "meeting": selected.get("meeting") or {},
                 }
                 try:
@@ -1597,7 +1618,7 @@ def handle_news(ctx: dict) -> dict:
             tail = f" — 선정: {selected['topic'][:60]}" if selected else ""
             fb = f" · 인계 {used_fallback}" if used_fallback else ""
             insert_reply(db, "ruda",
-                         f"📰 [뉴스 이슈] 등대지기·벡터 후보 — " + " / ".join(urgent_lines)[:300] +
+                         f"📰 [뉴스 이슈] 등대지기·벡터·오늘의 한 장 후보 — " + " / ".join(urgent_lines)[:300] +
                          f"  (뮤즈 인계 0건 · 차단 {blocked}건{tail}{fb})", None)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 알림 저장 실패: {str(error)[:120]}")
