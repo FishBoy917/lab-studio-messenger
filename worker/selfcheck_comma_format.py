@@ -63,7 +63,7 @@ check("b1 COMMA_FORMAT_CHANNELS", tuple(C.COMMA_FORMAT_CHANNELS) == ("comma", "c
 _cf = C.comma_format("comma")
 _fmt_expect = {"style": "comma", "scenes": 4, "cues_per_scene": 2, "max_cue_chars": 12, "pad": 0.16, "tail": 0.30,
                "motion_zoom": 1.045, "card": 940, "card_x": 70, "card_y": 270, "badge_y": 92,
-               "footer_y": 1256, "cap_bottom": 1570, "cap_l": 62, "cap_r": 920, "cap_size": 84, "cap_min": 54}
+               "footer_y": 1256, "cap_bottom": 1570, "cap_l": 70, "cap_r": 1010, "cap_size": 84, "cap_min": 54}
 check("b1 comma_format 값", all(_cf.get(k) == v for k, v in _fmt_expect.items()),
       str({k: _cf.get(k) for k, v in _fmt_expect.items() if _cf.get(k) != v}))
 check("b1 footer_channel 2종",
@@ -230,7 +230,8 @@ check("b5 insert_review meta.comma_format", 'meta["comma_format"]' in inspect.ge
 _lc = L.layout_check()
 check("b6 layout_check 수치",
       _lc.get("cap_top_min") == 1322 and _lc.get("card_bottom") == 1210 and _lc.get("footer") == 1256
-      and _lc.get("cap_bottom") == 1570 and _lc.get("cap_right") == 920, str(_lc))
+      and _lc.get("cap_bottom") == 1570 and _lc.get("cap_right") == 1010 and _lc.get("cap_l") == 70
+      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card"), str(_lc))
 check("b6 split_cues 2줄", L.split_cues("2개 12,370원\n옷장 위 정리 끝") == ["2개 12,370원", "옷장 위 정리 끝"]
       and L.split_cues("한 줄만") == ["한 줄만"])
 _cues = L.comma_cues({"text": "2개 12,370원\n옷장 위 정리 끝"}, 0.0, 4.0)
