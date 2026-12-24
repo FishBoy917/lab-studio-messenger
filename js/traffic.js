@@ -3,7 +3,7 @@
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
-import { refreshAll } from './data.js?v=64';
+import { refreshAll } from './data.js?v=65';
 import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js';
 
 
@@ -186,10 +186,10 @@ export function renderTraffic() {
       if (v.kind === "shorts" || v.kind === "long") {
         const k = document.createElement("span");
         k.className = `vkind ${v.kind}`;
-        k.textContent = v.kind === "shorts" ? "쇼츠" : "롱폼";
-        k.title = v.fallback
-          ? "최근 영상 1편 표시"
-          : `${v.duration_sec || 0}초 영상`;
+        k.textContent = v.kind === "shorts" ? "(S)" : "(L)";   // 2026-12-24: 쇼츠(S) · 롱폼(L) 한 글자 배지
+        k.title = (v.kind === "shorts" ? "쇼츠" : "롱폼") + (v.fallback
+          ? " · 최근 영상 1편 표시"
+          : ` · ${v.duration_sec || 0}초 영상`);
         row.append(k);
       }
       const age = publishedAge(v.published_at, baseKey);
@@ -221,7 +221,7 @@ export function renderTraffic() {
       const shortsN = vids.filter((v) => v.kind === "shorts").length;
       const longN = vids.filter((v) => v.kind === "long").length;
       l.textContent = shortsN + longN
-        ? `쇼츠 ${shortsN} · 롱폼 ${longN} 합계`
+        ? `쇼츠(S) ${shortsN} · 롱폼(L) ${longN} 합계`
         : `영상 ${vids.length}편 합계`;
       const r = document.createElement("b");
       r.textContent = `${chTotal.toLocaleString("ko-KR")}회`;
