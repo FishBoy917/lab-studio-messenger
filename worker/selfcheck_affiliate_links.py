@@ -251,3 +251,168 @@ def test_browser_daily_cap():
     ok2 = (r["ok"] is False and len(calls) == 1 and r["attempts"] == 1 and r["reason"] == "browser_daily_cap")
     check("browser 재시도에도 상한 검사: 상한 1 · 첫 시도 실패 → 두 번째 호출 없음(browser_daily_cap)", ok2,
           f"attempts={r.get('attempts')} calls={len(calls)} reason={r.get('reason')}")
+
+
+# ------------------------------------------------------------------ 5) 쿠팡 — browser 금지 · 수동 대기열 · manual 등록
+def test_browser_interval_reservation():
+    """v1.4(뮤즈 TASK-124): browser 최소 간격은 예약된 호출 시각 기준 — 연속 acquire 에서 대기가 누적된다."""
+    reset_state()
+    with env_ctx(AFFILIATE_LINK_MODE="browser", AFFILIATE_BROWSER_MIN_INTERVAL_S="8",
+                 AFFILIATE_BROWSER_DAILY_CAP="10"):
+        a1 = L._browser_acquire("2026-12-24")
+        a2 = L._browser_acquire("2026-12-24")
+        a3 = L._browser_acquire("2026-12-24")
+    ok = (a1[0] is True and a1[2] == 0.0
+          and a2[0] is True and 7.0 <= a2[2] <= 8.5
+          and a3[0] is True and 15.0 <= a3[2] <= 16.5)
+    check("browser 간격 예약: 연속 acquire 대기가 예약 시각 기준으로 누적(wait≈0→8→16)", ok, f"{a1} {a2} {a3}")
+
+    # v1.5(뮤즈 TASK-125): resolve 는 예약 wait 를 15초 상한으로 자르지 않고 그대로 잔다(가짜 sleep 으로 기록)
+    reset_state()
+    slept = []
+    calls = []
+
+    def runner(tool, params):
+        calls.append(1)
+        return {"ok": True, "data": {"affiliate_url": S_CLICK}}
+
+    with env_ctx(AFFILIATE_LINK_MODE="browser", AFFILIATE_BROWSER_MIN_INTERVAL_S="8",
+                 AFFILIATE_BROWSER_DAILY_CAP="10"), \
+         patch.object(L.time, "sleep", lambda seconds: slept.append(seconds)):
+        L._browser_acquire("2026-12-24")      # 슬롯 1 예약(t0)
+        L._browser_acquire("2026-12-24")      # 슬롯 2 예약(t0+8)
+        r = L.resolve("https://ko.aliexpress.com/item/1005008395026123.html", db=FakeDB(), runner=runner,
+                      today="2026-12-24")
+    ok2 = (r["ok"] is True and len(slept) == 1 and 15.0 <= slept[0] <= 16.5 and len(calls) == 1)
+    check("browser 간격 예약: resolve 대기 15초 상한 없음(예약 wait≈16초 그대로)·호출 1회", ok2,
+          f"slept={slept} ok={r.get('ok')} calls={len(calls)}")
+
+    # v1.5 경미 메모: 날짜가 바뀌어도 last_at 은 유지(자정 경계 간격 끊김 없음) · count 는 날짜 기준 리셋
+    reset_state()
+    with env_ctx(AFFILIATE_LINK_MODE="browser", AFFILIATE_BROWSER_MIN_INTERVAL_S="8",
+                 AFFILIATE_BROWSER_DAILY_CAP="10"):
+        d1 = L._browser_acquire("2026-12-24")
+        d2 = L._browser_acquire("2026-12-25")
+    st_b = L._state_keys(L._load_state()).get("browser") or {}
+    ok3 = (d1[0] and d2[0] and 7.0 <= d2[2] <= 8.5 and st_b.get("date") == "2026-12-25"
+           and int(st_b.get("count") or 0) == 1)
+    check("browser 간격 예약: 날짜 변경 시 count 리셋·last_at 유지(대기 ≈8초 유지)", ok3,
+          f"d1={d1} d2={d2} browser={st_b}")
+
+
+def test_coupang_blocked_and_manual():
+    reset_state()
+    calls = []
+    db = FakeDB()
+
+    def runner(tool, params):
+        calls.append(1)
+        return {"ok": True, "data": {"affiliate_url": S_CLICK}}
+
+    with env_ctx(AFFILIATE_LINK_MODE="browser"):
+        r1 = L.resolve(CP_ITEM, channel="comma", db=db, runner=runner, today="2026-12-24")
+        r2 = L.resolve(CP_ITEM, channel="comma", db=db, runner=runner, today="2026-12-24")
+    st = L._state_keys(L._load_state())
+    ok1 = (r1["ok"] is False and r1["reason"] == "coupang_browser_blocked" and len(calls) == 0
+           and r1["queued"] >= 1 and len(st["manual_queue"]) == 1
+           and r2["reason"] == "coupang_browser_blocked" and len(st["manual_queue"]) == 1)  # 대기열 중복 없음
+    bad = L.manual_register(CP_ITEM, "https://www.coupang.com/vp/products/1")
+    good = L.manual_register(CP_ITEM, CP_SHORT)
+    st2 = L._state_keys(L._load_state())
+    with env_ctx(AFFILIATE_LINK_MODE="browser"):
+        r3 = L.resolve(CP_ITEM, channel="comma", db=db, runner=runner, today="2026-12-24")
+    ok2 = (bad["ok"] is False and good["ok"] is True and len(st2["manual_queue"]) == 0
+           and r3["ok"] is True and r3["affiliate_url"] == CP_SHORT and r3["method"] == "manual")
+    check("쿠팡(browser 모드)=browser_blocked·브라우저 호출 0·수동 대기열 1건(중복 없음)", ok1,
+          f"{r1.get('reason')} calls={len(calls)} queue={len(st['manual_queue'])}")
+    check("수동 등록 --manual: 형식 검증 → 캐시 저장·대기열 해제 → 다음 출고는 그 링크 사용", ok2,
+          f"bad={bad.get('ok')} good={good.get('ok')} r3={r3.get('method')}")
+
+    # v1.3(뮤즈 TASK-123): 원본·제휴 링크의 플랫폼이 다르면 거부 · 원본이 이미 제휴 링크/other 면 거부
+    m1 = L.manual_register(ALI_ITEM, CP_SHORT)              # 알리 원본 + 쿠팡 제휴 링크 → platform_mismatch
+    m2 = L.manual_register(CP_ITEM, S_CLICK)                # 쿠팡 원본 + 알리 제휴 링크 → platform_mismatch
+    m3 = L.manual_register(S_CLICK, S_CLICK)                # 원본이 이미 제휴 링크
+    m4 = L.manual_register("https://www.domeggook.com/6576597", CP_SHORT)   # 지원 밖 플랫폼
+    m5 = L.manual_register("", CP_SHORT)
+    ok3 = (m1["ok"] is False and m1["reason"] == "platform_mismatch"
+           and m2["ok"] is False and m2["reason"] == "platform_mismatch"
+           and m3["ok"] is False and m3["reason"] == "source_is_affiliate"
+           and m4["ok"] is False and m4["reason"] == "unsupported_platform"
+           and m5["ok"] is False and m5["reason"] == "empty_source_url")
+    check("--manual: 플랫폼 다른 제휴 링크·이미 제휴인 원본·other 원본·빈 원본 거부", ok3,
+          f"{m1.get('reason')}/{m2.get('reason')}/{m3.get('reason')}/{m4.get('reason')}/{m5.get('reason')}")
+
+
+# ------------------------------------------------------------------ 6) API 서명·응답 추출·미설정
+def test_api_sign_and_extract():
+    params = {"method": "aliexpress.affiliate.link.generate", "app_key": "k", "timestamp": "1700000000000",
+              "sign_method": "md5", "v": "2.0", "format": "json", "param": '{"source_values":["u"]}'}
+    sign = L.ali_sign(params, "s3cr3t")
+    expect_joined = "".join(k + params[k] for k in sorted(params))
+    expect = hashlib.md5(("s3cr3t" + expect_joined + "s3cr3t").encode("utf-8")).hexdigest().upper()
+    ok_sign = sign == expect and len(sign) == 32 and sign.isupper()
+
+    auth = L.coupang_authorization("POST", L.COUPANG_DEEPLINK_PATH, "", "acc", "sec", "261223T093000Z")
+    expect_sig = hmac.new(b"sec", ("261223T093000Z" + "POST" + L.COUPANG_DEEPLINK_PATH).encode(), hashlib.sha256).hexdigest()
+    ok_auth = ("CEA algorithm=HmacSHA256" in auth and "access-key=acc" in auth
+               and "signed-date=261223T093000Z" in auth and f"signature={expect_sig}" in auth)
+
+    ali_resp = {"aliexpress_affiliate_link_generate_response": {"resp_result": {"resp_code": 200, "result": {
+        "promotion_links": {"promotion_link": [{"promotion_link": S_CLICK + "?x=1", "source_value": ALI_ITEM}]}}}}}
+    cp_resp = {"rCode": 0, "data": [{"originalUrl": CP_ITEM, "shortenUrl": CP_SHORT}]}
+    ok_ext = (L._extract_affiliate(ali_resp, "aliexpress") == S_CLICK
+              and L._extract_affiliate(cp_resp, "coupang") == CP_SHORT
+              and L._extract_affiliate({"x": "no link here"}, "aliexpress") == "")
+
+    with env_ctx(AFFILIATE_LINK_MODE="api"):
+        r_ali = L.resolve(ALI_ITEM, db=FakeDB(), today="2026-12-24")
+        reset_state()
+        r_cp = L.resolve(CP_ITEM, channel="comma", db=FakeDB(), today="2026-12-24")
+    ok_cfg = (r_ali["ok"] is False and r_ali["reason"] == "api_not_configured"
+              and r_cp["ok"] is False and r_cp["reason"] == "api_not_configured" and r_cp["queued"] >= 1)
+    check("ali_sign: TOP md5 서명(secret+정렬 keyvalue+secret·대문자)", ok_sign, sign)
+    check("coupang_authorization: HMAC-SHA256 CEA 헤더", ok_auth, auth[:80])
+    check("_extract_affiliate: 알리·쿠팡 응답에서 추적 링크 추출", ok_ext)
+    check("api 모드 키 미설정 → api_not_configured(쿠팡은 수동 대기열)", ok_cfg,
+          f"{r_ali.get('reason')} / {r_cp.get('reason')} queued={r_cp.get('queued')}")
+
+
+def test_api_mock_success():
+    """api 모드 성공 경로 — urlopen 만 가짜 응답으로 바꿔 서명·요청·파싱까지 확인."""
+    reset_state()
+
+    class _Resp:
+        def __init__(self, payload):
+            self.payload = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self.payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    seen = {}
+
+    def fake_urlopen(req, timeout=30):
+        seen["url"] = req.full_url
+        seen["auth"] = req.headers.get("Authorization")
+        body = req.data.decode("utf-8")
+        if "api-sg.aliexpress.com" in req.full_url:
+            return _Resp({"aliexpress_affiliate_link_generate_response": {"resp_result": {"result": {
+                "promotion_links": {"promotion_link": [{"promotion_link": S_CLICK}]}}}}})
+        return _Resp({"data": [{"originalUrl": CP_ITEM, "shortenUrl": CP_SHORT}]})
+
+    with env_ctx(AFFILIATE_LINK_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s",
+                 COUPANG_ACCESS_KEY="acc", COUPANG_SECRET_KEY="sec"):
+        with patch("urllib.request.urlopen", fake_urlopen):
+            r_ali = L.resolve(ALI_ITEM, db=FakeDB(), today="2026-12-24")
+            r_cp = L.resolve(CP_ITEM, channel="comma", db=FakeDB(), today="2026-12-24")
+    ok = (r_ali["ok"] is True and r_ali["affiliate_url"] == S_CLICK and r_ali["method"] == "api"
+          and r_cp["ok"] is True and r_cp["affiliate_url"] == CP_SHORT and r_cp["method"] == "api"
+          and seen.get("url", "").startswith("https://api-gateway.coupang.com")
+          and str(seen.get("auth") or "").startswith("CEA "))
+    check("api 모드 모의 응답: 알리·쿠팡 발급 성공·쿠팡 CEA 인증 헤더 전송", ok,
+          f"ali={r_ali.get('ok')} cp={r_cp.get('ok')} url={seen.get('url')}")
