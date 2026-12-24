@@ -796,7 +796,8 @@ def test_news_payload_and_instruction():
     check("news payload: deadline_at = now + 60분", p and p.get("deadline_at") == M._iso(now + timedelta(minutes=60)))
     ins = (p or {}).get("instruction") or ""
     check("news 지시문: 완성 예시·마감·자동 키·채널 규칙", all(x in ins for x in ("완성 예시", "등록 시각 + 60분", "moa-trigger:news:", "채널 규칙 요약")))
-    check("news 지시문: facts·출처·결과 JSON 템플릿", all(x in ins for x in ("기초연금 34만 원", "연합뉴스", '"version":4')))
+    check("news 지시문: facts·출처·결과 JSON 템플릿", all(x in ins for x in ("기초연금 34만 원", "연합뉴스", '"version":5')))
+    check("news 지시문: 반려 기준·요약 잘림·한 번에 완성·숫자 허용 원천", all(x in ins for x in ("반려(reject) 기준", "한 번에 완성", "숫자는 facts ∪ source ∪ topic")))
     check("news 지시문: 깨진 인계 JSON → None", M._news_payload({"id": "x", "description": "[MUSE_NEWS]\n{broken"}, now) is None)
     check("_on_news: 기본 켜짐", M._on_news() is True)
 
