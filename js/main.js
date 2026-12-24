@@ -3,17 +3,17 @@
    역할: 각 기능 모듈을 불러 리스너를 등록시키고, 주간 시간표 모듈 연결 + 1분 갱신 타이머를 건다.
    ===================================================================== */
 import './core.js';
-import { initLiveBadge, refreshSystemMode } from './data.js?v=64';
+import { initLiveBadge, refreshSystemMode } from './data.js?v=65';
 import './office.js?v=1';
 import './chat.js?v=1';
 import './gems.js?v=1';
-import './tabs.js?v=12';
+import './tabs.js?v=13';
 import './dev.js?v=1';
-import './traffic.js?v=1';
+import './traffic.js?v=2';
 import './iot.js?v=4';
 import './iot-controls.js?v=4';
 import './iot-board.js?v=4';
-import './schedule-bridge.js?v=13';
+import './schedule-bridge.js?v=14';
 import { renderOffice } from './office.js?v=1';
 import { $, state, minutesSince, shortWhen } from './core.js';
 import './auth.js?v=1';
