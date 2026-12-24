@@ -13,9 +13,15 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+from shorts_assembler import clean_text  # noqa: E402  (2026-12-24 FT — 공통 글자 틀 헬퍼)
 
 W, H = 1080, 1920
 
@@ -115,12 +121,12 @@ def draw_badge(img, label, sub, emoji, font_path):
     라벨 46→30px 흰색(폭 초과 시 2씩 축소) + (이모지 폰트 있으면) 이모지 56px + sub 32px Bold (198,210,232) at y+104+18."""
     w, h = img.size
     dr = ImageDraw.Draw(img)
-    label = str(label or "").strip()
-    sub = str(sub or "").strip()
+    label = clean_text(str(label or "").strip())
+    sub = clean_text(str(sub or "").strip())
     emoji = str(emoji or "").strip()
     has_emoji = bool(emoji) and bool(_emoji_path())
     size = 46
-    while size > 30:
+    while size > 22:
         f = ImageFont.truetype(font_path, size)
         if dr.textlength(label, font=f) <= w - 120 - ((60 + 56 + 14) if has_emoji else 0):
             break
@@ -144,7 +150,13 @@ def draw_badge(img, label, sub, emoji, font_path):
     tx = bx + pad_l + (es + gap if has_emoji else 0)
     dr.text((tx, by + (bh - int(size * 1.36)) // 2), label, font=f, fill=(255, 255, 255))
     if sub:
-        sf = ImageFont.truetype(font_path, 32)
+        ssize = 32
+        while ssize > 22:
+            sf = ImageFont.truetype(font_path, ssize)
+            if dr.textlength(sub, font=sf) <= w - 80:
+                break
+            ssize -= 2
+        sf = ImageFont.truetype(font_path, ssize)
         sw = dr.textlength(sub, font=sf)
         dr.text(((w - sw) / 2, by + bh + 18), sub, font=sf, fill=(198, 210, 232))
     return by + bh
@@ -168,6 +180,7 @@ def _photo_window(path, w, h):
 
 def _draw_pill(img, text, xy, font_path, kind="tag", size=30):
     """구간 오버레이 pill — 높이 46 · radius 23 · 30px. kind='warn' 이면 빨간 경고 pill."""
+    text = clean_text(text)
     w, h = img.size
     dr = ImageDraw.Draw(img)
     x, y = xy
@@ -223,14 +236,14 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, pw - 1, pw - 1], radius=24, fill=255)
     img.paste(window, (px0, py0), mask)
 
-    head = str(scene.get("head") or "").strip()
+    head = clean_text(str(scene.get("head") or "").strip())
     if head:
         scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         ImageDraw.Draw(scrim).rounded_rectangle([px0, py0, px0 + pw, py0 + 142], radius=24, fill=(6, 12, 28, 185))
         img.alpha_composite(scrim)
         dr = ImageDraw.Draw(img)
         size = 52
-        while size > 30:
+        while size > 22:
             f = ImageFont.truetype(font_path, size)
             if dr.textlength(head, font=f) <= pw - 40:
                 break
@@ -249,12 +262,12 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
     elif idx == 2:
         lines = split_cues(scene.get("text") or "")
         warn = str(scene.get("sub") or "").strip() or (lines[1] if len(lines) > 1 else "")
-        pill_text, pill_kind = "⚠ " + (warn or "딱 하나 아쉬운 점"), "warn"
+        pill_text, pill_kind = "! " + (warn or "딱 하나 아쉬운 점"), "warn"   # 2026-12-24 FT — ⚠ 는 Malgun Gothic 에서 □ 로 깨짐
     if pill_text:
         _draw_pill(img, pill_text, (108, 448), font_path, kind=pill_kind)
 
     if idx == 3:
-        chip = str(cta.get("chip") or cta.get("label") or "").strip()
+        chip = clean_text(str(cta.get("chip") or cta.get("label") or "").strip())
         if chip:
             dr = ImageDraw.Draw(img)
             size = 36
@@ -279,7 +292,7 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
 def draw_caption_box(img, lines, font_path):
     """노란 테두리 자막박스 — x 62~920(폭 858) · bottom 1570 · radius 32 · fill (6,12,28,232) · outline (255,219,62,220) 3px.
     2줄: 1줄 흰색 / 2줄 노랑 · 84→54px(2씩) · 줄높이 size*1.22 · 안쪽 여백 44 · 검정 3px 외곽선."""
-    lines = [str(l).strip() for l in (lines or []) if str(l).strip()][:2]
+    lines = [clean_text(str(l).strip()) for l in (lines or []) if str(l).strip()][:2]
     if not lines:
         return 0, 0
     w, h = img.size
@@ -318,8 +331,8 @@ def draw_footer(img, footer, font_path):
     dr = ImageDraw.Draw(img)
     f = ImageFont.truetype(font_path, 24)
     footer = footer or {}
-    rows = [(str(footer.get("source") or ""), (150, 162, 186)),
-            (str(footer.get("channel") or ""), (110, 124, 150))]
+    rows = [(clean_text(str(footer.get("source") or "")), (150, 162, 186)),
+            (clean_text(str(footer.get("channel") or "")), (110, 124, 150))]
     for i, (t, c) in enumerate(rows):
         if not t:
             continue
