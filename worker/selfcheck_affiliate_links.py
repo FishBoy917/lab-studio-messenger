@@ -416,3 +416,191 @@ def test_api_mock_success():
           and str(seen.get("auth") or "").startswith("CEA "))
     check("api 모드 모의 응답: 알리·쿠팡 발급 성공·쿠팡 CEA 인증 헤더 전송", ok,
           f"ali={r_ali.get('ok')} cp={r_cp.get('ok')} url={seen.get('url')}")
+
+
+# ------------------------------------------------------------------ 7) 알리 browser 모듈 가드(브라우저 실행 없음)
+def test_browser_module_guards():
+    ok = (B.check_source_url(ALI_ITEM) is None
+          and B.check_source_url("https://ko.aliexpress.com/item/1.html") is None
+          and B.check_source_url(CP_ITEM) == "forbidden_domain"
+          and B.check_source_url("https://partners.coupang.com/") == "forbidden_domain"
+          and B.check_source_url("https://www.domeggook.com/6576597") == "unsupported_domain"
+          and B.check_source_url("ftp://ko.aliexpress.com/x") == "bad_url"
+          and B.check_page_url("https://portals.aliexpress.com/x") is None
+          and B.check_page_url("https://www.coupang.com/x") == "forbidden_domain"
+          and "coupang.com" in B.FORBIDDEN_HOSTS
+          and "aliexpress.com" in B.ALLOWED_HOST_SUFFIXES)
+    check("mw_affiliate_browser 가드: 알리만 허용·쿠팡 도메인 금지(페이지·원본 URL)", ok)
+
+
+# ------------------------------------------------------------------ 8) _URL_RE 마크다운 링크 버그
+def test_url_re_markdown():
+    md = ("[https://thumbnail.coupangcdn.com/thumbnails/remote/640x640ex/image/a.png]"
+          "(https://thumbnail.coupangcdn.com/thumbnails/remote/640x640ex/image/a.png)")
+    clean = "https://thumbnail.coupangcdn.com/thumbnails/remote/640x640ex/image/a.png"
+    page = {"id": "p1", "url": "", "created_time": "", "last_edited_time": "",
+            "properties": {"상품명": {"title": [{"plain_text": "테스트"}]},
+                           "구분": {"select": {"name": "국내(쉼표의자리)"}},
+                           "실물 이미지": {"rich_text": [{"plain_text": md, "href": None}]}}}
+    parsed = CAB.parse_page(page)
+    page2 = {**page, "properties": {**page["properties"], "실물 이미지": {"rich_text": [
+        {"plain_text": clean + " 그리고 " + clean + ".", "href": None}]}}}
+    parsed2 = CAB.parse_page(page2)
+    ok = (parsed["image_urls"] == [clean] and parsed2["image_urls"] == [clean]
+          and "]" not in parsed["image_urls"][0])
+    check("_URL_RE(AL-3): 마크다운 링크 [url](url)·문장 끝 문장부호에서 URL이 깨지지 않는다", ok,
+          str(parsed["image_urls"])[:160])
+
+
+# ------------------------------------------------------------------ 9) checkout 연결
+def test_checkout_affiliate():
+    today = "2026-12-24"
+
+    def _row(pid, title, link):
+        return {"page_id": pid, "channel": "commafinds", "channel_label": "직구(쉼표 직구템)", "title": title,
+                "summary": "설명", "demand": "근거", "link": link, "price": 10000, "cost": 10000,
+                "margin_rate": 7.0, "shipping_raw": "무료배송 · 원산지 중국", "detail_raw": "핵심 스펙\n- 스펙1",
+                "hook": "훅", "valid_until": "2026-12-31"}
+
+    DL_OK = {"ok": True, "paths": ["/tmp/a.jpg", "/tmp/b.jpg"], "rel": [], "failed": [],
+             "network_failed": [], "transient": False, "reason": ""}
+
+    def _pick(cands):
+        def fp(channel, today=None, dups=None, exclude_ids=None):
+            ex = exclude_ids or set()
+            for r in cands:
+                if r["page_id"] not in ex:
+                    return r
+            return None
+        return fp
+
+    def _ok_recheck(row, tool=None, tolerance_pct=10):
+        return {"ok": True, "verdict": "ok", "observed_price": row["price"]}
+
+    def _run(cands, link_fn, commerce="affiliate", mode="browser"):
+        notified = []
+        rejected = []
+        with env_ctx(COMMERCE_MODE=commerce, AFFILIATE_LINK_MODE=mode, AFFILIATE_BROWSER_MIN_INTERVAL_S="0"), \
+             patch.object(CAB, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+             patch.object(CAB, "pick_ready", _pick(cands)), \
+             patch.object(CAB, "recheck_price_stock", _ok_recheck), \
+             patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
+             patch.object(CAB, "mark_rejected", lambda pid, reason="": rejected.append((pid, reason))), \
+             patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: notified.append((ch, rej, dfr))):
+            res = CAB.checkout("commafinds", today, link_fn=link_fn)
+            return res, notified, rejected
+
+    good = lambda url, channel="": {"ok": True, "affiliate_url": S_CLICK, "platform": "aliexpress", "reason": ""}
+    bad = lambda url, channel="": {"ok": False, "affiliate_url": "", "platform": "aliexpress",
+                                   "reason": "needs_login", "skipped": False}
+
+    r_ok, n_ok, rej_ok = _run([_row("p1", "알리 상품", ALI_ITEM)], good)
+    ok1 = (r_ok["ok"] is True and r_ok["fields"]["link"] == S_CLICK and r_ok["row"]["page_id"] == "p1"
+           and n_ok == [] and rej_ok == [])
+
+    r_fail, n_fail, rej_fail = _run([_row("p1", "알리 상품", ALI_ITEM)], bad)
+    ok2 = (r_fail["ok"] is False and r_fail["failure_class"] == "transient" and r_fail["reason"] == "transient"
+           and len(r_fail.get("link_deferred") or []) == 1
+           and r_fail["link_deferred"][0]["stage"] == "affiliate"
+           and "needs_login" in r_fail["link_deferred"][0]["reason"]
+           and n_fail == [] and rej_fail == [])     # 링크 실패는 재입고 요청·탈락 처리 대상이 아니다
+
+    r_mix, n_mix, rej_mix = _run([_row("p1", "실패 후보", ALI_ITEM), _row("p2", "성공 후보",
+                                                                          "https://ko.aliexpress.com/item/1005007345076620.html")],
+                                 lambda url, channel="": good(url, channel) if "7345076620" in url else bad(url, channel))
+    ok3 = (r_mix["ok"] is True and r_mix["fields"]["link"] == S_CLICK and r_mix["row"]["page_id"] == "p2"
+           and len(r_mix.get("link_deferred") or []) == 1)
+
+    called = []
+    def spy(url, channel=""):
+        called.append(url)
+        return {"ok": True, "affiliate_url": S_CLICK}
+    r_res, _, _ = _run([_row("p1", "사입 상품", ALI_ITEM)], spy, commerce="resale", mode="browser")
+    ok4 = r_res["ok"] is True and r_res["fields"]["link"] == ALI_ITEM and called == []   # 사입(스냅샷 resale)은 변환 안 함
+
+    r_off, _, _ = _run([_row("p1", "스위치 off", ALI_ITEM)], spy, commerce="affiliate", mode=None)
+    ok5 = r_off["ok"] is True and r_off["fields"]["link"] == ALI_ITEM and called == []   # 스위치 off = 현행 유지
+
+    r_badfn, _, _ = _run([_row("p1", "링크함수 이상", ALI_ITEM)], "not-callable")
+    r_badres, _, _ = _run([_row("p1", "링크결과 이상", ALI_ITEM)], lambda url, channel="": "nope")
+    ok6 = (r_badfn["ok"] is False and "resolver_not_callable" in r_badfn["link_deferred"][0]["reason"]
+           and r_badres["ok"] is False and "resolver_bad_result" in r_badres["link_deferred"][0]["reason"])
+
+    check("checkout: 제휴+스위치 ON → fields.link 가 제휴 링크(s.click)로 바뀐다", ok1,
+          f"{r_ok.get('ok')} {r_ok.get('fields', {}).get('link')}")
+    check("checkout: 링크 발급 실패 → 출고 보류(transient)·link_deferred·재입고 요청/탈락 0", ok2,
+          f"{r_fail.get('ok')} {r_fail.get('reason')} ldf={len(r_fail.get('link_deferred') or [])} n={len(n_fail)}")
+    check("checkout: 1번 후보 링크 실패 → 2번 후보로 넘어가 성공", ok3, f"{r_mix.get('row', {}).get('page_id')}")
+    check("checkout: 사입 모드(resale)·스위치 off 는 변환 없이 현행 그대로", ok4 and ok5,
+          f"resale_link={r_res.get('fields', {}).get('link')} off_link={r_off.get('fields', {}).get('link')}")
+    check("checkout: link_fn 이 함수가 아니거나 결과가 dict 아님 → 예외 없이 출고 보류(사유 기록)", ok6,
+          f"{r_badfn.get('link_deferred', [{}])[0].get('reason')} / {r_badres.get('link_deferred', [{}])[0].get('reason')}")
+
+
+# ------------------------------------------------------------------ 10) 업로드·고정댓글 가드
+def _aff_row(link, mode="browser"):
+    return {"id": "r1", "channel": "comma", "title": "테스트 상품", "upload_video_id": "vid1",
+            "slot_key": "", "run_date": "2026-12-24",
+            "meta": {"link": link, "images": [], "cabinet": {"page_id": "pid-1", "channel": "comma",
+                                                            "title": "테스트 상품", "price": 19900,
+                                                            "detail": {"commerce_mode": "affiliate"}}}}
+
+
+def test_upload_guard():
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+        g_raw = U.affiliate_link_guard(_aff_row(CP_ITEM))
+        g_aff = U.affiliate_link_guard(_aff_row(S_CLICK))
+        g_legacy = U.affiliate_link_guard({"channel": "comma", "meta": {"link": CP_ITEM}})
+        g_empty = U.affiliate_link_guard(_aff_row(""))
+    with env_ctx(COMMERCE_MODE="affiliate"):
+        g_off = U.affiliate_link_guard(_aff_row(CP_ITEM))
+    ok = (bool(g_raw) and "원본 비제휴 URL 게시 금지" in g_raw and g_aff == "" and g_legacy == ""
+          and bool(g_empty) and g_off == "")
+    check("affiliate_link_guard: 캐비넷 제휴 행의 원본 링크 차단·제휴 링크 통과·기존 행/스위치 off 무영향", ok,
+          f"{g_raw[:40]} | {g_aff} | {g_off}")
+
+    # upload_review — 업로드 게이트 통과 뒤 가드에서 skip
+    import mw_youtube as Y
+    orig_pre = Y.upload_precheck
+    try:
+        Y.upload_precheck = lambda db, rid: {"ok": True}
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+            res = U.upload_review(FakeDB(), _aff_row(CP_ITEM))
+            res2 = U.upload_review(FakeDB(), _aff_row(S_CLICK))
+    finally:
+        Y.upload_precheck = orig_pre
+    ok2 = (res.get("ok") is False and res.get("skip") is True and "원본 비제휴 URL 게시 금지" in str(res.get("reason"))
+           and res2.get("skip") is None and res2.get("ok") is True)     # 제휴 링크면 dry-run 정상 통과
+    check("upload_review: 원본 링크 캐비넷 행은 skip=True 로 안전 중단·제휴 링크는 정상", ok2,
+          f"raw={res.get('ok')}/{res.get('skip')} aff={res2.get('ok')}/{res2.get('skip')}")
+
+    # post_due_pinned_comments — 고정댓글 가드
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    row = _aff_row(CP_ITEM)
+    row["meta"] = dict(row["meta"], pinned_pending=True, comment_id="", publish_at_utc=past)
+
+    class _FakeDB:
+        def __init__(self, rows):
+            self.rows, self.sqls = rows, []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("select"):
+                return [{"rows": self.rows}]
+            return []
+
+    import mw_youtube_oauth as O
+    orig = (O.account_for_channel, O.get_access_token, O.insert_comment)
+    called = []
+    O.account_for_channel = lambda ch: "acc"
+    O.get_access_token = lambda acc, channel="": "tok"
+    O.insert_comment = lambda tok, vid, text: (called.append(text) or "cmt-1")
+    try:
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+            db = _FakeDB([row])
+            n = U.post_due_pinned_comments(db)
+    finally:
+        O.account_for_channel, O.get_access_token, O.insert_comment = orig
+    ok3 = (n == 0 and called == [] and any("pinned_status" in s and "blocked" in s for s in db.sqls))
+    check("post_due_pinned_comments: 제휴 링크 아니면 고정댓글도 달지 않고 blocked 기록", ok3,
+          f"n={n} called={len(called)}")
