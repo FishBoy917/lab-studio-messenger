@@ -920,10 +920,18 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
 
     return result
 
+def _affiliate_switch_on() -> bool:
+    """2026-12-24 AL: mw_affiliate_link 없이 읽는 최소 스위치 판정 — AFFILIATE_*_MODE 가 browser|api 인가.
+    v1.3(뮤즈 TASK-123): 스위치 ON 인데 모듈 로드에 실패하면 원본 비제휴 URL 로 내보내지 않도록(출고 보류) 쓰인다."""
+    for key in ("AFFILIATE_LINK_MODE", "AFFILIATE_ALIEXPRESS_MODE", "AFFILIATE_COUPANG_MODE"):
+        if str(os.environ.get(key, "") or "").strip().lower() in ("browser", "api"):
+            return True
+    return False
+
 # P1-1c additions start here
 _CHECKOUT_LOCK = threading.RLock()
 
-def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6) -> dict:
+def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6, link_fn=None) -> dict:
     """Check out a product from the cabinet with thread-safe locking.
     
     Args:
@@ -933,6 +941,7 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
         fetch: Optional image download function (url) -> bytes
         exclude_page_ids: List of page IDs to exclude
         max_tries: Maximum number of candidates to try
+        link_fn: Optional affiliate-link resolver (url, channel=) -> dict (기본 mw_affiliate_link.resolve)
         
     Returns:
         dict: {
@@ -941,6 +950,7 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
             "row": dict|None,     # Selected row if ok
             "rejected": list,     # List of rejected candidates (영구 탈락 — 상태 '탈락' 기록)
             "deferred": list,     # List of transient-deferred candidates (상태 '대기' 유지 — 다음 실행 재시도)
+            "link_deferred": list, # 2026-12-24 AL: 제휴 링크 발급 실패로 보류된 후보(재입고 요청 대상 아님)
             "reason": str,        # Failure reason if not ok
             "failure_class": str  # "transient" or "permanent"
         }
@@ -948,10 +958,15 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
     today = today or datetime.date.today().isoformat()
     rejected = []
     deferred = []
+    link_deferred = []   # 2026-12-24 AL: 제휴 링크 발급 실패로 보류(원본 비제휴 URL 게시 금지)
     result = None
 
     def _done(res):
         """락을 놓은 뒤 호출한다 — 탈락·보류·출고 실패가 있으면 뮤즈 재입고 요청(중복 방지는 mw_restock)을 시도하고 결과를 돌려준다."""
+        res.setdefault("link_deferred", link_deferred)
+        # 2026-12-24 AL: 제휴 링크 발급 실패만으로 보류된 것은 상품 문제가 아니다 — 재입고 요청을 하지 않는다
+        if res.get("link_deferred") and not (res.get("rejected") or res.get("deferred")):
+            return res
         if res.get("rejected") or res.get("deferred") or not res.get("ok"):
             _notify_restock(channel, res.get("rejected") or [], res.get("deferred") or [], today)
         return res
@@ -960,6 +975,20 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
         with _CHECKOUT_LOCK:
             dups = recent_duplicates(today)
             exclude = set(exclude_page_ids or [])
+            # 2026-12-24 AL: 제휴 기준 + 자동 발급 스위치 ON 일 때만 판매처 주소를 제휴 추적 링크로 바꾼다
+            #   v1.3(뮤즈 TASK-123): 스위치 판정은 모듈 없이도 읽는다 — 스위치 ON 인데 모듈을 못 불러오면
+            #   원본 링크로 내보내지 않고 출고 보류한다(현행 유지로 통과시키지 않는다).
+            aff_enabled = False
+            _resolve_affiliate = None
+            _is_affiliate_url = None
+            if commerce_mode() == "affiliate" and _affiliate_switch_on():
+                try:
+                    from mw_affiliate_link import affiliate_link_enabled, is_affiliate_link, resolve as _resolve_affiliate
+                    _is_affiliate_url = is_affiliate_link
+                    aff_enabled = bool(affiliate_link_enabled())
+                except Exception as error:  # noqa: BLE001 - 스위치 ON + 모듈 없음 = 출고 보류
+                    print(f"WARN: mw_affiliate_link 로드 실패 — 스위치 ON 상태라 출고 보류: {type(error).__name__}: {str(error)[:120]}")
+                    aff_enabled = True
             
             for _ in range(max_tries):
                 try:
@@ -976,14 +1005,15 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                     break
                 
                 if not row:
-                    if deferred:      # 남은 후보가 일시 오류로 보류됐을 뿐 → 다음 실행에서 재시도(transient)
+                    if deferred or link_deferred:      # 남은 후보가 일시 오류·링크 발급 실패로 보류됐을 뿐 → 다음 실행에서 재시도(transient)
                         result = {
                             "ok": False,
                             "reason": "transient",
                             "failure_class": "transient",
                             "rejected": rejected,
                             "deferred": deferred,
-                            "detail": {"deferred": deferred}
+                            "link_deferred": link_deferred,
+                            "detail": {"deferred": deferred, "link_deferred": link_deferred}
                         }
                     else:
                         result = {
@@ -1039,6 +1069,33 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                                          "link": row.get("link") or "", "reason": img_result["reason"]})
                         continue
                 
+                # 2026-12-24 AL: 제휴 링크 자동 변환 — 판매처 원본 주소 → 제휴 추적 링크(s.click·link.coupang.com).
+                #   실패하면 원본 비제휴 URL로 내보내지 않는다 — 상태 '대기' 유지 + 출고 보류(다음 실행 재시도).
+                if aff_enabled:
+                    resolver = link_fn or _resolve_affiliate
+                    if resolver is None:
+                        aff = {"ok": False, "reason": "module_load_failed"}
+                    elif not callable(resolver):
+                        aff = {"ok": False, "reason": "resolver_not_callable"}
+                    else:
+                        try:
+                            aff = resolver(str(row.get("link") or ""), channel=str(row.get("channel") or ""))
+                        except Exception as error:  # noqa: BLE001
+                            aff = {"ok": False, "reason": "resolver_error:" + type(error).__name__}
+                    if not isinstance(aff, dict):
+                        aff = {"ok": False, "reason": "resolver_bad_result"}
+                    link_out = str(aff.get("affiliate_url") or "").strip()
+                    valid = bool(aff.get("ok") and link_out and _is_affiliate_url is not None and _is_affiliate_url(link_out))
+                    if valid:
+                        row = {**row, "link": link_out}
+                    else:
+                        why = str(aff.get("reason") or ("invalid_affiliate_url" if aff.get("ok") else "unknown"))
+                        reason = "제휴 링크 발급 실패 — " + why
+                        link_deferred.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                              "link": row.get("link") or "", "stage": "affiliate", "reason": reason})
+                        print(f"WARN: 캐비넷 출고 보류 — {row.get('title') or row['page_id']} · affiliate · {reason[:120]}")
+                        continue
+                
                 # Convert to job fields
                 fields = row_to_job_fields(row, img_result["paths"])
                 result = {
@@ -1055,19 +1112,21 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                     },
                     "rejected": rejected,
                     "deferred": deferred,
+                    "link_deferred": link_deferred,
                     "reason": ""
                 }
                 break
             
             else:                 # max_tries 전부 시도(전부 탈락·보류) 또는 후보 없음 → break 없이 끝남
-                if deferred:          # 시도 상한(기본 6건)까지 모두 일시 오류로 보류 → 다음 실행에서 재시도
+                if deferred or link_deferred:          # 시도 상한(기본 6건)까지 모두 일시 오류·링크 발급 실패로 보류 → 다음 실행에서 재시도
                     result = {
                         "ok": False,
                         "reason": "transient",
                         "failure_class": "transient",
                         "rejected": rejected,
                         "deferred": deferred,
-                        "detail": {"deferred": deferred}
+                        "link_deferred": link_deferred,
+                        "detail": {"deferred": deferred, "link_deferred": link_deferred}
                     }
                 else:
                     result = {
