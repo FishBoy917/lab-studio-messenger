@@ -132,3 +132,53 @@ check("17 벡터 프롬프트에는 등대 분량 기준이 안 붙음",
       bool(_captured) and "장면은 6~8개(8개 초과 금지)" not in _captured[0])
 
 # ====================================================================== NF-2 코드펜스·관대 JSON 파싱
+check("18 펜스 제거: ```json 줄바꿈 펜스", H._strip_mark_fence('```json\n{"a":1}\n```') == '{"a":1}')
+check("19 펜스 제거: ``` 펜스", H._strip_mark_fence('```\n{"a":1}\n```') == '{"a":1}')
+check("20 펜스 제거: ``` json(공백) 펜스", H._strip_mark_fence('``` json\n{"a":1}\n```') == '{"a":1}')
+check("21 펜스 제거: 한 줄 펜스", H._strip_mark_fence('```json {"a":1}```') == '{"a":1}')
+check("22 펜스 제거: 앞뒤 잡문이 있어도 안쪽만", H._strip_mark_fence('결과입니다.\n```json\n{"a":1}\n```\n끝.') == '{"a":1}')
+check("23 펜스 제거: 펜스 없는 원문 유지", H._strip_mark_fence('{"a":1}') == '{"a":1}')
+
+_J = '{"picks":[{"channel":"lighthouse","topic":"기초연금 인상 — 월 최대 34만 원","reason":"복지","urgency":1,"source":{"name":"보건복지부","date":"2026-12-24","url":"https://mohw.go.kr/x"}}]}'
+_p1 = H._parse_mark_picks('```json\n' + _J + '\n```')
+check("24 펜스 감싼 JSON 파싱", len(_p1) == 1 and _p1[0]["channel"] == "lighthouse"
+      and _p1[0]["topic"] == "기초연금 인상 — 월 최대 34만 원" and _p1[0]["source"]["name"] == "보건복지부", str(_p1)[:200])
+_pdf = json.dumps(json.loads(_J), ensure_ascii=False, indent=2)
+check("25 여러 줄(pretty) 펜스 JSON 파싱", len(H._parse_mark_picks('```json\n' + _pdf + '\n```')) == 1)
+_tc = '```json\n{"picks":[{"channel":"vector","topic":"배달 수수료","urgency":2,},],}\n```'
+_p2 = H._parse_mark_picks(_tc)
+check("26 끝 쉼표 섞인 펜스 JSON 파싱", len(_p2) == 1 and _p2[0]["channel"] == "vector" and _p2[0]["topic"] == "배달 수수료", str(_p2)[:200])
+_p3 = H._parse_mark_picks('판독 결과입니다.\n``` json\n{"picks":[{"channel":"등대지기","topic":"주제 A"}]}\n```\n감사합니다.')
+check("27 앞뒤 잡문 + ``` json 펜스 + 채널 별칭(등대지기→lighthouse)",
+      len(_p3) == 1 and _p3[0]["channel"] == "lighthouse" and _p3[0]["topic"] == "주제 A", str(_p3)[:200])
+_p4 = H._parse_mark_picks('{"picks":[{"channel":"vector","topic":"순수 JSON"}]}')
+check("28 펜스 없는 순수 JSON 파싱", len(_p4) == 1 and _p4[0]["topic"] == "순수 JSON")
+_p5 = H._parse_mark_picks('```json\n{"picks":[{"channel":"lighthouse","topic":"첫줄\n둘째줄 제어문자"}]}\n```')
+check("29 문자열 안 제어문자(줄바꿈) 허용 파싱", len(_p5) == 1 and "첫줄" in _p5[0]["topic"], str(_p5)[:200])
+_p6 = H._parse_mark_picks('```json\n{"picks":[{"channel":"lighthouse","topic":"{중괄호} 포함 주제","facts":["a}b"]}]}\n```')
+check("30 문자열 안 중괄호가 있어도 균형 추출 정상", len(_p6) == 1 and _p6[0]["topic"] == "{중괄호} 포함 주제", str(_p6)[:200])
+_p7 = H._parse_mark_picks('```json\n{"picks":[{"channel":"lighthouse","topic":"잘린 응답"')
+check("31 잘린(미완결) JSON → 예외 없이 []", _p7 == [])
+_p8 = H._parse_mark_picks('```json\n{"picks":[{"channel":"unknown","topic":"버릴 것"},{"channel":"벡터","topic":"남길 것"}]}\n```')
+check("32 채널 별칭(벡터→vector)·미지 채널 스킵", len(_p8) == 1 and _p8[0]["channel"] == "vector" and _p8[0]["topic"] == "남길 것")
+check("33 잡문이 섞여도 JSON 객체만 추출(raw_decode)",
+      len(H._parse_mark_picks('{"picks":[{"channel":"vector","topic":"A"}]} 이상 끝')) == 1)
+check("34 빈 응답·펜스만 → []", H._parse_mark_picks("") == [] and H._parse_mark_picks("```json\n```") == [])
+check("35 기존 필드 정규화 유지(keywords·facts·source 키)",
+      _p1 and set(_p1[0].keys()) >= {"channel", "topic", "reason", "keywords", "facts", "urgency", "source", "source_name", "source_url", "official_link"})
+check("36 한 줄 폴백: 코드펜스 줄(```json / ```)은 판독 줄에서 제외",
+      bool(H._MARK_FENCE_LINE_RE.fullmatch("```json")) and bool(H._MARK_FENCE_LINE_RE.fullmatch("```"))
+      and not H._MARK_FENCE_LINE_RE.fullmatch("일반 판독 줄"))
+_hsrc = inspect.getsource(H.handle_news)
+check("37 handle_news 폴백 필터에 펜스 줄 제외 배선", "_MARK_FENCE_LINE_RE.fullmatch(line)" in _hsrc)
+check("38 장면 수가 바뀐 재합성에도 scene_shots 는 따라오지 않음(옛 장면 배정 차단)",
+      "scene_shots" not in P._carry_script_meta({"scene_shots": [{"shot": "card"}], "news_source": _ns},
+                                                {"scenes": [{"text": "a"}, {"text": "b"}]}))
+check("39 메타 보존: 원본에 있던 scene_shots 는 새 대본에 새로 생기지 않고 news_source 만 보존",
+      set(P._carry_script_meta({"scene_shots": [{"shot": "card"}], "news_source": _ns}, {}).keys()) == {"news_source"})
+
+print(f"SELFCHECK {'OK' if not fails else 'FAIL'} {len(CHECKED) - len(fails)}/{len(CHECKED)}")
+if fails:
+    for f in fails:
+        print(" -", f)
+    sys.exit(1)
