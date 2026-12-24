@@ -11,7 +11,7 @@ const CHANNELS = {
   commafinds: { name: "쉼표 직구템", handle: "@alzzajikgu", tagline: "직구 살림꿀템만 모은 전문몰", emoji: "🛒", color: "#1f8a70" },
   vector: { name: "벡터 라이더 랩", handle: "", tagline: "배달 라이더가 실제 쓰는 용품만 모은 전문몰", emoji: "🛵", color: "#c99700" },
   lighthouse: { name: "등대지기", handle: "", tagline: "어르신 안전·생활용품만 모은 전문몰", emoji: "🏮", color: "#8a4b32" },
-  gakkeum: { name: "가끔,상추", handle: "", tagline: "수경재배·베란다 텃밭 전문몰", emoji: "🥬", color: "#3e8e41" },
+  gakkeum: { name: "오늘의 한 장", handle: "", tagline: "생활 카드뉴스 채널 — 소개할 상품을 준비 중입니다", emoji: "📰", color: "#3e8e41" },
   nyunkkambbak: { name: "눈깜빡", handle: "", tagline: "착시·실험 채널 — 소개할 상품을 준비 중입니다", emoji: "👀", color: "#c9a000" },
 };
 const PLATFORM_LABEL = { coupang: "쿠팡", aliexpress: "알리", other: "구매처" };
