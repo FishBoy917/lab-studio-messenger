@@ -214,7 +214,7 @@ CHANNEL_CONFIG = {
                     "slot_key": "", "slot_title": ""},
         "sns": {"handle": "@comma.seat", "label": "오늘의 한 장", "audience": "생활·경제 뉴스를 카드 한 장으로 읽는 20~60대"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
-        "qm_tone": "차분하고 담백한 생활 카드뉴스 톤. 뉴스 한 건을 7장 카드(표지·본문 4·요약·마무리)로 나눠 핵심만 짧은 문장으로 정리한다. BGM은 기존 상추 분위기의 잔잔한 힐링 톤을 유지한다. 과장·최상급·공포 마케팅·정치·갈등·의료·법률 단정·기사 원문 복사는 금지.",
+        "qm_tone": "차분하고 담백한 생활 카드뉴스 톤. 뉴스 한 건을 7장 카드(표지·본문 4·요약·마무리)로 나눠 핵심만 짧은 문장으로 정리한다. BGM은 잔잔한 힐링 톤을 유지한다. 과장·최상급·공포 마케팅·정치·갈등·의료·법률 단정·기사 원문 복사는 금지.",
     },
     "nyunkkambbak": {
         "key": "nyunkkambbak", "name": "눈깜빡", "name_en": "Blink Lab", "label": "BLINK LAB",
