@@ -1724,23 +1724,6 @@ _NEWS_RULES_VECTOR_CARD = (
     "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 18자(상한). title 최대 40자\n"
     "· 마지막 장면은 질문 + 구독 안내\n"
 )
-# 2026-12-24 A안 — card_only 모드(기본) 규칙: 인물 실사 없이 전 장면 자체 뉴스 카드·인포그래픽
-_NEWS_RULES_LIGHTHOUSE_CARD = (
-    "· 4장면 고정. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
-    "· 공식 이미지 주소(official_image_url)가 인계에 있을 때만 그 장면(②)을 shot=\"official\" 허용 — 없으면 card\n"
-    "· card_facts 필수: ≤3줄·각 28자 이하 (facts 의 의미상 부분집합). 카드 불릿은 장면 text 줄 + card_facts 로 채워진다\n"
-    "· 낭독(tts) 공백 제외 238~276자(50~58초), 장면당 40~85자 가이드. 해요체·짧은 단문\n"
-    "· 첫 2초 안에 숫자 훅(첫 장면 text·tts 에 숫자). 마지막 장면은 질문 + 구독 안내\n"
-    "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 16자(상한). title 최대 40자\n"
-)
-_NEWS_RULES_VECTOR_CARD = (
-    "· 3~4장면. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
-    "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
-    "· card_facts 필수: ≤3줄·각 28자 이하 (facts 의 의미상 부분집합)\n"
-    "· 낭독(tts) 공백 포함 200~260자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
-    "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 18자(상한). title 최대 40자\n"
-    "· 마지막 장면은 질문 + 구독 안내\n"
-)
 _NEWS_EXAMPLE_LIGHTHOUSE_CARD = r'''{
   "version": 5,
   "status": "ok",
