@@ -874,13 +874,19 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         )
     _ck_kr = str(conf.get("key") or "")
     if not english and _ck_kr == "lighthouse":
+        _lh_tgt = int(round(target_sec * _char_rate(conf)))
+        _lh_min = int(round(float(conf["min_s"]) * _char_rate(conf)))
+        _lh_max = int(round(float(conf["max_s"]) * _char_rate(conf)))
         prompt += ("\n[등대지기 대본·이미지 기준 — 필수]\n"
                    "- 문장은 다정한 해요체·짧은 단문으로 쓴다('~입니다/~합니다' 공고문체·반말·과장 광고 톤 금지). 한 화면 2줄 이하, 자막 한 줄 15~20자.\n"
                    "- 주변 안내 문구를 흐름 중간에 2~3회 넣는다(예: \"주변 어르신께 꼭 알려 주세요\", \"부모님 댁도 챙겨 보세요\").\n"
                    "- 첫 장면에는 숫자 3개 이상을 화면에 노출하고 첫 음성이 그중 하나를 말한다(첫 2초 숫자 훅). 마지막 장면 마지막 2초에 질문과 구독 안내.\n"
                    "- 경제 주제는 전문 금융·정책 용어 대신 시니어 눈높이의 쉬운 생활 단어로 풀어 쓴다. 의료 진단·치료 지시, 투자 추천 금지.\n"
                    "- 이미지 구성: [앞: 인물 이미지] → [중간: 공식 이미지·자료] → [마지막: 인물 이미지]. 첫·마지막 장면의 image_prompt 는 50~70대 한국 시니어 인물이 나오는 실사 사진(일상 장면)으로, 중간 장면은 공식 자료·제도 설명에 맞는 실사·자료 이미지로 써라. 실제 정치인·연예인 등 실존 인물의 사진은 쓰지 마라.\n"
-                   "- 기사·공식 발표 본문에 명시된 숫자 외의 수치·금액·대상은 지어내지 마라.\n")
+                   "- 기사·공식 발표 본문에 명시된 숫자 외의 수치·금액·대상은 지어내지 마라.\n"
+                   + f"- 분량(필수): 이 채널은 허용 길이가 {conf['min_s']}~{conf['max_s']}초로 길다. 장면은 6~8개(8개 초과 금지)로 쓰고 각 장면 tts 는 30~50자. "
+                   + f"전체 tts 글자 수(공백 제외)를 {_lh_min}~{_lh_max}자(목표 {_lh_tgt}자)로 맞춰라 — 위 공통 조건의 '장면 3~5개·tts 40자 이내'보다 이 분량 기준이 우선한다. "
+                   + f"전체가 {_lh_min}자보다 짧으면 {conf['min_s']}초에 못 미쳐 영상이 폐기된다.\n")
     elif not english and _ck_kr == "vector":
         prompt += ("\n[벡터 라이더 랩 대본·이미지 기준 — 필수]\n"
                    "- 주제 3트랙: A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰.\n"
@@ -1001,6 +1007,24 @@ def _apply_mandatory_line(script: dict, line) -> dict:
     sc["text"] = line[:90]
     log("INFO", "A1 필수 대사 자동 반영: " + line[:60])
     return script
+
+
+# 2026-12-24 — compose_script 재합성(수치 재생성·글자수 조정·장면수 맞춤·길이 보정) 뒤 보존할 대본 메타 키
+#   새 대본 dict 가 news_source·card_required 등 경로 표시를 잃어 card_only 뉴스 카드·차트 장면이
+#   일반 사진 경로로 흘러 no_images 로 차단되던 버그 대응.
+#   ※ scene_shots(장면별 샷 배정)는 제외 — 장면 수·내용이 바뀌는 재합성에 옛 배정을 붙이면 어긋난다.
+#     뉴스(news_issue) 경로는 compose_script 재합성 자체가 없어(1753·1790·1806·1897행) 유실될 일이 없다.
+SCRIPT_META_KEEP_KEYS = ("news_source", "card_required", "card_facts", "chart_type", "track", "product_images")
+
+
+def _carry_script_meta(old: dict, new: dict) -> dict:
+    """재합성된 새 대본(new)에 원본(old)의 메타 필드를 보존한다. new 에 이미 있으면 그대로 둔다."""
+    if not isinstance(new, dict) or not isinstance(old, dict):
+        return new
+    for key in SCRIPT_META_KEEP_KEYS:
+        if key in old and key not in new:
+            new[key] = old[key]
+    return new
 
 
 # ====================================================================== 렌더 (shorts_assembler)
@@ -1787,9 +1811,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     if conf["key"] in QUALITY_CONCRETE_NUMBER_CHANNELS and not _has_concrete_number(script):
         if job.get("news_issue"):
             return {**_news_compose_blocked(job, "no_concrete_number"), "channel": conf["key"], "topic": topic}
+        _prev_script = script
         script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
                                             "금액·기간·대상 등 구체적인 숫자를 대본에 반드시 넣어라(예: 기초연금 40만원, 신청 12월 24일까지). '어느 정도' 같은 두루뭉술한 표현 금지.")
-        script = _apply_mandatory_line(script, mandatory_line)
+        script = _carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))
         if not _has_concrete_number(script):
             verdict = {"overall": "fail", "summary": "구체 수치 없음(시니어 대본 규칙) — deterministic 차단",
                        "items": {}, "fatal_defects": ["no_concrete_number"], "model": "precheck:no_concrete_number",
@@ -1803,16 +1828,18 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         if _vt_chars < 200 or _vt_chars > 260:
             if job.get("news_issue"):
                 return {**_news_compose_blocked(job, "vector_chars"), "channel": conf["key"], "topic": topic}
+            _prev_script = script
             script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") +
                                                 f"전체 tts 글자 수(공백 포함)가 {_vt_chars}자다. 20~25초(절대 35초 초과 금지)에 맞게 공백 포함 200~260자로 다시 맞춰라.")
-            script = _apply_mandatory_line(script, mandatory_line)
+            script = _carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))
             job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
     if custom_pre and len(script.get("scenes") or []) != len(custom_pre):
         # 사진 4장 ↔ 장면 수를 맞춘다(가이드로도 4장면을 요청하지만 어긋나면 한 번 더).
         h = (f"장면을 정확히 {len(custom_pre)}개로 구성하라. 사진 순서: "
              + ", ".join(Path(p).stem for p in custom_pre))
+        _prev_script = script
         script, script_src = compose_script(job, conf, extra_hint=((extra_hint + " / ") if extra_hint else "") + h)
-        script = _apply_mandatory_line(script, mandatory_line)
+        script = _carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))
     if str(job.get("publish_track") or "") == "shop23":
         slug_m = re.search(r"slug:\s*([A-Za-z0-9_\-]+)", str(job.get("memo") or ""))
         if slug_m:
@@ -1912,8 +1939,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         hint = (f"이전 대본은 실제 렌더 {duration:.1f}초(전체 tts {prev_chars}자)였다. 허용 범위는 {conf['min_s']}~{conf['max_s']}초다. "
                 f"전체 낭독 시간이 정확히 {target:.1f}초가 되도록 tts 글자 수(공백 제외)를 약 {chars}자로 {verb}. "
                 f"장면 수는 그대로 두고 문장만 조정하라.")
+        _prev_script = script
         script, script_src = compose_script(job, conf, extra_hint=hint)
-        script = _apply_mandatory_line(script, mandatory_line)
+        script = _carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))
         if conf["key"] == "nyunkkambbak" and job.get("chart_type"):
             script["chart_type"] = job["chart_type"]
         job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
