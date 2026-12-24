@@ -171,6 +171,9 @@ except Exception as e:  # noqa: BLE001
 for name, got in got_list:
     check(name, got == c.get(name))
 
+# 2026-12-24 N3 — 등대 뉴스 계약 v5(30~45초) 반영: GOLD 는 항목만 덮어쓴다
+GOLD["channels"]["lighthouse"].update({"min_s": 30, "max_s": 45})
+
 m = GOLD["misc"]
 for ch in CH:
     try:
@@ -274,7 +277,7 @@ if _gold_path.exists():
         check("golden prompt compare", False, f"{type(e).__name__}: {e}")
 
 # ⑥ 2026-12-20 모듈 1·4·5 설정 존재 확인
-check("news_target_filter", set(C.NEWS_TARGET_FILTER) == {"lighthouse", "vector"} and bool(C.NEWS_TARGET_FILTER["lighthouse"]["exclude"]))
+check("news_target_filter", set(C.NEWS_TARGET_FILTER) == {"lighthouse", "vector", "gakkeum"} and bool(C.NEWS_TARGET_FILTER["lighthouse"]["exclude"]) and bool(C.NEWS_TARGET_FILTER["gakkeum"]["exclude"]))
 check("topic_traffic", C.TOPIC_TRAFFIC["vector"]["days_within"] == 3 and C.TOPIC_TRAFFIC["lighthouse"]["official_required"] is True)
 check("fallback_topics", all(C.FALLBACK_TOPICS.get(k) for k in ("vector", "lighthouse")))
 check("quality_meta_keywords", "채널 성장" in C.QUALITY_META_KEYWORDS and C.QUALITY_CONCRETE_NUMBER_CHANNELS == ("lighthouse",))
