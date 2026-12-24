@@ -473,8 +473,10 @@ def test_checkout_no_affiliate_call():
     """2026-12-24 AL(발급 시점 이동): 출고(checkout)는 제휴 링크를 발급하지 않는다 — 원본 판매처 URL 그대로."""
     today = "2026-12-24"
 
-    def _row(pid, title, link):
-        return {"page_id": pid, "channel": "commafinds", "channel_label": "직구(쉼표 직구템)", "title": title,
+    def _row(pid, title, link, channel="commafinds"):
+        # 2026-12-25 SHP — 수익화 링크 가드(국내=쿠팡 · 직구=알리)로 쿠팡 상품은 국내(comma) 채널로 돌린다
+        label = "국내(쉼표의자리)" if channel == "comma" else "직구(쉼표 직구템)"
+        return {"page_id": pid, "channel": channel, "channel_label": label, "title": title,
                 "summary": "설명", "demand": "근거", "link": link, "price": 10000, "cost": 10000,
                 "margin_rate": 7.0, "shipping_raw": "무료배송 · 원산지 중국", "detail_raw": "핵심 스펙\n- 스펙1",
                 "hook": "훅", "valid_until": "2026-12-31"}
@@ -491,7 +493,7 @@ def test_checkout_no_affiliate_call():
             return None
         return fp
 
-    def _run(cands, commerce="affiliate", mode="api"):
+    def _run(cands, commerce="affiliate", mode="api", channel="commafinds"):
         notified, rejected = [], []
         with env_ctx(COMMERCE_MODE=commerce, AFFILIATE_LINK_MODE=mode), \
              patch.object(CAB, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
@@ -500,7 +502,7 @@ def test_checkout_no_affiliate_call():
              patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
              patch.object(CAB, "mark_rejected", lambda pid, reason="": rejected.append((pid, reason))), \
              patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: notified.append((ch, rej, dfr))):
-            res = CAB.checkout("commafinds", today)
+            res = CAB.checkout(channel, today)
             return res, notified, rejected
 
     called = []
@@ -512,7 +514,7 @@ def test_checkout_no_affiliate_call():
     with patch.object(L, "resolve", no_resolve):
         r_api, n_api, rej_api = _run([_row("p1", "알리 상품", ALI_ITEM)], mode="api")
         r_br, _, _ = _run([_row("p1", "알리 상품", ALI_ITEM)], mode="browser")
-        r_cp, _, _ = _run([_row("p1", "쿠팡 상품", CP_ITEM)], mode="api")
+        r_cp, _, _ = _run([_row("p1", "쿠팡 상품", CP_ITEM, channel="comma")], mode="api", channel="comma")
         r_res, _, _ = _run([_row("p1", "사입 상품", ALI_ITEM)], commerce="resale", mode="api")
     ok = (r_api["ok"] is True and r_api["fields"]["link"] == ALI_ITEM and not called
           and r_br["ok"] is True and r_br["fields"]["link"] == ALI_ITEM
@@ -524,10 +526,10 @@ def test_checkout_no_affiliate_call():
 
 
 # ------------------------------------------------------------------ 10) 업로드·고정댓글 가드
-def _aff_row(link, mode="browser"):
-    return {"id": "r1", "channel": "comma", "title": "테스트 상품", "upload_video_id": "vid1",
+def _aff_row(link, mode="browser", channel="comma"):
+    return {"id": "r1", "channel": channel, "title": "테스트 상품", "upload_video_id": "vid1",
             "slot_key": "", "run_date": "2026-12-24",
-            "meta": {"link": link, "images": [], "cabinet": {"page_id": "pid-1", "channel": "comma",
+            "meta": {"link": link, "images": [], "cabinet": {"page_id": "pid-1", "channel": channel,
                                                             "title": "테스트 상품", "price": 19900,
                                                             "detail": {"commerce_mode": "affiliate"}}}}
 
@@ -558,7 +560,7 @@ def test_upload_guard():
             res = U.upload_review(FakeDB(), _aff_row(CP_ITEM))
         with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
             res_dry = U.upload_review(FakeDB(), _aff_row(CP_ITEM))
-            res2 = U.upload_review(FakeDB(), _aff_row(S_CLICK))
+            res2 = U.upload_review(FakeDB(), _aff_row(S_CLICK, channel="commafinds"))
     finally:
         Y.upload_precheck = orig_pre
     desc_dry = str((res_dry.get("payload") or {}).get("snippet", {}).get("description") or "")
