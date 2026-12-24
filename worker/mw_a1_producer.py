@@ -336,7 +336,7 @@ def _pending_queue_jobs(db, base: dict) -> list:
             if matched:
                 name, topic = matched, text[len(matched):].strip()
             else:
-                name, topic = "가끔,상추", text
+                name, topic = "오늘의 한 장", text
         conf = _channel(name.strip())
         jobs.append({**base, "channel": conf["key"], "channel_name": conf["name"],
                      "topic": topic.strip(), "memo": "", "link": "", "task_id": r.get("id") or "",
@@ -1142,7 +1142,7 @@ def call_groq_safe(persona: str, prompt: str) -> str:
 
 
 def _apply_mandatory_line(script: dict, line) -> dict:
-    """필수 대사(job['mandatory_line'])를 대본에 글자 그대로 보장한다(2026-12-19 가끔,상추 2탄).
+    """필수 대사(job['mandatory_line'])를 대본에 글자 그대로 보장한다(2026-12-19 오늘의 한 장 2탄 전신).
 
     LLM 대본에 이미 있으면 그대로 두고, 없으면 마지막 '구독' 장면을 제외한 뒤쪽 장면의
     낭독(tts) 끝에 붙이고 화면 자막(text)을 그 문장으로 바꿔 넣는다(구독 장면은 건드리지 않는다).
