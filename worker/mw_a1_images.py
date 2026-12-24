@@ -786,6 +786,70 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
     return results
 
 
+def _life_card_pad(card_path: Path, out: Path, bg=(247, 246, 241)) -> bool:
+    """1080×1350 생활 카드를 1080×1920 세로 캔버스 중앙에 패드 배치(크롭 없음 · 상하 여백은 카드 배경색)."""
+    try:
+        with Image.open(card_path) as im:
+            card = im.convert("RGB")
+        canvas = Image.new("RGB", (1080, 1920), bg)
+        canvas.paste(card, (max(0, (1080 - card.width) // 2), max(0, (1920 - card.height) // 2)))
+        canvas.save(out, "JPEG", quality=95)
+        return _valid_image(out)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ensure_life_card_images(script: dict, conf: dict, video_id: str, topic: str, outdir: Path,
+                             manifest_path: Path, log_fn=None) -> list[dict]:
+    """2026-12-24 CN — 오늘의 한 장 카드뉴스 7장: generate_life_card(표지·본문4·요약·마무리) → 1080×1920 패드 scene_0N.jpg.
+
+    2026-12-24 CN(v1.2): 실패한 장면은 match='mismatch' + 빈 path 로 남기고 여기서 끝낸다 — Commons·Pollinations·
+    사진 풀 같은 대체 이미지 소싱은 부르지 않는다(이미지 소싱 0). produce_video 가 cardnews_render_failed(deterministic)
+    로 차단한다.
+    """
+    import mw_pillow_chart as _pc
+    cn = script.get("cardnews") if isinstance(script.get("cardnews"), dict) else {}
+    # 2026-12-24 CN(v1.3) — CN-6 검증과 같은 기준(name·date 둘 다 있는 항목만): name 만 있는 항목을 첫 출처로 골라 날짜가 빠지는 간극 제거
+    sources = [x for x in (cn.get("sources") or []) if isinstance(x, dict)
+               and str(x.get("name") or "").strip() and str(x.get("date") or "").strip()]
+    news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else {}
+    src_name = str((sources[0] if sources else {}).get("name") or news_src.get("name") or "")
+    src_date = str((sources[0] if sources else {}).get("date") or news_src.get("date") or "")
+    cover = cn.get("cover") if isinstance(cn.get("cover"), dict) else {}
+    cards = [c if isinstance(c, dict) else {} for c in (cn.get("cards") or [])]
+    summary = [str(x).strip() for x in (cn.get("summary") or [])]
+    cta = cn.get("cta_sns") if isinstance(cn.get("cta_sns"), dict) else {}
+    total = int(_pc.LIFE_CARD_TOTAL)
+    specs = ([("cover", cover)] + [("body", c) for c in cards[:4]]
+             + [("summary", {"summary": summary}),
+                ("cta", {"line": cta.get("line"), "source_name": src_name, "source_date": src_date})])
+    outdir.mkdir(parents=True, exist_ok=True)
+    results: list[dict] = []
+    for i, (kind, data) in enumerate(specs, 1):
+        card_path = outdir / f"life_card_{i:02d}.jpg"
+        out = outdir / f"scene_{i:02d}.jpg"
+        rec = {"scene": i, "path": "", "source": "chart", "prompt": ("life_card " + kind)[:240], "credit": "", "match": ""}
+        try:
+            ev = _pc.generate_life_card(kind, data, card_path, index=i, total=total)
+            if _life_card_pad(card_path, out):
+                rec.update({"path": str(out), "match": "verified", "credit": "자체 카드뉴스 — 출처 " + src_name,
+                            "chart": {k: ev.get(k) for k in ("type", "parameters", "answer", "prompt_hint",
+                                                              "template_version", "seed", "sha256")}})
+            else:
+                rec["match"] = "mismatch"
+        except Exception as error:  # noqa: BLE001
+            _log(log_fn, "WARN", f"A1 생활 카드 생성 실패 {video_id[:8]} #{i} ({kind}): {str(error)[:140]}")
+            rec["match"] = "mismatch"
+        if rec["path"]:
+            _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i} ← life_card {kind}")
+        results.append(rec)
+    try:
+        manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return results
+
+
 def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log_fn=None,
                         force: bool = False, pre_images: list | None = None, alt: bool = False) -> list[dict]:
     """장면 전부에 이미지 1장씩 확보 → manifest(list) 반환. 같은 video_id 면 재사용(재렌더·재시도).
@@ -883,6 +947,9 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             except OSError:
                 pass
             return res
+    # ---- 2026-12-24 CN: 오늘의 한 장(가끔) — 생활 카드뉴스 7장(1080×1350) → 1080×1920 패드 ----
+    if str((conf or {}).get("key") or "") == "gakkeum" and isinstance(script.get("cardnews"), dict) and scenes:
+        return _ensure_life_card_images(script, conf, video_id, topic, outdir, manifest_path, log_fn)
     # ---- 2026-12-20 모듈 3: 눈깜빡(nyunkkambbak) — Pillow 착시 도표 직접 생성(실사 소싱 대신) ----
     if str((conf or {}).get("key") or "") == "nyunkkambbak" and scenes:
         try:
