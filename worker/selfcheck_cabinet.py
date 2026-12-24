@@ -247,9 +247,11 @@ def test_recent_duplicates_restockable_reject():
         "유효기간 만료(7일 경과)", "가격 변동 — x", "품절 — x", "마진율 25% 미만 — x",
         "이미지 주소 접속 불가 — x", "이미지 부족 — 1장 확보(최소 2장)", "제휴 이미지 4장 기준 미달: x",
         "실물 이미지 2개 모두 접속 불가", "옵션 혼입: x",
+        "수익화 링크 아님 — 국내(쉼표의자리)는 쿠팡 구매 링크만 허용(현재 brand.naver.com)",
+        "수익화 링크 없음 — 국내(쉼표의자리)는 쿠팡 구매 링크만 허용",
     ]
     unit_ok = (
-        len(C.RESTOCKABLE_REJECT_PREFIXES) == 9
+        len(C.RESTOCKABLE_REJECT_PREFIXES) == 11   # 2026-12-25 SHP: 수익화 링크 아님·없음 2종 추가(9→11)
         and all(C.restockable_reject({"status": "탈락", "reject_reason": p}) is True for p in prefixes)
         and all(C.restockable_reject({"status": "탈락", "reject_reason": r}) is False for r in [
             "편집: 1컷 잘림", "상품 문제: 기타(상품) / 편집: 화면 잘림·구도", "반복 편집 차단 — 제작회의 차단",
