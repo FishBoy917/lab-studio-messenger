@@ -78,10 +78,12 @@ try:
     _ny = _sim_render(NY)
     check("① 눈깜빡 render_video --no-motion", "--no-motion" in _ny["cmd"] and "--motion" in _ny["cmd"], str(_ny["cmd"][-4:]))
     check("② 눈깜빡 script_json motion=False", _ny["json"].get("motion") is False, str(_ny["json"].get("motion")))
+    check("② 눈깜빡 script_json transition_sec=0.35", _ny["json"].get("transition_sec") == 0.35, str(_ny["json"].get("transition_sec")))
     for _key in ("vector", "lighthouse", "gakkeum", "comma", "commafinds"):
         _o = _sim_render(_key)
         check(f"① {_key} 모션 유지(--no-motion 없음)", "--no-motion" not in _o["cmd"], str(_o["cmd"][-3:]))
         check(f"② {_key} motion 키 없음", _o["json"].get("motion") is not False)
+        check(f"② {_key} transition_sec 없음", _o["json"].get("transition_sec") is None)
 finally:
     P.DRAFT_DIR, P.REVIEW_DIR, I.ensure_scene_images, P.subprocess.run, P._pick_bgm = _ORIG
 
@@ -108,6 +110,9 @@ _sa = (HERE.parent / "scripts" / "shorts_assembler.py").read_text(encoding="utf-
 check("⑤ 조립기 --motion and not --no-motion", "motion=(args.motion and not args.no_motion)" in _sa)
 _bv = _sa[_sa.index("def build_video("):_sa.index("def write_srt(")]
 check("⑤ zoompan 은 if motion: 블록 안", "if motion:" in _bv and _bv.index("if motion:") < _bv.index("zoompan=") < _bv.index("run([ff"))
+check("⑤ 크로스디졸브 분기 — transition_sec·xfade·motion 아닐 때만", "transition_sec: float = 0.0" in _sa
+      and "transition=p.transition_sec" in _sa and "if xf > 0 and not motion and len(scenes) > 1:" in _bv
+      and "xfade=transition=fade:duration=" in _bv and "-c:v", "libx264" in _bv)
 
 if fails:
     print("FAIL")
