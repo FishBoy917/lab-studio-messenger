@@ -604,3 +604,187 @@ def test_upload_guard():
     ok3 = (n == 0 and called == [] and any("pinned_status" in s and "blocked" in s for s in db.sqls))
     check("post_due_pinned_comments: 제휴 링크 아니면 고정댓글도 달지 않고 blocked 기록", ok3,
           f"n={n} called={len(called)}")
+
+
+# ------------------------------------------------------------------ 11) 업로드 skipped 처리(mw_a1_followup)
+def test_followup_skip():
+    class _DB:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("select"):
+                return [{"rows": [{"id": "3f4690ef-0a82-4196-ba7f-833ac58321b7", "channel": "comma",
+                                   "channel_name": "쉼표의자리", "title": "테스트 상품", "file_path": "",
+                                   "file_hash": "", "slot_key": "", "run_date": "2026-12-24",
+                                   "meta": {"link": CP_ITEM}}]}]
+            if "returning id::text as id" in sql:
+                return [{"id": "3f4690ef-0a82-4196-ba7f-833ac58321b7"}]
+            if "insert into public.messages" in sql:
+                return [{"id": "msg-1"}]
+            return []
+
+    db = _DB()
+    orig = U.upload_review
+    U.upload_review = lambda db_, row: {"ok": False, "skip": True, "reason": "제휴 링크 발급 미확인 — 원본 비제휴 URL 게시 금지(안전 중단)"}
+    try:
+        with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"):
+            n = F._run_approved(db)
+    finally:
+        U.upload_review = orig
+    sql_skip = [s for s in db.sqls if "upload_status = 'skipped'" in s]
+    msgs = [s for s in db.sqls if "insert into public.messages" in s]
+    ok = n == 1 and len(sql_skip) == 1 and "upload_skipped" in sql_skip[0] and len(msgs) == 1 \
+        and "업로드 안전 중단" in msgs[0]
+    check("_run_approved: skip 결과 → upload_status='skipped' 기록 + 알림 1회(루다 명의)", ok,
+          f"n={n} skip_sql={len(sql_skip)} msgs={len(msgs)}")
+    check("mw_a1_followup 소스에 skipped 분기 존재", "res.get(\"skip\")" in inspect.getsource(F._run_approved))
+
+
+def test_notify_once_atomic():
+    reset_state()
+    db = FakeDB()
+    with env_ctx():
+        r1 = L.notify_once(db, "same-day-key", "msg", today="2026-12-24")
+        r2 = L.notify_once(db, "same-day-key", "msg", today="2026-12-24")
+        r3 = L.notify_once(db, "same-day-key", "msg", today="2026-12-25")
+        r_nodb = L.notify_once(None, "no-db-key", "msg", today="2026-12-24")
+        r_nodb2 = L.notify_once(FakeDB(), "no-db-key", "msg", today="2026-12-24")
+    msgs = [s for s in db.sqls if "insert into public.messages" in s]
+    st = L._state_keys(L._load_state())
+    ok = (r1 is True and r2 is False and r3 is True and len(msgs) == 2
+          and r_nodb is False and r_nodb2 is True and st["alerts"].get("no-db-key") == "2026-12-24")
+    check("notify_once: 하루 1회 선점(같은 날 2번째는 안 보냄)·다음 날 재허용·DB 없으면 선점 되돌림", ok,
+          f"{r1}/{r2}/{r3} msgs={len(msgs)} nodb={r_nodb}/{r_nodb2}")
+
+
+def test_state_corrupt_and_cross_process():
+    """v1.3(뮤즈 TASK-123): 깨진 상태 파일 덮어쓰기 방지 · 프로세스 간 파일 잠금(동시 쓰기 보존)."""
+    reset_state()
+    L.STATE_PATH.write_text("{broken json", encoding="utf-8")
+    out = L.cache_put(ALI_ITEM, S_CLICK, platform="aliexpress", method="browser")
+    kept = L.STATE_PATH.read_text(encoding="utf-8")
+    bak = L.STATE_PATH.with_name(L.STATE_PATH.name + ".corrupt")
+    ok1 = (out is None and kept == "{broken json" and bak.exists()
+           and bak.read_text(encoding="utf-8") == "{broken json")
+    check("상태 파일이 깨지면 .corrupt 백업만 남기고 덮어쓰지 않는다(캐시·대기열 보존)", ok1,
+          f"out={out} kept={kept[:20]!r} bak={bak.exists()}")
+    try:
+        bak.unlink()
+    except FileNotFoundError:
+        pass
+
+    reset_state()
+    env = dict(os.environ)
+    env["AFFILIATE_LINK_STATE_PATH"] = str(L.STATE_PATH)
+    head = "import sys; sys.path.insert(0, %r)\nimport mw_affiliate_link as L\n" % str(HERE)
+    codes = [
+        head + "print(L.manual_register('https://www.coupang.com/vp/products/111222333?itemId=222', 'https://link.coupang.com/a/p111').get('ok'))\n",
+        head + "print(L.queue_manual('https://ko.aliexpress.com/item/1005009999999999.html', channel='commafinds', reason='t'))\n",
+        head + "print(L.queue_manual('https://ko.aliexpress.com/item/1005008888888888.html', channel='commafinds', reason='t'))\n",
+    ]
+    procs = [subprocess.Popen([sys.executable, "-c", c], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) for c in codes]
+    outs = [p.communicate(timeout=90)[0].strip() for p in procs]
+    st = L._state_keys(L._load_state())
+    key_cp = L.link_key("https://www.coupang.com/vp/products/111222333?itemId=222")
+    qkeys = [L.link_key(q.get("url", "")) for q in st["manual_queue"]]
+    ok2 = (st["links"].get(key_cp, {}).get("affiliate_url") == "https://link.coupang.com/a/p111"
+           and "aliexpress:item:1005009999999999" in qkeys and "aliexpress:item:1005008888888888" in qkeys
+           and len(st["manual_queue"]) == 2)
+    check("프로세스 3개 동시 쓰기(manual_register 1 + queue_manual 2) → 기록 모두 보존(파일 잠금)", ok2,
+          f"qkeys={qkeys} outs={outs}")
+
+
+def test_module_load_failure_guard():
+    """v1.3(뮤즈 TASK-123): 스위치 ON 인데 mw_affiliate_link 로드 실패 → 원본 링크로 내보내지 않는다."""
+    today = "2026-12-24"
+
+    def _row(pid, title, link):
+        return {"page_id": pid, "channel": "commafinds", "channel_label": "직구(쉼표 직구템)", "title": title,
+                "summary": "설명", "demand": "근거", "link": link, "price": 10000, "cost": 10000,
+                "margin_rate": 7.0, "shipping_raw": "무료배송 · 원산지 중국", "detail_raw": "핵심 스펙\n- 스펙1",
+                "hook": "훅", "valid_until": "2026-12-31"}
+
+    DL_OK = {"ok": True, "paths": ["/tmp/a.jpg", "/tmp/b.jpg"], "rel": [], "failed": [],
+             "network_failed": [], "transient": False, "reason": ""}
+
+    def _pick(cands):
+        def fp(channel, today=None, dups=None, exclude_ids=None):
+            ex = exclude_ids or set()
+            for r in cands:
+                if r["page_id"] not in ex:
+                    return r
+            return None
+        return fp
+
+    def _run(cands, mode):
+        env = {"COMMERCE_MODE": "affiliate"}
+        if mode is not None:
+            env["AFFILIATE_LINK_MODE"] = mode
+        with env_ctx(**env), patch.dict(sys.modules, {"mw_affiliate_link": None}), \
+             patch.object(CAB, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+             patch.object(CAB, "pick_ready", _pick(cands)), \
+             patch.object(CAB, "recheck_price_stock", lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": row["price"]}), \
+             patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
+             patch.object(CAB, "mark_rejected", lambda pid, reason="": None), \
+             patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: None):
+            return CAB.checkout("commafinds", today, link_fn=None)
+
+    res_on = _run([_row("p1", "알리 상품", ALI_ITEM)], "browser")
+    res_off = _run([_row("p1", "알리 상품", ALI_ITEM)], None)
+    ok1 = (res_on["ok"] is False and len(res_on.get("link_deferred") or []) == 1
+           and "module_load_failed" in res_on["link_deferred"][0]["reason"])
+    ok2 = res_off["ok"] is True and res_off["fields"]["link"] == ALI_ITEM   # 스위치 off 면 현행 유지
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_LINK_MODE="browser"), \
+         patch.dict(sys.modules, {"mw_affiliate_link": None}):
+        g_on = U.affiliate_link_guard(_aff_row(CP_ITEM))
+    with env_ctx(COMMERCE_MODE="affiliate"), patch.dict(sys.modules, {"mw_affiliate_link": None}):
+        g_off = U.affiliate_link_guard(_aff_row(CP_ITEM))
+    ok3 = bool(g_on) and "모듈 로드 실패" in g_on and g_off == ""
+    check("모듈 로드 실패 + 스위치 ON → checkout 은 link_deferred(module_load_failed)·원본 링크 통과 안 함", ok1,
+          f"{res_on.get('ok')} {(res_on.get('link_deferred') or [{}])[0].get('reason')}")
+    check("모듈 로드 실패 + 스위치 off → 현행 그대로 통과 / 업로드 가드도 스위치 ON 일 때만 막는다", ok2 and ok3,
+          f"off_ok={res_off.get('ok')} g_on={str(g_on)[:30]} g_off={g_off!r}")
+
+
+def main():
+    tests = [
+        test_switch,
+        test_platform_and_link,
+        test_link_key,
+        test_resolve_basic,
+        test_browser_ok_and_cache,
+        test_browser_retry,
+        test_browser_fatal_and_alert_once,
+        test_browser_daily_cap,
+        test_browser_interval_reservation,
+        test_coupang_blocked_and_manual,
+        test_api_sign_and_extract,
+        test_api_mock_success,
+        test_browser_module_guards,
+        test_url_re_markdown,
+        test_checkout_affiliate,
+        test_notify_once_atomic,
+        test_state_corrupt_and_cross_process,
+        test_module_load_failure_guard,
+        test_upload_guard,
+        test_followup_skip,
+    ]
+    for t in tests:
+        try:
+            t()
+        except Exception as error:  # noqa: BLE001
+            check(t.__name__, False, f"{type(error).__name__}: {error}")
+    if fails:
+        print(f"FAIL ({len(fails)}건, 통과 {passed}/{total})")
+        for f in fails:
+            print(" -", f)
+        sys.exit(1)
+    print(f"SELFCHECK OK {passed}/{total}")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
