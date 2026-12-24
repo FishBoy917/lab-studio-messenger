@@ -644,6 +644,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"SNS 자동 게시 오류: {str(error)[:200]}")
 
+    # 2026-12-25 SHP: 쇼핑 2채널 업로드·후속 단계 '실제 완료' 기록(pipeline_tracking) + 노션 동기화 — 180초에 한 번
+    try:
+        from mw_pipeline_track import tick as tick_pipeline_track
+        tick_pipeline_track(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[완료 기록] 실행 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
 
     # 2026-12-19: 매일 07:15 일일 스캔 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관(멱등·알림 없음)
