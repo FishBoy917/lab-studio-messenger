@@ -38,6 +38,8 @@ RESTOCKABLE_REJECT_PREFIXES = (
     "제휴 이미지 4장 기준 미달",
     "실물 이미지",
     "옵션 혼입",
+    "수익화 링크 아님",     # 2026-12-25 SHP — 비제휴 판매처(네이버 단독 등) 구매 링크 → 뮤즈가 링크를 고쳐 재입고 가능
+    "수익화 링크 없음",
 )
 PRICE_TOLERANCE_PCT = 10
 MIN_MARGIN_PCT = 25        # 재확인 가격 기준 마진율이 이 아래면 탈락
@@ -1039,6 +1041,25 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                     break
                 
                 exclude.add(row["page_id"])
+                
+                # 2026-12-25 SHP — 수익화 전용 소싱: 국내(comma)=쿠팡 · 직구(commafinds)=알리 구매 링크만 출고한다.
+                # 비제휴 판매처(네이버 단독 등) 구매 링크는 탈락 사유를 남기고 다음 후보로 넘긴다.
+                # 사진 교차 출처는 이 가드와 무관하다 — 구매 링크(row["link"])만 본다.
+                try:
+                    from mw_upload import monetizable_link_reason, monetize_guard_active
+                    _mon = (monetizable_link_reason(row.get("channel") or "", row.get("link") or "")
+                            if monetize_guard_active(row.get("channel") or "") else "")
+                except Exception as error:  # noqa: BLE001 - 가드 모듈 오류로 출고를 멈추지 않는다
+                    _mon = ""
+                    print(f"WARN: 수익화 링크 가드 확인 실패 {row.get('page_id')}: {type(error).__name__}: {str(error)[:120]}")
+                if _mon:
+                    try:
+                        mark_rejected(row["page_id"], _mon)
+                    except Exception as e:
+                        print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                    rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                     "link": row.get("link") or "", "reason": _mon})
+                    continue
                 
                 # Recheck price and stock
                 price_check = recheck_price_stock(row, tool=tool)
