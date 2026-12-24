@@ -145,7 +145,9 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
             lines.append("기준: 지금은 사입(resale) 기준입니다 — 도매꾹 원가(배송비 포함)·마진율 25~30% 이상·"
                          "사입 불가 8분류 제외를 적용합니다.")
         lines.append("요청: 위 탈락 사유와 현재 대기 재고를 확인해, 캐비넷에 대체품을 지금 적용 중인 상품 기준(위 기준 줄)으로 소싱해 "
-                     "상태 '대기'로 입고해 주세요. 이미 탈락한 상품과 같은 상품은 30일 중복 규칙으로 다시 넣지 마세요.")
+                     "상태 '대기'로 입고해 주세요. 가격 변동·품절·이미지 불량·옵션 혼입 등 입고·출고 단계에서 탈락한 상품은 "
+                     "사유를 고쳐 다시 넣어도 됩니다. 이미 사용완료(영상 제작·게시)된 상품과 같은 제목·판매처 주소만 "
+                     "30일 중복 규칙으로 다시 넣지 마세요.")
         lines.append("")
         lines.append(MARKER + " " + json.dumps(payload, ensure_ascii=False))
         description = "\n".join(lines)
