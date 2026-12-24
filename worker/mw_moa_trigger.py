@@ -1680,24 +1680,49 @@ _NEWS_MARKER = "[MUSE_NEWS]"
 _NEWS_TTL_MIN = 60
 _NEWS_RECALL_MIN = 20
 _NEWS_SWEEP_MIN = 120
-_NEWS_CHANNEL_LABELS = {"lighthouse": "등대지기", "vector": "벡터 라이더 랩"}
+_NEWS_CHANNEL_LABELS = {"lighthouse": "등대지기", "vector": "벡터 라이더 랩", "gakkeum": "오늘의 한 장"}
 
 _NEWS_RULES_LIGHTHOUSE = (
     "· 4장면 고정: ① person(인물 실사) → ② card(자체 요약 카드 — 공식 이미지 주소가 있을 때만 official) → ③ person → ④ person\n"
     "· 첫·마지막 장면은 50~70대 시니어 인물 실사 사진. ③·④ 는 ①(1번 장면)을 reuse_of 로 재사용 — 고유 인물 이미지는 최대 2장\n"
-    "· 낭독(tts) 공백 제외 238~276자(50~58초), 장면당 40~85자 가이드. 해요체·짧은 단문\n"
-    "· 첫 2초 안에 숫자 훅(첫 장면 text·tts 에 숫자). 마지막 장면은 질문 + 구독 안내\n"
+    "· 낭독(tts) 공백 제외 142~200자(30~45초), 장면당 30~60자 가이드. 해요체·짧은 단문\n"
+    "· ① 첫 3초 손익 훅: 시청자 상황·손익을 찌르는 1문장(통계·제목형 금지) + 첫 장면에 핵심 숫자 1개\n"
+    "· ② 핵심 숫자·대상 → ③ \"오늘 내가 뭘 확인하면 되나\" 실익·행동 1줄(자막 text 에 보이게) → ④ 질문 + 구독 안내\n"
+    "· 영상 전체 서로 다른 숫자 ≤2개(날짜·기간 제외 — YYYY-MM-DD·N년/YYYY년·M월/M월 D일·N일·N개월/N주)\n"
     "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 16자(상한). title 최대 40자\n"
-    "· card 장면 ≥1, card_facts 는 ≤3줄·각 28자 이하 (facts 의 의미상 부분집합)"
+    "· card 장면 ≥1, card_facts 는 장면 수와 같은 4줄·각 28자 이하 (서로 다른 사실 1줄 · 의견·행동 문구 금지)\n"
 )
 _NEWS_RULES_VECTOR = (
     "· 3~4장면. 첫 장면은 반드시 person(검은 헬멧 라이더·한국 도시 거리·9:16 실사, 그림체 금지)\n"
     "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
     "· 낭독(tts) 공백 포함 200~260자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
+    "· ① 현장 불편·문제 1문장 → ② 달라진 점 → ③ 실전 대응·꿀팁 1줄(자막 text 에 보이게 — 3장면이면 ③ 첫 줄 · 4장면이면 ③) → ④ 질문·구독\n"
+    "· 영상 전체 서로 다른 숫자 ≤2개(날짜·기간 제외 — 등대지기와 같은 목록)\n"
+    "· card_facts 는 장면 수와 같은 3~4줄·각 28자 이하 (서로 다른 사실 1줄 · 의견·행동 문구 금지)\n"
     "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 18자(상한). title 최대 40자\n"
     "· 마지막 장면은 질문 + 구독 안내"
 )
 
+# 2026-12-24 N3 — card_only 모드(기본) 규칙: 인물 실사 없이 전 장면 자체 뉴스 카드·인포그래픽 (모바일 액션 1줄·3초 훅·숫자 ≤2)
+_NEWS_RULES_LIGHTHOUSE_CARD = (
+    "· 4장면 고정. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
+    "· 공식 이미지 주소(official_image_url)가 인계에 있을 때만 그 장면(②)을 shot=\"official\" 허용 — 없으면 card. 장면 image_url 은 서버가 채우니 복사하지 마세요\n"
+    "· card_facts 필수: 장면 수와 같은 4줄·각 28자 이하 · 서로 다른 사실 1줄(그 장면 주제와 꼭 같지 않아도 됨 · 의견·행동 문구 금지). 카드 불릿은 장면 text 줄 + card_facts[i] 이고 카드 간 교차 중복은 0\n"
+    "· 낭독(tts) 공백 제외 142~200자(30~45초), 장면당 30~60자 가이드. 해요체·짧은 단문\n"
+    "· ① 첫 3초 손익 훅: 시청자 상황·손익을 찌르는 1문장(통계·제목형 금지) + 첫 장면에 핵심 숫자 1개. ② 핵심 숫자·대상. ③ \"오늘 내가 뭘 확인하면 되나\" 실익·행동 1줄(자막 text 에 보이게). ④ 질문 + 구독 안내\n"
+    "· 영상 전체 서로 다른 숫자 ≤2개(날짜·기간 제외 — YYYY-MM-DD·N년/YYYY년·M월/M월 D일·N일·N개월/N주 · 한글 수사 제외 · 출처 표기 제외)\n"
+    "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 16자(상한). title 최대 40자\n"
+)
+_NEWS_RULES_VECTOR_CARD = (
+    "· 3~4장면. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
+    "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
+    "· card_facts 필수: 장면 수와 같은 3~4줄·각 28자 이하 · 서로 다른 사실 1줄(의견·행동 문구 금지). 카드 불릿은 장면 text 줄 + card_facts[i] 이고 카드 간 교차 중복은 0\n"
+    "· 낭독(tts) 공백 포함 200~260자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
+    "· ① 현장 불편·문제 1문장(기사 요약·헤드라인 금지) → ② 달라진 점 → ③ 실전 대응·꿀팁 1줄(자막 text 에 보이게 — 3장면이면 ③ 첫 줄 대응·둘째 줄 질문, 구독은 text 또는 tts · 4장면이면 ③ 대응 · ④ 질문·구독)\n"
+    "· 영상 전체 서로 다른 숫자 ≤2개(날짜·기간 제외 — 등대지기와 같은 목록)\n"
+    "· 자막(text)은 줄바꿈 포함 2줄 이하, 한 줄 최대 18자(상한). title 최대 40자\n"
+    "· 마지막 장면은 질문 + 구독 안내\n"
+)
 # 2026-12-24 A안 — card_only 모드(기본) 규칙: 인물 실사 없이 전 장면 자체 뉴스 카드·인포그래픽
 _NEWS_RULES_LIGHTHOUSE_CARD = (
     "· 4장면 고정. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
@@ -1716,7 +1741,7 @@ _NEWS_RULES_VECTOR_CARD = (
     "· 마지막 장면은 질문 + 구독 안내\n"
 )
 _NEWS_EXAMPLE_LIGHTHOUSE_CARD = r'''{
-  "version": 4,
+  "version": 5,
   "status": "ok",
   "reject_reason": "",
   "task_id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b",
@@ -1728,18 +1753,18 @@ _NEWS_EXAMPLE_LIGHTHOUSE_CARD = r'''{
   "keywords": ["기초연금", "인상", "2026"],
   "facts": ["2026년 기초연금은 만 65세 이상 어르신에게 월 최대 34만 원까지 지급된다.", "부부 두 분이 함께 받으면 합산 월 최대 54만 4천 원이다.", "신청은 주소지 읍·면·동 주민센터나 국민연금공단 지사에서 할 수 있다.", "소득인정액이 기준 중위소득의 32% 이하인 단독가구가 대상이다."],
   "source": {"name": "보건복지부", "date": "2026-12-23", "time": "09:10", "url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_image_url": ""},
-  "title": "기초연금 최대 34만 원 신청 조건 한눈에",
-  "card_facts": ["대상: 만 65세 이상", "월 최대 34만 원", "주민센터에 신청"],
+  "title": "65세라면 꼭 챙길 기초연금 34만 원",
+  "card_facts": ["만 65세 이상이면 대상", "부부 합산도 받아요", "국민연금공단서도 신청", "소득인정액이 낮아야 대상"],
   "scenes": [
-    {"text": "기초연금 34만 원\n받으실 수 있어요", "tts": "2026년 기초연금, 최대 월 34만 원까지 받으실 수 있어요. 대상부터 신청 방법까지 차근차근 알려 드릴게요. 지금 바로 확인해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "첫 숫자 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "만 65세 이상\n월 최대 34만 원", "tts": "대상은 만 65세 이상 어르신이에요. 월 최대 34만 원, 부부는 합쳐서 54만 4천 원까지 받으실 수 있어요. 소득인정액이 기준 중위소득의 32% 이하이면 받으실 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "신청은 주민센터에서\n하시면 돼요", "tts": "신청은 주소지 주민센터나 국민연금공단 지사에서 하시면 돼요. 소득인정액이 기준 중위소득의 32% 이하면 받으실 수 있어요. 어렵지 않으니까 꼭 신청해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "신청 방법", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "부모님께도\n꼭 알려 드려요", "tts": "부모님께도 꼭 알려 드리세요. 부모님이 지금 받고 계신가요? 헷갈리는 부분은 댓글로 남겨 주시고, 구독도 눌러 주세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+    {"text": "65세 되셨다면\n받을 돈이 있어요", "tts": "올해 65세가 되셨다면, 꼭 챙겨야 할 돈이 있어요. 신청하지 않으면 한 푼도 못 받으니 지금 바로 확인해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "첫 3초 손익 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "월 최대 34만 원\n기초연금 대상", "tts": "기초연금은 만 65세 이상이면 소득 수준에 따라 월 최대 34만 원까지 받으실 수 있어요. 부부가 함께 받으면 더 받을 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "핵심 숫자·대상", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "주민센터 가서\n오늘 신청하세요", "tts": "오늘 하루만 시간 내서 주소지 주민센터나 국민연금공단에 가서 신청하시면 돼요. 어렵지 않으니까 꼭 챙겨 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실익·행동 1줄", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "부모님도 받고 계신가요?\n구독도 눌러 주세요", "tts": "부모님은 지금 받고 계신가요? 주변에도 알려 주시고, 도움이 되셨다면 구독과 좋아요도 꼭 부탁드려요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
 _NEWS_EXAMPLE_VECTOR_CARD = r'''{
-  "version": 4,
+  "version": 5,
   "status": "ok",
   "reject_reason": "",
   "task_id": "3c9e5b1a-7d2f-4a8c-b6e0-9f1d3a5c7e2b",
@@ -1752,16 +1777,16 @@ _NEWS_EXAMPLE_VECTOR_CARD = r'''{
   "facts": ["배달 앱 수수료가 내년 1월부터 건당 100원 인상된다.", "라이더 정산 주기가 주 단위에서 격주 단위로 바뀐다.", "배달의민족과 쿠팡이츠 모두 같은 기준을 적용한다."],
   "source": {"name": "한국경제", "date": "2026-12-23", "time": "11:40", "url": "https://www.hankyung.com/article/2026122312345", "official_url": "", "official_image_url": ""},
   "title": "배달 수수료 인상 — 라이더 정산 달라진다",
-  "card_facts": ["수수료 100원 인상", "정산 격주 단위 변경", "배민·쿠팡이츠 동일 기준"],
+  "card_facts": ["건당 100원 인상", "주 단위에서 격주로 변경", "배민·쿠팡이츠도 같은 기준"],
   "scenes": [
-    {"text": "수수료 100원 인상", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 이거 모르면 손해 보는 거야. 내 정산은 어떻게 바뀌는지 지금부터 한 번 보자.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "핵심 수치", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까. 다음 달부터는 급여명세서 꼼꼼히 챙겨 봐야 할 듯.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "정산 주기", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "너네 회사는 어때?", "tts": "너네 회사는 어때? 정산 제때 들어와? 요즘 라이더들 다 힘들다고 하던데, 너희는 좀 나아? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+    {"text": "수수료 또 올랐대\n모르면 손해 봐", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원이 더 빠진다는데, 이거 모르고 일하면 진짜 손해 보는 거야. 지금부터 짚어 줄게.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "현장 불편·문제 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "정산 주기가\n격주로 바뀐대", "tts": "주 단위이던 정산도 격주 단위로 바뀐대. 배민도 쿠팡이츠도 같은 기준이라니까 다음 정산 때부터는 정산표를 꼼꼼히 챙겨 봐야 해.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "달라진 점", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "오늘부터 정산표에서 수수료 빠진 금액부터 확인해 봐. 바뀐 기준 적용일도 챙기고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실전 대응·질문", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
 _NEWS_EXAMPLE_LIGHTHOUSE = r'''{
-  "version": 4,
+  "version": 5,
   "status": "ok",
   "reject_reason": "",
   "task_id": "7f3a9c2e-1b4d-4e6f-9a80-2c5d7e9f1a3b",
@@ -1773,18 +1798,18 @@ _NEWS_EXAMPLE_LIGHTHOUSE = r'''{
   "keywords": ["기초연금", "인상", "2026"],
   "facts": ["2026년 기초연금은 만 65세 이상 어르신에게 월 최대 34만 원까지 지급된다.", "부부 두 분이 함께 받으면 합산 월 최대 54만 4천 원이다.", "신청은 주소지 읍·면·동 주민센터나 국민연금공단 지사에서 할 수 있다.", "소득인정액이 기준 중위소득의 32% 이하인 단독가구가 대상이다."],
   "source": {"name": "보건복지부", "date": "2026-12-23", "time": "09:10", "url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_url": "https://www.mohw.go.kr/board.es?mid=a10411010100", "official_image_url": ""},
-  "title": "기초연금 최대 34만 원 신청 조건 한눈에",
-  "card_facts": ["대상: 만 65세 이상", "월 최대 34만 원", "주민센터에 신청"],
+  "title": "65세라면 꼭 챙길 기초연금 34만 원",
+  "card_facts": ["만 65세 이상이면 대상", "부부 합산도 받아요", "국민연금공단서도 신청", "소득인정액이 낮아야 대상"],
   "scenes": [
-    {"text": "기초연금 34만 원\n받으실 수 있어요", "tts": "2026년 기초연금, 최대 월 34만 원까지 받으실 수 있어요. 대상부터 신청 방법까지 차근차근 알려 드릴게요. 지금 바로 확인해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "70대 한국 여성, 밝은 집 거실", "must_not_show": "글자·간판·로고·번호판", "image_query": "senior Korean woman smiling at home", "image_prompt": "realistic photo of a Korean woman in her 70s sitting in a bright living room, no text"},
-    {"text": "만 65세 이상\n월 최대 34만 원", "tts": "대상은 만 65세 이상 어르신이에요. 월 최대 34만 원, 부부는 합쳐서 54만 4천 원까지 받으실 수 있어요. 소득인정액이 기준 중위소득의 32% 이하이면 받으실 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "신청은 주민센터에서\n하시면 돼요", "tts": "신청은 주소지 주민센터나 국민연금공단 지사에서 하시면 돼요. 소득인정액이 기준 중위소득의 32% 이하면 받으실 수 있어요. 어렵지 않으니까 꼭 신청해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""},
-    {"text": "부모님께도\n꼭 알려 드려요", "tts": "부모님께도 꼭 알려 드리세요. 부모님이 지금 받고 계신가요? 헷갈리는 부분은 댓글로 남겨 주시고, 구독도 눌러 주세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
+    {"text": "65세 되셨다면\n받을 돈이 있어요", "tts": "올해 65세가 되셨다면, 꼭 챙겨야 할 돈이 있어요. 신청하지 않으면 한 푼도 못 받으니 지금 바로 확인해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "70대 한국 여성, 밝은 집 거실", "must_not_show": "글자·간판·로고·번호판", "image_query": "senior Korean woman smiling at home", "image_prompt": "realistic photo of a Korean woman in her 70s sitting in a bright living room, no text"},
+    {"text": "월 최대 34만 원\n기초연금 대상", "tts": "기초연금은 만 65세 이상이면 소득 수준에 따라 월 최대 34만 원까지 받으실 수 있어요. 부부가 함께 받으면 더 받을 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "주민센터 가서\n오늘 신청하세요", "tts": "오늘 하루만 시간 내서 주소지 주민센터나 국민연금공단에 가서 신청하시면 돼요. 어렵지 않으니까 꼭 챙겨 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""},
+    {"text": "부모님도 받고 계신가요?\n구독도 눌러 주세요", "tts": "부모님은 지금 받고 계신가요? 주변에도 알려 주시고, 도움이 되셨다면 구독과 좋아요도 꼭 부탁드려요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
 _NEWS_EXAMPLE_VECTOR = r'''{
-  "version": 4,
+  "version": 5,
   "status": "ok",
   "reject_reason": "",
   "task_id": "3c9e5b1a-7d2f-4a8c-b6e0-9f1d3a5c7e2b",
@@ -1797,13 +1822,57 @@ _NEWS_EXAMPLE_VECTOR = r'''{
   "facts": ["배달 앱 수수료가 내년 1월부터 건당 100원 인상된다.", "라이더 정산 주기가 주 단위에서 격주 단위로 바뀐다.", "배달의민족과 쿠팡이츠 모두 같은 기준을 적용한다."],
   "source": {"name": "한국경제", "date": "2026-12-23", "time": "11:40", "url": "https://www.hankyung.com/article/2026122312345", "official_url": "", "official_image_url": ""},
   "title": "배달 수수료 인상 — 라이더 정산 달라진다",
-  "card_facts": [],
+  "card_facts": ["건당 100원 인상", "주 단위에서 격주로 변경", "배민·쿠팡이츠도 같은 기준"],
   "scenes": [
     {"text": "수수료 100원 인상", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 이거 모르면 손해 보는 거야. 내 정산은 어떻게 바뀌는지 지금부터 한 번 보자.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "Korean delivery rider black helmet city street", "image_prompt": "realistic photo of a delivery rider in a black helmet on a Korean city street, no text"},
     {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까. 다음 달부터는 급여명세서 꼼꼼히 챙겨 봐야 할 듯.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "delivery rider scooter Korean street", "image_prompt": "realistic photo of a delivery scooter on a Korean street, no text"},
     {"text": "너네 회사는 어때?", "tts": "너네 회사는 어때? 정산 제때 들어와? 요즘 라이더들 다 힘들다고 하던데, 너희는 좀 나아? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 라이더", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
+}'''
+
+# 2026-12-24 N3 — 오늘의 한 장(gakkeum): 7장 카드뉴스 JSON 계약 규칙·완성 예시
+_NEWS_RULES_GAKKEUM = (
+    "· 오늘의 한 장 — 생활 카드뉴스 7장 고정: 표지 1(cover) + 본문 4(cards) + 한 장 요약(summary) + 마무리(cta_sns)\n"
+    "· 모든 장면은 자체 카드뉴스(1080×1350 카드가 1080×1920 세로 화면 중앙에 전체 보이게 배치) — 인물 실사·공식 이미지 없음. shot·scenes 스키마를 쓰지 않는다\n"
+    "· cover: title ≤18자 · sub 1줄(≤26자, 비움 금지)\n"
+    "· cards 4개: head ≤16자 · lines(불릿) 정확히 2줄 · 한 줄 ≤20자\n"
+    "· summary 정확히 3줄 · 한 줄 ≤20자\n"
+    "· cta_sns.line: '저장' 정확히 1개가 든 1문장(≤20자) — 예: \"다음에도 보려면 저장해 두세요\"\n"
+    "· tts 7줄(순서: 표지→본문 1~4→요약→마무리): 공백 제외 92~124자(20~27초), 마지막 줄에 질문 + '구독' 안내\n"
+    "· sources 1개 이상(name·date 둘 다 필수 — 인계 [출처] 복사 권장) · 금지어: 무료·단독 0원 · 이모지 금지\n"
+    "· 생활·경제·트렌드 소재만 — 등대지기(시니어·연금·복지·금융)·벡터(배달·라이더·현장) 영역과 정치·갈등 소재는 reject\n"
+)
+_NEWS_EXAMPLE_GAKKEUM = r'''{
+  "version": 5,
+  "status": "ok",
+  "reject_reason": "",
+  "task_id": "5b2c7d1e-3a4f-4b6c-8d9e-0f1a2b3c4d5e",
+  "slot_key": "news-1800",
+  "run_date": "2026-12-24",
+  "channel": "gakkeum",
+  "topic": "버스요금 인상 — 내년 상반기 10% 오른다",
+  "title": "버스요금 10% 인상, 미리 챙길 것",
+  "cover": {"title": "버스요금 10% 인상", "sub": "내년부터 이렇게 달라져요"},
+  "cards": [
+    {"head": "언제부터 오르나", "lines": ["내년 상반기부터 적용", "지역마다 시기 달라요"]},
+    {"head": "얼마나 오르나", "lines": ["기본요금 10% 인상", "환승 할인은 그대로"]},
+    {"head": "누가 영향 받나", "lines": ["매일 버스 타는 분", "학생과 어르신도 해당"]},
+    {"head": "미리 챙길 것은", "lines": ["교통카드 잔액 확인", "정기권 할인 비교해요"]}
+  ],
+  "summary": ["내년 상반기 인상", "기본요금 10% 오르고", "환승 할인은 유지"],
+  "cta_sns": {"line": "다음에도 보려면 저장해 두세요"},
+  "tts": [
+    "버스요금이 내년부터 10% 오릅니다.",
+    "지역마다 시기는 조금씩 달라요.",
+    "기본요금이 10% 오르고 환승 할인은 그대로예요.",
+    "매일 타는 분과 학생도 해당돼요.",
+    "교통카드 잔액을 미리 확인하세요.",
+    "정기권 할인도 비교해 보세요.",
+    "우리 동네는 언제 오르나요? 구독해 주세요."
+  ],
+  "sources": [{"name": "서울신문", "date": "2026-12-24"}],
+  "caption": {"first": "버스요금이 내년 상반기부터 10% 오릅니다.", "body": "지역별 시기와 인상 폭, 그리고 미리 챙길 것을 7장으로 정리했어요.", "hashtags": ["#오늘의한장", "#카드뉴스", "#버스요금"]}
 }'''
 
 
@@ -1829,13 +1898,53 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
         card_only = news_visual_mode() == "card_only"
     except Exception:  # noqa: BLE001
         card_only = True
-    if card_only:
+    if ch == "gakkeum":
+        rules = _NEWS_RULES_GAKKEUM
+        example = _NEWS_EXAMPLE_GAKKEUM
+    elif card_only:
         rules = _NEWS_RULES_LIGHTHOUSE_CARD if ch == "lighthouse" else _NEWS_RULES_VECTOR_CARD
         example = _NEWS_EXAMPLE_LIGHTHOUSE_CARD if ch == "lighthouse" else _NEWS_EXAMPLE_VECTOR_CARD
     else:
         rules = _NEWS_RULES_LIGHTHOUSE if ch == "lighthouse" else _NEWS_RULES_VECTOR
         example = _NEWS_EXAMPLE_LIGHTHOUSE if ch == "lighthouse" else _NEWS_EXAMPLE_VECTOR
     tid = str(handoff.get("task_id") or task_id or "")
+    summary_raw = str(handoff.get("article_summary") or "")
+    summary_show = summary_raw[:1200] + ("…(요약 잘림 — facts 우선)" if len(summary_raw) > 1200 else "")
+    official_img_line = ("[공식 이미지 주소] (해당 없음 — 오늘의 한 장은 자체 카드뉴스 7장)"
+                         if ch == "gakkeum" else
+                         "[공식 이미지 주소] " + (str(src.get("official_image_url") or "") or "(없음 — official 장면 금지, card 사용)"))
+    if ch == "gakkeum":
+        template = ('{"version":5,"status":"ok","reject_reason":"","task_id":"' + tid + '","slot_key":"' + str(handoff.get("slot_key") or "") + '","run_date":"' + str(handoff.get("run_date") or "") + '","channel":"gakkeum","topic":"...","title":"...","cover":{"title":"...","sub":"..."},"cards":[{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]}],"summary":["...","...","..."],"cta_sns":{"line":"... 저장해 두세요"},"tts":["...","...","...","...","...","...","... 구독해 주세요"],"sources":[{"name":"...","date":"YYYY-MM-DD"}],"caption":{"first":"...","body":"...","hashtags":["#오늘의한장"]}}')
+        write_rules = [
+            "- 주제·사실 범위 안에서만 작성(각도 변경 금지). 주제·facts 에 없는 숫자·날짜·금액 금지",
+            "- 7장 고정: cover(표지) · cards 4 · summary 3 · cta_sns(마무리) · tts 7줄 — tts 는 공백 제외 92~124자(20~27초), 마지막 줄에 질문 + '구독'",
+            "- cover.title ≤18자 · sub 1줄(≤26자) / cards head ≤16자 · lines 1~3줄(권장 2줄) · 한 줄 ≤20자 / summary 3줄 ≤20자 / cta_sns.line 에 '저장' 1개(≤20자)",
+            "- sources 1개 이상(인계 [출처]의 name·date 복사 권장) · 금지어: 무료·0원 · 이모지 금지 · caption 은 선택(비워도 됩니다)",
+            "- 사실과 다르면 status=reject + reject_reason 을 적어 주세요",
+            "- 결과 페이지에 ```json 코드블록 하나로 결과 JSON 을 쓰고(맨 위), 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요",
+            "- 결과 페이지는 한 번에 완성하고 이후 수정하지 마세요(회수는 본문 해시가 15초 이상 같아야 성공합니다)",
+        ]
+    else:
+        template = ('{"version":5,"status":"ok","reject_reason":"","task_id":"' + tid + '","slot_key":"' + str(handoff.get("slot_key") or "") + '","run_date":"' + str(handoff.get("run_date") or "") + '","channel":"' + ch + '","track":"","topic":"...","keywords":["..."],"facts":["..."],"source":{"name":"...","date":"...","time":"...","url":"...","official_url":"...","official_image_url":""},"title":"...","card_facts":["..."],"scenes":[{"text":"한 줄\\n두 줄","tts":"...","shot":"person|card|official","image_mode":"pool|generate|official|card","pool_tag":"","reuse_of":0,"must_show":"...","must_not_show":"...","image_query":"...","image_prompt":"..."}],"notes":""}')
+        write_rules = [
+            "- 주제·사실 범위 안에서만 작성(각도 변경 금지). 주제·facts 에 없는 숫자·날짜·금액 금지",
+            ("- 카드 모드: shot 은 전부 \"card\"(공식 이미지 주소가 있을 때만 ② official) · pool_tag 는 비워 두고 reuse_of 는 모두 0"
+             if card_only else "- pool_tag 는 비워 두면 서버가 정합니다 / reuse_of 는 1부터 시작하는 앞 장면 번호, 0=새 이미지"),
+            "- official 장면은 인계에 official_image_url 이 있을 때만 — 없으면 card 로 쓰세요(장면 image_url 은 서버가 채웁니다)",
+            "- 설명란·해시태그·고정댓글은 쓰지 않습니다(서버가 만듭니다)",
+            "- 사실과 다르면 status=reject + reject_reason 을 적어 주세요",
+            "- 결과 페이지에 ```json 코드블록 하나로 결과 JSON 을 쓰고(맨 위), 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요",
+            "- 결과 페이지는 한 번에 완성하고 이후 수정하지 마세요(회수는 본문 해시가 15초 이상 같아야 성공합니다)",
+            "- 선택 필드(keywords·facts·notes·must_show·must_not_show·image_query·image_prompt·image_mode·pool_tag·reuse_of)는 비워도 됩니다 · 결과 JSON source 는 인계 값 복사 권장",
+            "- 숫자는 facts ∪ source ∪ topic 에 있는 것만 쓰세요 — 기사 요약에만 있고 facts 에 없는 숫자는 N6a 에서 skip 됩니다(날짜·기간 표현도 같은 원천 안에 있어야 함)",
+        ]
+    reject_rule = (
+        "[반려(reject) 기준 — 이럴 때만 status=reject + reject_reason]\n"
+        "① facts 에 대상·금액·마감 등 핵심 사실이 없어 사실대로 분량(등대 30~45초 · 벡터 20~25초 · 오늘의 한 장 20~27초)을 만들 수 없음 "
+        "② 주제가 채널 타깃·범위 밖(지자체 한정·메타 등) "
+        "③ 숫자 ≤2 로 대상·금액·마감을 전달할 수 없음(등대·벡터) "
+        "④ 기사 사실과 인계 facts 가 서로 모순 — 이럴 때만 쓰고, 그 밖에는 쓰지 마세요"
+    )
     lines = [
         "[자동 트리거 — 뮤즈 뉴스 자료 준비] 집 서버 워커가 등록한 지시입니다.",
         "",
@@ -1852,23 +1961,19 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
     lines += [
         "[출처] " + " · ".join(str(x) for x in (src.get("name"), src.get("date"), src.get("time"), src.get("url")) if x),
         "[공식 링크] " + (str(src.get("official_url") or "") or "(없음 — 카드 출처는 언론사명)"),
-        "[공식 이미지 주소] " + (str(src.get("official_image_url") or "") or "(없음 — official 장면 금지, card 사용)"),
-        "[기사 요약] " + str(handoff.get("article_summary") or "")[:1200],
+        official_img_line,
+        "[기사 요약] " + summary_show,
         "",
         "[채널 규칙 요약]",
         rules,
         "",
+        reject_rule,
+        "",
         "[작성 규칙]",
-        "- 주제·사실 범위 안에서만 작성(각도 변경 금지). 주제·facts 에 없는 숫자·날짜·금액 금지",
-        ("- 카드 모드: shot 은 전부 \"card\"(공식 이미지 주소가 있을 때만 ② official) · pool_tag 는 비워 두고 reuse_of 는 모두 0"
-         if card_only else "- pool_tag 는 비워 두면 서버가 정합니다 / reuse_of 는 1부터 시작하는 앞 장면 번호, 0=새 이미지"),
-        "- official 장면은 인계에 official_image_url 이 있을 때만 — 없으면 card 로 쓰세요",
-        "- 설명란·해시태그·고정댓글은 쓰지 않습니다(서버가 만듭니다)",
-        "- 사실과 다르면 status=reject + reject_reason 을 적어 주세요",
-        "- 결과 페이지에 ```json 코드블록 하나로 결과 JSON 을 쓰고(맨 위), 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요",
+        *write_rules,
         "",
         "[결과 JSON 템플릿 — 이 필드 그대로]",
-        '{"version":4,"status":"ok","reject_reason":"","task_id":"' + tid + '","slot_key":"' + str(handoff.get("slot_key") or "") + '","run_date":"' + str(handoff.get("run_date") or "") + '","channel":"' + ch + '","track":"","topic":"...","keywords":["..."],"facts":["..."],"source":{"name":"...","date":"...","time":"...","url":"...","official_url":"...","official_image_url":""},"title":"...","card_facts":["..."],"scenes":[{"text":"한 줄\\n두 줄","tts":"...","shot":"person|card|official","image_mode":"pool|generate|official|card","pool_tag":"","reuse_of":0,"must_show":"...","must_not_show":"...","image_query":"...","image_prompt":"..."}],"notes":""}',
+        template,
         "",
         f"[{name} 완성 예시 JSON — 이 형식 그대로 따라 쓰세요]",
         "```json",
