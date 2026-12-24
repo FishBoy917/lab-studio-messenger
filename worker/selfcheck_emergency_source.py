@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_emergency_source.py — 긴급·추가 편성 자동 1차 소싱(캐비넷 먼저 → 새 소싱) 검증 (2026-12-19)
+"""selfcheck_emergency_source.py — 긴급·추가 편성 캐비넷 출고 배정 검증 (2026-12-19 · 2026-12-24 DS 개편)
 
+2026-12-24 DS(대표님 — 소싱은 뮤즈 전담): 집 서버 자체 소싱(research_topic·top5_pool·모아 소싱 요청·기존 기록 재사용) 제거.
+남는 것은 쇼핑 2채널·CABINET_MODE 의 노션 뮤즈 캐비넷 출고 배정(_assign_cabinet_product) 하나뿐이다.
 DB·네트워크·외부패키지 없이 `python selfcheck_emergency_source.py` 로 실행한다.
-통과 → OK · exit 0, 실패 → 항목 출력 · exit 1
+통과 → SELFCHECK OK n/n · exit 0, 실패 → FAIL · exit 1
 """
 import inspect
 import os
@@ -20,19 +22,19 @@ import mw_a1_producer as P  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 12, 19, 19, 0, tzinfo=KST)
+tc = []
 fails = []
 
 
 def check(name, ok, detail=""):
+    tc.append(name)
     if not ok:
         fails.append(str(name) + (f" — {detail}" if detail else ""))
 
 
 class FakeDB:
-    def __init__(self, plan_rows=None, review_rows=None, product_rows=None):
+    def __init__(self, plan_rows=None):
         self.plan_rows = plan_rows or []
-        self.review_rows = review_rows or []
-        self.product_rows = product_rows or []
         self.sqls = []
 
     def q(self, sql):
@@ -40,14 +42,11 @@ class FakeDB:
         s = " ".join(sql.split()).lower()
         if s.startswith("select") and "from public.schedule_plan" in s:
             return self.plan_rows
-        if s.startswith("select") and "from public.mp4_reviews" in s:
-            return self.review_rows
-        if s.startswith("select") and "from public.commerce_products" in s:
-            return self.product_rows
         return []
 
 
 try:
+    # ① needs_source (그대로)
     check("needs_source 빈 긴급", E.needs_source({"emergency": True, "memo": "", "link": "", "pre_images": []}) is True)
     check("needs_source memo 있음", E.needs_source({"emergency": True, "memo": "x"}) is False)
     check("needs_source link 있음", E.needs_source({"emergency": True, "link": "https://a"}) is False)
@@ -55,86 +54,48 @@ try:
     check("needs_source 긴급 아님", E.needs_source({"memo": ""}) is False)
     check("needs_source 행(detail 포함)", E.needs_source({"slot_key": "s", "detail": {"emergency": True}}) is True)
 
-    s1 = E.match_score("흙 없이 물만으로 키우는 집 안 3단 텃밭 겨울 근황", "겨울 실내 온도에 멈춰버린 3단 수경재배 텃밭 근황")
-    check("match_score 비슷한 제목", s1 >= E.CABINET_MATCH_MIN, str(s1))
-    s2 = E.match_score("천룡인 갑질을 당하고 있을 수밖에 없는 배달 라이더", "흙 없이 물만으로 키우는 집 안 3단 텃밭 겨울 근황")
-    check("match_score 다른 주제", s2 < E.CABINET_MATCH_MIN, str(s2))
+    # ② 2026-12-24 DS: 자체 소싱 심볼 제거
+    for sym in ("research_topic", "build_source_prompt", "_extract_links", "match_score", "_tokens",
+                "_local_cabinet_entries", "find_cabinet_source", "_assign_pool_product", "_request_moa_sourcing",
+                "MOA_PERSONA", "SOURCE_MODELS", "CABINET_MATCH_MIN", "CABINET_FILES"):
+        check("자체 소싱 심볼 제거: " + sym, not hasattr(E, sym))
+    src_e = (HERE / "mw_emergency_source.py").read_text(encoding="utf-8")
+    check("mw_emergency_source 에 mw_gemini 호출 없음", "call_gemini_report" not in src_e and "call_groq" not in src_e)
+    check("mw_emergency_source 에 'insert into public.tasks' 없음", "insert into public.tasks" not in src_e.lower())
+    check("캐비넷 출고 함수 유지", hasattr(E, "_assign_cabinet_product") and hasattr(E, "ensure_sourced")
+          and hasattr(E, "source_pending_emergency"))
 
-    persona, prompt = E.build_source_prompt({"slot_key": "emg-x", "title": "t", "detail": {"emergency": True, "channel_name": "벡터 라이더 랩", "topic": "천룡인 갑질 배달 라이더"}}, "2026-12-19")
-    check("prompt topic", "천룡인 갑질 배달 라이더" in prompt and "벡터 라이더 랩" in prompt)
-    check("prompt persona", "모아" in persona)
-    check("extract links", E._extract_links("본문 https://a.example/x 끝", ["https://b.example/y"]) == "https://b.example/y https://a.example/x")
-
-    target = {"slot_key": "emg-x", "title": "긴급 테스트", "weekdays": [6], "start_min": 600,
-              "detail": {"emergency": True, "channel": "vector", "topic": "천룡인 아파트 갑질 배달 라이더 문제",
-                         "memo": "", "link": "", "date": "2026-12-19"}}
-
-    # ① 캐비넷(schedule_plan) 에 같은 주제 기록이 있으면 → 새 소싱 없이 재사용
-    orig_research = E.research_topic
-    called = []
-
-    def _boom(plan, today=""):
-        called.append(1)
-        raise AssertionError("새 소싱이 호출되면 안 됨")
-
-    E.research_topic = _boom
+    # ③ 비쇼핑(vector) 빈 긴급 슬롯 → 자체 소싱 없음: ok False · reason self_sourcing_removed · DB 변경 0
+    vec_plan = {"slot_key": "emg-vec-1", "title": "긴급 벡터", "weekdays": [6], "start_min": 600,
+                "detail": {"emergency": True, "channel": "vector", "topic": "천룡인 갑질",
+                           "memo": "", "link": "", "date": "2026-12-19"}}
+    old_cab = os.environ.get("CABINET_MODE")
+    os.environ.pop("CABINET_MODE", None)
     try:
-        db = FakeDB(plan_rows=[{"slot_key": "old-1", "title": "옛 긴급", "detail": {
-            "channel": "vector", "topic": "천룡인 아파트 갑질 배달 라이더", "memo": "기존 캐비넷 근거", "link": "https://old.example"}}])
-        out = E.source_pending_emergency(db, plans=[dict(target, detail=dict(target["detail"]))], now=NOW)
-        check("캐비넷 재사용 처리 1건", len(out) == 1 and out[0].get("ok") is True, str(out)[:200])
-        check("캐비넷 모델 표시", str(out[0].get("model", "")).startswith("cabinet:schedule_plan"), str(out[0].get("model")))
-        check("캐비넷 memo", out[0].get("memo") == "기존 캐비넷 근거", str(out[0].get("memo")))
-        check("캐비넷 → 새 소싱 안 함", called == [], str(called))
-        check("캐비넷 update SQL", any(s.lstrip().lower().startswith("update public.schedule_plan") for s in db.sqls))
+        dbv = FakeDB()
+        outv = E.ensure_sourced(dbv, dict(vec_plan, detail=dict(vec_plan["detail"])), "2026-12-19", NOW)
+        check("비쇼핑 자체 소싱 없음 → self_sourcing_removed",
+              outv.get("ok") is False and outv.get("reason") == "self_sourcing_removed", str(outv)[:200])
+        check("비쇼핑 자체 소싱 없음 → 쓰기는 시도 마커 1건뿐(소싱 저장·태스크 0)",
+              len(dbv.sqls) == 1 and "source_attempt_at" in dbv.sqls[0]
+              and "insert into public.tasks" not in dbv.sqls[0].lower(), str(dbv.sqls)[:200])
+        outl = E.source_pending_emergency(FakeDB(), plans=[dict(vec_plan, detail=dict(vec_plan["detail"]))], now=NOW)
+        check("source_pending_emergency 비쇼핑 → 처리 1건 · ok False · reason self_sourcing_removed",
+              len(outl) == 1 and outl[0].get("ok") is False and outl[0].get("reason") == "self_sourcing_removed",
+              str(outl)[:200])
     finally:
-        E.research_topic = orig_research
+        if old_cab is not None:
+            os.environ["CABINET_MODE"] = old_cab
 
-    # ② 캐비넷에 없으면 → 모아 새 소싱 호출
-    E.research_topic = lambda plan, today="": {"memo": "새 소싱 근거 memo", "link": "https://new.example", "model": "gemini:test"}
-    try:
-        db2 = FakeDB()
-        out2 = E.source_pending_emergency(db2, plans=[dict(target, detail=dict(target["detail"]))], now=NOW)
-        check("새 소싱 처리 1건", len(out2) == 1 and out2[0].get("ok") is True, str(out2)[:200])
-        check("새 소싱 모델", out2[0].get("model") == "gemini:test", str(out2[0].get("model")))
-        check("새 소싱 memo", out2[0].get("memo") == "새 소싱 근거 memo")
-        check("새 소싱 update SQL", any("update public.schedule_plan" in s and "새 소싱 근거 memo" in s for s in db2.sqls))
+    # ④ 이미 채워진 슬롯 · 최근 시도 슬롯 · 다른 날짜 슬롯은 건너뛴다
+    check("이미 채워진 슬롯 건너뜀", E.source_pending_emergency(
+        FakeDB(), plans=[dict(vec_plan, detail=dict(vec_plan["detail"], memo="이미 있음"))], now=NOW) == [])
+    recent = dict(vec_plan, detail=dict(vec_plan["detail"], source_attempt_at=(NOW - timedelta(minutes=1)).isoformat()))
+    check("최근 시도 슬롯 건너뜀", E.source_pending_emergency(FakeDB(), plans=[recent], now=NOW) == [])
+    other_day = dict(vec_plan, detail=dict(vec_plan["detail"], date="2026-12-18"))
+    check("다른 날짜 슬롯 건너뜀", E.source_pending_emergency(FakeDB(), plans=[other_day], now=NOW) == [])
 
-        # ③ 이미 memo 가 채워진 슬롯은 다시 소싱하지 않는다
-        filled = dict(target, detail=dict(target["detail"], memo="이미 있음"))
-        out3 = E.source_pending_emergency(db2, plans=[filled], now=NOW)
-        check("이미 채워진 슬롯 건너뜀", out3 == [], str(out3)[:200])
-
-        # ④ 최근 실패(10분 이내) 슬롯은 재시도하지 않는다
-        recent = dict(target, detail=dict(target["detail"], source_attempt_at=(NOW - timedelta(minutes=1)).isoformat()))
-        out4 = E.source_pending_emergency(db2, plans=[recent], now=NOW)
-        check("최근 시도 슬롯 건너뜀", out4 == [], str(out4)[:200])
-    finally:
-        E.research_topic = orig_research
-
-    # ⑤ 새 소싱 실패 → ok False + 시도 마커 저장
-    def _fail(plan, today=""):
-        raise RuntimeError("모든 모델 실패")
-
-    E.research_topic = _fail
-    try:
-        db3 = FakeDB()
-        out5 = E.source_pending_emergency(db3, plans=[dict(target, detail=dict(target["detail"]))], now=NOW)
-        check("실패 시 ok False", len(out5) == 1 and out5[0].get("ok") is False, str(out5)[:200])
-        check("실패 시도 마커 SQL", any("source_attempt_at" in s for s in db3.sqls))
-    finally:
-        E.research_topic = orig_research
-
-    # ⑥ 오늘 날짜가 아닌 긴급 슬롯은 건너뛴다
-    other_day = dict(target, detail=dict(target["detail"], date="2026-12-18"))
-    E.research_topic = lambda plan, today="": {"memo": "x" * 30, "link": "", "model": "gemini:test"}
-    try:
-        out6 = E.source_pending_emergency(FakeDB(), plans=[other_day], now=NOW)
-        check("다른 날짜 슬롯 건너뜀", out6 == [], str(out6)[:200])
-    finally:
-        E.research_topic = orig_research
-
-    # ⑦ 워커 루프·실행 훅 연결 확인
+    # ⑤ 워커 루프·실행 훅 연결 확인
     check("mw_routines._emergency_loop", hasattr(R, "_emergency_loop") and callable(R._emergency_loop))
     check("mw_emergency_source.SOURCE_POLL_SECONDS", E.SOURCE_POLL_SECONDS == 30, str(E.SOURCE_POLL_SECONDS))
     src_r = inspect.getsource(R.start_loop)
@@ -142,24 +103,8 @@ try:
     src_p = inspect.getsource(P.run_production)
     check("run_production auto source hook", "mw_emergency_source" in src_p and "ensure_sourced" in src_p and "needs_source" in src_p)
 
-    # ⑧ CABINET_MODE=1이면 _request_moa_sourcing은 DB insert 없이 reason=cabinet_mode
-    old_cab = os.environ.pop("CABINET_MODE", None)
-    os.environ["CABINET_MODE"] = "1"
-    try:
-        db4 = FakeDB()
-        r4 = E._request_moa_sourcing(db4, {"emergency": True}, "emg-20261223-0330", "comma", NOW)
-        check("cabinet_mode=1 _request_moa_sourcing reason",
-              r4.get("reason") == "cabinet_mode" and r4.get("ok") is False, str(r4)[:200])
-        check("cabinet_mode=1 DB insert 없음",
-              not any("insert into public.tasks" in s.lower() for s in db4.sqls))
-    finally:
-        os.environ.pop("CABINET_MODE", None)
-        if old_cab is not None:
-            os.environ["CABINET_MODE"] = old_cab
-
-    # ⑨ P3: 쇼핑 긴급 슬롯 + CABINET_MODE=1 → 캐비넷 출고 성공 시 fields 반환·cabinet_page_id 저장·SOURCING 태스크 0
+    # ⑥ P3: 쇼핑 긴급 슬롯 + CABINET_MODE=1 → 캐비넷 출고 성공·cabinet_page_id 저장·SOURCING 태스크 0
     import mw_cabinet as C
-    old_cab = os.environ.get("CABINET_MODE")
     os.environ["CABINET_MODE"] = "1"
     orig_checkout = C.checkout
     shop_plan = {"slot_key": "emg-20261219-1900", "title": "긴급 쇼핑", "weekdays": [6], "start_min": 600,
@@ -191,7 +136,7 @@ try:
                   and "cabinet_page_id" in s for s in db5.sqls))
         check("P3 SOURCING 태스크 미생성", not any("insert into public.tasks" in s.lower() for s in db5.sqls))
 
-        # ⑩ checkout 실패(transient·cabinet_empty) → ok False + 시도 마커 저장, moa 소싱 태스크 0
+        # ⑦ checkout 실패(transient·cabinet_empty) → ok False + 시도 마커 저장, moa 소싱 태스크 0
         for _reason, _fclass in (("transient", "transient"), ("cabinet_empty", "permanent")):
             def _fail_checkout(ch, today=None, exclude_page_ids=None, **kw):
                 return {"ok": False, "reason": _reason, "failure_class": _fclass, "rejected": []}
@@ -204,19 +149,8 @@ try:
             check("P3 실패 시도 마커 " + _reason, any("source_attempt_at" in s for s in db6.sqls))
             check("P3 실패 moa 태스크 0 " + _reason,
                   not any("insert into public.tasks" in s.lower() for s in db6.sqls))
-
-        # ⑪ 비쇼핑(vector) 긴급 슬롯은 기존 research_topic 경로 그대로
-        vec_plan = {"slot_key": "emg-vec-1", "title": "긴급 벡터", "weekdays": [6], "start_min": 600,
-                    "detail": {"emergency": True, "channel": "vector", "topic": "천룡인 갑질",
-                               "memo": "", "link": "", "date": "2026-12-19"}}
-        E.research_topic = lambda plan, today="": {"memo": "벡터 리서치", "link": "https://news.example/1",
-                                                   "model": "gemini:vec"}
-        db7 = FakeDB()
-        out9 = E.ensure_sourced(db7, vec_plan, "2026-12-19", NOW)
-        check("P3 비쇼핑 research_topic 유지", out9.get("ok") is True and out9.get("model") == "gemini:vec", str(out9)[:200])
     finally:
         C.checkout = orig_checkout
-        E.research_topic = orig_research
         if old_cab is None:
             os.environ.pop("CABINET_MODE", None)
         else:
@@ -229,4 +163,4 @@ if fails:
     for f in fails:
         print(" -", f)
     sys.exit(1)
-print("OK")
+print(f"SELFCHECK OK {len(tc)}/{len(tc)}")
