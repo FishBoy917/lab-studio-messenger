@@ -1244,6 +1244,8 @@ def _cut_words(text: str, limit: int) -> str:
     return cut or head.strip()
 
 
+
+
 def _gemini_key() -> str:
     key = _env("GEMINI_API_KEY_MARK") or _env("GEMINI_API_KEY")
     if not key:
@@ -1356,6 +1358,7 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
                    "③ 사진에 없는 야외·건조장·계절 배경이 안 보인다는 이유로 실패 처리하지 마라. "
                    "④ 장면 표의 '기대 이미지'가 아니라 실제 장면 이미지와 대본 내용이 같은 상품을 말하는지만 확인하라. "
                    "⑤ 장면 사진은 상품 전체가 잘리지 않도록 비율 유지 축소(pad_full)한 상품이 흐린 배경·여백 위 중앙에 통째로 배치된 구성이다. 상품 일부가 잘렸거나 확대 크롭된 경우에만 ⑩ fail 로 판단하라.\n")
+    prompt += QM_FRAME_BLOCK          # 2026-12-24 FT — 마크 QM ⑱~⑳ (깨진 글자·잘림/겹침·옵션 일치)
     return prompt
 
 
@@ -1433,6 +1436,7 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
             verdict["overall"] = overall
             if _comma_conf(conf):
                 verdict = _comma_verdict_backstop(verdict, conf)
+            verdict = _frame_verdict_backstop(verdict)          # 2026-12-24 FT — ⑱~⑳ 백스톱(누락·fail → 자동 반려)
             verdict["summary"] = str(verdict.get("summary") or "")[:600]
             verdict["model"] = model
             verdict["duration_probe"] = round(duration or 0, 2)
