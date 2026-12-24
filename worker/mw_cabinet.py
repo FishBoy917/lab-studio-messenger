@@ -614,7 +614,9 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
                 return resp.read()
     
     candidates = image_candidates(row["image_urls"])
-    page_prefix = row["page_id"][:8]
+    # 2026-12-24 CI: 노션 페이지 id 는 같은 타임스탬프 접두(43f670c1·43e670c1 등)를 공유해
+    # 앞 8자만 쓰면 서로 다른 상품이 같은 파일명(cab-43f670c1-1.jpg)을 덮어쓴다 → 하이픈 뺀 32자 전체로 고유화.
+    page_key = str(row["page_id"]).replace("-", "")
     
     for url in candidates:
         if len(result["paths"]) >= limit:
@@ -651,7 +653,7 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
             
         # Save image
         n = len(result["paths"]) + 1
-        rel_path = f"hub-img/cab-{page_prefix}-{n}.{ext}"
+        rel_path = f"hub-img/cab-{page_key}-{n}.{ext}"
         abs_path = os.path.join(root, rel_path)
         
         try:
