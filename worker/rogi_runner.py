@@ -1921,6 +1921,104 @@ def freelance_prompt(instruction: str, title: str, repo_name: str) -> str:
         + FREELANCE_RULES
     )
 
+# ---------------------------------------------------------------- aider 경량 경로 (2026-12-24)
+# 94yDXF3Ld2M 'Claude Code Best Practices' 3원칙 —
+#   ① 파일 컨텍스트 최소화: 편집 대상 1개 + 읽기 전용(--read) 참조 최대 2개
+#   ② 짧은 핵심 지침: 원문은 6,000자·200줄 이내로 자르고 규칙은 핵심 몇 줄만
+#   ③ 과다 컨텍스트·타임아웃·재시도 가드: 빠른 중단 + 명확한 사유 기록
+# ROGI_AIDER_SLIM=0 이면 기존 aider 경로 그대로(킬스위치).
+AIDER_SLIM_READ_MAX = 2
+AIDER_SLIM_PROMPT_CHARS = 6000
+AIDER_SLIM_PROMPT_LINES = 200
+AIDER_SLIM_CONTEXT_BYTES = MAX_FILE_BYTES      # 200,000 bytes — 파일 1개 상한과 같은 값(편집 1 + 참조 합계)
+AIDER_SLIM_TIMEOUT = 420                       # 기본 7분 (ROGI_AIDER_SLIM_TIMEOUT)
+AIDER_SLIM_FAIL_COOLDOWN = 1800                # 실패 뒤 같은 지시 aider 재시도 간격(초)
+AIDER_SLIM_UI_EXTS = (".html", ".js", ".jsx", ".ts", ".tsx", ".css")
+
+
+def aider_slim_on() -> bool:
+    return env_flag("ROGI_AIDER_SLIM", True)
+
+
+def aider_text_bytes(repo: Path, rel: str) -> int:
+    try:
+        return len((repo / rel).read_text(encoding="utf-8-sig", errors="replace").encode("utf-8"))
+    except OSError:
+        return 0
+
+
+def aider_slim_timeout(base: int) -> int:
+    """기존 타임아웃(base)과 경량 상한(기본 420초·ROGI_AIDER_SLIM_TIMEOUT) 중 작은 값."""
+    try:
+        cap = int(os.environ.get("ROGI_AIDER_SLIM_TIMEOUT", str(AIDER_SLIM_TIMEOUT)))
+    except ValueError:
+        cap = AIDER_SLIM_TIMEOUT
+    return max(30, min(base, cap))
+
+
+def aider_slim_prompt(instruction: str, title: str, repo_name: str) -> str:
+    """aider 에 주는 짧은 핵심 지침 — 지시 원문은 6,000자·200줄 이내로 앞부분만."""
+    body = (instruction or "").strip()
+    lines = body.splitlines()
+    cut = len(body) > AIDER_SLIM_PROMPT_CHARS or len(lines) > AIDER_SLIM_PROMPT_LINES
+    if len(lines) > AIDER_SLIM_PROMPT_LINES:
+        body = "\n".join(lines[:AIDER_SLIM_PROMPT_LINES])
+    if len(body) > AIDER_SLIM_PROMPT_CHARS:
+        body = body[:AIDER_SLIM_PROMPT_CHARS]
+    return (
+        "너는 Lab Studio 전산팀 프리랜서 개발자다. 아래 지시만 이 저장소에서 최소 변경으로 수행한다.\n"
+        f"[지시] {title}\n{body}\n"
+        + ("… (원문이 길어 앞부분만 — 핵심만 따른다)\n" if cut else "")
+        + "- 수정은 편집 파일에만 한다. --read 참조 파일은 읽기 전용이므로 고치지 않는다.\n"
+        "- 지시에 필요한 최소 변경만. 파일 삭제·대규모 리팩터링·새 의존성 금지.\n"
+        "- .env·비밀값·토큰·로그·state·node_modules·.git·backup 은 건드리지 않는다.\n"
+        "- git 명령 금지. 고친 뒤 py_compile / node --check / json.loads 로 확인한다.\n"
+        f"- 작업 디렉토리는 이 저장소({repo_name}) 하나다.\n"
+    )
+
+
+def aider_slim_plan(repo: Path, picked: list[str], text_it: str, files: list[str]) -> dict:
+    """경량 파일 계획 — 편집은 picked[0](대상 1개), 나머지는 읽기 전용 참조 최대 2개.
+
+    합계가 AIDER_SLIM_CONTEXT_BYTES 를 넘는 참조는 빼고, 대상 혼자 넘으면 건넌다.
+    신규 파일 힌트(대상이 아직 없음)는 0 bytes 로 통과한다 — 직후 빈 파일 선배치 후 편집된다.
+    돌려주는 값: {"ok": True, "editable": [..], "read": [..], "bytes": N} | {"ok": False, "note": 사유}
+    """
+    editable = picked[:1]   # picked[0] = [대상 파일] 힌트(_run_aider_once 가 맨 앞으로 옮긴다)
+    if not editable:
+        return {"ok": False, "note": "aider 에 넘길 파일을 찾지 못했습니다"}
+    target = editable[0]
+    rest = [rel for rel in picked[1:] if rel != target and (repo / rel).exists()]  # 없는 참조는 버린다
+    ui = [rel for rel in ("index.html", "js/main.js", "js/core.js") if rel in files and rel != target]
+    if Path(target).suffix.lower() in AIDER_SLIM_UI_EXTS:
+        rest = ui + [rel for rel in rest if rel not in ui]
+    else:  # cody 자동 추가분(화면 입구)은 UI 대상도 아니고 지시에 언급도 없으면 뺀다
+        rest = [rel for rel in rest if rel not in ui or rel in text_it]
+    used = aider_text_bytes(repo, target)
+    if used > AIDER_SLIM_CONTEXT_BYTES:
+        return {"ok": False, "note": f"컨텍스트 과다 — {target} 혼자 {used} bytes(상한 {AIDER_SLIM_CONTEXT_BYTES} bytes), aider 건너뜀"}
+    read: list[str] = []
+    for rel in rest:
+        if len(read) >= AIDER_SLIM_READ_MAX:
+            break
+        n = aider_text_bytes(repo, rel)
+        if used + n > AIDER_SLIM_CONTEXT_BYTES:
+            continue
+        read.append(rel)
+        used += n
+    return {"ok": True, "editable": editable, "read": read, "bytes": used}
+
+
+def aider_argv(exe: str, model: str, message: str, editable: list[str], read: list[str], slim: bool) -> list[str]:
+    """aider 실행 인자 — 경량 경로면 repo map 을 끄고(--map-tokens 0) 참조는 --read 로 분리한다."""
+    argv = [exe, "--yes", "--no-auto-commits", "--analytics-disable", "--no-check-update",
+            "--no-show-model-warnings", "--no-gitignore", "--model", model, "--message", message]
+    if slim:
+        argv += ["--map-tokens", "0"]
+        for rel in read:
+            argv += ["--read", rel]
+    return argv + editable
+
 
 def _cleanup_aider_artifacts(repo: Path) -> None:
     for name in (".aider.chat.history.md", ".aider.input.history", ".aider.analytics.log"):
@@ -2013,7 +2111,17 @@ def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
     if not picked:
         result["note"] = "aider 에 넘길 파일을 찾지 못했습니다"
         return result
+    slim = aider_slim_on()
+    read_files: list[str] = []
     timeout = int(os.environ.get("ROGI_FREELANCE_TIMEOUT", "600"))
+    if slim:
+        plan = aider_slim_plan(repo, picked, (instruction or "") + " " + (title or ""), files)
+        if not plan.get("ok"):
+            result["note"] = plan.get("note") or "aider 경량 경로 건너뜀"
+            log("WARN", f"aider 경량 경로 건너뜀 {repo_name} — {result['note']}")
+            return result
+        picked, read_files = plan["editable"], plan["read"]
+        timeout = aider_slim_timeout(timeout)
     before = worktree_paths(repo)
     preplaced = ""
     if (hint_rel and hint.get("kind") == "new" and hint_rel not in before
@@ -2026,13 +2134,17 @@ def _run_aider_once(repo: Path, repo_name: str, instruction: str, title: str,
         except OSError as error:
             log("WARN", f"신규 파일 선배치 실패 {hint_rel}: {str(error)[:120]}")
             preplaced = ""
-    argv = [exe, "--yes", "--no-auto-commits", "--analytics-disable", "--no-check-update",
-            "--no-show-model-warnings", "--no-gitignore", "--model", model,
-            "--message", freelance_prompt(instruction, title, repo_name), *picked]
+    message = (aider_slim_prompt(instruction, title, repo_name) if slim
+               else freelance_prompt(instruction, title, repo_name))
+    argv = aider_argv(exe, model, message, picked, read_files, slim)
     env = _cli_engine_env()
     env["OPENROUTER_API_KEY"] = key
     env["PYTHONIOENCODING"] = "utf-8"
-    log("INFO", f"프리랜서(aider) 실행 — {repo_name} · {model} · 파일 {len(picked)}개 (timeout {timeout}s)")
+    if slim:
+        log("INFO", f"프리랜서(aider) 실행 — {repo_name} · {model} · 경량 편집 1개 + 참조 {len(read_files)}개 "
+                    f"(timeout {timeout}s · 컨텍스트 {plan['bytes']} bytes · 지시 {len(message)}자)")
+    else:
+        log("INFO", f"프리랜서(aider) 실행 — {repo_name} · {model} · 파일 {len(picked)}개 (timeout {timeout}s)")
     rc, out_b, err_b, terr = _run_tree(argv, str(repo), timeout, env)
     if terr == "timeout":
         result["note"] = f"aider 시간 초과({timeout}s)"
@@ -2602,11 +2714,12 @@ def schedule_newfile_retry(db, task, member: str, repo_name: str, state: dict,
     entry = table.get(task_id) if isinstance(table.get(task_id), dict) else {}
     tries = int(entry.get("tries") or 0) + (1 if failed else 0)
     if tries <= NEWFILE_MAX_RETRIES:
-        next_at = ((datetime.now(timezone.utc) + timedelta(seconds=NEWFILE_RETRY_DELAY))
+        delay = AIDER_SLIM_FAIL_COOLDOWN if aider_slim_on() else NEWFILE_RETRY_DELAY
+        next_at = ((datetime.now(timezone.utc) + timedelta(seconds=delay))
                    .isoformat(timespec="seconds").replace("+00:00", "Z"))
         table[task_id] = {"tries": tries, "next_at": next_at, "at": now_iso(), "hint": hint_rel}
         set_status(db, task_id, "pending",
-                   {"reason": f"new-file aider 재시도 예약 {tries}/{NEWFILE_MAX_RETRIES} — {NEWFILE_RETRY_DELAY}초 뒤 다시: {why[:160]}",
+                   {"reason": f"new-file aider 재시도 예약 {tries}/{NEWFILE_MAX_RETRIES} — {delay}초 뒤 다시: {why[:160]}",
                     "hint": hint_rel, "repo": repo_name},
                    from_status="in_progress", agent_key=member)
         touch_agent(db, "working", f"신규 파일 aider 재시도 대기 {tries}/{NEWFILE_MAX_RETRIES}", agent_key=member)
@@ -2913,7 +3026,8 @@ def run_task(db, task: dict, dry_run: bool, state: dict) -> str:
     #    무료 모델에서 재시도하며 시간 끌지 말고 **즉시 프리랜서로 직행**한다.
     #    (OPENROUTER_API_KEY 가 .env 에 있을 때만)
     fr_can_run = (freelance_ready() and engine_available(state, "freelance")
-                  and not _recently_failed_freelance(state, task_id))
+                  and not _recently_failed_freelance(
+                      state, task_id, AIDER_SLIM_FAIL_COOLDOWN if aider_slim_on() else 300))
     if fr_can_run:
         stopped = stopped_or_none(db, task_id)
         if stopped:
