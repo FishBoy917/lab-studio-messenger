@@ -291,7 +291,7 @@ def job_from_slot(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     "pre_images", "mandatory_line", "extra_hint",
                     "hook", "price", "cabinet_page_id", "shorts_type", "cabinet", "commerce_mode",
                     "sourcing_evidence", "margin_rate", "cabinet_used_at", "cabinet_edit_retry",
-                    "muse_prepared", "news_issue", "news_infographic", "news_source_name",
+                    "muse_prepared", "cardnews_prepared", "news_issue", "news_infographic", "news_source_name",
                     "news_source_date", "article_url", "meeting"):
             if d.get(key) not in (None, "", []):
                 extra[key] = d.get(key)
@@ -596,6 +596,16 @@ def _news_compose_blocked(job: dict, where: str = "") -> dict:
                         "items": {}, "fatal_defects": ["muse_script_invalid"], "model": "precheck:muse_script_invalid", "duration_probe": 0},
             "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
             "title": str(job.get("topic") or "")[:120]}
+
+
+def _gakkeum_cardnews_blocked(job: dict, conf: dict) -> dict | None:
+    """2026-12-24 N3 — 오늘의 한 장 카드뉴스 잡(cardnews_prepared)은 뮤즈 대본만.
+    CN-6(_cardnews_muse_script) 적용 전에는 compose_script(서버 대본)로 새지 않도록 여기서 deterministic 차단(muse_script_invalid). CN-6 적용 후엔 None."""
+    if str((conf or {}).get("key") or "") != "gakkeum" or not (job or {}).get("cardnews_prepared"):
+        return None
+    if "_cardnews_muse_script" in globals():
+        return None                                     # CN-6 적용 후 — CN-6 elif 분기가 처리
+    return _news_compose_blocked(job, "gakkeum_no_cn")
 
 
 CONCRETE_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:원|만원|천원|억원|%|퍼센트|개월|일|년|세|명|회|시간|분|개)")
@@ -1039,14 +1049,14 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         _lh_min = int(round(float(conf["min_s"]) * _char_rate(conf)))
         _lh_max = int(round(float(conf["max_s"]) * _char_rate(conf)))
         prompt += ("\n[등대지기 대본·이미지 기준 — 필수]\n"
-                   "- 문장은 다정한 해요체·짧은 단문으로 쓴다('~입니다/~합니다' 공고문체·반말·과장 광고 톤 금지). 한 화면 2줄 이하, 자막 한 줄 15~20자.\n"
+                   "- 문장은 다정한 해요체·짧은 단문으로 쓴다('~입니다/~합니다' 공고문체·반말·과장 광고 톤 금지). 한 화면 2줄 이하, 자막 한 줄 16자 이하.\n"
                    "- 주변 안내 문구를 흐름 중간에 2~3회 넣는다(예: \"주변 어르신께 꼭 알려 주세요\", \"부모님 댁도 챙겨 보세요\").\n"
-                   "- 첫 장면에는 숫자 3개 이상을 화면에 노출하고 첫 음성이 그중 하나를 말한다(첫 2초 숫자 훅). 마지막 장면 마지막 2초에 질문과 구독 안내.\n"
+                   "- 첫 3초는 시청자 상황·손익을 찌르는 손익 훅 1문장(통계·제목형 금지)으로 열고, 첫 장면에 핵심 숫자 1개를 넣는다. 영상 전체 서로 다른 숫자는 2개까지(날짜·기간 제외). ③ 장면에 \"오늘 내가 뭘 확인하면 되나\" 실익·행동 1줄(자막에 보이게). 마지막 장면 질문·구독.\n"
                    "- 경제 주제는 전문 금융·정책 용어 대신 시니어 눈높이의 쉬운 생활 단어로 풀어 쓴다. 의료 진단·치료 지시, 투자 추천 금지.\n"
                    "- 이미지 구성: [앞: 인물 이미지] → [중간: 공식 이미지·자료] → [마지막: 인물 이미지]. 첫·마지막 장면의 image_prompt 는 50~70대 한국 시니어 인물이 나오는 실사 사진(일상 장면)으로, 중간 장면은 공식 자료·제도 설명에 맞는 실사·자료 이미지로 써라. 실제 정치인·연예인 등 실존 인물의 사진은 쓰지 마라.\n"
                    "- 기사·공식 발표 본문에 명시된 숫자 외의 수치·금액·대상은 지어내지 마라.\n"
-                   + f"- 분량(필수): 이 채널은 허용 길이가 {conf['min_s']}~{conf['max_s']}초로 길다. 장면은 6~8개(8개 초과 금지)로 쓰고 각 장면 tts 는 30~50자. "
-                   + f"전체 tts 글자 수(공백 제외)를 {_lh_min}~{_lh_max}자(목표 {_lh_tgt}자)로 맞춰라 — 위 공통 조건의 '장면 3~5개·tts 40자 이내'보다 이 분량 기준이 우선한다. "
+                   + f"- 분량(필수): 이 채널의 허용 길이는 {conf['min_s']}~{conf['max_s']}초다. 장면은 5~6개(6개 초과 금지)로 쓰고 각 장면 tts 는 28~36자. "
+                   + f"전체 tts 글자 수(공백 제외)를 {_lh_min}~{_lh_max}자(목표 {_lh_tgt}자)로 맞춰라 — 자동 계산 목표 글자수(이 범위)가 위 공통 조건의 '장면 3~5개·tts 40자 이내'와 이 가이드보다 우선한다. "
                    + f"전체가 {_lh_min}자보다 짧으면 {conf['min_s']}초에 못 미쳐 영상이 폐기된다.\n")
     elif not english and _ck_kr == "vector":
         prompt += ("\n[벡터 라이더 랩 대본·이미지 기준 — 필수]\n"
@@ -1381,6 +1391,40 @@ QM_FRAME_BLOCK = (
 )
 
 
+# 2026-12-24 N3 — 뉴스 2채널 QM ㉑~㉓(3초 훅·숫자 상한·실익·행동 1줄) — news_issue 한정
+NEWS_QM_KEYS = ("item21_news_hook", "item22_number_cap", "item23_action_line")
+QM_NEWS_BLOCK = (
+    "\n[뉴스 대본 계약 검수 — ㉑~㉓ · 위 [판정 규칙]의 ①~⑪(＋⑱~⑳) 에 더해 ㉑~㉓ 도 모두 pass 여야 overall=\"pass\" 이며, "
+    "아래 키를 items 객체 안에 추가해 판정하세요] — ② 길이 판정은 코드가 ffprobe 로 잰 실측값이 우선한다(마크 ②는 참고).\n"
+    "㉑ 첫 3초 훅(news_hook): 첫 3초(첫 문장)에 시청자 상황·손익을 찌르는 1문장이 자막·음성에 있는가? "
+    "등대지기 = 통계·제목형 첫 문장(\"…가 79% 늘었습니다\") 금지, 첫 장면에 핵심 숫자 1개 포함 / "
+    "벡터 = 현장 불편·문제 1문장(기사 요약·헤드라인 금지). 없으면 fail.\n"
+    "㉒ 숫자 상한(number_cap): 영상 전체(title + 장면 text·tts + card_facts)에서 서로 다른 숫자가 2개 이하인가? "
+    "날짜·기간 표현(YYYY-MM-DD · N년/YYYY년 · M월 단독/M월 D일 · N일 · N개월/N주)은 세지 않는다 · 한글 수사(한 푼·두 분) 제외 · "
+    "카드 하단 출처 표기(출처: 언론사 · 날짜) 제외. 3개 이상이면 fail(코드 N6a 가 같은 규칙으로 먼저 거른다 — 통과분만 렌더됨).\n"
+    "㉓ 실익·행동 1줄(action_line): 등대지기 = \"오늘 뭘 확인하면 되나\" 실익·행동 1줄이 ③(셋째) 장면 자막(text)에 있는가 / "
+    "벡터 = 실전 대응·꿀팁 1줄이 3장면이면 ③(마지막 장면) text 첫 줄, 4장면이면 ③ text 첫 줄에 있는가. 없으면 fail.\n"
+    "출력 JSON 의 items 안에 추가할 키: \"item21_news_hook\":{\"pass\":true,\"evidence\":\"..\"}, "
+    "\"item22_number_cap\":{\"pass\":true,\"evidence\":\"..\"}, \"item23_action_line\":{\"pass\":true,\"evidence\":\"..\"}\n"
+)
+
+
+def _news_verdict_backstop(verdict: dict) -> dict:
+    """2026-12-24 N3 — 뉴스 2채널 ㉑~㉓ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail) + 사유(fatal_defects)."""
+    if not isinstance(verdict, dict):
+        return verdict
+    items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
+    missing = [k for k in NEWS_QM_KEYS if not (isinstance(items.get(k), dict) and items[k].get("pass") is True)]
+    if missing:
+        verdict["overall"] = "fail"
+        fatal = _fatal_list(verdict)
+        for k in missing:
+            if k not in fatal:
+                fatal.append(k)
+        verdict["fatal_defects"] = fatal
+    return verdict
+
+
 def _fatal_list(verdict: dict) -> list:
     """fatal_defects 정규화 — 문자열이면 통째로 1개, 리스트면 문자열 12개까지, 그 밖은 빈 목록."""
     f = (verdict or {}).get("fatal_defects") if isinstance(verdict, dict) else None
@@ -1535,6 +1579,8 @@ def _audit_prompt(job: dict, conf: dict, script: dict, images_meta: list) -> str
                    "④ 장면 표의 '기대 이미지'가 아니라 실제 장면 이미지와 대본 내용이 같은 상품을 말하는지만 확인하라. "
                    "⑤ 장면 사진은 상품 전체가 잘리지 않도록 비율 유지 축소(pad_full)한 상품이 흐린 배경·여백 위 중앙에 통째로 배치된 구성이다. 상품 일부가 잘렸거나 확대 크롭된 경우에만 ⑩ fail 로 판단하라.\n")
     prompt += QM_FRAME_BLOCK          # 2026-12-24 FT — 마크 QM ⑱~⑳ (깨진 글자·잘림/겹침·옵션 일치)
+    if job.get("news_issue"):
+        prompt += QM_NEWS_BLOCK       # 2026-12-24 N3 — 뉴스 2채널 QM ㉑~㉓ (news_issue 한정)
     return prompt
 
 
@@ -1613,6 +1659,8 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
             if _comma_conf(conf):
                 verdict = _comma_verdict_backstop(verdict, conf)
             verdict = _frame_verdict_backstop(verdict)          # 2026-12-24 FT — ⑱~⑳ 백스톱(누락·fail → 자동 반려)
+            if job.get("news_issue"):
+                verdict = _news_verdict_backstop(verdict)       # 2026-12-24 N3 — 뉴스 2채널 ㉑~㉓ 백스톱
             verdict["summary"] = str(verdict.get("summary") or "")[:600]
             verdict["model"] = model
             verdict["duration_probe"] = round(duration or 0, 2)
@@ -1925,7 +1973,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     # ---- 제작회의 게이트 (2026-12-19, 대표님 지시 #56661) — 렌더·대본·이미지 소싱 전에 차단 ----
     # 2026-12-24 N7 — 뉴스 인계는 1차 제작회의 통과 기록(job["meeting"])을 그대로 써서 2차 회의를 생략한다.
-    if meeting is None and job.get("news_issue") and isinstance(job.get("meeting"), dict) and job["meeting"].get("result") == "pass":
+    if meeting is None and (job.get("news_issue") or str(conf.get("key") or "") == "gakkeum") and isinstance(job.get("meeting"), dict) and job["meeting"].get("result") == "pass":
         meeting = job["meeting"]
     if meeting is None and not bypass_meeting and int(revision_round or 0) == 0:
         try:
@@ -2004,6 +2052,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         job["guidance_version"] = int((_ga or {}).get("version") or 0)
         if _g:
             extra_hint = ((extra_hint + " / ") if extra_hint else "") + _g
+    _gkb = _gakkeum_cardnews_blocked(job, conf)
+    if _gkb is not None:
+        return {**_gkb, "channel": conf["key"], "topic": topic}
     if job.get("news_issue"):
         # 2026-12-24 N7 — 뉴스는 뮤즈 대본만(script_src="muse"). compose_script(서버 대체 대본) 호출 금지.
         script, script_src = _news_muse_script(job, job.get("muse_prepared") or {}), "muse"
@@ -2251,6 +2302,14 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         thumb_url = _fut_thumb.result()
 
     verdict = audit_video(mp4, job, conf, script, duration)
+    if job.get("news_issue") and not (float(conf["min_s"]) <= float(duration or 0) <= float(conf["max_s"])):
+        # 2026-12-24 N3(G6) — 뉴스 2채널 길이 판정은 ffprobe 실측이 우선: 범위 밖이면 마크 판정과 무관하게 반려
+        verdict["overall"] = "fail"
+        _dfatal = _fatal_list(verdict)
+        _dtag = f"item2_duration_code:{float(duration or 0):.2f}s"
+        if _dtag not in _dfatal:
+            _dfatal.append(_dtag)
+        verdict["fatal_defects"] = _dfatal
     log("INFO", f"마크 검수 {video_id[:8]} → {verdict.get('overall')} ({verdict.get('model')})")
 
     title = (script.get("title") or topic)[:120]
