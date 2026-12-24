@@ -36,6 +36,9 @@ POLL_SECONDS = max(5, int(os.environ.get("ROUTINE_POLL", "20") or 20))
 # 2026-12-22: 루틴 일시 중지는 mw_mode(전산팀 활성 개발 의뢰 건수 기반 자동 개발/운영 모드)가 판단한다.
 #   개발 모드 진입 = 활성 개발 의뢰 ≥1 · 운영 복귀 = 0건 180초 유지 · 수동 고정 = MODE_OVERRIDE=dev|prod
 #   런타임 플래그(mw_mode.routines_paused())라 워커 재기동 없이 즉시 토글된다.
+# 2026-12-24 DS(대표님): 개발 모드에서도 가벼운 배치는 계속 돈다 — 멈추는 건 MP4 제작(렌더링)뿐.
+#   재기동 때 중간에 잘리거나 파일이 꼬일 수 있는 제작 슬롯(PRODUCE_HANDLER_NAMES = produce·shop23)만
+#   tick 안에서 건너뛰고, 승인 업로드·고정댓글·홍보/SNS·댓글봇·일상 루틴·캐비넷 출고는 그대로 실행한다.
 RETRY_MINUTES = max(1, int(os.environ.get("ROUTINE_RETRY_MIN", "5") or 5))
 MAX_TRIES = max(1, int(os.environ.get("ROUTINE_MAX_TRIES", "3") or 3))
 DEADLINE_MIN = int(os.environ.get("ROUTINE_DEADLINE_MIN", str(22 * 60 + 30)) or (22 * 60 + 30))
@@ -543,12 +546,15 @@ def tick(db: DB, now: datetime | None = None) -> int:
     runs = {row["slot_key"]: row for row in _rows(db, RUNS_SQL.format(date=lit(run_date)))}
     plans_by_key = {p.get("slot_key") or "": p for p in plans}
     ran = 0
+    paused = mw_mode.routines_paused()   # 2026-12-24 DS: 개발 모드여도 tick 은 계속 돈다 — 아래 제작 슬롯만 건너뛴다
 
     for plan in plans:
         slot_key = plan.get("slot_key") or ""
         try:
             if weekday not in _weekdays(plan.get("weekdays")):
                 continue
+            if paused and _is_produce_slot(plan):
+                continue          # 2026-12-24 DS: 개발 모드 — MP4 제작(렌더) 슬롯만 보류(기록·missed·알림 없음, 복귀 뒤 정상 실행)
             once = str(plan.get("once_date") or "").strip()[:10]
             if once and once != run_date:
                 continue          # 일회성(once_date) 슬롯 — 그 날에만 실행한다
@@ -651,14 +657,18 @@ def tick(db: DB, now: datetime | None = None) -> int:
 
 def _deadline_sweep(db: DB, plans: list, runs: dict, now: datetime, minute: int,
                     weekday: int, run_date: str) -> None:
-    """22:30 이 되어도 오늘 끝내지 못한 슬롯이 있으면 메신저에 경고한다(슬롯당 1회)."""
+    """22:30 이 되어도 오늘 끝내지 못한 슬롯이 있으면 메신저에 경고한다(슬롯당 1회).
+    2026-12-24 DS: 개발 모드에서 보류한 MP4 제작 슬롯은 '미완료' 경고 대상에서 뺀다."""
     if minute < DEADLINE_MIN:
         return
+    paused = mw_mode.routines_paused()
     pending = []
     for plan in plans:
         slot_key = plan.get("slot_key") or ""
         if weekday not in _weekdays(plan.get("weekdays")):
             continue
+        if paused and _is_produce_slot(plan):
+            continue          # 2026-12-24 DS: 개발 모드 제작 보류 슬롯은 미완료 경고 안 함
         if bool((plan.get("detail") or {}).get("no_deadline_alert")):
             continue  # 2026-12-21: 22:30 심야 볼륨 자동 전환 슬롯은 마감 미완료 경고 대상에서 제외
         row = runs.get(slot_key)
@@ -696,11 +706,12 @@ def _deadline_sweep(db: DB, plans: list, runs: dict, now: datetime, minute: int,
 def _loop(db: DB) -> None:
     log("INFO", f"공통 루틴 러너 시작 — {POLL_SECONDS}s 간격 · 재시도 {RETRY_MINUTES}분/{MAX_TRIES}회 · 마감 {_hhmm(DEADLINE_MIN)}")
     while True:
-        if not mw_mode.routines_paused():   # 2026-12-22: 개발 모드(활성 개발 의뢰 ≥1)면 루틴 일시 중지
-            try:
-                tick(db)
-            except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
-                log("ERROR", f"루틴 러너 오류: {str(error)[:200]}")
+        # 2026-12-24 DS: 개발 모드에서도 tick 은 매번 돈다 — 멈추는 건 tick 안의 MP4 제작(produce·shop23) 슬롯뿐이고,
+        #   승인 업로드·고정댓글·홍보/SNS·댓글봇·일상 루틴·캐비넷 출고는 계속 실행된다.
+        try:
+            tick(db)
+        except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
+            log("ERROR", f"루틴 러너 오류: {str(error)[:200]}")
         time.sleep(POLL_SECONDS)
 
 
@@ -708,14 +719,14 @@ EMERGENCY_SOURCE_POLL_SECONDS = max(5, int(os.environ.get("EMERGENCY_SOURCE_POLL
 
 
 def _emergency_loop(db: DB) -> None:
-    """긴급·추가 편성(detail.emergency) 슬롯이 등록되면 start_min 을 기다리지 않고 즉시 1차 소싱한다."""
+    """긴급·추가 편성(detail.emergency) 슬롯이 등록되면 start_min 을 기다리지 않고 캐비넷 출고만 배정한다.
+    2026-12-24 DS: 자체 소싱 제거 — 쇼핑 2채널·CABINET_MODE 의 뮤즈 캐비넷 출고 배정만 남는다(가벼워서 개발 모드에서도 계속 돈다)."""
     from mw_emergency_source import source_pending_emergency
     while True:
-        if not mw_mode.routines_paused():   # 2026-12-22: 개발 모드면 긴급 편성 자동 소싱도 일시 중지
-            try:
-                source_pending_emergency(db)
-            except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
-                log("WARN", f"긴급 편성 소싱 루프 오류: {str(error)[:160]}")
+        try:
+            source_pending_emergency(db)
+        except Exception as error:  # noqa: BLE001 - 루프는 절대 죽지 않는다
+            log("WARN", f"긴급 편성 캐비넷 배정 루프 오류: {str(error)[:160]}")
         time.sleep(EMERGENCY_SOURCE_POLL_SECONDS)
 
 
