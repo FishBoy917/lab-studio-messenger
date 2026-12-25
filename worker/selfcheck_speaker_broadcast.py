@@ -27,6 +27,10 @@ KST = timezone(timedelta(hours=9))
 checks = []
 _orig_wifi_state = SB.wifi_presence_state
 SB.wifi_presence_state = lambda *a, **k: None   # 기본 비활성 — 기존 시험은 SmartThings 단독 동작 그대로(서버 .env 와 무관)
+# 2026-12-25 WF-3: lab_ops(워커 자식 프로세스)로 돌면 재기동 때 load_env 가 올린 WIFI_PRESENCE_MAC·IP 가
+#   물려와 '.env 파일 없음 → 환경변수 폴백' 시험이 오탐 실패한다(206/207) — Wi-Fi 시험 전에 환경변수에서 비운다.
+for _wf_env_key in ("WIFI_PRESENCE_MAC", "WIFI_PRESENCE_IP"):
+    os.environ.pop(_wf_env_key, None)
 
 
 def check(name, ok, detail=""):
