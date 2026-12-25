@@ -373,17 +373,20 @@ check("gakkeum: 금액 '150원' 은 금지어 '0원' 오탐 아님 → ok", v ==
 bad0 = json.loads(GAKKEUM_EXAMPLE); bad0["tts"][0] = "배송비 0원 이벤트가 시작됐어요."
 v, out = M.validate_and_fix(bad0, {"key": "gakkeum"}, None, _gk_handoff())
 check("gakkeum: 단독 '0원' 금지어 → skip", v == "skip" and "금지어" in str(out), str(out)[:60])
-# 2026-12-24 N3(v1.2) — 정렬 규격(표지 sub ≤26 · 불릿 정확히 2줄 · 저장 정확히 1개 · cta ≤20자 · sources name+date)
+# 2026-12-24 N3(v1.2) — 정렬 규격(표지 sub ≤26 · 불릿 정확히 2줄 · 구독 정확히 1개 · cta ≤20자 · sources name+date)
 bad = json.loads(GAKKEUM_EXAMPLE); bad["cover"]["sub"] = "가" * 27
 v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
 check("gakkeum(정렬): 표지 부제 26자 초과 → skip", v == "skip" and "부제" in str(out), str(out)[:60])
 bad = json.loads(GAKKEUM_EXAMPLE); bad["cards"][0]["lines"] = bad["cards"][0]["lines"] + ["셋째 줄"]
 v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
 check("gakkeum(정렬): 불릿 3줄 → skip(정확히 2줄)", v == "skip" and "2줄" in str(out), str(out)[:60])
-bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "저장하고 저장해 두세요"
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "구독하고 구독해 두세요"
 v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
-check("gakkeum(정렬): '저장' 2개 → skip", v == "skip" and "저장" in str(out), str(out)[:60])
-bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "다음에도 보려면 꼭 저장해 두세요 여러분"
+check("gakkeum(정렬): '구독' 2개 → skip", v == "skip" and "구독" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "저장하고 구독해 주세요"
+v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
+check("gakkeum(정렬): '저장' 섞임(구독 1개) → skip", v == "skip" and "저장" in str(out), str(out)[:60])
+bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"]["line"] = "다음에도 보려면 꼭 구독해 두세요 여러분"
 v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
 check("gakkeum(정렬): cta 20자 초과 → skip", v == "skip" and "마무리" in str(out), str(out)[:60])
 bad = json.loads(GAKKEUM_EXAMPLE); bad["sources"] = [{"name": "서울신문"}]
@@ -394,7 +397,7 @@ check("v5: 날짜 제외 정규식 적용 순서 — 긴 패턴(YYYY-MM-DD → M
       str(M._strip_date_period("2026-12-23 12월 31일 3개월 2주 2026년 1월 3일 99원")))
 bad = json.loads(GAKKEUM_EXAMPLE); bad["cta_sns"] = {"line": "다음에 또 보세요"}
 v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
-check("gakkeum: cta '저장' 없음 → skip", v == "skip" and "저장" in str(out), str(out)[:60])
+check("gakkeum: cta '구독' 없음 → skip", v == "skip" and "구독" in str(out), str(out)[:60])
 bad = json.loads(GAKKEUM_EXAMPLE); bad["sources"] = []
 v, out = M.validate_and_fix(bad, {"key": "gakkeum"}, None, _gk_handoff())
 check("gakkeum: sources 없음 → skip", v == "skip", str(out)[:60])
