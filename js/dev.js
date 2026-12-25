@@ -2,14 +2,34 @@
    dev.js — 💻 개발현황 탭 (dev-status.json 대장 + Supabase 실시간 합성)
    연결: data.js(refreshAll→renderDev) · tabs.js(setTab('dev')) · dev-refresh → refreshAll
    ===================================================================== */
-import { $, state, statusLabels, onEl } from './core.js';
-import { refreshAll } from './data.js?v=65';
+import { $, state, statusLabels, onEl, supabase } from './core.js';
+import { refreshAll } from './data.js?v=66';
 
 /* ---------- 탭 4 — 💻 개발현황 (임시) ---------- */
 // 상태·제목은 Supabase tasks(담당 로기)에서 실시간으로 읽고, 구분·개발 목적·검수담당·진행율·기간과
 // tasks에 아직 안 들어간 과거 완료 이력은 ./dev-status.json 으로 보완한다.
 const DEV_SCOPE_CLASS = { "전체": "s-all", "부서": "s-dept", "개인": "s-personal" };
 const DEV_STATUS_RANK = { completed: 0, in_progress: 1, pending: 2, on_hold: 3, rejected: 4 };
+
+// 2026-12-25 Egress: tasks 목록(refreshAll)에서 description 을 뺐다 — 이 화면이 실제로 보일 때만,
+// 아직 안 읽은 행의 description 만 id 묶음 1회로 읽어 둔다(세션 동안 캐시 · 실패해도 반복 조회하지 않는다).
+const DEV_DESC = new Map();
+let devDescBusy = false;
+
+async function loadDevDescriptions(ids) {
+  const need = ids.filter((id) => id && !DEV_DESC.has(id));
+  if (!need.length || devDescBusy) return;
+  devDescBusy = true;
+  try {
+    const { data, error } = await supabase.from("tasks").select("id,description").in("id", need);
+    const map = new Map(((!error && Array.isArray(data)) ? data : []).map((r) => [r.id, r.description ?? ""]));
+    for (const id of need) DEV_DESC.set(id, map.get(id) ?? "");
+  } catch (e) {
+    for (const id of need) DEV_DESC.set(id, "");
+  }
+  devDescBusy = false;
+  renderDev();
+}
 
 async function loadDevMeta() {
   try {
@@ -55,9 +75,9 @@ function devRows() {
     const key = String(t.id ?? "").slice(0, 8);
     if (!devIsRogi(t) || seen.has(key)) continue;
     rows.push({
-      code: "NEW", name: t.title, scope: "부서", purpose: devFirstLine(t.description),
+      code: "NEW", name: t.title, scope: "부서", purpose: devFirstLine(DEV_DESC.get(t.id) ?? ""),
       reviewer: "루다", progress: 0, period: String(t.created_at ?? "").slice(0, 10),
-      task: key, dbStatus: t.status, order: 900 + rows.length
+      task: key, dbStatus: t.status, order: 900 + rows.length, _id: t.id
     });
   }
   for (const r of rows) {
@@ -84,6 +104,11 @@ export function renderDev() {
   const tbody = $("dev-rows");
   if (!tbody) return;
   const rows = devRows();
+  // description 은 목록 조회에서 뺐다 — 개발현황 탭이 실제로 보일 때만, 아직 안 읽은 행을 모아 한 번에 읽는다
+  if (state.tab === "dev") {
+    const need = rows.filter((r) => r.code === "NEW" && r._id && !DEV_DESC.has(r._id)).map((r) => r._id);
+    if (need.length) loadDevDescriptions(need);
+  }
   const counts = { all: rows.length, completed: 0, in_progress: 0, pending: 0, on_hold: 0, rejected: 0 };
   for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
   const wait = counts.pending + counts.on_hold;
