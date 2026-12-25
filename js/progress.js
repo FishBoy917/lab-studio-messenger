@@ -1,13 +1,18 @@
 /* =====================================================================
-   📋 progress.js — 관제실 「진행현황」 탭 — 소싱부터 인포크까지 9단계 진행 배지 (2026-12-25)
+   📋 progress.js — 관제실 「진행현황」 탭 — 쇼핑 2채널 9구간 진행 막대 (2026-12-25 · PH)
+   - 대상: 쇼핑 2채널(comma·commafinds)만. RPC 가 쇼핑 2채널만 돌려주고, 화면에서도 한 번 더 걸러
+     비쇼핑 4채널은 조회·표시하지 않는다.
    - 데이터: RPC get_pipeline_progress 1회 호출 — 최근 mp4_reviews 24건(폐기 제외) + pipeline_tracking(단계별 기록)을
      꼭 필요한 필드만 받아 온다(meta 전체를 내려받지 않는다).
-   - 단계(9): 1 소싱 → 2 입/출고 → 3 MP4 생성·검수 → 4 제휴 링크 → 5 유튜브 업로드 → 6 공개 → 7 홍보 → 8 자체 허브 → 9 인포크
-     비쇼핑 4채널은 4·8·9(제휴 링크·자체 허브·인포크)를 건너뛴 6단계로 보여 준다.
-   - 배지 5종: 완료 / 진행 중 / 대기 / 막힘 / 수동 — 단계를 누르면 그 자리 아래에 근거·사유를 펼친다.
+   - 일자 기준 필터 3단: 오늘(기본) · 최근 3일 · 최근 24건 — KST 하루 경계 기준.
+     '오늘 활동' = 생성·승인·업로드·공개·고정댓글·캐비넷 출고·단계 기록 시각 중 하나라도 오늘(KST 00:00~23:59)인 항목
+     (어제 만든 영상이 오늘 올라온 경우도 들어온다).
+   - 2단 구조: 위 = 상품 이름(+채널·날짜·완료 n/9) · 아래 = 가로 1줄 9구간 연결 막대
+     (① 소싱 → ② 입/출고 → ③ MP4 생성·검수 → ④ 제휴 링크 → ⑤ 유튜브 업로드 → ⑥ 공개 → ⑦ 홍보 → ⑧ 자체 허브 → ⑨ 인포크).
+   - 막대 색 5종: 완료(초록) / 진행 중(파랑) / 막힘(빨강) / 수동(노랑 점선) / 대기(회색 빈 막대) — 구간을 누르면 그 자리 아래에 근거·사유를 펼친다.
    - 실시간: Supabase Realtime(pipeline_tracking · mp4_reviews) → 바뀌면 다시 읽어 화면을 갱신.
             폴백으로 탭이 보일 때만 30초 주기 조회하고, 백그라운드 탭(document.hidden)은 조회하지 않는다.
-   연결: js/tabs.js(setTab('progress')→renderProgress) · index.html(#tab-progress) · sql/2026-12-25_0930_pipeline_progress.sql
+   연결: js/tabs.js(setTab('progress')→renderProgress) · index.html(#tab-progress) · sql/2026-12-25_1145_pipeline_progress_shop_only.sql
    ===================================================================== */
 import { $, supabase } from './core.js';
 
@@ -15,6 +20,8 @@ const LIMIT = 24;              // 최근 24건(폐기 제외) — RPC 가 1~60 �
 const POLL_MS = 30000;         // 폴백 주기 조회 — 탭이 보이고 화면이 앞일 때만
 const DEBOUNCE_MS = 700;       // 실시간 변경이 몰릴 때 묶음
 const MIN_GAP_MS = 5000;       // 자동 조회 최소 간격 — 같은 내용 반복 조회 방지
+const DAY_MS = 24 * 3600 * 1000;      // 하루(ms) — 일자 기준 필터 계산용
+const KST_OFF_MS = 9 * 3600 * 1000;   // KST(UTC+9) 고정 오프셋
 
 const CHANNEL_NAMES = {
   comma: '쉼표의자리', commafinds: '쉼표 직구템', lighthouse: '등대지기',
@@ -25,26 +32,32 @@ const PLATFORM_NAMES = { threads: '스레드', instagram: '인스타그램', you
 
 // 9단계 — shopOnly 는 쇼핑 2채널에만 있는 단계(비쇼핑은 건너뜀)
 const STEP_DEFS = [
-  { key: 'sourcing',  n: 1, label: '소싱',          shopOnly: false },
-  { key: 'inout',     n: 2, label: '입/출고',       shopOnly: false },
-  { key: 'mp4',       n: 3, label: 'MP4 생성·검수', shopOnly: false },
-  { key: 'affiliate', n: 4, label: '제휴 링크',     shopOnly: true },
-  { key: 'upload',    n: 5, label: '유튜브 업로드', shopOnly: false },
-  { key: 'publish',   n: 6, label: '공개',          shopOnly: false },
-  { key: 'promo',     n: 7, label: '홍보',          shopOnly: false },
-  { key: 'hub',       n: 8, label: '자체 허브',     shopOnly: true },
-  { key: 'inpock',    n: 9, label: '인포크',        shopOnly: true }
+  { key: 'sourcing',  n: 1, label: '소싱',          short: '소싱',   shopOnly: false },
+  { key: 'inout',     n: 2, label: '입/출고',       short: '입출고', shopOnly: false },
+  { key: 'mp4',       n: 3, label: 'MP4 생성·검수', short: 'MP4',    shopOnly: false },
+  { key: 'affiliate', n: 4, label: '제휴 링크',     short: '제휴',   shopOnly: true },
+  { key: 'upload',    n: 5, label: '유튜브 업로드', short: '업로드', shopOnly: false },
+  { key: 'publish',   n: 6, label: '공개',          short: '공개',   shopOnly: false },
+  { key: 'promo',     n: 7, label: '홍보',          short: '홍보',   shopOnly: false },
+  { key: 'hub',       n: 8, label: '자체 허브',     short: '허브',   shopOnly: true },
+  { key: 'inpock',    n: 9, label: '인포크',        short: '인포크', shopOnly: true }
 ];
 const STATE_LABEL = { done: '완료', doing: '진행 중', wait: '대기', blocked: '막힘', manual: '수동' };
 const STATE_ICON = { done: '✓', doing: '⏳', wait: '·', blocked: '⛔', manual: '✋' };
 
+// 상태 필터 4종 — 쇼핑 2채널만 보여 주므로 채널을 나누는 칩은 없다
 const FILTERS = [
   { key: 'all',     label: '전체' },
-  { key: 'shop',    label: '쇼핑 2채널' },
-  { key: 'news',    label: '뉴스·기타 4채널' },
   { key: 'doing',   label: '⏳ 진행 중' },
   { key: 'blocked', label: '⛔ 막힘' },
   { key: 'done',    label: '✅ 완료' }
+];
+
+// 일자 기준 필터 3단 — 오늘(기본) · 최근 3일(오늘·어제·그제) · 최근 24건(거르지 않음)
+const DATE_FILTERS = [
+  { key: 'today', label: '오늘' },
+  { key: 'd3',    label: '최근 3일' },
+  { key: 'r24',   label: '최근 24건' }
 ];
 
 // SNS 게시 기록의 결정 코드 → 쉬운 말 (내부 코드를 화면에 그대로 쓰지 않는다)
@@ -59,6 +72,7 @@ const pg = {
   items: [],
   generatedAt: '',
   filter: 'all',
+  dateFilter: 'today',   // 일자 기준 필터 — 'today'(기본) · 'd3' · 'r24'
   open: null,            // { id, key } — 펼쳐 둔 단계 상세
   loaded: false,
   loading: false,
@@ -89,6 +103,38 @@ function fmtTs(iso) { const p = kstParts(iso); return p ? (p2(p.m) + '-' + p2(p.
 function hm(iso) { const p = kstParts(iso); return p ? (p2(p.hh) + ':' + p2(p.mm)) : ''; }
 function trRows(it, stage) { return ((it && it.tracking) || []).filter((t) => t && t.stage === stage); }
 function trOne(it, stage) { return trRows(it, stage)[0] || null; }
+
+/* ---------- 일자 기준 필터 (KST 하루 경계) ---------- */
+// 그 시각이 속한 KST 날짜의 00:00(UTC ms)
+export function kstDayStartMs(ms) {
+  return Math.floor((ms + KST_OFF_MS) / DAY_MS) * DAY_MS - KST_OFF_MS;
+}
+
+// 항목이 '진행된' 시각 — 생성·승인·업로드·공개·고정댓글·캐비넷 출고 + 단계 기록(파이프라인 추적) 시각
+export function activityTimes(it) {
+  const out = [];
+  const add = (v) => {
+    if (v == null || v === '') return;
+    const t = (typeof v === 'number') ? v : Date.parse(String(v));
+    if (!isNaN(t)) out.push(t);
+  };
+  if (!it) return out;
+  add(it.created_at); add(it.reviewed_at); add(it.uploaded_at);
+  add(it.publish_at); add(it.pinned_at); add(it.pinned_due_at); add(it.cab_used_at);
+  for (const tr of (it.tracking || [])) { if (tr) { add(tr.at); add(tr.due); } }
+  return out;
+}
+
+// 오늘(KST 00:00~23:59) · 최근 3일(오늘·어제·그제) · 최근 24건(거르지 않음)
+export function passesDate(it, key, nowMs) {
+  if (key === 'r24') return true;
+  const times = activityTimes(it);
+  if (!times.length) return false;
+  const day0 = kstDayStartMs(nowMs);
+  const from = key === 'today' ? day0 : day0 - 2 * DAY_MS;
+  const to = day0 + DAY_MS;
+  return times.some((t) => t >= from && t < to);
+}
 
 function snsDecisionKo(txt) {
   const k = String(txt || '').trim();
@@ -337,89 +383,114 @@ function detailHtml(st) {
   return parts.join('');
 }
 
+// 9구간 연결 막대의 구간 1개 — 막대(색) + 짧은 단계명. 누르면 아래 상세가 펼쳐진다.
+function segHtml(s, openKey) {
+  const st = s.res.state;
+  const on = openKey === s.def.key;
+  const tip = s.def.n + ' ' + s.def.label + ' — ' + STATE_LABEL[st] + (s.res.note ? ': ' + s.res.note : '');
+  return '<button type="button" class="pg-seg st-' + esc(st) + (on ? ' open' : '') + '" data-pg-step="' + esc(s.def.key) + '"'
+    + ' aria-expanded="' + (on ? 'true' : 'false') + '" aria-label="' + esc(tip) + '" title="' + esc(tip) + '">'
+    + '<span class="pg-seg-bar" aria-hidden="true"><i class="pg-seg-ic">' + STATE_ICON[st] + '</i></span>'
+    + '<span class="pg-seg-lb" aria-hidden="true">' + esc(s.def.short || s.def.label) + '</span></button>';
+}
+
 function cardHtml(row) {
   const it = row.it, steps = row.steps, sum = row.sum;
   const openKey = (pg.open && pg.open.id === it.id) ? pg.open.key : '';
-  const chips = steps.map((s) => {
-    const st = s.res.state;
-    const on = openKey === s.def.key;
-    return '<button type="button" class="pg-step st-' + esc(st) + (on ? ' open' : '') + '" data-pg-step="' + esc(s.def.key) + '" aria-expanded="' + (on ? 'true' : 'false') + '"'
-      + ' title="' + esc(STATE_LABEL[st] + (s.res.note ? ' — ' + s.res.note : '')) + '">'
-      + '<i class="pg-step-n" aria-hidden="true">' + s.def.n + '</i>'
-      + '<span class="pg-step-ic" aria-hidden="true">' + STATE_ICON[st] + '</span>'
-      + '<span class="pg-step-lb">' + esc(s.def.label) + '</span></button>';
-  }).join('');
+  const segs = steps.map((s) => segHtml(s, openKey)).join('');
   const openStep = openKey ? steps.find((s) => s.def.key === openKey) : null;
   const detail = openStep ? '<div class="pg-detail">' + detailHtml(openStep) + '</div>' : '';
   const flag = sum.blocked
     ? '<span class="pg-flag st-blocked">⛔ 막힘 ' + sum.blocked + '</span>'
     : (sum.allDone ? '<span class="pg-flag st-done">✅ 완료</span>' : '<span class="pg-flag st-doing">⏳ 진행 중</span>');
+  const prog = '<span class="pg-prog" title="' + steps.length + '단계 중 완료 ' + row.doneN + '개">' + row.doneN + '/' + steps.length + '</span>';
   return '<article class="pg-card" data-pg-id="' + esc(it.id) + '">'
     + '<div class="pg-head"><span class="pg-ch">' + esc(CHANNEL_NAMES[it.channel] || it.channel) + '</span>'
-    + '<h3 class="pg-title">' + esc(it.title || '') + '</h3>' + flag + '</div>'
+    + '<h3 class="pg-title">' + esc(it.title || '') + '</h3>' + prog + flag + '</div>'
     + '<div class="pg-when">' + esc(whenLine(it)) + '</div>'
-    + '<div class="pg-steps" role="group" aria-label="' + steps.length + '단계 진행">' + chips + '</div>'
+    + '<div class="pg-steps" role="group" aria-label="' + steps.length + '단계 진행 막대">' + segs + '</div>'
     + detail + '</article>';
 }
 
 function passesFilter(row) {
-  const k = pg.filter, it = row.it, sum = row.sum;
-  if (k === 'shop') return SHOP_CHANNELS.has(it.channel);
-  if (k === 'news') return !SHOP_CHANNELS.has(it.channel);
+  const k = pg.filter, sum = row.sum;
   if (k === 'blocked') return sum.blocked > 0;
   if (k === 'done') return sum.allDone;
   if (k === 'doing') return sum.overall === 'doing';
   return true;
 }
 
-function countFor(all, key) {
-  if (key === 'all') return all.length;
-  if (key === 'shop') return all.filter((x) => SHOP_CHANNELS.has(x.it.channel)).length;
-  if (key === 'news') return all.filter((x) => !SHOP_CHANNELS.has(x.it.channel)).length;
-  if (key === 'blocked') return all.filter((x) => x.sum.blocked > 0).length;
-  if (key === 'done') return all.filter((x) => x.sum.allDone).length;
-  if (key === 'doing') return all.filter((x) => x.sum.overall === 'doing').length;
+function countFor(rows, key) {
+  if (key === 'all') return rows.length;
+  if (key === 'blocked') return rows.filter((x) => x.sum.blocked > 0).length;
+  if (key === 'done') return rows.filter((x) => x.sum.allDone).length;
+  if (key === 'doing') return rows.filter((x) => x.sum.overall === 'doing').length;
   return 0;
 }
 
-function paintSummary(all) {
+// 일자 기준 단추의 숫자 — 그 기간에 활동한 쇼핑 콘텐츠 수(최근 24건은 거르지 않은 전체)
+function dateCount(all, key, nowMs) {
+  if (key === 'r24') return all.length;
+  return all.filter((row) => passesDate(row.it, key, nowMs)).length;
+}
+
+function paintDate(all, nowMs) {
+  const box = $('pg-date');
+  if (!box) return;
+  box.innerHTML = '<span class="pg-date-label">일자 기준</span>' + DATE_FILTERS.map((f) => (
+    '<button type="button" class="pg-chip pg-date-btn' + (pg.dateFilter === f.key ? ' on' : '') + '" data-pg-date="' + esc(f.key) + '" aria-pressed="' + (pg.dateFilter === f.key ? 'true' : 'false') + '">'
+    + esc(f.label) + ' <b>' + dateCount(all, f.key, nowMs) + '</b></button>'
+  )).join('');
+}
+
+// 상태 필터 칩(숫자는 지금 일자 기준에 걸린 콘텐츠 안에서 센다)
+function paintSummary(rows) {
   const box = $('pg-summary');
   if (!box) return;
   box.innerHTML = FILTERS.map((f) => (
     '<button type="button" class="pg-chip' + (pg.filter === f.key ? ' on' : '') + '" data-pg-filter="' + esc(f.key) + '" aria-pressed="' + (pg.filter === f.key ? 'true' : 'false') + '">'
-    + esc(f.label) + ' <b>' + countFor(all, f.key) + '</b></button>'
+    + esc(f.label) + ' <b>' + countFor(rows, f.key) + '</b></button>'
   )).join('');
 }
 
-function paintList(all) {
+function paintList(rows, allCount) {
   const box = $('pg-list');
   if (!box) return;
-  const rows = all.filter(passesFilter);
-  if (!rows.length) {
-    box.innerHTML = '<div class="pg-empty">' + (all.length ? '이 조건에 맞는 콘텐츠가 없어요.' : '진행현황에 표시할 콘텐츠가 없어요.') + '</div>';
+  const shown = rows.filter(passesFilter);
+  if (!shown.length) {
+    let msg = '이 조건에 맞는 콘텐츠가 없어요.';
+    if (!allCount) msg = '진행현황에 표시할 콘텐츠가 없어요.';
+    else if (!rows.length && pg.dateFilter === 'today') msg = '오늘 활동한 쇼핑 콘텐츠가 없어요. 「최근 3일」이나 「최근 24건」을 눌러 더 볼 수 있어요.';
+    else if (!rows.length) msg = '최근 3일 동안 활동한 쇼핑 콘텐츠가 없어요. 「최근 24건」을 눌러 더 볼 수 있어요.';
+    box.innerHTML = '<div class="pg-empty">' + msg + '</div>';
     return;
   }
-  box.innerHTML = rows.map(cardHtml).join('');
+  box.innerHTML = shown.map(cardHtml).join('');
 }
 
 function paint() {
   const nowMs = Date.now();
-  const all = (pg.items || []).map((it) => {
+  // 쇼핑 2채널(comma·commafinds)만 — 비쇼핑 4채널은 조회·표시하지 않는다(RPC 도 쇼핑만 돌려준다 · 방어 한 겹)
+  const all = (pg.items || []).filter((it) => it && SHOP_CHANNELS.has(it.channel)).map((it) => {
     const steps = computeSteps(it, nowMs);
-    return { it, steps, sum: classify(steps) };
+    const doneN = steps.filter((s) => s.res.state === 'done').length;
+    return { it, steps, sum: classify(steps), doneN };
   });
-  paintSummary(all);
-  paintList(all);
+  const inDate = all.filter((row) => passesDate(row.it, pg.dateFilter, nowMs));
+  paintDate(all, nowMs);
+  paintSummary(inDate);
+  paintList(inDate, all.length);
   const meta = $('pg-meta');
   if (meta) {
     const t = pg.generatedAt ? fmtTs(pg.generatedAt) : fmtTs(new Date().toISOString());
-    meta.textContent = (pg.error ? '갱신 실패 — 이전 내용 · ' : '') + all.length + '건 · ' + t + ' 갱신';
+    const cnt = (pg.dateFilter === 'r24') ? (all.length + '건') : (inDate.length + '건 (쇼핑 전체 ' + all.length + '건)');
+    meta.textContent = (pg.error ? '갱신 실패 — 이전 내용 · ' : '') + cnt + ' · ' + t + ' 갱신';
   }
   const badge = $('tab-progress-badge');
   if (badge) {
-    const b = all.filter((x) => x.sum.blocked > 0).length;
+    const b = all.filter((x) => x.sum.blocked > 0).length;   // 배지 ⛔N 은 일자 필터와 무관하게 쇼핑 전체 기준
     badge.textContent = b ? (' ⛔' + b) : '';
-    badge.title = '진행현황 탭을 열 때 갱신 · 마지막 조회 기준 — 막힘이 있는 콘텐츠 ' + b + '건';
+    badge.title = '진행현황 탭을 열 때 갱신 · 마지막 조회 기준 — 막힘이 있는 쇼핑 콘텐츠 ' + b + '건';
   }
 }
 
@@ -454,7 +525,7 @@ export async function loadProgress(silent = false) {
     const { data, error } = await supabase.rpc('get_pipeline_progress', { p_limit: LIMIT });
     if (error) throw error;
     const payload = (data && typeof data === 'object') ? data : {};
-    pg.items = Array.isArray(payload.items) ? payload.items : [];
+    pg.items = Array.isArray(payload.items) ? payload.items.filter((it) => it && SHOP_CHANNELS.has(it.channel)) : [];
     pg.generatedAt = payload.generated_at || '';
     pg.error = '';
     pg.loaded = true;
@@ -530,6 +601,17 @@ function initProgress() {
       paint();
     });
   }
+  const dateBox = $('pg-date');
+  if (dateBox) {
+    dateBox.addEventListener('click', (e) => {
+      const btn = e.target.closest ? e.target.closest('[data-pg-date]') : null;
+      if (!btn) return;
+      const k = btn.dataset.pgDate;
+      if (!k || k === pg.dateFilter) return;    // 같은 단추를 다시 누르면 다시 그리지 않는다
+      pg.dateFilter = k;
+      paint();
+    });
+  }
   const ref = $('pg-refresh');
   if (ref) ref.addEventListener('click', () => { pg.lastLoad = 0; loadProgress(); });
   document.addEventListener('visibilitychange', () => {
@@ -569,6 +651,7 @@ export function stopProgress() {
   pg.dirty = false;
   pg.items = [];
   pg.open = null;
+  pg.dateFilter = 'today';
   paintLive();
 }
 
