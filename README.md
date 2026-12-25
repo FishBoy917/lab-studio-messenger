@@ -13,7 +13,7 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 | 탭 | 내용 |
 |---|---|
 | 🏢 사무실 | 상단 KPI 1줄(전체·대기·진행·종료·전달실패) + 좌측 직원 5명 카드(상태 점·최근 한마디, 누르면 그 직원 지시만) + 우측 실시간 메신저(지시 목록·대화·입력) |
-| 📊 채널 트래픽 | 유튜브 5채널(4채널+@눈깜빡) 조회·구독, 인포크·쿠팡·알리 제휴 실적 + **등록 상품 수**(제휴 3카드) + **SNS 활동**(인스타·스레드·유튜브 커뮤니티 누적 게시) (최신 스냅샷) + 상단 `📊 채널 운영 평가` 박스 |
+| 📊 채널 트래픽 | 유튜브 6채널 조회·구독, 쿠팡·알리 제휴 실적 + **등록 상품 수**(자체 허브 활성 상품 기준 · 제휴 2카드) + **SNS 활동**(인스타·스레드·유튜브 커뮤니티 누적 게시) (최신 스냅샷) + 상단 `📊 채널 운영 평가` 박스 |
 | 🏠 IoT 현황 | 생활모드·재실·실내 온습도, **원격 제어**(생활모드 5버튼 · ⚡ 기기 순차 제어 6종 · 멀티탭 구별 ON/OFF · 빅스비 볼륨/정지), 멀티탭 6개×구별 상태, 수경재배·보안·기기 응답 |
 
 ## 🌙 다크 모드 (2026-12-14)
@@ -26,32 +26,28 @@ Lab Studio 내부용 화면입니다. 대표 계정만 로그인하고, AI 직�
 
 ## 🛒 트래픽 탭의 제휴 상품 수 · SNS 활동 (2026-12-14)
 
-트래픽 탭 stat 카드가 4장에서 5장이 됐고, 제휴 3카드에는 **등록 상품 수**가, 맨 끝에는 **SNS 활동** 카드가 붙었습니다.
+2026-12-25 IP — 인포크(life.market) 폐기·자체 허브 단일화: 트래픽 탭의 인포크 카드를 없애고 제휴 2카드(쿠팡·알리) + **SNS 활동** 카드만 둡니다. 제휴 카드의 **등록 상품 수**는 자체 허브(`commerce_products`) 활성 상품 기준으로 `get_channel_counts()` 가 자동 집계합니다.
 
 | 카드 | 큰 숫자 | 보조 줄 | 하단 상품 수 |
 |---|---|---|---|
-| 인포크 | 방문 102회 | 클릭 0 | `상품 25개 (쿠팡 19 / 알리 6)` |
-| 쿠팡 파트너스 | 수익 0원 | 클릭 6 | `등록 19개` |
-| 알리 제휴 | 예상 $16.14 | 외부클릭 15 · note | `등록 6개` |
+| 쿠팡 파트너스 | 수익 0원 | 클릭 6 | `등록 23개` |
+| 알리 제휴 | 예상 $16.14 | 외부클릭 15 · note | `등록 10개` |
 | SNS 활동 | 누적 15건 | `인스타 2 · 스레드 2 · 유튜브 커뮤니티 11` | — |
 
-- **데이터 위치**: `public.channel_counts`(플랫폼 1행) — 30분 트래픽 스냅샷(`traffic_snapshots`)과 완전히 분리. 화면은 `get_channel_counts()` 한 번으로 읽는다.
-- **인포크 상품 수** = 페이지의 고유 제휴 링크 수(쿠팡 + 알리). 인포크 자체 합계는 서버가 두 값을 더해 준다.
+- **데이터 위치**: `public.channel_counts`(SNS 게시 수) · `public.commerce_products`(자체 허브 활성 상품) — 30분 트래픽 스냅샷(`traffic_snapshots`)과 완전히 분리. 화면은 `get_channel_counts()` 한 번으로 읽는다.
+- **등록 상품 수** = 자체 허브(`commerce_products`) 활성 상품의 쿠팡·알리 개수(2026-12-25 IP — 인포크 페이지 스크랩 폐기로 자동 집계).
 - **SNS 활동** = `@comma.seat` 인스타·스레드 게시물 + 5채널 유튜브 커뮤니티 게시물 누적. 플랫폼 로그인이 필요해 자동 수집하지 않고, 배치 인자나 아래 스크립트로 갱신한다(2026-12-14 기준 인스타 2 · 스레드 2 · 커뮤니티 11 = 15).
-- **값이 없을 때**: 화면은 `COUNT_FALLBACK`(25/19/6 · 15/2/2/11)으로 채워 깨지지 않는다. `updated_at`은 카드 `title`에 `12/14 13:30 갱신`으로 보인다.
+- **값이 없을 때**: 화면은 `COUNT_FALLBACK`(23/10 · 15/2/2/11)으로 채워 깨지지 않는다. `updated_at`은 카드 `title`에 `12/14 13:30 갱신`으로 보인다.
 
-### 🔄 하루 1회 20:45 배치
+### 🔄 SNS 게시 수 수동 갱신 (20:45 partner-2045 슬롯은 2026-12-25 IP 로 비활성)
 
 ```bash
-python3 scripts/sync_partner_counts.py --dry-run     # 저장 없이 파싱 결과만
-python3 scripts/sync_partner_counts.py               # 인포크 상품 수만 갱신(저장)
-python3 scripts/sync_partner_counts.py --instagram 2 --threads 2 --youtube-community 11   # SNS까지 함께
+python3 scripts/sync_partner_counts.py --dry-run --instagram 2   # 저장 없이 결과만
+python3 scripts/sync_partner_counts.py --instagram 2 --threads 2 --youtube-community 11   # SNS 게시 수 갱신(저장)
 ```
 
-- 인포크 페이지 HTML에서 `link.coupang.com/...` · `s.click.aliexpress.com/e/...` 고유 링크를 센다. 페이지 카드(앵커) 수·중복 수·바이트도 `detail`에 남겨 나중에 검산할 수 있다.
-- 상품이 5개 미만으로 잡히면 **페이지 구조 변경으로 보고 저장하지 않고 종료 코드 1** — 기존 값을 0으로 덮지 않는다.
+- SNS 게시 수 인자를 하나도 안 주면 아무것도 바꾸지 않고 종료한다. 등록 상품 수는 `get_channel_counts()` 가 `commerce_products` 활성 상품으로 자동 집계한다.
 - 저장 경로: `SUPABASE_PAT`(Management API SQL) → 없으면 `LAB_MESSENGER_IOT_PUSH_TOKEN`(`push_channel_counts` RPC).
-- 트래픽 보고서(20:55) 직전에 돌아 화면·보고서가 같은 숫자를 본다.
 
 ## 내부 전용 도구 (탭 바에 없음)
 
@@ -86,7 +82,7 @@ python3 scripts/sync_partner_counts.py --instagram 2 --threads 2 --youtube-commu
 | `scripts/traffic_push.py` | 트래픽 스냅샷 JSON을 DB로 push |
 | `006_traffic_read.sql` | `get_latest_traffic_payload()` — 자동 수집이 직전 추적 영상·제휴 수치를 이어받는 읽기 함수 |
 | `010_channel_counts.sql` | `channel_counts`(제휴 등록 상품 수·SNS 누적 게시 수 1행/플랫폼)·`push_channel_counts()`·`get_channel_counts()` |
-| `scripts/sync_partner_counts.py` | 인포크 페이지 제휴 링크를 세어 상품 수를 올리고, `--instagram/--threads/--youtube-community` 로 SNS 게시 수도 같은 쓰기로 갱신 (하루 1회 20:45) |
+| `scripts/sync_partner_counts.py` | `--instagram/--threads/--youtube-community` 로 SNS 게시 수를 `channel_counts` 에 갱신 (2026-12-25 IP — 인포크 스크랩 제거 · partner-2045 슬롯 비활성) |
 | `008_traffic_cron_phases.sql` | 트래픽 자동 수집 3단계(pg_cron·pg_net) |
 | `009_iot_commands.sql` | `iot_commands`(명령 큐)·`enqueue_iot_command()`·`claim_iot_commands()`·`complete_iot_command()`·`get_recent_iot_commands()` + 잠금 구멍 판정 + `device_seq`(기기 순차 제어) |
 | `011_seasonal_switches.sql` | `iot_seasonal_switches`(계절 가전 자동화 스위치 4종)·`set_iot_seasonal_switch()`(대표 계정)·`get_iot_seasonal_switches()`(VM 토큰) |
