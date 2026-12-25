@@ -428,26 +428,38 @@ def _review_failure(db, row: dict, now: datetime) -> int:
 
 
 def _finish_post(db, row: dict, now: datetime) -> int:
-    result = post_to_threads(row["body"], row.get("channel") or "comma")
+    from mw_meta_api import publish_mode, publish_threads_text
+    if publish_mode() == "api":      # 2026-12-25 MA — 브라우저(chrome-sns-profile) → Meta 공식 API(Threads)
+        result = publish_threads_text(row.get("channel") or "comma", row.get("body") or "")
+        result.setdefault("method", "meta_api")
+    else:
+        result = post_to_threads(row["body"], row.get("channel") or "comma")
+        result.setdefault("method", "playwright")
     tries = int((row.get("evidence") or {}).get("post_tries") or 0) + 1
 
     if result.get("ok"):
+        post_ev = {"at": now.isoformat(), "url": result["url"], "method": result.get("method") or "playwright",
+                   "verified": result.get("verified", "")}
+        for key in ("media_id", "container_id"):
+            if result.get(key):
+                post_ev[key] = result[key]
         db.q(f"update public.sns_logs set status='posted', posted_url={lit(result['url'])}, "
-             f"evidence=evidence || {_jsonb({'post': {'at': now.isoformat(), 'url': result['url'], 'method': 'playwright', 'verified': result.get('verified', '')}})} "
+             f"evidence=evidence || {_jsonb({'post': post_ev})} "
              f"where id={lit(row['id'])}")
     elif result.get("blocked"):
         # 동일 사유 24시간 내 알림 여부 확인
         alerted = db.q(f"select 1 from public.sns_logs where platform='threads' and "
+                       f"channel={lit(row.get('channel') or '')} and "
                        f"evidence->>'blocked'={lit(result['blocked'])} and "
                        f"(evidence->>'alerted_at')::timestamptz > now() - interval '24 hours' limit 1")
-        ev = {"blocked": result["blocked"], "manual": [
+        ev = {"blocked": result["blocked"], "manual": result.get("manual") or [
             f"서버 크롬 프로필({PROFILE_DIR}) threads.com 1회 로그인 필요"
         ]}
         if not alerted:
             ev["alerted_at"] = now.isoformat()
-            insert_reply(db, "ruda",
+            insert_reply(db, "ruda", result.get("alert") or (
                 f"[홍보] Threads 자동 게시 막힘 — {result['blocked']}. "
-                f"서버 크롬 프로필({PROFILE_DIR}) threads.com 로그인이 필요합니다.", None)
+                f"서버 크롬 프로필({PROFILE_DIR}) threads.com 로그인이 필요합니다."), None)
         db.q(f"update public.sns_logs set status='blocked', evidence=coalesce(evidence,'{{}}'::jsonb) || "
              f"{_jsonb(ev)} where id={lit(row['id'])}")
     else:
@@ -463,8 +475,18 @@ def _finish_post(db, row: dict, now: datetime) -> int:
 
 
 # ---------------------------------------------------------------- 주 게시 루프
+def _meta_tick(db, now) -> None:
+    """2026-12-25 MA — Meta API 주기 점검(오늘의 한 장 카드뉴스 캐러셀 게시 — 토큰 자동 연장은 mw_selfheal)."""
+    try:
+        from mw_meta_api import tick as meta_tick
+        meta_tick(db, now)
+    except Exception as error:  # noqa: BLE001 - 부가 점검이 본 게시 흐름을 막지 않는다
+        log("WARN", f"[Meta API] 주기 점검 오류: {str(error)[:160]}")
+
+
 def post_pending_sns(db, run_date: str, now: datetime) -> int:
     """대기 중인 SNS 게시 처리 — 처리 건수 반환."""
+    _meta_tick(db, now)
     if APPROVAL_GATE:
         # (A) AI 1차 검수 단계 — draft 후보 1건
         rows = db.q(candidate_sql(run_date))
