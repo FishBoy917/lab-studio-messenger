@@ -103,8 +103,11 @@ def ai_review_draft(row: dict) -> dict | None:
         "(b) 1인칭 체험담('제가 해봤어요'·'덕분에') 없음\n"
         "(c) 존댓말·담백한 톤 유지\n"
         "(d) daily 는 가격·상품명·URL·구매 유도 없음 / ad 는 '수수료를 받습니다' 대가성 문구 포함 + 본문에 link_url 포함\n"
-        "(e) 해시태그 daily ≤2\n"
-        "(f) topic·body 모순 없음\n\n"
+        "(e) 해시태그 개수: 초안 kind 에 맞는 상한(daily 2개 · ad 3개)만 적용한다. 상한을 넘을 때만 fail (예: ad 초안의 해시태그 3개는 통과). "
+        "daily 기준을 ad 에 적용하지 않는다.\n"
+        "(f) topic·body 모순 없음\n"
+        "(g) ad 대가성 문구 판매처 일치: channel 이 commafinds(알리)면 '알리익스프레스 어필리에이트' 문구, "
+        "comma(쿠팡)면 '쿠팡 파트너스' 문구여야 한다(다른 판매처 문구면 fail)\n\n"
         "출력 JSON 형식: {\"pass\": true|false, \"summary\": \"한 문장\", \"issues\": [\"...\"]}\n\n"
         "초안:\n" + json.dumps(payload, ensure_ascii=False)
     )
@@ -174,6 +177,8 @@ def validate_draft(row: dict) -> tuple[bool, str]:
             return False, "no_disclosure"
         if not link or link not in body:
             return False, "no_link"
+        if len(re.findall(r"#\w+", body)) >= 4:   # 2026-12-25 SHP — AD_PERSONA '해시태그 최대 3개' 코드 가드
+            return False, "hashtags"
     
     return True, ""
 
