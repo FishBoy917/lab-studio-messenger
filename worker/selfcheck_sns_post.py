@@ -14,6 +14,10 @@ os.chdir(HERE)
 
 import mw_sns_post as S  # noqa: E402
 
+# 2026-12-25 MA — 자체점검은 항상 browser 경로로 고정(서버 .env 에 SNS_PUBLISH_MODE=api 가 있어도 실제 API 를 부르지 않는다)
+os.environ.pop("SNS_PUBLISH_MODE", None)
+S._meta_tick = lambda db, now: None
+
 fails = []
 total = [0]
 
@@ -237,6 +241,34 @@ try:
         n = S.post_pending_sns(db_off, "2026-12-20", datetime.now())
         check("gate False immediate post", n == 1 and len(posted_calls) == 1)
         check("gate False posted sql", any("status='posted'" in s for s in db_off.sqls))
+
+        # 2026-12-25 MA — SNS_PUBLISH_MODE=api: 브라우저 대신 Meta 공식 API(Threads) 로 게시
+        import mw_meta_api as MA
+        orig_mode, orig_api = MA.publish_mode, MA.publish_threads_text
+        api_calls = []
+        try:
+            S.APPROVAL_GATE = True
+            MA.publish_mode = lambda: "api"
+            MA.publish_threads_text = lambda channel, body: (api_calls.append((channel, body)) or {
+                "ok": True, "url": "https://www.threads.com/@comma.seat/post/API1", "media_id": "m1",
+                "container_id": "c1", "method": "meta_api", "verified": "media_id"})
+            posted_calls.clear()
+            db_api = FakeDB(approved=draft_row(status="approved"))
+            n = S.post_pending_sns(db_api, "2026-12-20", datetime.now())
+            check("api mode posts via Meta API", n == 1 and len(api_calls) == 1 and len(posted_calls) == 0)
+            check("api mode evidence method", any("status='posted'" in s and "meta_api" in s and "m1" in s for s in db_api.sqls))
+
+            MA.publish_threads_text = lambda channel, body: {
+                "ok": False, "blocked": "missing_token", "error": "THREADS_TOKEN_COMMA_SEAT",
+                "manual": ["집 서버 .env 에 THREADS_TOKEN_COMMA_SEAT 추가 필요"],
+                "alert": "[홍보] SNS API 게시 막힘 — 토큰 없음(THREADS_TOKEN_COMMA_SEAT). 집 서버 .env 확인이 필요합니다."}
+            replies.clear()
+            db_blk = FakeDB(approved=draft_row(status="approved"))
+            n = S.post_pending_sns(db_blk, "2026-12-20", datetime.now())
+            check("api mode missing token blocked", n == 1 and any("토큰 없음" in t for t in replies)
+                  and any("status='blocked'" in s and "missing_token" in s for s in db_blk.sqls))
+        finally:
+            MA.publish_mode, MA.publish_threads_text = orig_mode, orig_api
     finally:
         S.APPROVAL_GATE = orig_gate
         S.ai_review_draft = orig_ai
