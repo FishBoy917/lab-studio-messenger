@@ -82,7 +82,7 @@ SAMPLE = {
         {"head": "커튼은 걷어 두세요", "lines": ["커튼 틈에 습기가 갇힌다", "아침에는 커튼을 활짝"]},
     ],
     "summary": ["환기는 기상 직후", "닦기는 따뜻한 물 헝겊", "커튼은 걷어 두기"],
-    "cta_sns": {"line": "다음 겨울에 보려면 저장해 두세요"},
+    "cta_sns": {"line": "다음 겨울에 보려면 구독해 주세요"},
     "tts": [
         "겨울 결로, 순서만 바꿔도 덜 생깁니다.",
         "먼저 기상 직후 3분 환기입니다.",
@@ -98,7 +98,7 @@ SAMPLE = {
 
 # ③ 대본 검증 — 확정 규격표(§2-7) 정상 1건 통과 + 위반 케이스 + 경계(통과) 케이스
 V = P._cardnews_validate
-cta20 = "다음에도 보려면 꼭 저장해 두세요".ljust(20, "요")
+cta20 = "다음에도 보려면 꼭 구독해 두세요".ljust(20, "요")
 ck("3", V(SAMPLE) is True and P._cardnews_tts_chars(SAMPLE) == 124
    and not V({**SAMPLE, "tts": SAMPLE["tts"][:6]})
    and not V({**SAMPLE, "cards": SAMPLE["cards"][:3]})
@@ -107,23 +107,24 @@ ck("3", V(SAMPLE) is True and P._cardnews_tts_chars(SAMPLE) == 124
    and not V({**SAMPLE, "cover": {"title": "무료로 하는 겨울 결로 정리", "sub": "x"}})
    and not V({**SAMPLE, "tts": SAMPLE["tts"][:6] + ["많이 구독 바랍니다"]})
    and not V({**SAMPLE, "cover": {"title": "열여덟 글자를 넘기는 아주 긴 결로 제목", "sub": "x"}})
-   # v1.2 정렬 규격 위반 5종 — 표지 부제 27자 · 불릿 3줄 · '저장' 2개 · cta 21자 · sources 날짜 없음
+   # v1.2 정렬 규격 위반 5종 — 표지 부제 27자 · 불릿 3줄 · '구독' 2개 · cta 21자 · sources 날짜 없음
    and not V({**SAMPLE, "cover": {"title": SAMPLE["cover"]["title"], "sub": "가" * 27}})
    and not V({**SAMPLE, "cards": [{**SAMPLE["cards"][0], "lines": SAMPLE["cards"][0]["lines"] + ["셋째 줄"]}] + SAMPLE["cards"][1:]})
-   and not V({**SAMPLE, "cta_sns": {"line": "저장하고 저장해 두세요"}})
-   and not V({**SAMPLE, "cta_sns": {"line": "다음에도 보려면 꼭 저장해 두세요 여러분"}})
+   and not V({**SAMPLE, "cta_sns": {"line": "구독하고 구독해 두세요"}})
+   and not V({**SAMPLE, "cta_sns": {"line": "다음에도 보려면 꼭 구독해 두세요 여러분"}})
+   and not V({**SAMPLE, "cta_sns": {"line": "저장하고 구독해 주세요"}})
    and not V({**SAMPLE, "sources": [{"name": "기상청"}]})
    # v1.3 — sources 가 여럿일 때 name·date 둘 다 있는 항목이 1개 이상이면 통과(N3-2 와 같은 기준 · CN-7 은 그 항목을 고른다)
    and V({**SAMPLE, "sources": [{"name": "기상청"}, {"name": "환경부", "date": "2026-12"}]}) is True
-   # 경계(통과) — 부제 26자 · 불릿 2줄 · '저장' 1개 · cta 20자 · name+date
+   # 경계(통과) — 부제 26자 · 불릿 2줄 · '구독' 1개 · cta 20자 · name+date
    and V({**SAMPLE, "cover": {"title": SAMPLE["cover"]["title"], "sub": "가" * 26}}) is True
-   and V({**SAMPLE, "cta_sns": {"line": cta20}}) is True and len(cta20) == 20 and cta20.count("저장") == 1
+   and V({**SAMPLE, "cta_sns": {"line": cta20}}) is True and len(cta20) == 20 and cta20.count("구독") == 1
    # 금지어 경계 — '150원' 금액은 오탐 아님(통과) · 단독 '0원' 은 반려
    and V({**SAMPLE, "cover": {"title": SAMPLE["cover"]["title"], "sub": "150원 아끼는 법"}}) is True
    and not V({**SAMPLE, "cover": {"title": SAMPLE["cover"]["title"], "sub": "단독 0원 이벤트"}}),
    "validate")
 
-# ④ 7장면 매핑 + _validate_script — 마지막 장면 text 는 cta_sns.line('저장'), 구독·질문은 마지막 tts 줄
+# ④ 7장면 매핑 + _validate_script — 마지막 장면 text 는 cta_sns.line('구독'), 질문·구독은 마지막 tts 줄
 _gk_conf = C.CHANNEL_CONFIG["gakkeum"]
 _job = {"topic": SAMPLE["title"], "channel_name": "오늘의 한 장",
         "news_source_name": "기상청", "news_source_date": "2026-12"}
@@ -131,7 +132,8 @@ sc = P._cardnews_scenes(SAMPLE)
 ck("4", len(sc) == 7 and sc[0]["text"] == SAMPLE["cover"]["title"] and sc[1]["text"] == "환기부터"
    and sc[6]["tts"] == SAMPLE["tts"][6] and all(s.get("image_query") for s in sc)
    and P._validate_script(P._cardnews_muse_script(_job, SAMPLE), conf=_gk_conf, news=True) is True
-   and P._validate_script(P._cardnews_muse_script(_job, SAMPLE), conf=_gk_conf) is False)
+   and "구독" in sc[6]["text"]
+   and P._validate_script(P._cardnews_muse_script(_job, SAMPLE), conf=_gk_conf) is True)
 
 # ⑤ generate_life_card — 4변형 1080×1350 · 하한 반려 · 금지어 경계 · 규격 상한(요약 20자×3 · cta 20자) 렌더
 with tempfile.TemporaryDirectory() as td:
@@ -149,8 +151,8 @@ with tempfile.TemporaryDirectory() as td:
     # v1.3 — 검증을 통과한 입력은 렌더에서 변형되지 않는다: 중복 불릿 2줄 그대로 · 중복 요약 3줄 그대로 · 긴 출처 안 자르고 다 그림 · 출처명 '무료' 는 반려 아님(§2-7 금지어 범위)
     ev8 = PC.generate_life_card("body", {"head": "요금 아끼기", "lines": ["같은 줄 그대로", "같은 줄 그대로"]}, td / "c11.jpg", index=2)
     ev9 = PC.generate_life_card("summary", {"summary": ["같은 요약 줄", "같은 요약 줄", "다른 요약 줄"]}, td / "c12.jpg", index=6)
-    ev10 = PC.generate_life_card("cta", {"line": "다음에도 보면 저장해 두세요", "source_name": "기후에너지환경연구원 정책보고서 부록 아주 긴 출처 이름", "source_date": "2026-12"}, td / "c13.jpg", index=7)
-    ev11 = PC.generate_life_card("cta", {"line": "다음에도 보면 저장해 두세요", "source_name": "무료 기관", "source_date": "2026-12"}, td / "c14.jpg", index=7)
+    ev10 = PC.generate_life_card("cta", {"line": "다음에도 보면 구독해 주세요", "source_name": "기후에너지환경연구원 정책보고서 부록 아주 긴 출처 이름", "source_date": "2026-12"}, td / "c13.jpg", index=7)
+    ev11 = PC.generate_life_card("cta", {"line": "다음에도 보면 구독해 주세요", "source_name": "무료 기관", "source_date": "2026-12"}, td / "c14.jpg", index=7)
     sizes = set()
     for f in (td / "c1.jpg", td / "c2.jpg", td / "c6.jpg", td / "c7.jpg"):
         with Image.open(f) as im:
@@ -159,14 +161,15 @@ with tempfile.TemporaryDirectory() as td:
     for kind, data in (("body", {"head": "가" * 30, "lines": ["나" * 30]}),
                        ("body", {"head": "", "lines": []}),
                        ("summary", {"summary": ["하나", "둘"]}),
-                       ("cta", {"line": "0원에 저장해 두세요", "source_name": "기상청", "source_date": "2026-12"}),
+                       ("cta", {"line": "0원에 구독해 주세요", "source_name": "기상청", "source_date": "2026-12"}),
+                       ("cta", {"line": "저장하고 구독해 주세요", "source_name": "기상청", "source_date": "2026-12"}),
                        ("body", {"head": "요금", "lines": ["단독 0원 이벤트", "아무 내용"]})):
         try:
             PC.generate_life_card(kind, data, td / "x.jpg", index=1)
         except ValueError:
             bad += 1
     ck("5", all(e.get("type") == "life_card" and e.get("width") == 1080 and e.get("height") == 1350 for e in (ev1, ev2, ev3, ev4, ev5, ev6, ev7, ev8, ev9, ev10, ev11))
-       and sizes == {(1080, 1350)} and bad == 5, f"bad {bad}")
+       and sizes == {(1080, 1350)} and bad == 6, f"bad {bad}")
 
     # ⑥ 1080×1920 패드 · 카드뉴스 이미지 7장
     recs = I._ensure_life_card_images({"title": SAMPLE["title"], "cardnews": SAMPLE,
