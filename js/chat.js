@@ -4,7 +4,7 @@
    ===================================================================== */
 import { $, state, statusLabels, supabase, easyTitle } from './core.js';
 import { visibleTasks } from './office.js?v=1';
-import { refreshAll } from './data.js?v=65';
+import { refreshAll } from './data.js?v=66';
 
 /* ---------- 스레드 ---------- */
 export function renderThreads() {
