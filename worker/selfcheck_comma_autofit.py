@@ -131,7 +131,7 @@ if FONT:
         _fr = L.comma_frame(str(_p), 0, {"text": "B4 11,540원\n" + "가" * 30, "head": "가" * 40,
                                          "badge": "가" * 40, "sub": "나" * 40, "deal": "가" * 30},
                             {"source": "정보: " + "가" * 60, "channel": "쉼표의자리 · 원룸 살림꿀템"},
-                            {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"}, FONT)
+                            {"label": "프로필 링크", "sub": "허브", "chip": "프로필 링크 허브"}, FONT)
         check("⑤ 아주 긴 문구도 comma_frame 렌더 성공(1080×1920)", _fr.size == (1080, 1920) and _fr.mode == "RGB")
         _px = _fr.load()
         _bx = [x for y in range(1390, 1570) for x in range(1080) if sum(_px[x, y]) > 520]
