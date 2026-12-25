@@ -3,7 +3,6 @@
    데이터: Supabase RPC get_commerce_products(anon 공개 키) → 실패 시 hub-data.json 정적 폴백 */
 const SUPABASE_URL = "https://odqxvjmllpmpbqgrdeyv.supabase.co";
 const SUPABASE_KEY = "sb_publishable_C-tvYUG7dEcsb9mD3qygqA_0g58WkJk";
-const INPOCK_URL = "https://link.inpock.co.kr/life.market";
 
 const CHANNEL_ORDER = ["comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak"];
 const CHANNELS = {
@@ -211,7 +210,6 @@ function detailHtml(p) {
   ${cautions.length ? `<section class="d-section"><h2>주의사항</h2><ul class="cautions">${cautions.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>` : ""}
   ${p.origin ? `<p class="d-origin">인증·원산지: ${esc(p.origin)}</p>` : ""}
   ${p.detail_status !== "full" ? `<div class="d-notice">이 상품의 상세 스펙·소구점은 소싱 보강 예정입니다. 가격·옵션·배송 정보는 구매 페이지에서 확인하세요.</div>` : ""}
-  <div class="d-notice">전체 상품은 종합몰 <a href="${INPOCK_URL}" target="_blank" rel="noopener" style="text-decoration:underline">life.market</a>에서도 볼 수 있습니다.</div>
   <p class="d-sources">※ 이 페이지는 쿠팡 파트너스 및 알리익스프레스 어필리에이트 활동의 일환으로, 구매가 이루어지면 일정액의 수수료를 제공받습니다.${p.source ? `<br>데이터 출처: ${esc(p.source)}` : ""}</p>`;
 }
 
