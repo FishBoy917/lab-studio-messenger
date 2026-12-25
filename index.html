@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0c1424">
   <title>Lab Studio · 통합 관제실</title>
   <link rel="stylesheet" href="css/base.css?v=2">
-  <link rel="stylesheet" href="css/styles.css?v=18">
+  <link rel="stylesheet" href="css/styles.css?v=19">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -48,11 +48,10 @@
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-week" class="tab" type="button" role="tab" aria-selected="false" data-tab="week">🗓️ 주간 시간표</button>
       <button id="tab-btn-mp4" class="tab" type="button" role="tab" aria-selected="false" data-tab="mp4">🎬 MP4 결재<span class="n" id="tab-mp4-badge"></span></button>
-      <button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress">📋 진행현황<span class="n" id="tab-progress-badge"></span></button>
+      <button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress" hidden data-feature="progress">📋 진행현황<span class="n" id="tab-progress-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
       <button id="tab-btn-dev" class="tab" type="button" role="tab" aria-selected="false" data-tab="dev" hidden data-feature="dev">💻 개발현황<span class="n" id="tab-dev-badge"></span></button>
       <button id="tab-btn-gems" class="tab" type="button" role="tab" aria-selected="false" data-tab="gems" hidden data-feature="gems">💎 Gems</button>
-      <button id="tab-btn-settings" class="tab" type="button" role="tab" aria-selected="false" data-tab="settings">⚙️ 설정</button>
     </nav>
     <!-- 탭 1: 사무실 + 메신저 -->
     <section id="tab-office" class="tabpane">
@@ -301,6 +300,7 @@
           <h2>🎬 MP4 검수·승인 결재</h2>
           <span class="badge">승인 확정 건만 업로드</span>
           <span class="meta" id="mp4-meta"></span>
+          <div id="mp4-switches" class="mp4-switches" role="group" aria-label="게시 스위치"></div>
           <div class="spacer" style="flex:1"></div>
           <button id="mp4-refresh" class="btn ghost small" type="button">새로고침</button>
         </div>
@@ -390,17 +390,6 @@
         <p class="meta" id="dev-foot">상태·제목은 Supabase 로기 작업에서 실시간으로 읽고, 구분·개발 목적·검수담당·진행률·기간은 이 화면의 대장(dev-status.json)으로 채웁니다. 진행률은 완료 100% · 대기 0% 기준이고, 기간 '2026-12-22 ~'는 미니PC 도착 이후 착수 예정입니다. 순서는 완료 → 진행 중 → 대기.</p>
       </div>
     </section>
-    <!-- ⚙️ 설정 탭 (2026-12-20) — 채널별 소싱 카테고리·뉴스 범위·제작/공개 스위치·프리랜서·트래픽 조회 설정 -->
-    <section id="tab-settings" class="tabpane hidden">
-      <div class="page">
-        <div class="page-bar">
-          <h2>⚙️ 설정</h2>
-          <span class="badge">관리자</span>
-          <span class="meta">저장하면 1분 안에 서버 루틴에 반영됩니다</span>
-        </div>
-        <div id="settings-root">불러오는 중…</div>
-      </div>
-    </section>
     <!-- 💎 Gems 탭 (개인 대화) -->
     <section id="tab-gems" class="tabpane hidden">
       <div class="page">
@@ -423,7 +412,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=75"></script>
+  <script type="module" src="./js/main.js?v=76"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
