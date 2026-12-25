@@ -30,11 +30,12 @@ def check(name, ok, detail=""):
 
 
 class FakeDB:
-    def __init__(self, rows=None, candidate=None, approved=None, settings=None):
+    def __init__(self, rows=None, candidate=None, approved=None, settings=None, pending=None):
         self.rows = rows or []
         self.candidate = candidate
         self.approved = approved
         self.settings = settings
+        self.pending = pending
         self.sqls = []
 
     def q(self, sql):
@@ -47,10 +48,15 @@ class FakeDB:
             return [{"rows": self.rows}]
         if "from public.sns_logs" in sql and "status='draft'" in sql:
             return [self.candidate] if self.candidate else []
+        if "from public.sns_logs" in sql and "status='pending'" in sql:
+            return [self.pending] if self.pending else []
         if "from public.sns_logs" in sql and "status='approved'" in sql:
             return [self.approved] if self.approved else []
+        if sql.startswith("update public.sns_logs") and "set status='approved'" in sql and "auto_approved" in sql:
+            rid = (self.pending or {}).get("id", "")
+            m = re.search(r"where id='([^']+)'", sql)
+            return [{"id": rid}] if rid and (not m or m.group(1) == rid) else []
         return []
-
 
 DAILY_BODY = "좋은 내용입니다. 오늘은 원룸 창문 결로에 대해 이야기해볼까요? 겨울철 창문 관리는 어떻게 하시나요?"
 
@@ -314,58 +320,133 @@ try:
         finally:
             MA.publish_mode, MA.publish_threads_text = orig_mode, orig_api
 
-        # 2026-12-26 CS — SNS 게시 스위치(post.switches.sns): OFF 면 승인 글 게시 보류 · AI 검수는 계속 · 못 읽으면 막는 쪽
+        # 2026-12-26 P2 — 스위치 post.switches.sns: OFF(수동·기본)=승인 글·캐러셀 기존대로 · ON(자동)=검수 PASS pending 자동 승인 · unknown=자동 승인 없음
         S.APPROVAL_GATE = True
         S.ai_review_draft = lambda row: review_ok()
         posted_calls.clear()
         tick_calls = []
         orig_meta_tick = S._meta_tick
         S._meta_tick = lambda db_, now_: tick_calls.append(1)
+        SW_AUTO = [{"key": "post.switches", "value": {"v": 2, "video": False, "sns": True}}]
+        AD_LINK = "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma"
+        AD_BODY = ("못 없이 붙이는 욕실선반, 1개 14,800원이면 끝. " + AD_LINK + " "
+                   "※ 쿠팡 파트너스 활동으로 일정액의 수수료를 받습니다.")
+
+        def p2_pending(**kw):
+            ev = {"run_date": "2026-12-20", "post_tries": 0,
+                  "review": {"pass": True, "issues": [], "summary": "통과"},
+                  "pending_at": "2026-12-20T10:00:00+09:00"}
+            ev.update(kw.pop("evidence", {}))
+            return draft_row(status="pending", evidence=ev, **kw)
+
+        def p2_ad(**kw):
+            ev = {"run_date": "2026-12-20", "post_tries": 0,
+                  "review": {"pass": True, "issues": [], "summary": "통과"},
+                  "link_check": {"ok": True, "url": AD_LINK, "status": 200},
+                  "pending_at": "2026-12-20T10:00:00+09:00"}
+            ev.update(kw.pop("evidence", {}))
+            row = draft_row(status="pending", kind="ad", body=AD_BODY, link_url=AD_LINK, evidence=ev)
+            row.update(kw)
+            return row
+
         try:
+            # 1) 수동(행 없음·기본): 대표 승인 글 게시 · 캐러셀 기존대로 · 자동 승인 없음(되돌림 SQL 만)
             MS.clear_cache()
-            db_sw_off = FakeDB(approved=draft_row(status="approved"),
-                               settings=[{"key": "post.switches", "value": {"video": True, "sns": False}}])
-            n = S.post_pending_sns(db_sw_off, "2026-12-20", datetime.now())
-            check("cs switch off: approved post held (no post)", n == 0 and len(posted_calls) == 0,
-                  f"n={n} calls={len(posted_calls)}")
-            check("cs switch off: approved not posted (no status='posted' sql)",
-                  not any("status='posted'" in s for s in db_sw_off.sqls))
-            check("cs switch off: cardnews carousel tick skipped", len(tick_calls) == 0, str(len(tick_calls)))
-
-            MS.clear_cache()
+            posted_calls.clear()
             tick_calls.clear()
-            db_sw_off_ai = FakeDB(candidate=draft_row(),
-                                  settings=[{"key": "post.switches", "value": {"sns": False}}])
-            n = S.post_pending_sns(db_sw_off_ai, "2026-12-20", datetime.now())
-            check("cs switch off: AI review still runs (pending)", n == 1
-                  and any("status='pending'" in s for s in db_sw_off_ai.sqls) and len(posted_calls) == 0)
-            check("cs switch off: AI review path also skips carousel tick", len(tick_calls) == 0)
+            db_man = FakeDB(approved=draft_row(status="approved"))
+            n = S.post_pending_sns(db_man, "2026-12-20", datetime.now())
+            check("p2 manual(default): approved post proceeds", n == 1 and len(posted_calls) == 1, f"n={n}")
+            check("p2 manual(default): carousel tick runs", len(tick_calls) == 1, str(len(tick_calls)))
+            check("p2 manual(default): no auto approve — revert sql only",
+                  not any("set status='approved'" in s for s in db_man.sqls)
+                  and any("auto_reverted_at" in s for s in db_man.sqls))
 
             MS.clear_cache()
+            posted_calls.clear()
+            db_man_p = FakeDB(pending=p2_pending())
+            n = S.post_pending_sns(db_man_p, "2026-12-20", datetime.now())
+            check("p2 manual: pending stays pending (no auto approve)", n == 0 and len(posted_calls) == 0
+                  and not any("set status='approved'" in s for s in db_man_p.sqls))
+
+            # 2) 자동(ON): 검수 PASS + issues 0 + 정책 검증 PASS pending → approved 로 올리고 게시
+            MS.clear_cache()
+            posted_calls.clear()
+            tick_calls.clear()
+            db_auto = FakeDB(settings=SW_AUTO, pending=p2_pending(), approved=None)
+            n = S.post_pending_sns(db_auto, "2026-12-20", datetime.now())
+            auto_sql = [s for s in db_auto.sqls if "set status='approved'" in s and "auto_approved" in s]
+            check("p2 auto: pending auto-approved (pending 조건부 update + auto_approved true)",
+                  len(auto_sql) == 1 and "status='pending'" in auto_sql[0] and "auto_approved_at" in auto_sql[0]
+                  and "auto_approved_by" in auto_sql[0], str(auto_sql)[:200])
+            check("p2 auto: carousel tick still runs", len(tick_calls) == 1)
+
+            MS.clear_cache()
+            posted_calls.clear()
+            db_auto2 = FakeDB(settings=SW_AUTO, pending=p2_pending(), approved=draft_row(status="approved"))
+            n = S.post_pending_sns(db_auto2, "2026-12-20", datetime.now())
+            check("p2 auto: after auto-approve, approved row posted same tick",
+                  n == 1 and len(posted_calls) == 1
+                  and any("set status='approved'" in s and "auto_approved" in s for s in db_auto2.sqls), f"n={n}")
+
+            MS.clear_cache()
+            posted_calls.clear()
+            db_ad = FakeDB(settings=SW_AUTO, pending=p2_ad())
+            n = S.post_pending_sns(db_ad, "2026-12-20", datetime.now())
+            check("p2 auto: ad(pass·issues 0·대가성 문구·링크 확인 ok) auto-approved",
+                  any("set status='approved'" in s and "auto_approved" in s for s in db_ad.sqls))
+
+            # 3) 자동(ON)이어도 게이트 미달이면 자동 승인 0 + auto_hold 사유
+            cases = [
+                ("AI 검수 통과 아님", p2_pending(evidence={"review": {"pass": False, "issues": []}})),
+                ("AI 검수 지적 있음", p2_pending(evidence={"review": {"pass": True, "issues": ["과장 표현"]}})),
+                ("AI 검수 지적 있음", p2_pending(evidence={"review": {"pass": True}})),
+                ("정책 검증 실패(url)", p2_pending(body="좋은 내용입니다. 링크 https://x.example/1 입니다. 오늘은 원룸 창문 결로 이야기를 해볼까요?")),
+                ("링크 확인 실패", p2_ad(evidence={"link_check": {"ok": False, "url": AD_LINK, "status": 404}})),
+            ]
+            for label, bad in cases:
+                MS.clear_cache()
+                posted_calls.clear()
+                db_bad = FakeDB(settings=SW_AUTO, pending=bad)
+                n = S.post_pending_sns(db_bad, "2026-12-20", datetime.now())
+                check("p2 auto gate fail — " + label + " → no auto approve · auto_hold",
+                      n == 0 and len(posted_calls) == 0
+                      and not any("set status='approved'" in s for s in db_bad.sqls)
+                      and any("auto_hold" in s and label in s for s in db_bad.sqls), f"n={n}")
+
+            MS.clear_cache()
+            db_dup = FakeDB(settings=SW_AUTO, pending=p2_pending(), rows=[{"x": 1}])
+            n = S.post_pending_sns(db_dup, "2026-12-20", datetime.now())
+            check("p2 auto gate fail — 최근 14일 같은 주제(중복) → no auto approve · auto_hold",
+                  n == 0 and not any("set status='approved'" in s for s in db_dup.sqls)
+                  and any("auto_hold" in s and "최근 14일 같은 주제" in s for s in db_dup.sqls), f"n={n}")
+
+            # 4) unknown(스위치 못 읽음): 자동 승인 없음 — 수동 승인 글은 그대로 게시
+            MS.clear_cache()
+
             class _BoomDB(FakeDB):
                 def q(self, sql):
                     if "from public.lab_settings" in sql:
                         self.sqls.append(sql)
                         raise RuntimeError("lab_settings down")
                     return FakeDB.q(self, sql)
-            db_sw_err = _BoomDB(approved=draft_row(status="approved"))
-            n = S.post_pending_sns(db_sw_err, "2026-12-20", datetime.now())
-            check("cs switch read error: fail-closed (no post)", n == 0 and len(posted_calls) == 0, f"n={n}")
+            posted_calls.clear()
+            tick_calls.clear()
+            db_err = _BoomDB(approved=draft_row(status="approved"), pending=p2_pending())
+            n = S.post_pending_sns(db_err, "2026-12-20", datetime.now())
+            check("p2 switch read error: no auto approve (manual-like) · approved still posts",
+                  n == 1 and len(posted_calls) == 1
+                  and not any("set status='approved'" in s for s in db_err.sqls)
+                  and not any("auto_reverted_at" in s for s in db_err.sqls), f"n={n}")
+            check("p2 switch read error: carousel tick runs", len(tick_calls) == 1)
 
+            # 5) APPROVAL_GATE=0 즉시 게시 경로 — 승인 단계가 없어 스위치와 무관하게 예전 그대로
             MS.clear_cache()
             S.APPROVAL_GATE = False
-            db_sw_off0 = FakeDB(candidate=draft_row(),
-                                settings=[{"key": "post.switches", "value": {"sns": False}}])
-            n = S.post_pending_sns(db_sw_off0, "2026-12-20", datetime.now())
-            check("cs switch off + gate False: no immediate post", n == 0 and len(posted_calls) == 0, f"n={n}")
-
-            MS.clear_cache()
-            tick_calls.clear()
-            S.APPROVAL_GATE = True
-            db_sw_on = FakeDB(approved=draft_row(status="approved"))
-            n = S.post_pending_sns(db_sw_on, "2026-12-20", datetime.now())
-            check("cs switch on(default): posts + carousel tick runs", n == 1 and len(posted_calls) == 1 and len(tick_calls) == 1,
-                  f"n={n} posts={len(posted_calls)} tick={len(tick_calls)}")
+            posted_calls.clear()
+            db_off0 = FakeDB(candidate=draft_row())
+            n = S.post_pending_sns(db_off0, "2026-12-20", datetime.now())
+            check("p2 gate False: immediate post unchanged (no switch gate)", n == 1 and len(posted_calls) == 1, f"n={n}")
         finally:
             MS.clear_cache()
             S._meta_tick = orig_meta_tick
