@@ -882,7 +882,7 @@ def validate_evidence(ev: dict, path: str = "") -> list:
 
 # ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
 NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-25.v4"   # 2026-12-25 CT — 본문 가운데 정렬·세로 중앙 배치(2026-12-24 A안 channel 테마 유지)
+NEWS_TEMPLATE_VERSION = "2026-12-25.v5"   # 2026-12-25 C3V — 헤더 '뉴스' 제거·벡터 영문 태그·가로 강조선 제거·불릿 68px(CT 가운데 정렬·세로 중앙 유지)
 # 채널별 뉴스 카드 테마 — lighthouse 는 v2 와 같은 색(출력 바이트 동일) · vector 는 채널 강조색 #FFCA2E
 NEWS_CARD_THEMES = {
     "lighthouse": {"tag": "등대지기", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
@@ -930,10 +930,10 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     items = dedupe_lines([clean_text(x) for x in (facts or [])], 3) or [str(title or "")]
     blocks = []
     for fact in items:
-        fsz = 60
+        fsz = 68   # 2026-12-25 C3V — 작은 화면(휴대폰 폭 0.36배) 판독성: 불릿 60→68px ('헤' 같은 ㅔ·ㅐ 획 맞닿음 글자 대응)
         _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
         while len(_lns) > 2 and fsz > 48:
-            fsz -= 6
+            fsz -= 4
             _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
         blocks.append((fsz, _lns[:2]))
     block_h = 100 * len(tlines) + 46 + sum(int(fsz * 1.4) * len(_lns) + 40 for fsz, _lns in blocks)   # 2026-12-25 C3V — 가로 강조선 제거(여백 46)
@@ -977,7 +977,7 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
 # ============================================================ 오늘의 한 장 — 생활 카드뉴스 1080×1350 (2026-12-24 CN)
 LIFE_CARD_W, LIFE_CARD_H = 1080, 1350
 LIFE_CARD_TOTAL = 7
-LIFE_CARD_TEMPLATE_VERSION = "2026-12-25.v2"
+LIFE_CARD_TEMPLATE_VERSION = "2026-12-25.v3"   # 2026-12-25 C3V — 공통 가로 강조선 제거
 LIFE_CARD_HEADER_H = 150                  # 2026-12-25 CT(v2) — 상단 채널 고유 그린 헤더 바 높이
 LIFE_CARD_BG = (247, 246, 241)        # #F7F6F1 (글자 대비 14.34:1)
 LIFE_CARD_INK = (31, 36, 48)          # #1F2430
