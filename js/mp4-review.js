@@ -68,6 +68,7 @@ const state = {
   recordingId: '', // 지금 녹음 중인 카드 id
   snsRows: [],
   snsBusy: false,
+  switches: { loaded: false, ok: true, video: true, sns: true, busy: '' },
   wideIds: new Set(),   // 16:9 가로 영상으로 확인된 카드 — 새로고침 때도 넓은 배치 유지
   timer: null
 };
@@ -153,6 +154,82 @@ function reasonsHtml(id, isCab) {
     + '<div class="mp4-reasons mp4-rgroup" data-mid="' + esc(id) + '">' + reasonBoxes(id, 'product') + '</div>'
     + '<div class="mp4-rgroup-t">편집 문제 (같은 상품 재제작)</div>'
     + '<div class="mp4-reasons mp4-rgroup" data-mid="' + esc(id) + '">' + reasonBoxes(id, 'edit') + '</div>';
+}
+
+/* ---------- 게시 스위치 (2026-12-26 CS) — post.switches { video, sns } · 실질 ON/OFF ---------- */
+const SWITCH_KEY = 'post.switches';
+const SWITCH_DEFS = [
+  { key: 'video', label: '영상 게시' },
+  { key: 'sns', label: 'SNS 게시' }
+];
+// 워커 post_switch_state 와 같은 규칙 — 값 없음(null)=켜짐 · true 만 켜짐 · false·이상값·깨진 값=꺼짐
+function swPick(x) { return (x === undefined || x === null) ? true : x === true; }
+function swParse(raw) {
+  let v = raw;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { return { video: false, sns: false }; } }
+  if (v === undefined || v === null) return { video: true, sns: true };
+  if (typeof v !== 'object' || Array.isArray(v)) return { video: false, sns: false };
+  return { video: swPick(v.video), sns: swPick(v.sns) };
+}
+async function loadSwitches(silent = false) {
+  try {
+    const { data, error } = await supabase.from('lab_settings').select('key,value').eq('key', SWITCH_KEY).maybeSingle();
+    if (error) throw error;
+    const parsed = data ? swParse(data.value) : { video: true, sns: true };
+    Object.assign(state.switches, parsed, { loaded: true, ok: true });
+  } catch (err) {
+    state.switches.loaded = true;
+    state.switches.ok = false;      // 못 읽음 — 워커도 새 게시를 막은 상태라 꺼짐으로 보여 주고 누를 수 없게 잠근다
+    state.switches.video = false;
+    state.switches.sns = false;
+    if (!silent) console.warn('switch load failed', err);
+  }
+  paintSwitches();
+}
+function swWaitVideo() { return state.rows.filter((r) => r.status === 'approved' && !isUploadedAny(r)).length; }
+function swWaitSns() {
+  return (Array.isArray(state.snsRows) ? state.snsRows : []).filter((r) => r.status === 'pending' || r.status === 'approved').length;
+}
+function paintSwitches() {
+  const box = $('mp4-switches');
+  if (!box) return;
+  const sw = state.switches;
+  if (!sw.loaded) { box.innerHTML = '<span class="mp4-sw-wait">스위치 상태 확인 중…</span>'; return; }
+  box.innerHTML = SWITCH_DEFS.map((d) => {
+    const on = !!sw[d.key];
+    const busy = sw.busy === d.key;
+    const lock = !sw.ok || !!sw.busy;
+    const n = d.key === 'sns' ? swWaitSns() : swWaitVideo();
+    const hint = d.key === 'sns'
+      ? (on ? '켜짐 — 승인한 SNS 글이 게시돼요' : '꺼짐 — 승인한 SNS 글 게시를 멈춰요' + (n ? ' · 대기 ' + n + '건' : ''))
+      : (on ? '켜짐 — 승인한 영상을 올려 공개해요' : '꺼짐 — 새 업로드·예약 공개·고정댓글을 멈춰요' + (n ? ' · 업로드 대기 ' + n + '건' : ''));
+    return '<button type="button" class="mp4-sw' + (on ? ' on' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"'
+      + ' data-mp4-sw="' + d.key + '"' + (lock ? ' disabled' : '') + '>'
+      + '<span class="mp4-sw-k">' + d.label + '</span>'
+      + '<span class="mp4-sw-v">' + (busy ? '저장 중…' : (on ? '켜짐' : '꺼짐')) + '</span>'
+      + '<span class="mp4-sw-h">' + hint + '</span>'
+      + '</button>';
+  }).join('') + (sw.ok ? '' : '<span class="mp4-sw-err" role="status">스위치 상태를 읽지 못해 잠갔어요 — 다시 확인 중</span>');
+}
+async function toggleSwitch(key) {
+  const sw = state.switches;
+  const def = SWITCH_DEFS.find((d) => d.key === key);
+  if (!def || sw.busy || !sw.ok) return;
+  const next = { video: sw.video, sns: sw.sns };
+  next[key] = !sw[key];
+  sw.busy = key;
+  paintSwitches();
+  try {
+    const { error } = await supabase.rpc('lab_setting_save', { p_key: SWITCH_KEY, p_value: next });
+    if (error) throw error;
+    sw.busy = '';
+    await loadSwitches();          // 로컬이 아니라 DB 값을 다시 읽어 표시한다
+    toast(def.label + (next[key] ? ' 켜짐 — 1분 안에 반영돼요' : ' 꺼짐 — 새 게시를 멈춰요 · 1분 안에 반영돼요'));
+  } catch (err) {
+    sw.busy = '';
+    await loadSwitches(true);      // 실패해도 DB 값으로 되돌아간다
+    toast(def.label + '를 바꾸지 못했어요: ' + String((err && err.message) || err || ''), true);
+  }
 }
 
 /* ---------- 초기화 ---------- */
@@ -307,7 +384,17 @@ export function initMp4Review() {
       loadMp4();      // 필터가 바뀔 때만 그 필터에 보일 카드의 meta · mark_result 도 함께 다시 읽는다
     });
   }
-  $('mp4-refresh')?.addEventListener('click', () => { loadMp4(); loadSnsReview(); });
+  $('mp4-refresh')?.addEventListener('click', () => { loadMp4(); loadSnsReview(); loadSwitches(true); });
+
+  // 게시 스위치 — 누르면 lab_setting_save 로 저장하고 DB 값을 다시 읽어 표시한다(2026-12-26 CS)
+  const swBox = $('mp4-switches');
+  if (swBox) {
+    swBox.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mp4-sw]');
+      if (!btn || btn.disabled) return;
+      toggleSwitch(btn.dataset.mp4Sw);
+    });
+  }
 
   // SNS 게시 승인 대기 섹션 — 결재 버튼 위임
   const snsList = $('sns-review-list');
@@ -331,6 +418,7 @@ export function initMp4Review() {
     if (isEditing()) return;   // 사유 체크·기타 입력·녹음 중에는 15초 자동 새로고침을 건너뛴다
     loadMp4(true);
     loadSnsReview(true);
+    loadSwitches(true);
   }, 15000);
 }
 
@@ -338,6 +426,7 @@ export function renderMp4Review() {
   initMp4Review();
   loadMp4();
   loadSnsReview();
+  loadSwitches();
 }
 
 // 2026-12-25 Egress: 목록 조회에서 무거운 meta · mark_result(jsonb)를 뺀다.
@@ -524,6 +613,7 @@ function paint() {
   const visibleCount = state.rows.filter((r) => r.status !== 'discarded' && !isUploadedAny(r)).length;
   if (meta) meta.textContent = (visibleCount || sp) ? ('영상 ' + visibleCount + '건 · SNS 승인 대기 ' + sp + '건 · ' + fmtTs(new Date().toISOString()) + ' 갱신') : '승인 대기 중인 영상·SNS 게시물이 없습니다';
   updateMp4Badge();
+  paintSwitches();
 
   const box = $('mp4-list');
   if (!box) return;
