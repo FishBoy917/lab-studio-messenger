@@ -24,7 +24,10 @@
 from __future__ import annotations
 
 import json
-from mw_channel_config import CHANNEL_CONFIG, affiliate_disclosure, affiliate_platform, commerce_mode, short_name
+from mw_channel_config import (CHANNEL_CONFIG, affiliate_disclosure, affiliate_platform, commerce_mode, short_name,
+                               nyun_affiliate_conf, nyun_affiliate_enabled, nyun_affiliate_link,
+                               nyun_affiliate_tracking_id, nyun_description_disclosure, nyun_longform_conf,
+                               nyun_pinned_comment)
 import os
 import re
 import urllib.parse
@@ -40,6 +43,36 @@ CHANNEL_UPLOAD_META = CHANNEL_CONFIG
 
 def _meta(channel: str) -> dict:
     return CHANNEL_UPLOAD_META.get(channel or "vector", CHANNEL_UPLOAD_META["vector"])
+
+
+# ---------------------------------------------------------------- 2026-12-25 NY — 눈깜빡 전용 분기(다른 5채널 무관)
+def is_longform_row(row: dict) -> bool:
+    """롱폼 행인가 — 눈깜빡 전용. mp4_reviews.format='longform' (또는 meta.longform=true).
+    2026-12-25 NY v1.2(뮤즈 TASK-206 필수 보완 1): channel=='nyunkkambbak' 게이트 — 다른 채널 행은 format='longform' 이어도 False."""
+    r = row if isinstance(row, dict) else {}
+    if str(r.get("channel") or "").strip() != "nyunkkambbak":
+        return False
+    if str(r.get("format") or "").strip().lower() == "longform":
+        return True
+    m = r.get("meta")
+    return bool(isinstance(m, dict) and m.get("longform"))
+
+
+def is_nyun_affiliate(row: dict) -> bool:
+    """눈깜빡 글로벌 제휴 행 — 눈깜빡 채널 + BLINK_AFFILIATE_ENABLED(기본 ON). 다른 채널은 항상 False."""
+    r = row if isinstance(row, dict) else {}
+    if str(r.get("channel") or "").strip() != "nyunkkambbak":
+        return False
+    return nyun_affiliate_enabled()
+
+
+def nyun_link_of(row: dict) -> str:
+    """눈깜빡 제휴 링크 — meta.link(발급·저장된 제휴 링크) 우선, 없으면 기본 blinked 링크(Infinity Cube)."""
+    m = (row or {}).get("meta")
+    link = str((m if isinstance(m, dict) else {}).get("link") or "").strip()
+    if link:
+        return link
+    return nyun_affiliate_link() if is_nyun_affiliate(row) else ""
 
 
 def _jsonb(value) -> str:
@@ -86,17 +119,39 @@ def build_upload_payload(row: dict) -> dict:
     meta = _meta(ch)
     up = meta["upload"]
     shop23 = is_shop23(row)
+    longform = is_longform_row(row)
+    nyun = is_nyun_affiliate(row)
+    lf = nyun_longform_conf() if longform else {}
     title = str(row.get("title") or "").strip()[:100]
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
-    hashtags = " ".join(meta["hashtags"])
-    desc_lines = [title, "", up["tagline"].format(name=meta["name"])]
+    if nyun and not link:
+        link = nyun_affiliate_link()
+    if longform:
+        # 2026-12-25 NY(B): 롱폼 — #shorts 해시태그·shorts 태그 없음 · 챕터 블록 · 영어 전용 문구
+        hashtags = " ".join(lf.get("hashtags") or [])
+        tags = list(lf.get("tags") or [])
+        n_clips = len(((row.get("meta") or {}) or {}).get("clips") or []) or 15
+        desc_lines = [title, "", str(lf.get("desc_intro") or "").format(n=n_clips)]
+    else:
+        hashtags = " ".join(meta["hashtags"])
+        tags = list(meta.get("tags") or meta["hashtags"])
+        desc_lines = [title, "", up["tagline"].format(name=meta["name"])]
     if link:
         desc_lines.append(up["link_prefix"] + link)
+    if longform:
+        chapters = [str(x).strip() for x in (((row.get("meta") or {}) or {}).get("chapters") or []) if str(x).strip()]
+        if chapters:
+            desc_lines.append("")
+            desc_lines += chapters
+        desc_lines += ["", str(lf.get("desc_outro") or "")]
     if meta["shopping"] or shop23:
         desc_lines.append(up["resale_note"] if is_resale_row(row) else up["shopping_note"])
     if shop23:
         # 12-17 기획 — 대가성 고지 3중 중 '설명란 첫 줄'(공정위 지침: 제목/첫 부분 표시)
         desc_lines = [SHOP23_DISCLOSURE, ""] + desc_lines
+    elif nyun:
+        # 2026-12-25 NY(A): 눈깜빡 글로벌 제휴 — 설명란 첫 줄 영문 제휴 고지(공정위 제목·첫 부분 표시)
+        desc_lines = [nyun_description_disclosure(), ""] + desc_lines
     elif is_cabinet_affiliate(row):
         # 2026-12-24 CF: 캐비넷 제휴 상품(국내·직구) — 공정위 '제목 또는 첫 부분' 표기에 따라 설명란 첫 줄에 경제적 이해관계 고지
         desc_lines = [affiliate_disclosure(link), ""] + desc_lines
@@ -111,14 +166,14 @@ def build_upload_payload(row: dict) -> dict:
             credits.append(credit)
     if credits:
         desc_lines.append(up["credits_prefix"] + " / ".join(credits)[:600])
-    desc_lines += ["", up["ai_notice"], hashtags]
+    desc_lines += ["", (str(lf.get("ai_notice") or up["ai_notice"]) if longform else up["ai_notice"]), hashtags]
     description = "\n".join(desc_lines)[:5000]
     lang = meta.get("language") or "ko"
     return {
         "snippet": {
             "title": title or meta["name"],
             "description": description,
-            "tags": list(meta.get("tags") or meta["hashtags"]),
+            "tags": tags,
             "categoryId": meta["category_id"],
             "defaultLanguage": lang,
             "defaultAudioLanguage": lang,
@@ -315,10 +370,22 @@ def affiliate_link_guard(row: dict, upload_validation: bool = False) -> str:
       한정한다. 고정댓글(post_due_pinned_comments) 등 나머지 경로(upload_validation=False)는 모드와 무관하게 제휴 링크를
       요구한다 — live 업로드 뒤 환경이 dry 로 바뀌어도 원본 비제휴 URL 이 고정댓글로 게시되지 않는다.
     """
-    if not is_cabinet_affiliate(row):
+    if not is_cabinet_affiliate(row) and not is_nyun_affiliate(row):
         return ""
     if upload_validation and not _upload_is_live():
         return ""                        # upload_review dry-run 검증만 — 발급(live 전용)을 하지 않으므로 가드도 요구하지 않는다
+    if is_nyun_affiliate(row):
+        # 2026-12-25 NY(A): 눈깜빡 — 기본 blinked 링크(meta.link 또는 BLINK_AFFILIATE_URL)가 제휴 링크인지 확인
+        link0 = nyun_link_of(row)
+        if not link0:
+            return "제휴 링크 없음 — 원본 비제휴 URL 게시 금지(안전 중단)"
+        try:
+            from mw_affiliate_link import is_affiliate_link
+        except Exception:  # noqa: BLE001
+            return "제휴 링크 모듈 로드 실패 — 원본 비제휴 URL 게시 금지(안전 중단)"
+        if not is_affiliate_link(link0):
+            return "제휴 링크 발급 미확인 — 원본 비제휴 URL 게시 금지(안전 중단): " + link0[:140]
+        return ""
     m = (row or {}).get("meta")
     link = str((m if isinstance(m, dict) else {}).get("link") or "").strip()
     platform = affiliate_platform(link) if link else ""
@@ -350,6 +417,53 @@ def ensure_affiliate_link(db, row: dict):
           기존 안전 가드 그대로 upload_status='skipped' + 알림으로 중단한다.
     성공하면 meta.link 를 제휴 링크로 UPDATE 하고 row["meta"] 도 바꾼다(같은 행을 이어 쓰는 설명란·홍보 후속).
     """
+    if is_nyun_affiliate(row):
+        # 2026-12-25 NY(A): 눈깜빡 — 기본 blinked 링크를 meta.link 에 확정 저장(이미 제휴 링크면 API 호출 0).
+        #   meta.link 가 일반 판매처 URL 이면 blinked 트래킹ID 로 제휴 링크를 발급(resolve)한다.
+        if not _upload_is_live():
+            return None
+        m0 = (row or {}).get("meta")
+        meta0 = dict(m0) if isinstance(m0, dict) else {}
+        cur = str(meta0.get("link") or "").strip()
+        link0 = cur or nyun_affiliate_link()
+        if not link0:
+            return {"ok": False, "skip": True,
+                    "reason": "눈깜빡 제휴 링크 없음 — BLINK_AFFILIATE_URL 확인 · 원본 비제휴 URL 게시 금지(안전 중단)"}
+        try:
+            from mw_affiliate_link import is_affiliate_link, resolve
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "skip": True,
+                    "reason": "제휴 링크 모듈 로드 실패 — 원본 비제휴 URL 게시 금지(안전 중단)"}
+        out = link0
+        method = "existing" if cur else "config"
+        if not is_affiliate_link(link0):
+            try:
+                res = resolve(link0, channel="nyunkkambbak", db=db, tracking_id=nyun_affiliate_tracking_id())
+            except Exception as error:  # noqa: BLE001
+                res = {"ok": False, "reason": "resolve_error:" + type(error).__name__}
+            out = str((res or {}).get("affiliate_url") or "").strip() if (res or {}).get("ok") else ""
+            method = str((res or {}).get("method") or "")
+            if not (res or {}).get("ok") or not is_affiliate_link(out):
+                return {"ok": False, "skip": True,
+                        "reason": "눈깜빡 제휴 링크 발급 실패 — " + str((res or {}).get("reason") or "unknown")[:120]
+                                  + " · 원본 비제휴 URL 게시 금지(안전 중단)"}
+        if cur == out and cur:
+            return None
+        upd = {"link": out, "affiliate_issue": {"platform": "aliexpress", "method": method,
+                                                "source_url": str(nyun_affiliate_conf().get("source_url") or "")[:300]}}
+        try:
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb(upd) + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"눈깜빡 제휴 링크 저장 실패(업로드 직전) {str(row.get('id') or '')[:8]} — "
+                        f"{type(error).__name__}: {str(error)[:120]}")
+            return {"ok": False, "skip": True,
+                    "reason": "제휴 링크 저장 실패 — " + type(error).__name__ + " · 원본 비제휴 URL 게시 금지(안전 중단)"}
+        meta0["link"] = out
+        meta0["affiliate_issue"] = upd["affiliate_issue"]
+        row["meta"] = meta0
+        log("INFO", f"눈깜빡 제휴 링크 확정(업로드 직전) {str(row.get('id') or '')[:8]} — blinked · {out[:80]}")
+        return None
     if not is_cabinet_affiliate(row):
         return None
     if not _upload_is_live():
@@ -410,6 +524,9 @@ def ensure_affiliate_link(db, row: dict):
 
 def build_pinned_comment(row: dict) -> str:
     """업로드 후 홍보팀이 고정댓글로 달 초안."""
+    if is_nyun_affiliate(row) and not is_longform_row(row):
+        # 2026-12-25 NY(A): 눈깜빡 — 검증된 Link in bio 문안 그대로(생 URL 없음 · LLM 카피라이터 미호출)
+        return nyun_pinned_comment()
     meta = _meta(row.get("channel"))
     title = str(row.get("title") or "").strip()
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
@@ -420,6 +537,9 @@ def build_pinned_comment(row: dict) -> str:
         tail = meta["pinned"]["resale_tail"] if is_resale_row(row) else meta["pinned"]["shopping_tail"]
     else:
         tail = meta["pinned"]["info_tail"]
+    if is_longform_row(row):
+        # 2026-12-25 NY(B): 롱폼 — 챕터 안내 한 줄(영문 전용)
+        tail = str(nyun_longform_conf().get("pinned_tail") or "").strip() or tail
     disclosure = ("\n" + affiliate_disclosure(link)) if (meta["shopping"] and is_cabinet_affiliate(row)) else ""
     origin_line = ("\n원산지: " + product_origin(row)) if (meta["shopping"] and product_origin(row)) else ""
     return f"📌 {title}\n{tail}{origin_line}{disclosure}" + (f"\n{link}" if link else "")
@@ -430,6 +550,8 @@ def build_pinned_for_upload(row: dict) -> tuple[str, str]:
     template = build_pinned_comment(row)
     if bool((row.get("meta") or {}).get("news_issue")):
         return template, "template"   # 2026-12-24 N7 — 뉴스 경로는 카피라이터 LLM 금지(제목 + 출처 링크 고정 템플릿)
+    if is_nyun_affiliate(row) or is_longform_row(row):
+        return template, "template"   # 2026-12-25 NY — 눈깜빡 제휴·롱폼은 검증 문안 그대로(LLM 카피라이터 미호출)
     meta = _meta(row.get("channel"))
     meta_d = row.get("meta") or {}
     data = {"channel": str(row.get("channel") or ""), "channel_name": meta.get("name") or "",
@@ -522,8 +644,8 @@ def post_due_pinned_comments(db) -> int:
         log("WARN", f"고정댓글 예약 등록 — oauth 모듈 없음: {str(error)[:120]}")
         return 0
     rows = _task_rows(db, "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
-                          " select id::text as id, channel, title, slot_key, upload_video_id, coalesce(upload_url,'') as upload_url,"
-                          "        coalesce(meta,'{}'::jsonb) as meta"
+                          " select id::text as id, channel, coalesce(format,'shorts') as format, title, slot_key, upload_video_id,"
+                          "        coalesce(upload_url,'') as upload_url, coalesce(meta,'{}'::jsonb) as meta"
                           " from public.mp4_reviews"
                           " where upload_status = 'uploaded' and coalesce(meta->>'pinned_pending','') = 'true'"
                           "   and coalesce(meta->>'comment_id','') = ''"
@@ -578,6 +700,20 @@ def post_due_pinned_comments(db) -> int:
                "pinned_posted_at": now.isoformat(timespec="seconds")}
         db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
              + _jsonb(upd) + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+        if ch == "nyunkkambbak" and nyun_affiliate_enabled() and bool(nyun_affiliate_conf().get("auto_pin")):
+            # 2026-12-25 NY(A): 홍보팀 고정댓글 게시 직후 YouTube Studio 고정(Pin) 자동 1클릭(실패해도 댓글은 유지 → 수동 안내)
+            try:
+                from mw_youtube_pin import pin_comment_in_studio
+                pin_result = pin_comment_in_studio(ch, video_id, comment_id=comment_id, text_head=pinned)
+            except Exception as error:  # noqa: BLE001
+                pin_result = {"ok": False, "reason": type(error).__name__ + ": " + str(error)[:120]}
+            pin_upd = {"pin_status": "pinned" if pin_result.get("ok") else "manual_required",
+                       "pin_result": pin_result, "pin_tried_at": now.isoformat(timespec="seconds")}
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb(pin_upd) + " where id = " + lit(str(row.get("id") or "")) + "::uuid")
+            log("INFO" if pin_result.get("ok") else "WARN",
+                f"고정댓글 자동 고정 {'완료' if pin_result.get('ok') else '실패(수동 필요)'} {video_id} — "
+                f"{str(pin_result.get('reason') or pin_result.get('method') or '')[:120]}")
         try:  # sns_logs 에 고정댓글 등록 결과를 함께 남긴다
             db.q(
                 "insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, "
@@ -594,7 +730,9 @@ def post_due_pinned_comments(db) -> int:
         except Exception as error:  # noqa: BLE001 - 로그 기록 실패가 등록을 되돌리지 않는다
             log("WARN", f"sns_logs 고정댓글 기록 실패 {video_id}: {str(error)[:120]}")
         try:  # 2026-12-22: 홍보(고정댓글) 완료 → dyn-promo-<rid8> 슬롯 schedule_runs done(🟢)
-            link_url = str(row.get("upload_url") or "") or (f"https://www.youtube.com/shorts/{video_id}")
+            link_url = str(row.get("upload_url") or "") or (
+                f"https://www.youtube.com/watch?v={video_id}" if is_longform_row(row)
+                else f"https://www.youtube.com/shorts/{video_id}")
             record_dyn_promo_done(db, str(row.get("id") or ""), video_id, comment_id, link_url, upd["pinned_at"])
         except Exception as error:  # noqa: BLE001 - 실행 기록 실패가 홍보 등록을 되돌리지 않는다
             log("WARN", f"dyn-promo 완료 기록 실패 {video_id} (dyn-promo-{str(row.get('id') or '')[:8]}): {str(error)[:140]}")
@@ -683,7 +821,8 @@ def upload_review(db, row: dict) -> dict:
         comment_id = ""
         note_parts.append(f"고정댓글 예약: {pinned_due_at} 이후 홍보팀 카피 작성·등록")
         log("INFO", f"고정댓글 보류 — {review_id[:8]} · {pinned_due_at} 에 홍보팀 카피 작성·등록 예정")
-        url = f"https://www.youtube.com/shorts/{video_id}"
+        url = (f"https://www.youtube.com/watch?v={video_id}" if is_longform_row(row)
+               else f"https://www.youtube.com/shorts/{video_id}")   # 2026-12-25 NY(B): 롱폼은 /watch 주소
         log("INFO", f"업로드 live 완료 {review_id[:8]} · video={video_id} · privacy={privacy} · "
                     f"예약공개={scheduled_at or '-'} · 댓글={'등록' if comment_id else '실패'}")
         return {"ok": True, "mode": "uploaded", "video_id": video_id, "url": url, "payload": payload,
