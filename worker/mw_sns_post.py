@@ -185,7 +185,8 @@ def validate_draft(row: dict) -> tuple[bool, str]:
 # ---------------------------------------------------------------- 중복 주제 검사
 def is_duplicate_topic(db, topic: str, now: datetime, channel: str | None = None) -> bool:
     """같은 주제가 최근 14일 내에 게시되었는지 확인.
-    channel 을 주면 같은 Meta SNS 계정의 채널 묶음(comma·gakkeum / commafinds)에서만 본다 — 계정별 7:3 (2026-12-25 AZ)."""
+    channel 을 주면 같은 Meta SNS 계정의 채널 묶음(comma·gakkeum / commafinds)에서만 본다 — 계정별 7:3 (2026-12-25 AZ).
+    Threads 초안 전용이다 — platform='threads' 만 본다(Instagram 릴스 기록 platform='instagram'·kind='reels' 는 세지 않는다 · 2026-12-26 IR)."""
     if not topic:
         return False
     scope = ""
@@ -198,7 +199,7 @@ def is_duplicate_topic(db, topic: str, now: datetime, channel: str | None = None
         scope = " and channel in (" + ", ".join(lit(c) for c in channels) + ")"
     sql = ("select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
            "select 1 from public.sns_logs "
-           "where status = 'posted' and topic = " + lit(topic) + scope +
+           "where status = 'posted' and platform = 'threads' and topic = " + lit(topic) + scope +
            " and created_at > " + lit((now - timedelta(days=14)).isoformat()) + " limit 1) x")
     rows = db.q(sql)
     return bool(rows and rows[0].get("rows"))
