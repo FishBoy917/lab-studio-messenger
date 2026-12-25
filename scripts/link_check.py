@@ -9,10 +9,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
+
+try:  # 2026-12-25 AZ — Windows(집 서버)에서 시스템 인증서 저장소에 중간 CA가 없어 SSL 검증이 실패하는 호스트 대응
+    import certifi
+    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except Exception:  # noqa: BLE001 - certifi 없으면 기본 검증 그대로
+    SSL_CONTEXT = None
 
 
 def check_one(url: str, timeout: float = 3.0) -> dict:
@@ -27,7 +34,7 @@ def check_one(url: str, timeout: float = 3.0) -> dict:
         for method in methods:
             try:
                 req = urllib.request.Request(url, headers=headers, method=method)
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as resp:
                     status = resp.status
                     if 200 <= status < 400:
                         ok = True
