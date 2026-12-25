@@ -55,7 +55,7 @@ check("전문몰 허브 3파일 '수경재배' 잔재 0", not hydro, str(hydro))
 
 wk = rd("js/week.js")
 check("week.js CHANNELS gakkeum = 오늘의 한 장", "{ key: 'gakkeum', name: '오늘의 한 장', topicRequired: false }," in wk)
-check("tabs.js SET_CH gakkeum = 오늘의 한 장", "['gakkeum', '오늘의 한 장']" in rd("js/tabs.js"))
+check("progress.js CHANNEL_NAMES gakkeum = 오늘의 한 장", "gakkeum: '오늘의 한 장'" in rd("js/progress.js"))
 check("notify.js CHANNEL_NAMES gakkeum = 오늘의 한 장", "gakkeum:'오늘의 한 장'" in rd("js/notify.js"))
 check("mp4-review.js CHANNEL_NAMES gakkeum = 오늘의 한 장", "gakkeum: '오늘의 한 장'" in rd("js/mp4-review.js"))
 check("hub.js CHANNELS gakkeum = 오늘의 한 장", 'gakkeum: { name: "오늘의 한 장"' in rd("js/hub.js"))
