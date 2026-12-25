@@ -22,6 +22,7 @@ except Exception:  # noqa: BLE001
 
 import mw_cabinet as C  # noqa: E402
 import mw_routine_handlers as H  # noqa: E402
+import mw_sourcing_selfheal as SH  # noqa: E402
 
 fails = []
 passed = 0
@@ -101,7 +102,9 @@ def _run_handler(db, sweep, stock, mode=True, reply=None):
     with patch.object(C, "cabinet_mode", return_value=mode), \
          patch.object(C, "expire_stale", return_value=sweep), \
          patch.object(C, "stock_counts", return_value=stock), \
-         patch.object(H, "insert_reply", side_effect=fake_reply):
+         patch.object(H, "insert_reply", side_effect=fake_reply), \
+         patch.object(SH, "run_daily", return_value={"ok": True, "refreshed": False, "reason": "test",
+                                                     "signature": "", "counts": {}}):
         out = H.handle_cabinet_check(_ctx(db))
     return out, calls
 
