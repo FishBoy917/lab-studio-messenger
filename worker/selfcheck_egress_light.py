@@ -127,17 +127,18 @@ def importers(name):
 
 
 _d = importers("data.js")
-check("data.js importers 6곳 모두 v=66", len(_d) == 6 and all(v == 66 for _, v in _d), str(_d))
+check("data.js importers 6곳 모두 v=67", len(_d) == 6 and all(v == 67 for _, v in _d), str(_d))
 _t = importers("tabs.js")
-check("tabs.js importers 5곳 모두 v=17", len(_t) == 5 and all(v == 17 for _, v in _t), str(_t))
+check("tabs.js importers 5곳 모두 v=18", len(_t) == 5 and all(v == 18 for _, v in _t), str(_t))
 _dv = importers("dev.js")
 check("dev.js importers 3곳 모두 v=2", len(_dv) == 3 and all(v == 2 for _, v in _dv), str(_dv))
 _n = importers("notify.js")
 check("notify.js importers 2곳 모두 v=3", len(_n) == 2 and all(v == 3 for _, v in _n), str(_n))
 check("tabs.js mp4-review.js?v=16 import", "from './mp4-review.js?v=16'" in rd("js/tabs.js"))
-check("index.html main.js?v=74", './js/main.js?v=74' in rd("index.html"))
-check("구버전 잔존 0 (data v65 · tabs v14/v15 · mp4-review v15)",
-      "data.js?v=65" not in allsj and "tabs.js?v=14" not in allsj and "tabs.js?v=15" not in allsj and "mp4-review.js?v=15" not in allsj)
+check("index.html main.js?v=75", './js/main.js?v=75' in rd("index.html"))
+check("구버전 잔존 0 (data v65/v66 · tabs v14/v15/v17 · mp4-review v15)",
+      "data.js?v=65" not in allsj and "data.js?v=66" not in allsj and "tabs.js?v=14" not in allsj
+      and "tabs.js?v=15" not in allsj and "tabs.js?v=17" not in allsj and "mp4-review.js?v=15" not in allsj)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
