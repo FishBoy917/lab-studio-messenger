@@ -885,9 +885,9 @@ NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.t
 NEWS_TEMPLATE_VERSION = "2026-12-25.v4"   # 2026-12-25 CT — 본문 가운데 정렬·세로 중앙 배치(2026-12-24 A안 channel 테마 유지)
 # 채널별 뉴스 카드 테마 — lighthouse 는 v2 와 같은 색(출력 바이트 동일) · vector 는 채널 강조색 #FFCA2E
 NEWS_CARD_THEMES = {
-    "lighthouse": {"tag": "등대지기 뉴스", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
+    "lighthouse": {"tag": "등대지기", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
                    "num_txt": (255, 255, 255), "bg": (250, 246, 238), "plate": (238, 232, 220)},
-    "vector": {"tag": "벡터 라이더 랩 뉴스", "label": "벡터 라이더 랩", "acc": (26, 30, 42), "header_txt": (255, 202, 46),
+    "vector": {"tag": "Vector Rider Lab", "label": "벡터 라이더 랩", "acc": (26, 30, 42), "header_txt": (255, 202, 46),
                "num_txt": (26, 30, 42), "bg": (246, 246, 244), "plate": (232, 230, 224)},
 }
 
