@@ -499,8 +499,17 @@ def _meta_tick(db, now) -> None:
 
 
 def post_pending_sns(db, run_date: str, now: datetime) -> int:
-    """대기 중인 SNS 게시 처리 — 처리 건수 반환."""
-    _meta_tick(db, now)
+    """대기 중인 SNS 게시 처리 — 처리 건수 반환.
+    2026-12-26 CS — SNS 게시 스위치(post.switches.sns): OFF(또는 못 읽음 = fail-closed)면 게시와 카드뉴스 캐러셀을
+    멈춘다. AI 1차 검수(pending)는 그대로 돌아 승인 대기만 쌓인다."""
+    try:
+        from mw_settings import post_switch
+        sns_on = post_switch(db, "sns")
+    except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 못 읽음 → 막는 쪽
+        log("WARN", f"[SNS 게시 스위치] 확인 실패 — 게시 보류: {str(error)[:120]}")
+        sns_on = False
+    if sns_on:
+        _meta_tick(db, now)
     if APPROVAL_GATE:
         # (A) AI 1차 검수 단계 — draft 후보 1건
         rows = db.q(candidate_sql(run_date))
@@ -529,7 +538,9 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
                  f"{_jsonb({'review': review, 'pending_at': now.isoformat()})} where id={lit(row['id'])}")
             return 1
 
-        # (B) 대표 승인(approved) 게시 단계
+        # (B) 대표 승인(approved) 게시 단계 — 스위치 OFF 면 승인 글이 대기로 남는다
+        if not sns_on:
+            return 0
         rows = db.q(approved_sql(run_date))
         row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
         if not row:
@@ -539,6 +550,8 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
         return _finish_post(db, row, now)
 
     # APPROVAL_GATE=0 — AI 검수 통과 후 즉시 게시 (기존 즉시 게시 흐름 + AI 검수)
+    if not sns_on:
+        return 0
     if not _gap_ok(db, now):
         return 0
     rows = db.q(candidate_sql(run_date))
