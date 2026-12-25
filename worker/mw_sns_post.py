@@ -178,13 +178,22 @@ def validate_draft(row: dict) -> tuple[bool, str]:
     return True, ""
 
 # ---------------------------------------------------------------- 중복 주제 검사
-def is_duplicate_topic(db, topic: str, now: datetime) -> bool:
-    """같은 주제가 최근 14일 내에 게시되었는지 확인."""
+def is_duplicate_topic(db, topic: str, now: datetime, channel: str | None = None) -> bool:
+    """같은 주제가 최근 14일 내에 게시되었는지 확인.
+    channel 을 주면 같은 Meta SNS 계정의 채널 묶음(comma·gakkeum / commafinds)에서만 본다 — 계정별 7:3 (2026-12-25 AZ)."""
     if not topic:
         return False
+    scope = ""
+    if channel:
+        try:
+            from mw_sns import account_channels
+            channels = account_channels(channel)
+        except Exception:  # noqa: BLE001 - 매핑을 못 읽으면 그 채널만 본다
+            channels = (str(channel),)
+        scope = " and channel in (" + ", ".join(lit(c) for c in channels) + ")"
     sql = ("select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
            "select 1 from public.sns_logs "
-           "where status = 'posted' and topic = " + lit(topic) +
+           "where status = 'posted' and topic = " + lit(topic) + scope +
            " and created_at > " + lit((now - timedelta(days=14)).isoformat()) + " limit 1) x")
     rows = db.q(sql)
     return bool(rows and rows[0].get("rows"))
@@ -496,7 +505,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
             if not valid:
                 _skip_row(db, row, f"skipped_{reason}")
                 return 1
-            if is_duplicate_topic(db, row.get("topic"), now):
+            if is_duplicate_topic(db, row.get("topic"), now, row.get("channel")):
                 _skip_row(db, row, "skipped_duplicate")
                 return 1
             review = ai_review_draft(row)
@@ -535,7 +544,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
     if not valid:
         _skip_row(db, row, f"skipped_{reason}")
         return 1
-    if is_duplicate_topic(db, row.get("topic"), now):
+    if is_duplicate_topic(db, row.get("topic"), now, row.get("channel")):
         _skip_row(db, row, "skipped_duplicate")
         return 1
     review = ai_review_draft(row)
