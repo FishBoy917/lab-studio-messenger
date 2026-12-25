@@ -906,6 +906,36 @@ def _news_topic_similar(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(None, na, nb).ratio() >= NEWS_TOPIC_SIMILARITY
 
 
+def _news_cand_rank(it: dict, cand: dict) -> int:
+    """판독 후보 1건 ↔ RSS 기사 1건 같은 사건 등급 — 3 원문 URL 일치 · 2 제목 유사도 · 1 확인 키워드 2개↑ · 0 아님.
+
+    2026-12-25 NW-1: 제목 유사도만으로는 모델이 주제를 요약 문장으로 다시 쓴 경우(실측: '플랫폼 거래비용 가중과
+    이중가격제 확산으로 본 배달시장 진단' ↔ '[연말기획 / 위기의 식탁②] 플랫폼 거래비용에 짓눌린 외식업계…')를
+    같은 기사로 잇지 못했다. v1.1: 출처 폴백은 3·2 등급만 — 키워드만 겹친 다른 기사(1)로 출처명이 붙지 않게 등급을 나눈다.
+    """
+    su = str(cand.get("source_url") or "").strip()
+    if su and su in (str(it.get("article_url") or "").strip(), str(it.get("link") or "").strip()):
+        return 3
+    if _news_topic_similar(str(it.get("title") or ""), str(cand.get("topic") or "")):
+        return 2
+    norm_title = _norm_news_title(str(it.get("title") or ""))
+    kws = []
+    for _k in (cand.get("keywords") or []):
+        _nk = _norm_news_title(str(_k or "").strip())
+        if len(_nk) >= 2 and _nk not in kws:
+            kws.append(_nk)
+    if kws:
+        hit = sum(1 for _k in kws if _k in norm_title)
+        if hit >= 2 or (len(kws) == 1 and hit == 1):
+            return 1
+    return 0
+
+
+def _news_cand_match(it: dict, cand: dict) -> bool:
+    """같은 사건인가 — 등급(원문 URL · 제목 유사도 · 확인 키워드)이 하나라도 있으면 True(mentions 집계용)."""
+    return _news_cand_rank(it, cand) > 0
+
+
 def _load_news_topics(now: datetime) -> dict:
     """news_topics.json — 최근 7일 topics + 최근 30개 blacklist (오래된 것 정리)."""
     data = _load_json(ROUTINE_DIR / NEWS_TOPICS_FILE, {}) or {}
@@ -1523,7 +1553,11 @@ def handle_news(ctx: dict) -> dict:
                         for p in parsed][:5]
 
     urgent_lines = urgent_lines[:5]
-    parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
+    # 2026-12-25 NW-1: JSON 판독(parsed)은 source·keywords·facts·urgency 를 그대로 쓴다.
+    #   전에는 여기서 한 줄(urgent_lines)로 다시 파싱해 _parse_news_line 결과(channel·topic·reason 뿐)로
+    #   덮어써 source.name·URL·keywords·facts 가 늘 빈 값이 됐다 — JSON 파싱이 안 됐을 때(줄 폴백)만 줄 파싱한다.
+    if not parsed:
+        parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
 
     # ③ 트래픽 확인 + 1건 선정 — 판독 1순위 → 제작회의 blocked 면 차순위 1건(회차 최대 2건 시도, 선정 1건)
     from mw_a1_meeting import run_production_meeting
@@ -1542,7 +1576,17 @@ def handle_news(ctx: dict) -> dict:
             continue
         offered[ch] = int(offered.get(ch) or 0) + 1
         conf = get_channel(ch)          # B1: 전체 채널 설정(타겟·image.queries 포함)
-        mentions = sum(1 for it in fresh.values() if _news_topic_similar(it["title"], cand["topic"]))
+        # 2026-12-25 NW-1: 같은 사건 매칭을 _news_cand_match(제목 유사도 + 원문 URL 일치 + 키워드 2개↑)로 —
+        #   모델이 topic 을 요약 문장으로 써 RSS 제목과 달라 mentions 0 → news_mentions_low 오탈락하던 것을 막는다.
+        #   v1.1: 출처 폴백은 등급 3(원문 URL 일치)·2(제목 유사도) 중 가장 높은 기사로만 — 키워드만 겹친 다른 기사(1)로
+        #   source_name 이 붙지 않게 한다. 같은 기사면 모델이 source.name 을 비워도 RSS 원문 출처명(고령자주택신문 등)으로.
+        _hit = max(fresh.values(), key=lambda it: _news_cand_rank(it, cand), default=None)
+        if _hit is not None and _news_cand_rank(_hit, cand) >= 2:
+            if not str(cand.get("source_name") or "").strip():
+                cand["source_name"] = str(_hit.get("source_name") or "").strip()
+            if not str(cand.get("source_url") or "").strip():
+                cand["source_url"] = str(_hit.get("article_url") or _hit.get("link") or "").strip()
+        mentions = sum(1 for it in fresh.values() if _news_cand_match(it, cand))
         traffic = _news_traffic(db, cand, conf, now, mentions=mentions)
         cand["traffic"] = traffic
         if not traffic.get("passed", True):
@@ -1569,7 +1613,7 @@ def handle_news(ctx: dict) -> dict:
         if res.get("result") == "pass":
             _art_summary = ""
             for _it in fresh.values():
-                if _it.get("article_text") and _news_topic_similar(_it["title"], cand["topic"]):
+                if _it.get("article_text") and _news_cand_match(_it, cand):
                     _art_summary = str(_it.get("article_text") or "")
                     break
             if not _art_summary:
