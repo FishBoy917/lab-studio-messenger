@@ -122,6 +122,99 @@ def test_stage_records():
     check("stage_records: 예약 공개 시각 전이면 due_passed=False (O 는 유지)", sp["ok"] is True and sp["detail"]["due_passed"] is False)
 
 
+def test_hub_cross_match():
+    """2026-12-25 PH — 자체 허브 slug 교차 매칭: 허브가 캐비넷 slug('cab-…')가 아닌 기존 행 slug
+    ('comma-crnk-pickleball')로 올라간 상품도 같은 채널·같은 제휴 링크(정규화 비교)로 완료 판정."""
+    from datetime import datetime
+    now = datetime(2026, 12, 25, 8, 0, 0, tzinfo=T.KST)
+    crnk = {"slug": "comma-crnk-pickleball", "channel": "comma", "active": True,
+            "affiliate_url": "https://link.coupang.com/a/jKNkwcK1me", "updated_at": "2026-12-25 06:44:45+00"}
+    url_map = {"comma": {"link.coupang.com/a/jKNkwcK1me": crnk}}
+
+    h = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                now=now, hub_url_map=url_map)}["hub_register"]
+    check("허브 교차 매칭(PH): slug(cab-…)가 없어도 같은 채널·같은 제휴 링크(정규화)로 맞춘다 → ok True · evidence_id=실제 허브 slug · 근거 URL ?p=comma-crnk-pickleball · matched_by=link",
+          h["ok"] is True and h["evidence_id"] == "comma-crnk-pickleball"
+          and h["evidence_url"] == "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma&p=comma-crnk-pickleball"
+          and h["evidence_at"].startswith("2026-12-25T06:44:45") and h["detail"]["matched_by"] == "link"
+          and h["detail"]["cabinet_slug"] == SLUG and h["detail"]["note"] == "",
+          json.dumps({k: h[k] for k in ("ok", "evidence_id", "evidence_url", "detail")}, ensure_ascii=False)[:160])
+
+    h2 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                 now=now, hub_url_map=url_map)}["hub_register"]
+    check("허브 교차 매칭(PH): slug 로 먼저 맞으면 slug 우선(matched_by=slug · evidence_id=cab-… · 같은 채널 링크 색인 무시)",
+          h2["ok"] is True and h2["evidence_id"] == SLUG and h2["detail"]["matched_by"] == "slug", str(h2["detail"])[:120])
+
+    dead = dict(crnk, slug="comma-old", active=False)
+    h3 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                 now=now, hub_url_map={"comma": {"link.coupang.com/a/jKNkwcK1me": dead}})}["hub_register"]
+    check("허브 교차 매칭(PH): 같은 링크라도 active=False(내려간 행)면 ok False · 근거 URL 빈 값 · 증거 ID 는 그 행 slug",
+          h3["ok"] is False and h3["evidence_url"] == "" and h3["evidence_id"] == "comma-old" and h3["evidence_at"] == "",
+          json.dumps({k: h3[k] for k in ("ok", "evidence_id", "evidence_url")}, ensure_ascii=False))
+
+    h4 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                 now=now, hub_url_map={"commafinds": {"link.coupang.com/a/jKNkwcK1me": crnk}})}["hub_register"]
+    check("허브 교차 매칭(PH): 같은 링크라도 다른 채널 색인이면 맞추지 않는다 → ok False(허브 미등록)",
+          h4["ok"] is False and "허브 미등록" in h4["detail"]["note"], str(h4["detail"])[:120])
+
+    row_orig = _row_uploaded()
+    row_orig["meta"]["link"] = "https://www.coupang.com/vp/products/1"
+    h5 = {x["stage"]: x for x in T.stage_records(row_orig, {}, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                 now=now, hub_url_map={"comma": {"www.coupang.com/vp/products/1": crnk}})}["hub_register"]
+    check("허브 교차 매칭(PH): 제휴 추적 링크가 아닌 원본 링크는 링크로 맞추지 않는다 → ok False",
+          h5["ok"] is False and h5["detail"]["matched_by"] == "", str(h5["detail"])[:120])
+
+    nocab = _row_uploaded()
+    nocab["meta"].pop("cabinet", None)
+    h6 = {x["stage"]: x for x in T.stage_records(nocab, {}, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                 now=now, hub_url_map=url_map)}["hub_register"]
+    check("허브 교차 매칭(PH): 캐비넷 상품이 아닌 행(slug 없음)은 링크로 맞추지 않는다 → ok False · matched_by '' · 캐비넷 상품 아님",
+          h6["ok"] is False and h6["detail"]["matched_by"] == "" and h6["detail"]["note"] == "캐비넷 상품 아님"
+          and h6["evidence_id"] == "", str(h6["detail"])[:120])
+
+    # v1.1(뮤즈 TASK-214 필수 보완 1): 비활성 slug 행이 활성 링크 행을 가리지 않는다
+    dead_slug = {"slug": SLUG, "channel": "comma", "active": False, "affiliate_url": "", "updated_at": "2026-12-20 00:00:00+00"}
+    h7 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {SLUG: dead_slug}, INPOCK, INPOCK_AT, SNS_POSTED,
+                                                 now=now, hub_url_map=url_map)}["hub_register"]
+    check("허브 교차 매칭 v1.1(뮤즈 TASK-214): 캐비넷 slug 행이 내려갔어도(active=false) 같은 링크의 활성 행이 있으면 그 행으로 완료(ok True · matched_by=link · evidence_id=comma-crnk-pickleball)",
+          h7["ok"] is True and h7["evidence_id"] == "comma-crnk-pickleball" and h7["detail"]["matched_by"] == "link"
+          and h7["evidence_url"].endswith("?ch=comma&p=comma-crnk-pickleball"), json.dumps(h7["detail"], ensure_ascii=False)[:160])
+
+    check("_url_key(PH): 스킴·호스트 대소문자·쿼리·조각·끝 슬래시 무시 · 경로 대소문자 유지 · 경로 없으면 ''",
+          T._url_key("https://link.coupang.com/a/jKNkwcK1me") == "link.coupang.com/a/jKNkwcK1me"
+          and T._url_key("  HTTPS://Link.Coupang.com/a/jKNkwcK1me/?utm=1#x ") == "link.coupang.com/a/jKNkwcK1me"
+          and T._url_key("link.coupang.com/a/jKNkwcK1me/") == "link.coupang.com/a/jKNkwcK1me"
+          and T._url_key("https://link.coupang.com/a/jknkwck1me") == "link.coupang.com/a/jknkwck1me"
+          and T._url_key("https://...") == "" and T._url_key("") == "" and T._url_key("https://link.coupang.com/") == "")
+
+    # reconcile 끝-끝: 실측 읽기에 affiliate_url 이 들어오고, 링크가 같은 기존 행이 있으면 hub_register 가 O 로 기록된다
+    class DBR:
+        def __init__(self, out):
+            self.sqls, self.out = [], out
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("select"):
+                return [{"rows": self.out}]
+            return [{"id": "row-1"}]
+
+    rev = {"id": RID, "channel": "comma", "title": "패들", "upload_status": "uploaded", "upload_video_id": "B6jBVO6RQOw",
+           "upload_url": "https://www.youtube.com/shorts/B6jBVO6RQOw", "uploaded_at": "2026-12-24 21:29:39.457367+00",
+           "meta": {"link": "https://link.coupang.com/a/jKNkwcK1me",
+                    "cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c"}}}
+    db = DBR({"reviews": [rev], "hubs": [crnk], "inpock": [], "sns": []})
+    T.reconcile(db)
+    rd_sql = db.sqls[0] if db.sqls else ""
+    wr_sql = db.sqls[1] if len(db.sqls) > 1 else ""
+    i = wr_sql.find('"stage": "hub_register"')
+    j = wr_sql.find('"stage": "inpock"', i) if i >= 0 else -1
+    hub_chunk = wr_sql[i:j] if (i >= 0 and j > i) else (wr_sql[i:i + 400] if i >= 0 else "")
+    check("reconcile PH: 허브 읽기에 affiliate_url 포함 · active 우선 정렬 · 링크가 같은 기존 행이 있으면 hub_register ok true(evidence comma-crnk-pickleball · 허브 미등록 아님)",
+          "affiliate_url" in rd_sql and "json_agg(row_to_json(p) order by p.active desc, p.updated_at desc nulls last, p.slug)" in rd_sql
+          and '"ok": true' in hub_chunk and "comma-crnk-pickleball" in hub_chunk and "허브 미등록" not in hub_chunk,
+          hub_chunk[:200])
+
+
 def test_helpers():
     ok = (T._iso_norm("2026-12-24 21:29:39.4+00") == "2026-12-24T21:29:39.4+00:00"
           and T._iso_norm("2026-12-25T06:59:32.047029+09:00") == "2026-12-25T06:59:32.047029+09:00"
@@ -428,6 +521,7 @@ def test_batch_429_guard():
 
 
 test_stage_records()
+test_hub_cross_match()
 test_helpers()
 test_record_and_sync()
 test_tick_and_wiring()
