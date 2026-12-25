@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 td = Path(tempfile.mkdtemp())
 os.environ["LAB_META_STATE_DIR"] = str(td / "state")
 os.environ["LAB_VIDEO_ROOT"] = str(td / "videos")
-for _k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "META_GRAPH_VERSION"):
+for _k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "SNS_REELS_ENABLED", "SNS_REELS_SINCE", "META_GRAPH_VERSION"):
     os.environ.pop(_k, None)
 os.environ["THREADS_TOKEN_COMMA_SEAT"] = "tok-comma"
 os.environ["THREADS_TOKEN_ALZZAJIKGU"] = "tok-finds"
@@ -33,6 +33,7 @@ import mw_messages  # noqa: E402
 
 M.WAIT_TIMEOUT = 1
 M.WAIT_INTERVAL = 0
+M.REELS_WAIT_TIMEOUT = 1
 KST = timezone(timedelta(hours=9))
 
 F = []
@@ -41,20 +42,46 @@ ck = lambda ok, name="": (N.__setitem__(0, N[0] + 1), (ok or F.append(name or f"
 
 
 class FakeDB:
-    def __init__(self, rows=None, claim_ok=True, log_exists=False, stale_rows=None, stale_ok=True):
+    def __init__(self, rows=None, claim_ok=True, log_exists=False, stale_rows=None, stale_ok=True,
+                 reels_rows=None, reels_claim_ok=True, reels_stale_rows=None, reels_log=None, last_post_at=None,
+                 reels_unlogged=None, reels_dup=False, reels_log_state_error=False, reels_log_fail=False, reels_dup_error=False,
+                 reels_container_patch_fail=False):
         self.rows = rows or []
         self.claim_ok = claim_ok
         self.log_exists = log_exists
         self.stale_rows = stale_rows or []
         self.stale_ok = stale_ok
+        self.reels_rows = reels_rows or []
+        self.reels_claim_ok = reels_claim_ok
+        self.reels_stale_rows = reels_stale_rows or []
+        self.reels_log = list(reels_log or [])
+        self.last_post_at = last_post_at
+        self.reels_unlogged = reels_unlogged or []
+        self.reels_dup = reels_dup
+        self.reels_log_state_error = reels_log_state_error
+        self.reels_log_fail = reels_log_fail
+        self.reels_dup_error = reels_dup_error
+        self.reels_container_patch_fail = reels_container_patch_fail
         self.sqls = []
 
     def q(self, sql):
         self.sqls.append(sql)
         if "from public.mp4_reviews" in sql and "as due_at" in sql:
+            if "channel in ('comma','commafinds')" in sql:
+                return [{"rows": self.reels_rows}]
             return [{"rows": self.rows}]
         if "from public.mp4_reviews" in sql and "= 'posting'" in sql:
+            if "channel in ('comma','commafinds')" in sql:
+                return [{"rows": self.reels_stale_rows}]
             return [{"rows": self.stale_rows}]
+        if "sns_reels_logged" in sql and "as rows" in sql:
+            return [{"rows": self.reels_unlogged}]
+        if "returning id::text as id" in sql and "sns_reels_claim_at','') =" in sql:
+            # 릴스 stale 점유 해제(조건부 UPDATE)
+            if not self.stale_ok:
+                return []
+            m = re.search(r"where id = '([0-9a-f-]+)'", sql)
+            return [{"id": m.group(1) if m else "x"}]
         if "returning id::text as id" in sql and "sns_carousel_claim_at','') =" in sql:
             # stale 점유 해제(조건부 UPDATE) — stale_ok False 면 그 사이 상태가 바뀐 것으로 본다
             if not self.stale_ok:
@@ -62,6 +89,11 @@ class FakeDB:
             m = re.search(r"where id = '([0-9a-f-]+)'", sql)
             return [{"id": m.group(1) if m else "x"}]
         if "returning id::text as id" in sql and "posting" in sql:
+            if "sns_reels_claim_at" in sql:
+                if not self.reels_claim_ok:
+                    return []
+                m = re.search(r"where id = '([0-9a-f-]+)'", sql)
+                return [{"id": m.group(1) if m else "x"}]
             if not self.claim_ok:
                 return []
             m = re.search(r"where id = '([0-9a-f-]+)'", sql)
@@ -70,7 +102,27 @@ class FakeDB:
             return [{"x": 1}] if self.log_exists else []
         if "from public.sns_logs where channel = 'commafinds' and kind = 'daily'" in sql:
             return [{"x": 1}] if self.log_exists else []
+        if "platform = 'instagram' and kind = 'reels'" in sql and sql.lstrip().lower().startswith("select id::text as id, status"):
+            if self.reels_log_state_error:
+                raise RuntimeError("sns_logs down")
+            return self.reels_log
+        if "from public.sns_logs where platform = 'instagram' and kind = 'reels'" in sql and "status = 'posted' and channel =" in sql:
+            if self.reels_dup_error:
+                raise RuntimeError("dup check down")
+            return [{"x": 1}] if self.reels_dup else []
+        if "max((evidence->'post'->>'at')::timestamptz)" in sql:
+            return [{"last_at": self.last_post_at}]
+        if "update public.mp4_reviews" in sql and "sns_reels_container_id" in sql and "sns_reels_status" not in sql:
+            if self.reels_container_patch_fail:
+                raise RuntimeError("container patch down")
+            return []
         if "insert into public.sns_logs" in sql:
+            if self.reels_log_fail:
+                raise RuntimeError("sns_logs insert down")
+            return [{"id": "log-1"}]
+        if "update public.sns_logs" in sql:
+            if self.reels_log_fail:
+                raise RuntimeError("sns_logs update down")
             return [{"id": "log-1"}]
         return []
 
@@ -101,10 +153,10 @@ class FakeHTTP:
 
 def reset_state():
     p = M._state_path()
-    for q in (p, p.with_name(p.name + ".bak")):
+    for q in (p, p.with_name(p.name + ".bak"), p.with_name("meta_reels.json")):
         if q.exists():
             q.unlink()
-    for k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED"):
+    for k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "SNS_REELS_ENABLED", "SNS_REELS_SINCE"):
         os.environ.pop(k, None)
     os.environ["THREADS_TOKEN_COMMA_SEAT"] = "tok-comma"
     os.environ["THREADS_TOKEN_ALZZAJIKGU"] = "tok-finds"
@@ -844,11 +896,442 @@ try:
     os.environ.pop("SNS_CAROUSEL_ENABLED", None)
     db4 = FakeDB(rows=[mrow])
     ck(M.tick_cardnews_carousel(db4, datetime(2027, 2, 14, 17, 5, tzinfo=KST)) == 0 and db4.sqls == [], "캐러셀 꺼짐 → 조회 0")
-    ck(M.tick(FakeDB(), datetime(2026, 12, 25, 9, 0, tzinfo=KST)) == {"carousels": 0}, "tick 반환")
+    ck(M.tick(FakeDB(), datetime(2026, 12, 25, 9, 0, tzinfo=KST)) == {"carousels": 0, "reels": 0}, "tick 반환")
     M._http = orig_http
     mw_messages.insert_reply = orig_insert_reply
 
-    # ---------------------------------------------------------------- 8) 배선(텍스트 검사)
+    # ---------------------------------------------------------------- 8) 쇼핑 2채널 Instagram 릴스 (2026-12-26 IR)
+    reset_state()
+    ck(M.reels_enabled() is False, "릴스 기본 꺼짐")
+    os.environ["SNS_REELS_ENABLED"] = "1"
+    ck(M.reels_enabled() is False, "릴스 — SNS_PUBLISH_MODE=api 없으면 꺼짐(fail-closed)")
+    os.environ["SNS_PUBLISH_MODE"] = "api"
+    ck(M.reels_enabled() is True, "릴스 — api + SNS_REELS_ENABLED=1 켜짐")
+    os.environ["SNS_REELS_ENABLED"] = "0"
+    ck(M.reels_enabled() is False, "릴스 — SNS_REELS_ENABLED=0 꺼짐")
+    os.environ["SNS_REELS_ENABLED"] = "1"
+
+    # 캡션 — 제목 + 프로필 허브 안내 + 해시태그 ≤3 + 대가성 문구(채널-몰 짝 그대로)
+    cap_c = M.reels_caption({"channel": "comma", "title": "브리타 필터 3개 21,200원"})
+    ck(cap_c.startswith("브리타 필터 3개 21,200원") and "프로필 허브" in cap_c
+       and "쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다" in cap_c
+       and "알리익스프레스" not in cap_c, "릴스 캡션 comma — 제목·프로필 허브·쿠팡 대가성")
+    ck(cap_c.count("#") == 3 and "#쉼표의자리" in cap_c, "릴스 캡션 해시태그 3개 상한")
+    ck("life.market" not in cap_c and "인포크" not in cap_c and "inpock" not in cap_c, "릴스 캡션 인포크·life.market 금지")
+    cap_f = M.reels_caption({"channel": "commafinds", "title": "22,925원 UGREEN 블루투스 5.4 무선 마우스 Mouse"})
+    ck("알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다" in cap_f
+       and "쿠팡 파트너스" not in cap_f and "#쉼표직구템" in cap_f, "릴스 캡션 commafinds — 알리 대가성 분기")
+    ck(M.reels_caption({"channel": "comma", "title": "인포크 life.market 안내"}) == "", "릴스 캡션 — 금지 문구 들어가면 빈 문자열(차단)")
+    ck(M.reels_caption({"channel": "comma", "title": ""}) == "", "릴스 캡션 — 제목 없으면 빈 문자열")
+
+    # publish_instagram_reels — media_type=REELS · video_url · share_to_feed → status_code FINISHED → media_publish
+    rl = {"calls": [], "poll": 0, "publish": {}}
+
+    def h_reels(i, method, url, params, data):
+        if method == "POST" and url.endswith("/17841413013742203/media"):
+            rl["calls"].append(dict(data))
+            return {"ok": True, "status": 200, "json": {"id": "rc1"}, "error": ""}
+        if method == "GET" and url.endswith("/rc1"):
+            rl["poll"] += 1
+            if rl["poll"] == 1:
+                return {"ok": True, "status": 200, "json": {"status_code": "IN_PROGRESS", "status": "IN PROGRESS: MEDIA IS BEING PROCESSED."}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED", "status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED."}, "error": ""}
+        if method == "POST" and url.endswith("/17841413013742203/media_publish"):
+            rl["publish"] = dict(data)
+            return {"ok": True, "status": 200, "json": {"id": "rm1"}, "error": ""}
+        if method == "GET" and url.endswith("/rm1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.instagram.com/reel/RX1/"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh = FakeHTTP(h_reels)
+    M._http = fh
+    r = M.publish_instagram_reels("comma", "캡션 본문", "https://x.supabase.co/v.mp4")
+    ck(r.get("ok") is True and r.get("media_id") == "rm1" and r.get("url") == "https://www.instagram.com/reel/RX1/",
+       "릴스 게시 — media_id·permalink")
+    ck(rl["calls"] and rl["calls"][0].get("media_type") == "REELS" and rl["calls"][0].get("video_url") == "https://x.supabase.co/v.mp4"
+       and rl["calls"][0].get("share_to_feed") == "true" and rl["calls"][0].get("caption") == "캡션 본문"
+       and rl["publish"].get("creation_id") == "rc1" and rl["calls"][0].get("access_token") == "ig-comma",
+       "릴스 컨테이너 REELS·video_url·caption·share_to_feed → media_publish(@comma.seat)")
+    ck(rl["poll"] == 2, "릴스 — status_code IN_PROGRESS→FINISHED 폴링")
+
+    seen = {}
+
+    def h_finds(i, method, url, params, data):
+        if method == "POST" and url.endswith("/media"):
+            seen["url"] = url
+            seen["tok"] = data.get("access_token")
+            return {"ok": True, "status": 200, "json": {"id": "fc1"}, "error": ""}
+        if method == "GET" and url.endswith("/fc1"):
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/media_publish"):
+            return {"ok": True, "status": 200, "json": {"id": "fm1"}, "error": ""}
+        if method == "GET" and url.endswith("/fm1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.instagram.com/reel/F1/"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_finds)
+    rf = M.publish_instagram_reels("commafinds", "캡션", "https://x.supabase.co/f.mp4")
+    ck(rf.get("ok") is True and "17841455884859740" in seen["url"] and seen["tok"] == "ig-finds",
+       "릴스 — @alzzajikgu 계정(17841455884859740)·토큰(ig-finds)")
+
+    # ERROR 상태 → 실패 · video_url/캡션/토큰 없음 → blocked
+    M._http = FakeHTTP(lambda i, m, u, p_, d: ({"ok": True, "status": 200, "json": {"id": "ec1"}, "error": ""} if m == "POST"
+                       else {"ok": True, "status": 200, "json": {"status_code": "ERROR", "status": "ERROR: bad video"}, "error": ""}))
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/v.mp4")
+    ck(r.get("ok") is False and "ERROR" in str(r.get("error")), "릴스 — status_code ERROR 실패")
+    r = M.publish_instagram_reels("comma", "캡션", "")
+    ck(r.get("ok") is False and r.get("blocked") == "missing_video_url", "릴스 — video_url 없음 blocked")
+    r = M.publish_instagram_reels("comma", "", "https://x.supabase.co/v.mp4")
+    ck(r.get("ok") is False and r.get("blocked") == "empty_caption", "릴스 — 캡션 없음 blocked")
+    os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = ""
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/v.mp4")
+    ck(r.get("ok") is False and r.get("blocked") == "missing_token" and r.get("error") == "INSTAGRAM_TOKEN_COMMA_SEAT",
+       "릴스 — 토큰 없음 blocked")
+    os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = "ig-comma"
+    M._http = orig_http
+
+    # reels_since — (since, error) · 첫 가동 시각을 meta_reels.json 에 1회 기록 · env SNS_REELS_SINCE 우선 · 잘못되면 보류
+    reset_state()
+    since1, err1 = M.reels_since(datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ck(since1 == datetime(2027, 2, 14, 16, 5, tzinfo=KST) and err1 == ""
+       and M._state_path().with_name("meta_reels.json").exists(), "릴스 since — 첫 가동 시각 기록")
+    since2, err2 = M.reels_since(datetime(2027, 2, 15, 9, 0, tzinfo=KST))
+    ck(since2 == since1 and err2 == "", "릴스 since — 두 번째 tick 도 첫 가동 시각 유지")
+    os.environ["SNS_REELS_SINCE"] = "2027-02-01T00:00:00+09:00"
+    ck(M.reels_since(datetime(2027, 2, 16, 9, 0, tzinfo=KST)) == (datetime(2027, 2, 1, 0, 0, tzinfo=KST), ""),
+       "릴스 since — env SNS_REELS_SINCE 우선")
+    os.environ["SNS_REELS_SINCE"] = "not-a-date"
+    sv, se = M.reels_since(datetime(2027, 2, 16, 9, 0, tzinfo=KST))
+    ck(sv is None and "SNS_REELS_SINCE" in se, "릴스 since — env 형식 오류면 (None, error) 보류(fail-closed)")
+    os.environ.pop("SNS_REELS_SINCE", None)
+    rp = M._state_path().with_name("meta_reels.json")
+    rp.write_text("{broken", encoding="utf-8")
+    sv, se = M.reels_since(datetime(2027, 2, 16, 9, 0, tzinfo=KST))
+    ck(sv is None and "깨짐" in se, "릴스 since — meta_reels.json 깨지면 (None, error) 보류")
+    rp.write_text(json.dumps({}), encoding="utf-8")
+    sv, se = M.reels_since(datetime(2027, 2, 16, 9, 0, tzinfo=KST))
+    ck(sv is None and "enabled_since" in se, "릴스 since — enabled_since 없으면 (None, error) 보류")
+    rp.unlink()
+    from unittest.mock import patch as _wpatch
+    _PathCls = type(M._state_path())
+    with _wpatch.object(_PathCls, "write_text", side_effect=OSError("disk full")):
+        sv, se = M.reels_since(datetime(2027, 2, 16, 9, 0, tzinfo=KST))
+    ck(sv is None and "쓰기 실패" in se, "릴스 since — meta_reels.json 쓰기 실패면 (None, error) 보류(since 전진 금지)")
+    ck("os.replace(tmp, path)" in inspect.getsource(M.reels_since)
+       and "tmp = path.with_name(path.name + \".tmp\")" in inspect.getsource(M.reels_since),
+       "릴스 since — meta_reels.json 은 임시 파일에 쓰고 os.replace 로 원자적 교체(동시 읽기 부분 JSON 방지)")
+    sq = M.reels_candidate_sql(datetime(2027, 2, 1, 0, 0, tzinfo=KST))
+    ck("upload_status = 'uploaded'" in sq and "channel in ('comma','commafinds')" in sq
+       and "sns_reels_status" in sq and "uploaded_at >=" in sq and "interval '24 hours'" in sq
+       and "as due_at" in sq, "릴스 후보 SQL — uploaded·미게시·24시간 창·since 컷오프")
+    ck("uploaded_at >=" not in M.reels_candidate_sql(None), "릴스 후보 SQL — since 없으면 컷오프 없음")
+
+    # 릴스 tick — 꺼짐이면 조회 0
+    reset_state()
+    db0 = FakeDB(reels_rows=[])
+    ck(M.tick_instagram_reels(db0, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and db0.sqls == [],
+       "릴스 꺼짐 → tick 조회 0")
+
+    reset_state()
+    os.environ["SNS_PUBLISH_MODE"] = "api"
+    os.environ["SNS_REELS_ENABLED"] = "1"
+    rrow = {"id": "44444444-5555-4666-8777-888888888888", "channel": "comma", "title": "브리타 필터 3개 21,200원",
+            "slot_key": "publish-1000", "upload_video_id": "YMgvpAd6rU4",
+            "video_url": "https://x.supabase.co/storage/v1/object/public/mp4-reviews/a.mp4",
+            "meta": {"publish_at_utc": "2027-02-14T07:00:00Z"}, "due_at": "2027-02-14T16:01:00+09:00"}
+    replied = []
+    mw_messages.insert_reply = lambda db, who, text, tid=None: (replied.append(text) or "m1")
+
+    # 정상 게시: claim → REELS 게시 → sns_logs 1행(instagram · reels · posted) → meta posted
+    rl2 = {"calls": []}
+
+    def h_tick(i, method, url, params, data):
+        if method == "POST" and url.endswith("/17841413013742203/media"):
+            rl2["calls"].append(dict(data))
+            return {"ok": True, "status": 200, "json": {"id": "tc1"}, "error": ""}
+        if method == "GET" and url.endswith("/tc1"):
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/17841413013742203/media_publish"):
+            return {"ok": True, "status": 200, "json": {"id": "tm1"}, "error": ""}
+        if method == "GET" and url.endswith("/tm1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.instagram.com/reel/T1/"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh = FakeHTTP(h_tick)
+    M._http = fh
+    db_ok = FakeDB(reels_rows=[rrow])
+    n = M.tick_instagram_reels(db_ok, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ps = patches(db_ok)
+    final = [p for p in ps if p.get("sns_reels_status") == "posted"]
+    ck(n == 1 and len(final) == 1 and final[0].get("sns_reels_attempts") == 1
+       and final[0].get("sns_reels", {}).get("url") == "https://www.instagram.com/reel/T1/", "릴스 정상 게시 → meta posted")
+    ck(any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_ok.sqls),
+       "릴스 점유 SQL(상태 ''/failed → posting)")
+    lsql = [s for s in db_ok.sqls if "insert into public.sns_logs" in s]
+    ck(len(lsql) == 1 and "'instagram'" in lsql[0] and "'reels'" in lsql[0] and "'posted'" in lsql[0]
+       and "'followup'" in lsql[0] and "'comma'" in lsql[0]
+       and "https://www.instagram.com/reel/T1/" in lsql[0]
+       and "44444444-5555-4666-8777-888888888888" in lsql[0] and "YMgvpAd6rU4" in lsql[0],
+       "sns_logs 1행 — platform='instagram' · kind='reels' · posted · permalink · mp4_review_id")
+    ck(rl2["calls"] and rl2["calls"][0].get("media_type") == "REELS"
+       and "브리타 필터 3개 21,200원" in rl2["calls"][0].get("caption", "")
+       and "프로필 허브" in rl2["calls"][0].get("caption", ""), "릴스 게시 호출 — 캡션 조립 그대로")
+    ck("uploaded_at >=" in [s for s in db_ok.sqls if "as due_at" in s][0], "릴스 후보 SQL 에 since 컷오프 포함")
+
+    # due(공개+60초) 전 · 24시간 창 밖 → 게시 안 함
+    rrow_early = json.loads(json.dumps(rrow))
+    rrow_early["due_at"] = "2027-02-14T16:06:00+09:00"
+    db_e = FakeDB(reels_rows=[rrow_early])
+    fh_before = len(fh.calls)
+    ck(M.tick_instagram_reels(db_e, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before,
+       "릴스 — due 전에는 게시 안 함")
+    ck(not any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_e.sqls), "due 전에는 점유도 안 함")
+    rrow_old = json.loads(json.dumps(rrow))
+    rrow_old["due_at"] = "2027-02-13T16:04:00+09:00"
+    db_o = FakeDB(reels_rows=[rrow_old])
+    ck(M.tick_instagram_reels(db_o, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before,
+       "릴스 — due +24시간 창 밖이면 게시 안 함")
+
+    # next_at(백오프) 전 → 시도 없음
+    rrow_next = json.loads(json.dumps(rrow))
+    rrow_next["meta"].update({"sns_reels_next_at": "2027-02-14T16:20:00+09:00", "sns_reels_attempts": 1})
+    db_n = FakeDB(reels_rows=[rrow_next])
+    ck(M.tick_instagram_reels(db_n, datetime(2027, 2, 14, 16, 10, tzinfo=KST)) == 0 and len(fh.calls) == fh_before
+       and not any("returning id::text as id" in s for s in db_n.sqls), "릴스 — next_at 전에는 점유·시도 없음")
+
+    # 점유 실패(다른 처리 중) → 게시 없음
+    db_c = FakeDB(reels_rows=[rrow], reels_claim_ok=False)
+    ck(M.tick_instagram_reels(db_c, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before,
+       "릴스 — 점유 실패 → 게시 안 함")
+
+    # 직렬 쿨다운 — 5분 안에 다른 게시가 있으면 (_gap_ok False) 시도 없음
+    db_g = FakeDB(reels_rows=[rrow], last_post_at="2027-02-14T16:02:00+09:00")
+    ck(M.tick_instagram_reels(db_g, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before
+       and not any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_g.sqls),
+       "릴스 — MIN_GAP_MIN(5분) 안이면 게시 안 함")
+    db_g2 = FakeDB(reels_rows=[rrow], last_post_at="2027-02-14T15:55:00+09:00")
+    ck(M.tick_instagram_reels(db_g2, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 1, "릴스 — 5분 지나면 게시")
+
+    # sns_logs 가 이미 posted 면 다시 게시하지 않고 meta 만 posted 로 정리
+    db_l = FakeDB(reels_rows=[rrow], reels_log=[{"id": "log-9", "status": "posted"}])
+    fh_before = len(fh.calls)
+    ck(M.tick_instagram_reels(db_l, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before
+       and any(p.get("sns_reels_status") == "posted" for p in patches(db_l))
+       and not any("insert into public.sns_logs" in s for s in db_l.sqls),
+       "릴스 — sns_logs posted 면 재게시 0 · meta 만 posted 정리")
+
+    # stale 점유 해제 — attempts 1 · +5분 / 3회면 중단 알림
+    stale_r = {"id": "55555555-6666-4777-8888-999999999999", "channel": "comma", "title": "브리타 필터 3개 21,200원",
+               "meta": {"sns_reels_status": "posting", "sns_reels_claim_at": "2027-02-14T16:35:00+09:00", "sns_reels_attempts": 0}}
+    replied.clear()
+    db_st = FakeDB(reels_rows=[], reels_stale_rows=[stale_r])
+    n = M.tick_instagram_reels(db_st, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pst = [p for p in patches(db_st) if p.get("sns_reels_error") == "stale_claim"]
+    ck(n == 0 and len(pst) == 1 and pst[0].get("sns_reels_attempts") == 1
+       and pst[0].get("sns_reels_next_at", "").startswith("2027-02-14T16:10")
+       and pst[0].get("sns_reels_claim_at") is None, "릴스 stale 점유 해제 → attempts 1 · +5분 대기")
+    stale_r2 = json.loads(json.dumps(stale_r))
+    stale_r2["meta"]["sns_reels_attempts"] = 2
+    replied.clear()
+    db_st2 = FakeDB(reels_rows=[], reels_stale_rows=[stale_r2])
+    M.tick_instagram_reels(db_st2, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pst2 = [p for p in patches(db_st2) if p.get("sns_reels_error") == "stale_claim"]
+    ck(len(pst2) == 1 and pst2[0].get("sns_reels_attempts") == 3 and pst2[0].get("sns_reels_next_at") is None
+       and any("3회 풀려" in t for t in replied), "릴스 stale 해제로 attempts 3 도달 → next_at 없음 · 중단 알림")
+
+    # 게시 실패 — 1회 → attempts 1 · +5분 / 3회 → next_at 없음 · sns_logs failed 행 · 알림
+    replied.clear()
+    M._http = FakeHTTP(lambda i, m, u, p_, d: {"ok": False, "status": 500, "json": {}, "error": "all down"})
+    db_f1 = FakeDB(reels_rows=[rrow])
+    M.tick_instagram_reels(db_f1, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pf1 = [p for p in patches(db_f1) if p.get("sns_reels_status") == "failed"]
+    ck(len(pf1) == 1 and pf1[0].get("sns_reels_attempts") == 1
+       and pf1[0].get("sns_reels_next_at", "").startswith("2027-02-14T16:10")
+       and not any("insert into public.sns_logs" in s for s in db_f1.sqls), "릴스 실패 1회 → attempts 1 · +5분 · 기록 없음")
+    rrow_f3 = json.loads(json.dumps(rrow))
+    rrow_f3["meta"]["sns_reels_attempts"] = 2
+    replied.clear()
+    db_f3 = FakeDB(reels_rows=[rrow_f3])
+    M.tick_instagram_reels(db_f3, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pf3 = [p for p in patches(db_f3) if p.get("sns_reels_status") == "failed"]
+    lsql3 = [s for s in db_f3.sqls if "insert into public.sns_logs" in s]
+    ck(len(pf3) == 1 and pf3[0].get("sns_reels_attempts") == 3 and pf3[0].get("sns_reels_next_at") is None
+       and len(lsql3) == 1 and "'failed'" in lsql3[0] and "'reels'" in lsql3[0]
+       and any("3회 시도 후 중단" in t for t in replied), "릴스 3회 실패 → 중단 · sns_logs failed 1행 · 알림")
+
+    # 준비 안 됨(토큰 없음) → 시도 횟수 유지 · 30분 뒤 재시도 · 알림 하루 1회
+    os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = ""
+    replied.clear()
+    db_b = FakeDB(reels_rows=[rrow])
+    M.tick_instagram_reels(db_b, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pb = [p for p in patches(db_b) if p.get("sns_reels_status") == "failed"]
+    ck(len(pb) == 1 and "sns_reels_attempts" not in pb[0]
+       and pb[0].get("sns_reels_next_at", "").startswith("2027-02-14T16:35")
+       and pb[0].get("sns_reels_setup_alert_date") == "2027-02-14"
+       and any("준비 안 됨" in t for t in replied), "릴스 준비 안 됨(토큰 없음) → 시도 횟수 유지 · +30분 · 알림 1회")
+    replied.clear()
+    rrow_b2 = json.loads(json.dumps(rrow))
+    rrow_b2["meta"]["sns_reels_setup_alert_date"] = "2027-02-14"
+    db_b2 = FakeDB(reels_rows=[rrow_b2])
+    M.tick_instagram_reels(db_b2, datetime(2027, 2, 14, 16, 40, tzinfo=KST))
+    ck(not replied, "릴스 준비 안 됨 알림은 하루 1회")
+    os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = "ig-comma"
+
+    # 2026-12-26 IR v1.1 — fail-closed 보강
+    # ① 캡션 — 대가성 문구 없으면 빈 문자열(차단) · inpock 마커
+    import mw_sns as SNSM
+    orig_ad = SNSM.ad_disclosure
+    SNSM.ad_disclosure = lambda pf: ""
+    ck(M.reels_caption({"channel": "comma", "title": "브리타 필터"}) == "", "릴스 캡션 — 대가성 문구가 비면 빈 문자열(차단)")
+    SNSM.ad_disclosure = orig_ad
+    ck(M.reels_caption({"channel": "comma", "title": "inpock 전환 안내"}) == "", "릴스 캡션 — inpock 마커 차단")
+    # ② _env_int — 숫자 아님 → 기본값 · 범위 밖 → 경계 클램프
+    os.environ["X_IR_TEST_INT"] = "abc"
+    ck(M._env_int("X_IR_TEST_INT", 300, 30, 900) == 300, "_env_int — 숫자 아님 → 기본값")
+    os.environ["X_IR_TEST_INT"] = "5"
+    ck(M._env_int("X_IR_TEST_INT", 300, 30, 900) == 30, "_env_int — 하한 30 클램프")
+    os.environ["X_IR_TEST_INT"] = "5000"
+    ck(M._env_int("X_IR_TEST_INT", 300, 30, 900) == 900, "_env_int — 상한 900 클램프")
+    os.environ.pop("X_IR_TEST_INT", None)
+
+    # ③ sns_logs 조회 예외 → 이번 tick 게시 0회(fail-closed)
+    fh_before = len(fh.calls)
+    db_le = FakeDB(reels_rows=[rrow], reels_log_state_error=True)
+    ck(M.tick_instagram_reels(db_le, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before
+       and not any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_le.sqls),
+       "릴스 — sns_logs 조회 실패면 게시 0회(점유도 안 함 · fail-closed)")
+
+    # ④ 게시 성공 + sns_logs 기록 실패 → 복구 상태(meta) 남김 → 다음 tick 재게시 0회 · 기록만 복구
+    replied.clear()
+    M._http = fh
+    db_lf = FakeDB(reels_rows=[rrow], reels_log_fail=True)
+    n = M.tick_instagram_reels(db_lf, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    plf = [p for p in patches(db_lf) if p.get("sns_reels_status") == "posted"]
+    ck(n == 1 and len(plf) == 1 and plf[0].get("sns_reels_logged") is False
+       and plf[0].get("sns_reels", {}).get("url") == "https://www.instagram.com/reel/T1/"
+       and plf[0].get("sns_reels", {}).get("media_id") == "tm1"
+       and plf[0].get("sns_reels", {}).get("container_id") == "tc1",
+       "릴스 게시 성공·기록 실패 → meta 에 posted + sns_reels(url·media_id·container_id) + sns_reels_logged False")
+    fh_before = len(fh.calls)
+    unlogged = {"id": rrow["id"], "channel": "comma", "title": rrow["title"], "slot_key": "publish-1000",
+                "upload_video_id": "YMgvpAd6rU4",
+                "meta": {"sns_reels_status": "posted", "sns_reels_logged": False, "sns_reels_attempts": 1,
+                         "sns_reels": {"url": "https://www.instagram.com/reel/T1/", "media_id": "tm1", "container_id": "tc1",
+                                       "channel": "comma", "video_url": rrow["video_url"], "caption": "캡션",
+                                       "at": "2027-02-14T16:05:00+09:00"}}}
+    db_rc = FakeDB(reels_rows=[], reels_unlogged=[unlogged])
+    n = M.tick_instagram_reels(db_rc, datetime(2027, 2, 14, 16, 6, tzinfo=KST))
+    lsq = [s for s in db_rc.sqls if "insert into public.sns_logs" in s]
+    prc = [p for p in patches(db_rc) if p.get("sns_reels_logged") is True]
+    ck(n == 0 and len(fh.calls) == fh_before and len(lsq) == 1 and "'posted'" in lsq[0]
+       and "https://www.instagram.com/reel/T1/" in lsq[0] and len(prc) == 1,
+       "릴스 기록 복구 — 재게시 0회(publish 호출 0) · sns_logs posted 1행 · sns_reels_logged True")
+    db_rcf = FakeDB(reels_rows=[], reels_unlogged=[unlogged], reels_log_fail=True)
+    M.tick_instagram_reels(db_rcf, datetime(2027, 2, 14, 16, 6, tzinfo=KST))
+    prf = [p for p in patches(db_rcf) if p.get("sns_reels_log_next_at", "").startswith("2027-02-14T16:11")]
+    ck(len(prf) == 1, "릴스 기록 복구 실패 → 5분 뒤 재시도(log_next_at)")
+
+    # ⑤ 같은 채널·같은 제목 릴스 posted 가 14일 안에 있으면 건너뜀(skipped_duplicate) · 검사 실패면 보류
+    replied.clear()
+    db_du = FakeDB(reels_rows=[rrow], reels_dup=True)
+    fh_before = len(fh.calls)
+    n = M.tick_instagram_reels(db_du, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pdu = [p for p in patches(db_du) if p.get("sns_reels_status") == "skipped_duplicate"]
+    ldu = [s for s in db_du.sqls if "insert into public.sns_logs" in s]
+    ck(n == 0 and len(fh.calls) == fh_before and len(pdu) == 1
+       and pdu[0].get("sns_reels_error") == "duplicate_title_14d"
+       and len(ldu) == 1 and "'skipped'" in ldu[0] and "skipped_duplicate" in ldu[0],
+       "릴스 중복 가드 — 같은 제목 14일 내 posted → 게시 0회 · skipped_duplicate 기록")
+    db_de = FakeDB(reels_rows=[rrow], reels_dup_error=True)
+    ck(M.tick_instagram_reels(db_de, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and len(fh.calls) == fh_before,
+       "릴스 중복 검사 실패 → 게시 0회(fail-closed)")
+
+    # 2026-12-26 IR v1.2 — 컨테이너 재사용 가드(media_publish 직전 선점) · 수정본 예외
+    ck(any(p.get("sns_reels_container_id") == "tc1" and "sns_reels_status" not in p for p in patches(db_ok)),
+       "릴스 — media_publish 직전 container_id 선점 기록(on_container)")
+    calls6 = {"media": 0, "publish": 0, "creation": ""}
+
+    def h_cid(i, method, url, params, data):
+        if method == "POST" and url.endswith("/17841413013742203/media"):
+            calls6["media"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "newc"}, "error": ""}
+        if method == "GET" and url.endswith("/cid-old"):
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/17841413013742203/media_publish"):
+            calls6["publish"] += 1
+            calls6["creation"] = str((data or {}).get("creation_id") or "")
+            return {"ok": True, "status": 200, "json": {"id": "tm9"}, "error": ""}
+        if method == "GET" and url.endswith("/tm9"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.instagram.com/reel/R9/"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_cid)
+    rrow_cid = json.loads(json.dumps(rrow))
+    rrow_cid["meta"]["sns_reels_container_id"] = "cid-old"
+    db_cid = FakeDB(reels_rows=[rrow_cid])
+    n = M.tick_instagram_reels(db_cid, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ck(n == 1 and calls6["media"] == 0 and calls6["publish"] == 1 and calls6["creation"] == "cid-old",
+       "릴스 컨테이너 재사용 — 저장된 container_id 로 새 컨테이너 0회 · 같은 creation_id 로 media_publish")
+
+    def h_pf(i, method, url, params, data):
+        if method == "POST" and url.endswith("/17841413013742203/media"):
+            return {"ok": True, "status": 200, "json": {"id": "pc1"}, "error": ""}
+        if method == "GET" and url.endswith("/pc1"):
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/17841413013742203/media_publish"):
+            return {"ok": False, "status": 500, "json": {}, "error": "publish down"}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_pf)
+    db_pf = FakeDB(reels_rows=[rrow])
+    M.tick_instagram_reels(db_pf, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ppf = [p for p in patches(db_pf) if p.get("sns_reels_status") == "failed"]
+    ck(len(ppf) == 1 and ppf[0].get("sns_reels_container_id") == "pc1" and ppf[0].get("sns_reels_attempts") == 1,
+       "릴스 media_publish 실패 → container_id 저장(다음 tick 재사용)")
+
+    # 컨테이너 선점 기록 실패(on_container 예외) → media_publish 0회 · 실패 기록에 container_id 저장
+    pub8 = {"calls": 0}
+
+    def h_of(i, method, url, params, data):
+        if method == "POST" and url.endswith("/17841413013742203/media"):
+            return {"ok": True, "status": 200, "json": {"id": "oc1"}, "error": ""}
+        if method == "GET" and url.endswith("/oc1"):
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/17841413013742203/media_publish"):
+            pub8["calls"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "m"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_of)
+    db_cf = FakeDB(reels_rows=[rrow], reels_container_patch_fail=True)
+    n = M.tick_instagram_reels(db_cf, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    pcf = [p for p in patches(db_cf) if p.get("sns_reels_status") == "failed"]
+    ck(n == 0 and pub8["calls"] == 0 and len(pcf) == 1 and pcf[0].get("sns_reels_container_id") == "oc1"
+       and pcf[0].get("sns_reels_attempts") == 1,
+       "릴스 — 컨테이너 선점 기록 실패 → media_publish 0회 · 실패 기록 · container_id 저장(다음 tick 재사용)")
+
+    # 수정본 예외 — meta.sns_reels_allow_duplicate=true 면 같은 제목 14일 가드 통과
+    M._http = fh
+    rrow_allow = json.loads(json.dumps(rrow))
+    rrow_allow["meta"]["sns_reels_allow_duplicate"] = True
+    db_al = FakeDB(reels_rows=[rrow_allow], reels_dup=True)
+    n = M.tick_instagram_reels(db_al, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ck(n == 1 and not any(p.get("sns_reels_status") == "skipped_duplicate" for p in patches(db_al)),
+       "릴스 수정본 — sns_reels_allow_duplicate=true 면 중복 가드 예외로 게시")
+
+    # tick() — 켜져 있으면 reels 결과가 반환 dict 에 실린다
+    os.environ["SNS_REELS_ENABLED"] = "0"
+    ck(M.tick(FakeDB(), datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == {"carousels": 0, "reels": 0}, "tick 반환(릴스 꺼짐)")
+    os.environ["SNS_REELS_ENABLED"] = "1"
+    db_t = FakeDB(reels_rows=[])
+    ck(M.tick(db_t, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == {"carousels": 0, "reels": 0}
+       and any("mp4_reviews" in s for s in db_t.sqls), "tick 반환 — 릴스 켜짐이면 tick 이 reels 점검 호출")
+    os.environ.pop("SNS_REELS_ENABLED", None)
+    os.environ.pop("SNS_PUBLISH_MODE", None)
+    M._http = orig_http
+    mw_messages.insert_reply = orig_insert_reply
+
+    # ---------------------------------------------------------------- 9) 배선(텍스트 검사)
     src = inspect.getsource(M)
     ck("graph.threads.com" in src and "refresh_access_token" in src and "th_refresh_token" in src, "Threads API·갱신 URL")
     ck("is_carousel_item" in src and "media_type" in src and "CAROUSEL" in src and "media_publish" in src, "캐러셀·게시 엔드포인트")
@@ -868,6 +1351,22 @@ try:
        and "publish_threads_carousel(CAROUSEL_FINDS_CHANNEL" in src
        and "publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL" in src, "@alzzajikgu 캐러셀 추가 배선")
     ck("sns_carousel_threads_finds" in src and "sns_carousel_instagram_finds" in src, "@alzzajikgu 진행 저장 키")
+    ck("SNS_REELS_ENABLED" in src and "SNS_REELS_SINCE" in src and "def reels_enabled" in src and "def reels_since" in src,
+       "릴스 스위치·since 배선")
+    ck('"media_type": "REELS"' in src and '"share_to_feed": "true"' in src and "def publish_instagram_reels" in src
+       and "timeout=REELS_WAIT_TIMEOUT" in src, "릴스 게시(REELS) 엔드포인트·대기 상한 배선")
+    ck("REELS_UNLOGGED_SQL" in src and "def _recover_reels_logs" in src and "skipped_duplicate" in src
+       and "def _reels_recent_duplicate" in src and "def _env_int" in src and "reels_logged" in src,
+       "릴스 fail-closed·기록 복구·중복 가드 배선")
+    ck("on_container" in src and "container_record:" in src and "sns_reels_container_id" in src
+       and "os.replace(tmp, path)" in src, "릴스 컨테이너 선점(실패 시 게시 중단)·원자적 쓰기 배선")
+    ck("def reels_caption" in src and "REELS_HUB_NOTE" in src and "REELS_BANNED_MARKERS" in src
+       and "ad_disclosure(channel_affiliate_platform(ch))" in src, "릴스 캡션(프로필 허브·대가성·금지 문구) 배선")
+    ck("def tick_instagram_reels" in src and "sns_reels_status" in src and "sns_reels_claim_at" in src
+       and "sns_reels_next_at" in src and "_recover_reels_stale_claims" in src, "릴스 tick·점유·백오프 배선")
+    ck("lit(\"reels\")" in src and "lit(\"instagram\")" in src and "mp4_review_id" in src,
+       "sns_logs platform='instagram' · kind='reels' 기록 배선")
+    ck("from mw_sns_post import _gap_ok" in src, "릴스 — 기존 5분 간격(_gap_ok) 재사용 배선")
     ck("_log_cardnews_sns(db, row, res, atom, channel=CAROUSEL_FINDS_CHANNEL)" in src
        and "def _sns_log_exists(db, review_id: str, channel: str = \"gakkeum\")" in src,
        "계정별 sns_logs 기록 배선")
