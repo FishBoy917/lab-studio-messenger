@@ -718,9 +718,12 @@ def _cabinet_facts(job: dict) -> str:
 # (COMMA_FORMAT_CHANNELS 는 mw_channel_config 에서 import)
 COMMA_PRICE_RE = re.compile(r"\d[\d,]*\s*원")
 COMMA_NUM_UNIT_RE = re.compile(
-    r"\d+\s*(?:개|세트|입|매|장|롤|팩|켤레|쌍|병|통|조|피스|포)|"
-    r"\d+(?:\.\d+)?\s*(?:mAh|Wh|cm|CM|mm|ml|mL|kg|Hz|W|V|m|M|L|g|p|P|인치)(?![A-Za-z])|"
+    r"\d+\s*(?:개|세트|입|매|장|롤|팩|켤레|쌍|병|통|조|피스|포|버튼)|"
+    r"\d+(?:\.\d+)?\s*(?:mAh|Wh|cm|CM|mm|ml|mL|kg|Hz|W|V|m|M|L|g|p|P|DPI|인치|G)(?![A-Za-z])|"
     r"(?<![A-Za-z0-9])[AB][3-6](?![0-9A-Za-z])")
+# 2026-12-25 CM-1: 마우스 규격 토큰 DPI(5000DPI)·버튼(6버튼)·2.4G(G) 를 개수/규격 수치로 인정한다.
+#   UGREEN 직구 1편(170c9910) 실측 — 상품 사실이 '블루투스 5.4+2.4G · 5000DPI · 6버튼' 뿐이라
+#   좋은 LLM 제목("케이블 없이 5000DPI, 22,925원이면 끝")이 전부 반려되고 템플릿 폴백("블루투스")으로 떨어졌다.
 COMMA_BAN_PHRASES = ("구성되어 있습니다", "되어 있습니다", "판매하고 있", "제공합니다",
                      "안내드립니다", "출시되었습니다", "소개합니다")
 COMMA_QM_KEYS = ("item12_first2s_price_count", "item13_one_weakness", "item14_reviewer_tone",
