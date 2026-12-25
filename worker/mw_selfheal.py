@@ -419,6 +419,13 @@ def run_once(db: DB) -> dict:
     state = _load_state()
     now = datetime.now(KST)
     today = now.strftime("%Y-%m-%d")
+
+    # 2026-12-25 MA — Meta Threads 장기 토큰 자동 연장(50일 주기) — 개발 모드와 무관하게 10분마다 점검(하루 1회 시도)
+    try:
+        from mw_meta_api import tick_token_refresh
+        tick_token_refresh(db, now)
+    except Exception as error:  # noqa: BLE001 - 토큰 점검이 자기정비 본체를 막지 않는다
+        log("WARN", f"[Meta 토큰] 자기정비 점검 오류: {str(error)[:160]}")
     
     # 리포트 디렉터리 준비
     try:
