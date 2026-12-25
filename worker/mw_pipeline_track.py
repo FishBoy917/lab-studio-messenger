@@ -29,7 +29,7 @@ from mw_core import lit, log
 
 KST = timezone(timedelta(hours=9))
 SHOP_CHANNELS = ("comma", "commafinds")
-CHANNEL_LABEL = {"comma": "쉼표의자리", "commafinds": "쉼표 직구템"}
+CHANNEL_LABEL = {"comma": "쉼표의자리", "commafinds": "쉼표 직구템", "nyunkkambbak": "눈깜빡"}   # 2026-12-25 NY: 눈깜빡 라벨(수익화 추적 미포함)
 STAGES = (
     ("affiliate_link", "제휴 링크"),
     ("youtube_upload", "유튜브 업로드"),
@@ -45,7 +45,7 @@ INPOCK_PAGE = "https://link.inpock.co.kr/life.market"
 NOTION_ENV = "NOTION_TRACKING_DB_ID"
 TICK_INTERVAL_S = 180      # 2026-12-25 PTR: 180초 유지 — 정상 틱 3~4쿼리(1~1.3쿼리/분 · 한도 120요청/분의 약 1%) · 새 행 백로그 틱 최대 29쿼리 · 다시 429 가 보이면 600 으로 올린다
 SYNC_LIMIT = 25            # 1회 동기화 행 수 — 변경분만 다루므로 초기 적체(≈420행)도 몇 번의 tick 이면 따라잡는다
-TRACK_PREFIX = {"comma": "https://link.coupang.com/", "commafinds": "https://s.click.aliexpress.com/"}   # 채널-몰 짝
+TRACK_PREFIX = {"comma": "https://link.coupang.com/", "commafinds": "https://s.click.aliexpress.com/", "nyunkkambbak": "https://s.click.aliexpress.com/"}   # 채널-몰 짝 (2026-12-25 NY: 눈깜빡=알리 blinked)
 _LAST_TICK = {"at": 0.0}
 
 
