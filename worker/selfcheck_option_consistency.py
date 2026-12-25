@@ -229,10 +229,45 @@ def test_origin():
           and res3.get("ok") is True and res3.get("fallback") is False, f"{res2.get('reason')} / {res3.get('ok')}")
 
 
+def test_vision_path_unpack():
+    """2026-12-25 SHP — 실측 예외: check_option_consistency → _option_vision_check 에 경로 문자열 목록을 넘겨
+    'too many values to unpack (expected 2)' 로 검사가 매번 건너뛰어졌다(7cf5992e UGREEN). 실제 함수 경로를 태운다."""
+    with tempfile.TemporaryDirectory() as td:
+        ps = []
+        for i in range(1, 5):
+            f = Path(td) / ("cab-%d.jpg" % i)
+            f.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 100)
+            ps.append({"scene": i, "path": str(f), "custom": True, "source": "pool", "match": "custom_ok"})
+
+        class _Resp:
+            def __init__(self, payload): self.payload = payload
+            def read(self): return json.dumps(self.payload).encode("utf-8")
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        seen = {}
+
+        def fake_urlopen(req, timeout=60):
+            body = json.loads(req.data.decode("utf-8"))
+            seen["parts"] = len(body["contents"][0]["parts"])
+            seen["url"] = req.full_url
+            return _Resp({"candidates": [{"content": {"parts": [
+                {"text": '{"consistent": false, "reason": "3컷 핑크"}'}]}}]})
+
+        with patch.object(I.urllib.request, "urlopen", fake_urlopen), patch.dict(os.environ, {"GEMINI_API_KEY_MARK": "k"}):
+            r = I.check_option_consistency({"title": "카본 플레이트 러닝화"}, ps, {"key": "commafinds"})
+    check("check_option_consistency 실경로: 사진 4장 → _option_vision_check 가 장면·경로 쌍으로 받아 Vision 호출 1회(too many values to unpack 예외 없음) · 불일치면 checked=True·ok=False",
+          r.get("checked") is True and r.get("ok") is False and "핑크" in r.get("reason", "")
+          and r.get("model") == "gemini-3.5-flash-lite" and seen.get("parts") == 9
+          and "gemini-3.5-flash-lite" in seen.get("url", ""),
+          f"{r} parts={seen.get('parts')}")
+
+
 test_qm_prompt()
 test_backstop()
 test_precheck()
 test_origin()
+test_vision_path_unpack()
 
 if fails:
     print("FAIL (%d건 / %d)" % (len(fails), total))
