@@ -853,7 +853,11 @@ def keep_upload_slot_done(db, review_id: str, row: dict, upload: dict, now=None,
     · 같은 리뷰의 대기 행이 없으면(원천 1회성 슬롯이 자리였던 경우) 새로 만든다 — slot_key 기준 멱등 upsert.
     · 시각 기준은 mp4_reviews.uploaded_at(KST) — 재호출·지연 처리에도 같은 once_date·start_min(멱등).
       (uploaded_at 을 못 읽으면 호출 시각 now 로 계속.)
-    · 순서: 실행기록 done 먼저 → 슬롯 upsert. 반쯤 실패해도 '완료 기록 없는 켜진 제작 슬롯'이 생기지 않는다.
+    · 순서(2026-12-25 UP-1 정정): 슬롯 upsert 먼저 → 실행기록 done. schedule_runs.slot_key 는
+      schedule_plan(slot_key) 를 참조하는 FK 라(2026-12-18_1900_schedule_routines.sql 56행) 부모 슬롯이 없으면
+      실행기록 insert 가 HTTP 400 으로 실패한다 — 실측 2026-12-25 17:42:04 UGREEN 직구 1편(170c9910 ·
+      1회성 emg- 슬롯 출고라 mp4-wait 행 없음): '동적 공개·홍보 슬롯 배정 실패: HTTP Error 400'.
+      실행기록 insert 가 실패하면 방금 켠 슬롯을 enabled=false 로 되돌려 '완료 기록 없는 켜진 제작 슬롯'을 막는다.
     · detail 에 runner·handler 가 없다(register_pending_slot 과 같은 키) → mw_routines.PLAN_SQL
       (detail->>'runner'='server') 밖이라 tick·_deadline_sweep 대상이 아니다(다음 주 같은 요일에도).
       upsert 병합 때 runner·handler·emergency·reschedule 키는 지워(있다면) 그 보장을 실행 시점에도 닫는다.
@@ -882,23 +886,11 @@ def keep_upload_slot_done(db, review_id: str, row: dict, upload: dict, now=None,
     link_url = url or (f"https://www.youtube.com/shorts/{video_id}" if video_id else "")
     ev = {"mp4_review_id": rid, "upload_video_id": video_id, "youtube_id": video_id, "upload_url": link_url,
           "publish_at": str(upload.get("publish_at") or ""), "dyn_promo_slot": str(promo_slot or "")}
-    db.q(  # ① 실행기록 done 먼저 (schedule_runs)
-        "insert into public.schedule_runs "
-        "(slot_key, run_date, attempt, status, started_at, finished_at, note, link_url, "
-        "evidence, source, tries, next_retry_at, updated_at) values ("
-        + lit(key) + ", " + lit(day) + "::date, 1, 'done', now(), now(), "
-        + lit(UPLOAD_DONE_NOTE) + ", " + lit(link_url[:500]) + ", "
-        + _jsonb(ev) + ", 'cron', 1, null, now()) "
-        "on conflict (slot_key, run_date, attempt) do update set "
-        "status = 'done', finished_at = now(), note = excluded.note, link_url = excluded.link_url, "
-        "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence, "
-        "updated_at = now(), next_retry_at = null"
-    )
     done_detail = {"role": "mp4_done", "mp4_review_id": rid, "channel": ch_key,
                    "upload_video_id": video_id, "youtube_id": video_id, "upload_url": url,
                    "publish_at": str(upload.get("publish_at") or ""), "dyn_promo_slot": str(promo_slot or ""),
                    "uploaded_at": now.isoformat(timespec="seconds"), "note": "업로드 완료 — 제작 완료"}
-    db.q(  # ② 완료 슬롯 upsert (schedule_plan)
+    db.q(  # ① 완료 슬롯 upsert (schedule_plan) — schedule_runs.slot_key FK 부모라 실행기록보다 먼저(UP-1)
         "insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
         "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
         + lit(key) + ", 'slot', 'work', '{" + str(now.isoweekday()) + "}', " + str(mins) + ", " + str(mins) + ", "
@@ -910,6 +902,22 @@ def keep_upload_slot_done(db, review_id: str, row: dict, upload: dict, now=None,
         + _jsonb(done_detail) + ", "
         "enabled = true, once_date = " + lit(day) + "::date, updated_at = now()"
     )
+    try:
+        db.q(  # ② 실행기록 done (schedule_runs)
+            "insert into public.schedule_runs "
+            "(slot_key, run_date, attempt, status, started_at, finished_at, note, link_url, "
+            "evidence, source, tries, next_retry_at, updated_at) values ("
+            + lit(key) + ", " + lit(day) + "::date, 1, 'done', now(), now(), "
+            + lit(UPLOAD_DONE_NOTE) + ", " + lit(link_url[:500]) + ", "
+            + _jsonb(ev) + ", 'cron', 1, null, now()) "
+            "on conflict (slot_key, run_date, attempt) do update set "
+            "status = 'done', finished_at = now(), note = excluded.note, link_url = excluded.link_url, "
+            "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence, "
+            "updated_at = now(), next_retry_at = null"
+        )
+    except Exception:  # ② 실패 → 방금 켠 슬롯을 되돌려 '완료 기록 없는 켜진 제작 슬롯'을 남기지 않는다
+        db.q("update public.schedule_plan set enabled = false, updated_at = now() where slot_key = " + lit(key))
+        raise
     return key
 
 
