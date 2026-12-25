@@ -4,7 +4,7 @@
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
 import { setLive, subscribe, refreshAll } from './data.js?v=66';
-import { setTab } from './tabs.js?v=15';
+import { setTab } from './tabs.js?v=16';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { startNotify, stopNotify } from './notify.js?v=3';
 
@@ -79,6 +79,7 @@ function setSignedIn(session) {
   if (!on) {
     if (state.channel) { supabase.removeChannel(state.channel); state.channel = null; }
     stopNotify();
+    window.pipelineProgress?.stop?.();
     setLive("off", "로그아웃");
     return;
   }
