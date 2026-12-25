@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 os.chdir(HERE)
 
 import mw_sns_post as S  # noqa: E402
+import mw_settings as MS  # noqa: E402 · 2026-12-26 CS 게시 스위치 캐시 비우기용
 
 # 2026-12-25 MA — 자체점검은 항상 browser 경로로 고정(서버 .env 에 SNS_PUBLISH_MODE=api 가 있어도 실제 API 를 부르지 않는다)
 os.environ.pop("SNS_PUBLISH_MODE", None)
@@ -29,14 +30,17 @@ def check(name, ok, detail=""):
 
 
 class FakeDB:
-    def __init__(self, rows=None, candidate=None, approved=None):
+    def __init__(self, rows=None, candidate=None, approved=None, settings=None):
         self.rows = rows or []
         self.candidate = candidate
         self.approved = approved
+        self.settings = settings
         self.sqls = []
 
     def q(self, sql):
         self.sqls.append(sql)
+        if "from public.lab_settings" in sql:
+            return [{"rows": self.settings or []}]
         if "max((evidence->'post'->>'at')" in sql:
             return [{"last_at": None}]
         if "from public.sns_logs" in sql and "topic =" in sql:
@@ -307,6 +311,63 @@ try:
                   and any("status='blocked'" in s and "missing_token" in s for s in db_blk.sqls))
         finally:
             MA.publish_mode, MA.publish_threads_text = orig_mode, orig_api
+
+        # 2026-12-26 CS — SNS 게시 스위치(post.switches.sns): OFF 면 승인 글 게시 보류 · AI 검수는 계속 · 못 읽으면 막는 쪽
+        S.APPROVAL_GATE = True
+        S.ai_review_draft = lambda row: review_ok()
+        posted_calls.clear()
+        tick_calls = []
+        orig_meta_tick = S._meta_tick
+        S._meta_tick = lambda db_, now_: tick_calls.append(1)
+        try:
+            MS.clear_cache()
+            db_sw_off = FakeDB(approved=draft_row(status="approved"),
+                               settings=[{"key": "post.switches", "value": {"video": True, "sns": False}}])
+            n = S.post_pending_sns(db_sw_off, "2026-12-20", datetime.now())
+            check("cs switch off: approved post held (no post)", n == 0 and len(posted_calls) == 0,
+                  f"n={n} calls={len(posted_calls)}")
+            check("cs switch off: approved not posted (no status='posted' sql)",
+                  not any("status='posted'" in s for s in db_sw_off.sqls))
+            check("cs switch off: cardnews carousel tick skipped", len(tick_calls) == 0, str(len(tick_calls)))
+
+            MS.clear_cache()
+            tick_calls.clear()
+            db_sw_off_ai = FakeDB(candidate=draft_row(),
+                                  settings=[{"key": "post.switches", "value": {"sns": False}}])
+            n = S.post_pending_sns(db_sw_off_ai, "2026-12-20", datetime.now())
+            check("cs switch off: AI review still runs (pending)", n == 1
+                  and any("status='pending'" in s for s in db_sw_off_ai.sqls) and len(posted_calls) == 0)
+            check("cs switch off: AI review path also skips carousel tick", len(tick_calls) == 0)
+
+            MS.clear_cache()
+            class _BoomDB(FakeDB):
+                def q(self, sql):
+                    if "from public.lab_settings" in sql:
+                        self.sqls.append(sql)
+                        raise RuntimeError("lab_settings down")
+                    return FakeDB.q(self, sql)
+            db_sw_err = _BoomDB(approved=draft_row(status="approved"))
+            n = S.post_pending_sns(db_sw_err, "2026-12-20", datetime.now())
+            check("cs switch read error: fail-closed (no post)", n == 0 and len(posted_calls) == 0, f"n={n}")
+
+            MS.clear_cache()
+            S.APPROVAL_GATE = False
+            db_sw_off0 = FakeDB(candidate=draft_row(),
+                                settings=[{"key": "post.switches", "value": {"sns": False}}])
+            n = S.post_pending_sns(db_sw_off0, "2026-12-20", datetime.now())
+            check("cs switch off + gate False: no immediate post", n == 0 and len(posted_calls) == 0, f"n={n}")
+
+            MS.clear_cache()
+            tick_calls.clear()
+            S.APPROVAL_GATE = True
+            db_sw_on = FakeDB(approved=draft_row(status="approved"))
+            n = S.post_pending_sns(db_sw_on, "2026-12-20", datetime.now())
+            check("cs switch on(default): posts + carousel tick runs", n == 1 and len(posted_calls) == 1 and len(tick_calls) == 1,
+                  f"n={n} posts={len(posted_calls)} tick={len(tick_calls)}")
+        finally:
+            MS.clear_cache()
+            S._meta_tick = orig_meta_tick
+            S.APPROVAL_GATE = True
     finally:
         S.APPROVAL_GATE = orig_gate
         S.ai_review_draft = orig_ai
