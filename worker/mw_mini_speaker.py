@@ -10,6 +10,7 @@
 
   * GCP VM 워커(claim_iot_commands)는 kind='mini_speaker_volume' 을 가져가지 않는다(Step B SQL).
   * 야간(22:30~07:00 KST)은 화면 · DB enqueue · 이 워커 세 곳에서 막는다.
+  * 심야(22:30~07:00 KST)에는 10분마다 볼륨을 다시 읽어 40%를 넘을 때만 40%로 되돌린다(night_volume_guard · 앱 구분 없음 · 음소거/저음량은 그대로 둠).
   * pychromecast 미설치 · 스피커 미탐색 · 연결 실패는 result_text 에 사유를 그대로 남긴다.
 """
 from __future__ import annotations
@@ -29,10 +30,11 @@ DISCOVER_TIMEOUT = float(os.environ.get("MINI_SPEAKER_DISCOVER_TIMEOUT", "10") o
 DEVICE_NAME = os.environ.get("MINI_SPEAKER_NAME", "").strip()
 CLAIM_LIMIT = 3
 NIGHT_TEXT = "야간(22:30~07:00)에는 볼륨을 변경할 수 없습니다."
-NIGHT_VOLUME = 40          # 22:30 심야 자동 전환 볼륨(%)
+NIGHT_VOLUME = 40          # 22:30 심야 자동 전환 볼륨(%) · 심야 상한(cap)
 NIGHT_SLOT = "mini-night-2230"   # 22:30 심야 전환 슬롯 키(schedule_runs 기록용)
+NIGHT_GUARD_INTERVAL = float(os.environ.get("MINI_NIGHT_GUARD_SEC", "600") or 600)   # 심야 볼륨 재확인 주기(초) · 기본 10분
 
-_state: dict = {"thread": None}
+_state: dict = {"thread": None, "night_guard_mono": None}
 
 
 def night_blocked(now: datetime | None = None) -> bool:
@@ -194,6 +196,44 @@ def apply_night_volume() -> tuple[bool, str]:
             pass
 
 
+def night_volume_guard(now: datetime | None = None) -> str | None:
+    """심야(22:30~07:00) 10분마다 현재 볼륨을 다시 읽어 40%를 넘을 때만 40%로 되돌린다(상한 cap).
+
+    - 앱 종류(블루투스 오디오·유튜브 등)를 가리지 않고 기기 전체 볼륨(volume_level)을 본다.
+    - 이미 40% 이하·음소거면 아무 명령도 보내지 않는다(apply_night_volume 이 그대로 둠).
+    - 낮(07:00~22:30)에는 동작하지 않는다.
+    - 22:30 루틴(mini-night-2230)과 겹치지 않게 밤 진입 직후 10분(22:30~22:39)은 기준 시각만 잡고,
+      첫 점검은 22:40 에 한다. 밤중 기동(22:40~07:00)은 기다리지 않고 바로 점검한다.
+    - 기기 오프라인·타임아웃은 WARN 만 남기고 다음 10분 주기에 다시 시도한다(예외를 내보내지 않는다).
+    반환: 이번 호출에서 점검했으면 결과문, 아직 차례가 아니거나 낮이면 None.
+    """
+    now = now or datetime.now(KST)
+    if not night_blocked(now):
+        _state["night_guard_mono"] = None
+        return None
+    mono = time.monotonic()
+    last = _state.get("night_guard_mono")
+    mins = now.hour * 60 + now.minute
+    if last is None:
+        if 22 * 60 + 30 <= mins < 22 * 60 + 40:   # 22:30 루틴이 1차 하향을 맡는 10분
+            _state["night_guard_mono"] = mono
+            return None
+    elif mono - float(last) < NIGHT_GUARD_INTERVAL:
+        return None
+    _state["night_guard_mono"] = mono
+    try:
+        ok, text = apply_night_volume()
+    except Exception as error:  # noqa: BLE001 — 가드 실패가 워커를 죽이지 않는다
+        log("WARN", f"심야 볼륨 가드 실패: {str(error)[:160]}")
+        return None
+    _state["night_guard_text"] = text
+    if not ok:
+        log("WARN", f"심야 볼륨 가드 실패 — 다음 주기에 다시 시도: {str(text)[:160]}")
+        return text
+    log("INFO", f"심야 볼륨 가드 {'하향' if '→' in text else '확인'} — {text}")
+    return text
+
+
 def night_catchup(db: DB) -> None:
     """22:30 루틴을 놓친 밤(워커가 23:00 이후 기동 등) 1회 보완 — 밤당 1회만 확인한다."""
     now = datetime.now(KST)
@@ -225,6 +265,7 @@ def night_catchup(db: DB) -> None:
 def run_once(db: DB) -> int:
     """대기 중인 mini_speaker_volume 명령을 집어 실행하고 결과를 기록한다."""
     night_catchup(db)
+    night_volume_guard()
     commands = claim_commands(db)
     for cmd in commands:
         cmd_id = str(cmd.get("id") or "")
