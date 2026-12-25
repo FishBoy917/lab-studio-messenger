@@ -242,6 +242,8 @@ def stage_records(row: dict, hub_map: dict | None = None, sns_rows: list | None 
                             "note": "" if ok_hub else ("허브 미등록" if slug else "캐비넷 상품 아님")}})
 
     # ⑥ SNS 게시 — sns_logs(플랫폼별 최신 1건). posted + posted_url 이면 O, skipped·failed·blocked 는 사유와 함께 X
+    #   2026-12-26 IR — 쇼핑 2채널 완료 기준: Threads 게시 성공 AND Instagram 릴스 게시 성공 둘 다일 때만 O.
+    #   한쪽만 올라갔으면 두 행 모두 X + 'threads OK / instagram 미게시(사유)' — 허위 완료(관제실·노션 O) 차단.
     by_plat = {}
     for s in (sns_rows or []):
         p = str(s.get("platform") or "").strip().lower() or "other"
@@ -250,20 +252,56 @@ def stage_records(row: dict, hub_map: dict | None = None, sns_rows: list | None 
     if not by_plat:
         recs.append({"stage": "sns", "platform": "", "ok": False, "evidence_url": "", "evidence_id": "",
                      "evidence_at": "", "detail": {"note": "SNS 게시 기록 없음"}})
-    for p, s in by_plat.items():
-        ev = _ev_dict(s.get("evidence"))
-        status = str(s.get("status") or "")
-        url = str(s.get("posted_url") or "")
-        ok_sns = status == "posted" and bool(url)
+
+    def _sns_state(row):
+        """sns_logs 1행 → 판정 재료. ok = status posted 이고 posted_url 이 있을 때만."""
+        if not row:
+            return {"ok": False, "reason": "기록 없음", "url": "", "id": "", "at": "",
+                    "status": "", "decision": "", "topic": "", "issues": []}
+        ev = _ev_dict(row.get("evidence"))
+        status = str(row.get("status") or "")
+        url = str(row.get("posted_url") or "")
         post = ev.get("post") if isinstance(ev.get("post"), dict) else {}
         review = ev.get("review") if isinstance(ev.get("review"), dict) else {}
-        recs.append({"stage": "sns", "platform": p, "ok": ok_sns, "evidence_url": url if ok_sns else "",
-                     "evidence_id": str(s.get("id") or ""),
-                     "evidence_at": _iso_norm(post.get("at") or s.get("created_at") or "") if ok_sns else "",
-                     "detail": {"status": status, "decision": str(ev.get("decision") or ""),
-                                "topic": str(s.get("topic") or "")[:120],
-                                "issues": [str(x)[:120] for x in (review.get("issues") or [])][:3],
-                                "note": "" if ok_sns else (str(ev.get("decision") or "") or status or "미게시")[:120]}})
+        ok_p = status == "posted" and bool(url)
+        reason = "" if ok_p else (str(ev.get("decision") or "") or status or "미게시")
+        return {"ok": ok_p, "reason": str(reason)[:120], "url": url, "id": str(row.get("id") or ""),
+                "at": _iso_norm(post.get("at") or row.get("created_at") or ""),
+                "status": status, "decision": str(ev.get("decision") or ""),
+                "topic": str(row.get("topic") or "")[:120],
+                "issues": [str(x)[:120] for x in (review.get("issues") or [])][:3]}
+
+    shopping_sns = bool(by_plat) and str(channel or "") in ("comma", "commafinds")
+    if shopping_sns:
+        # 쇼핑 2채널 — threads·instagram 두 행을 항상 한 쌍으로 만들고 ok 는 '둘 다 성공' 만 True
+        pair = {"threads": _sns_state(by_plat.get("threads")),
+                "instagram": _sns_state(by_plat.get("instagram"))}
+        both = pair["threads"]["ok"] and pair["instagram"]["ok"]
+        note = "" if both else (
+            "threads " + ("OK" if pair["threads"]["ok"] else "미게시(" + pair["threads"]["reason"] + ")")
+            + " / instagram " + ("OK" if pair["instagram"]["ok"] else "미게시(" + pair["instagram"]["reason"] + ")"))
+        for p in ("threads", "instagram"):
+            cur = pair[p]
+            recs.append({"stage": "sns", "platform": p, "ok": both,
+                         "evidence_url": cur["url"] if both else "",
+                         "evidence_id": cur["id"],
+                         "evidence_at": cur["at"] if both else "",
+                         "detail": {"status": cur["status"], "decision": cur["decision"],
+                                    "topic": cur["topic"], "issues": cur["issues"],
+                                    "platforms": {"threads": pair["threads"]["ok"],
+                                                  "instagram": pair["instagram"]["ok"]},
+                                    "error": "" if both else note[:200],
+                                    "note": ("" if both else note[:200])}})
+    for p, s in by_plat.items():
+        if shopping_sns and p in ("threads", "instagram"):
+            continue        # 위에서 한 쌍으로 처리
+        cur = _sns_state(s)
+        recs.append({"stage": "sns", "platform": p, "ok": cur["ok"], "evidence_url": cur["url"] if cur["ok"] else "",
+                     "evidence_id": cur["id"],
+                     "evidence_at": cur["at"] if cur["ok"] else "",
+                     "detail": {"status": cur["status"], "decision": cur["decision"],
+                                "topic": cur["topic"], "issues": cur["issues"],
+                                "note": cur["reason"]}})
     out = []
     for rec in recs:
         d = dict(rec)
@@ -437,8 +475,10 @@ def _notion_props(rec: dict, ch_label: str, stage_label: str, ok: bool) -> dict:
     if not note and rec.get("stage") == "schedule_publish":
         # '예약 공개' O 는 '예약 설정 완료' 다 — 노션 대장만 보는 사람이 실제 공개로 오해하지 않게 비고에 적는다
         note = "예약 공개 설정" + (" · 공개 시각 경과" if detail.get("due_passed") else " · 공개 시각 전")
+    plat_ko = {"threads": "스레드", "instagram": "인스타그램"}.get(str(rec.get("platform") or "").strip().lower(), "")
+    stage_text = f"{stage_label}({plat_ko})" if plat_ko else stage_label   # 2026-12-26 IR — SNS 행은 플랫폼을 이름에 붙여 구분
     props = {
-        "이름": {"title": [{"text": {"content": f"[{'O' if ok else 'X'}] {ch_label} · {stage_label} · {str(rec.get('title') or '')[:60]}"[:200]}}]},
+        "이름": {"title": [{"text": {"content": f"[{'O' if ok else 'X'}] {ch_label} · {stage_text} · {str(rec.get('title') or '')[:60]}"[:200]}}]},
         "단계": rt(stage_label),
         "결과": rt("O" if ok else "X"),
         "채널": rt(ch_label),
