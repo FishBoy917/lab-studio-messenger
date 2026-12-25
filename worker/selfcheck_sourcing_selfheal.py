@@ -540,7 +540,7 @@ def test_prefix_and_state():
 # ================================================================ 9) 배선
 def _checkout_row(pid, images_raw, image_urls):
     return {"page_id": pid, "channel": "comma", "channel_label": "국내(쉼표의자리)", "title": f"상품 {pid}",
-            "summary": "설명", "demand": "근거", "link": "https://example.com/" + pid, "price": 10000,
+            "summary": "설명", "demand": "근거", "link": "https://www.coupang.com/vp/products/" + pid, "price": 10000,
             "cost": 6000, "margin_rate": 40.0, "shipping_raw": "배송비 3,000원 · 배송기간 2~3일 · 원산지 중국",
             "detail_raw": "핵심 스펙\n- 스펙1", "images_raw": images_raw, "image_urls": image_urls,
             "hook": "훅", "valid_until": "2026-12-31"}
