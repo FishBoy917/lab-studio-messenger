@@ -1822,7 +1822,7 @@ _NEWS_RULES_GAKKEUM = (
     "· cover: title ≤18자 · sub 1줄(≤26자, 비움 금지)\n"
     "· cards 4개: head ≤16자 · lines(불릿) 정확히 2줄 · 한 줄 ≤20자\n"
     "· summary 정확히 3줄 · 한 줄 ≤20자\n"
-    "· cta_sns.line: '저장' 정확히 1개가 든 1문장(≤20자) — 예: \"다음에도 보려면 저장해 두세요\"\n"
+    "· cta_sns.line: '구독' 정확히 1개('저장' 0개)가 든 1문장(≤20자) — 예: \"다음에도 보려면 구독해 주세요\"\n"
     "· tts 7줄(순서: 표지→본문 1~4→요약→마무리): 공백 제외 92~124자(20~27초), 마지막 줄에 질문 + '구독' 안내\n"
     "· sources 1개 이상(name·date 둘 다 필수 — 인계 [출처] 복사 권장) · 금지어: 무료·단독 0원 · 이모지 금지\n"
     "· 생활·경제·트렌드 소재만 — 등대지기(시니어·연금·복지·금융)·벡터(배달·라이더·현장) 영역과 정치·갈등 소재는 reject\n"
@@ -1845,7 +1845,7 @@ _NEWS_EXAMPLE_GAKKEUM = r'''{
     {"head": "미리 챙길 것은", "lines": ["교통카드 잔액 확인", "정기권 할인 비교해요"]}
   ],
   "summary": ["내년 상반기 인상", "기본요금 10% 오르고", "환승 할인은 유지"],
-  "cta_sns": {"line": "다음에도 보려면 저장해 두세요"},
+  "cta_sns": {"line": "다음에도 보려면 구독해 주세요"},
   "tts": [
     "버스요금이 내년부터 10% 오릅니다.",
     "지역마다 시기는 조금씩 달라요.",
@@ -1898,11 +1898,11 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
                          if ch == "gakkeum" else
                          "[공식 이미지 주소] " + (str(src.get("official_image_url") or "") or "(없음 — official 장면 금지, card 사용)"))
     if ch == "gakkeum":
-        template = ('{"version":5,"status":"ok","reject_reason":"","task_id":"' + tid + '","slot_key":"' + str(handoff.get("slot_key") or "") + '","run_date":"' + str(handoff.get("run_date") or "") + '","channel":"gakkeum","topic":"...","title":"...","cover":{"title":"...","sub":"..."},"cards":[{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]}],"summary":["...","...","..."],"cta_sns":{"line":"... 저장해 두세요"},"tts":["...","...","...","...","...","...","... 구독해 주세요"],"sources":[{"name":"...","date":"YYYY-MM-DD"}],"caption":{"first":"...","body":"...","hashtags":["#오늘의한장"]}}')
+        template = ('{"version":5,"status":"ok","reject_reason":"","task_id":"' + tid + '","slot_key":"' + str(handoff.get("slot_key") or "") + '","run_date":"' + str(handoff.get("run_date") or "") + '","channel":"gakkeum","topic":"...","title":"...","cover":{"title":"...","sub":"..."},"cards":[{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]},{"head":"...","lines":["...","..."]}],"summary":["...","...","..."],"cta_sns":{"line":"... 구독해 주세요"},"tts":["...","...","...","...","...","...","... 구독해 주세요"],"sources":[{"name":"...","date":"YYYY-MM-DD"}],"caption":{"first":"...","body":"...","hashtags":["#오늘의한장"]}}')
         write_rules = [
             "- 주제·사실 범위 안에서만 작성(각도 변경 금지). 주제·facts 에 없는 숫자·날짜·금액 금지",
             "- 7장 고정: cover(표지) · cards 4 · summary 3 · cta_sns(마무리) · tts 7줄 — tts 는 공백 제외 92~124자(20~27초), 마지막 줄에 질문 + '구독'",
-            "- cover.title ≤18자 · sub 1줄(≤26자) / cards head ≤16자 · lines 1~3줄(권장 2줄) · 한 줄 ≤20자 / summary 3줄 ≤20자 / cta_sns.line 에 '저장' 1개(≤20자)",
+            "- cover.title ≤18자 · sub 1줄(≤26자) / cards head ≤16자 · lines 1~3줄(권장 2줄) · 한 줄 ≤20자 / summary 3줄 ≤20자 / cta_sns.line 에 '구독' 1개('저장' 0개)(≤20자)",
             "- sources 1개 이상(인계 [출처]의 name·date 복사 권장) · 금지어: 무료·0원 · 이모지 금지 · caption 은 선택(비워도 됩니다)",
             "- 사실과 다르면 status=reject + reject_reason 을 적어 주세요",
             "- 결과 페이지에 ```json 코드블록 하나로 결과 JSON 을 쓰고(맨 위), 이 행의 결과 링크를 채운 뒤 상태를 '완료'로 바꿔 주세요",
