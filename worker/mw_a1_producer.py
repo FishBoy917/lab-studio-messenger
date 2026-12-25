@@ -1279,6 +1279,16 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
     except Exception as error:  # noqa: BLE001 - 이미지 실패는 렌더를 막지 않는다(그라데이션 폴백)
         log("WARN", f"A1 장면 이미지 준비 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
         images = []
+    _cm_key = str(conf.get("key") or "")
+    _cm_on = _cm_key in CARD3_MOTION_CHANNELS and card3_motion_enabled()   # 2026-12-25 C3M
+    _cm_backdrop = ""
+    if _cm_on:      # 주제 무료 배경 사진 슬롯 — 키 없음·실패·타임아웃 → "" → 채널 그라데이션 폴백(에러 없음)
+        try:
+            from mw_a1_images import card3_backdrop
+            _cm_backdrop = card3_backdrop(str(script.get("title") or ""), video_id, log)
+        except Exception as _err:  # noqa: BLE001
+            log("WARN", f"A1 카드 모션 배경 실패 {video_id[:8]}: {type(_err).__name__}: {str(_err)[:120]}")
+            _cm_backdrop = ""
     scenes_out = []
     _hold = ({"nyunkkambbak": {0: 3.2, 1: 15.0, 2: 7.2}}).get(str(conf.get("key") or ""), {})
     for idx, sc in enumerate(script.get("scenes") or []):
@@ -1294,6 +1304,10 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             item["hide_channel"] = True
             item["no_veil"] = True
             # 2026-12-25 CT — 카드뉴스도 하단 낭독 자막 박스를 켰다(no_subtitle 제거 · 자막 자리는 카드 본문·푸터 위)
+        _cm_meta = (((images[idx] or {}).get("chart") or {}).get("motion")) if idx < len(images) else None   # 2026-12-25 C3M — 카드 2D 모션 요소 메타
+        if _cm_on and isinstance(_cm_meta, dict) and _cm_meta.get("elements"):
+            item["card_motion"] = {"elements": _cm_meta.get("elements") or [], "panel_h": int(_cm_meta.get("panel_h") or 0),
+                                   "canvas": _cm_meta.get("canvas") or [1080, 1920], "bg": _cm_meta.get("bg") or [255, 255, 255]}
         scenes_out.append(item)
     product_imgs = [str(p) for p in (script.get("product_images") or []) if str(p) and Path(str(p)).exists()]
     if product_imgs and scenes_out:
@@ -1336,6 +1350,16 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             script_json["sub_max_chars"] = 18
         if any(str((sh or {}).get("shot") or "") in ("card", "official") for sh in (script.get("scene_shots") or [])):
             script_json["motion"] = False
+    # 2026-12-25 C3M — 카드 3채널 2D 모션: 카드 장면이 하나라도 있으면 장면 전환·순차 등장·진행 바·배경·효과음 설정을 넘긴다
+    if _cm_on and any(isinstance(s.get("card_motion"), dict) for s in scenes_out):
+        _cm_track, _cm_fill = CARD3_PROGRESS_COLORS.get(_cm_key, CARD3_PROGRESS_COLORS["lighthouse"])
+        script_json["card_motion"] = {
+            "transition": CARD3_MOTION_TRANSITION, "reveal": 0.32, "slide_px": CARD3_MOTION_SLIDE_PX,
+            "progress": {"h": CARD3_PROGRESS_H, "track": list(_cm_track), "fill": list(_cm_fill)},
+            "backdrop": {"path": _cm_backdrop or "", "dim": CARD3_BACKDROP_DIM, "drift_px": CARD3_BACKDROP_DRIFT_PX},
+            "sfx": {"enabled": card3_sfx_enabled()},
+        }
+        script_json["motion"] = False      # 줌(zoompan) 끔 — 움직임은 카드 모션 렌더러가 만든다(--no-motion 유지)
     if str(conf.get("key")) == "nyunkkambbak":
         # 2026-12-24 NM — 눈깜빡 착시 응시 흔들림 고정: 3컷 모두 줌 모션을 끈다(--no-motion). 응시 구간이 움직이면 착시가 깨진다.
         script_json["motion"] = False
