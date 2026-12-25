@@ -41,7 +41,7 @@ sql = read("sql/2026-12-25_0930_pipeline_progress.sql")
 
 # ---------------------------------------------------------------- 1) index.html
 check("index.html 진행현황 탭 버튼 존재", 'id="tab-btn-progress"' in idx and 'data-tab="progress"' in idx)
-check("index.html 탭 버튼 라벨 📋 진행현황", '<button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress">📋 진행현황' in idx)
+check("index.html 탭 버튼 라벨 📋 진행현황(숨김 플래그)", '<button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress" hidden data-feature="progress">📋 진행현황' in idx)
 check("index.html 진행현황 탭 버튼이 MP4 결재 바로 뒤", idx.find('id="tab-btn-mp4"') < idx.find('id="tab-btn-progress"') < idx.find('id="tab-btn-iot"'))
 check("index.html 진행현황 섹션 tab-progress tabpane hidden", '<section id="tab-progress" class="tabpane hidden">' in idx)
 check("index.html 진행현황 화면 요소 7종(pg-date 포함)",
@@ -55,36 +55,37 @@ check("index.html 배지 뜻 5종(완료·진행 중·대기·막힘·수동)",
 check("index.html 쇼핑 2채널 한정 안내 문구", '쇼핑 2채널(쉼표의자리·쉼표 직구템)만 보여 주고 뉴스·기타 4채널은 표시하지 않아요' in idx)
 check("index.html 일자 기준 안내 문구 — 예정 시각 포함", '일자 기준은 기본이 오늘이고' in idx and '오늘(KST 00:00~23:59)' in idx and '「최근 3일」·「최근 24건」으로 넓혀 볼 수 있어요' in idx and '예정 시각' in idx)
 check("index.html 바닥 고지 — 쇼핑 2채널의 최근 24건만 조회", '쇼핑 2채널(쉼표의자리·쉼표 직구템)의 최근 24건(폐기 제외)만 조회합니다' in idx)
-check("index.html styles.css?v=18 (버프)", 'css/styles.css?v=18' in idx)
+check("index.html styles.css?v=19 (버프)", 'css/styles.css?v=19' in idx)
 check("index.html 8단계 진행 배지 배지 표기", '8단계 진행 배지' in idx)
-check("index.html main.js?v=75 (버프)", './js/main.js?v=75' in idx)
+check("index.html main.js?v=76 (버프)", './js/main.js?v=76' in idx)
 check("index.html 바닥 고지 — 출고 전 캐비넷 대기 상품 미표시", '출고 전 캐비넷 대기 상품은 아직 표시되지 않고' in idx)
 check("index.html 바닥 고지 — 최근 24건 밖으로 밀리면 빠짐", '최근 24건 밖으로 밀리면 빠져요' in idx)
 check("index.html 바닥 고지 — 배지 신선도(탭을 열 때 갱신)", '막힘 배지 ⛔N은 진행현황 탭을 열 때 갱신돼요' in idx)
 
 # ---------------------------------------------------------------- 2) tabs.js
 check("tabs.js progress 모듈 import v=3 (progress.js 내용 변경 버프)", "import { renderProgress } from './progress.js?v=3';" in tabs)
-check("tabs.js TABS 에 progress (mp4 뒤)", '"mp4", "progress",' in tabs)
+check("tabs.js TABS progress 조건부(숨김 플래그 · mp4 뒤)", '"mp4", ...(TAB_FLAGS.progress ? ["progress"] : []),' in tabs and 'progress: false' in tabs)
 check("tabs.js tab-progress hidden 토글", '$("tab-progress")?.classList.toggle("hidden", state.tab !== "progress");' in tabs)
 check("tabs.js progress 탭에서 renderProgress() 호출", 'if (state.tab === "progress") renderProgress();' in tabs)
 check("tabs.js 기존 탭 순서 보존(office·traffic·week·mp4)", '"office", "traffic", "week", "mp4"' in tabs)
-check("tabs.js importers 5곳 모두 v=18 (최종 캐시 1:1)",
-      "import { setTab } from './tabs.js?v=18';" in auth and "import { setTab } from './tabs.js?v=18';" in gems_js
-      and "import { setTab } from './tabs.js?v=18';" in week_js and "import './tabs.js?v=18';" in main_js
-      and "from'./tabs.js?v=18'" in notify_js)
+check("tabs.js importers 5곳 모두 v=19 (최종 캐시 1:1)",
+      "import { setTab } from './tabs.js?v=19';" in auth and "import { setTab } from './tabs.js?v=19';" in gems_js
+      and "import { setTab } from './tabs.js?v=19';" in week_js and "import './tabs.js?v=19';" in main_js
+      and "from'./tabs.js?v=19'" in notify_js)
 check("main.js auth.js?v=3 (auth.js 내용 변경 버프)", "import './auth.js?v=3';" in main_js)
-check("구버전 잔존 0 (tabs v15/v16/v17 · auth v1/v2 · main v72/v73/v74)",
+check("구버전 잔존 0 (tabs v15/v16/v17/v18 · auth v1/v2 · main v72/v73/v74/v75)",
       "tabs.js?v=15" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=16" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=17" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
+      and "tabs.js?v=18" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "auth.js?v=1" not in main_js and "auth.js?v=2" not in main_js
-      and "main.js?v=72" not in idx and "main.js?v=73" not in idx and "main.js?v=74" not in idx)
-check("기존 selfcheck 5종 버프 단언 갱신(18 · 75)",
-      'tabs.js importers 5곳 모두 v=18' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=75' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=75' in read("worker/selfcheck_mp4_wait_slot.py")
-      and './js/main.js?v=75' in read("worker/selfcheck_week_pair_no.py")
-      and 'tabs.js importers 5곳 모두 v=18' in read("worker/selfcheck_egress_light.py"))
+      and "main.js?v=72" not in idx and "main.js?v=73" not in idx and "main.js?v=74" not in idx and "main.js?v=75" not in idx)
+check("기존 selfcheck 5종 버프 단언 갱신(19 · 76)",
+      'tabs.js importers 5곳 모두 v=19' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=76' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=76' in read("worker/selfcheck_mp4_wait_slot.py")
+      and './js/main.js?v=76' in read("worker/selfcheck_week_pair_no.py")
+      and 'tabs.js importers 5곳 모두 v=19' in read("worker/selfcheck_egress_light.py"))
 
 # ---------------------------------------------------------------- 3) progress.js
 check("progress.js RPC 이름", "supabase.rpc('get_pipeline_progress'" in js and "p_limit: LIMIT" in js)
