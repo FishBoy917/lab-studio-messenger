@@ -130,7 +130,7 @@ try:
     check("insert_review calls register_pending_slot", "register_pending_slot(db, _rid, job, conf)" in src_ins)
     check("insert_review parent wait disable", "mp4-wait-' + parent_id[:8]" in src_ins)
 
-    # ------------------------------------------------------------ 5) dyn-pub / dyn-promo 제목 짧은 명칭 + mp4-wait 해제 (promo_followup)
+    # ------------------------------------------------------------ 5) dyn-pub / dyn-promo 제목 짧은 명칭 + mp4-wait '제작 완료' 유지 (promo_followup · 2026-12-25 MP)
     db7 = FakeDB()
     row = {"id": "abcdef12-3456-7890-abcd-ef1234567890", "channel": "lighthouse", "channel_name": "등대지기",
            "title": "테스트 제목", "slot_key": "night-nonshop-0300", "run_date": "2026-12-22",
@@ -142,14 +142,36 @@ try:
     pub_sql = next((s for s in plan_sql if "'dyn-pub-abcdef12'" in s), "")
     pro_sql = next((s for s in plan_sql if "'dyn-promo-abcdef12'" in s), "")
     check("dyn-pub not created", not pub_sql, pub_sql[:260])
-    check("only dyn-promo row created", len(plan_sql) == 1 and bool(pro_sql), str(len(plan_sql)))
+    check("only dyn-promo dyn row created", len([s for s in plan_sql if "'dyn-pub-" in s or "'dyn-promo-" in s]) == 1 and bool(pro_sql), str(len(plan_sql)))
     check("dyn-promo created", bool(pro_sql))
     check("dyn-promo title 등대(홍보)", "'등대(홍보)'" in pro_sql, pro_sql[:260])
     check("dyn-promo no old prefix", "[홍보]" not in pro_sql and "고정댓글+SNS" not in pro_sql)
     check("dyn-promo kind slot", ", 'slot', 'work'," in pro_sql, pro_sql[:260])
     check("no dyn_publish_slot evidence", not any("dyn_publish_slot" in s for s in db7.executed))
-    wait_sql = [s for s in db7.executed if "update public.schedule_plan set enabled = false" in s and "'mp4-wait-abcdef12'" in s]
-    check("promo_followup disables mp4-wait", len(wait_sql) >= 1)
+    # 2026-12-25 MP: uploaded → mp4-wait 를 끄지 않고 '제작 완료(🟢)' 1회성 슬롯으로 유지 (#N ↔ #N(홍보) 2종 짝)
+    wait_off = [s for s in db7.executed if "set enabled = false" in s and "'mp4-wait-abcdef12'" in s]
+    check("uploaded → mp4-wait 안 끔", not wait_off, str(wait_off)[:200])
+    wait_up = next((s for s in plan_sql if "'mp4-wait-abcdef12'" in s), "")
+    check("업로드 완료 슬롯 upsert", bool(wait_up), str(len(plan_sql)))
+    check("업로드 완료 슬롯 category 제작", ", '제작', '—', '', 0, false, 53, true, " in wait_up, wait_up[:260])
+    check("업로드 완료 슬롯 role mp4_done", "'role': 'mp4_done'" in wait_up.replace('"', "'"), wait_up[:260])
+    check("업로드 완료 슬롯 enabled true·once_date", "enabled = true, once_date = " in wait_up, wait_up[-260:])
+    check("업로드 완료 슬롯 detail 유지 병합 + runner/handler 키 제거", "(coalesce(public.schedule_plan.detail, '{}'::jsonb) - 'runner' - 'handler' - 'emergency' - 'reschedule') ||" in wait_up, wait_up[-300:])
+    check("업로드 완료 슬롯 제목 등대", "'등대'" in wait_up, wait_up[:260])
+    wait_run = next((s for s in db7.executed if "insert into public.schedule_runs" in s and "'mp4-wait-abcdef12'" in s), "")
+    check("업로드 완료 실행기록 done", bool(wait_run) and ", 1, 'done'," in wait_run and "'업로드 완료'" in wait_run, wait_run[:260])
+    check("업로드 완료 실행기록 evidence", "VID123" in wait_run and "abcdef12-3456-7890-abcd-ef1234567890" in wait_run, wait_run[:400])
+    # v1.2 (뮤즈 TASK-209 필수 보완 1·2): 순서·시각 고정·PLAN_SQL 밖
+    _i_run = next((i for i, s in enumerate(db7.executed) if "insert into public.schedule_runs" in s and "'mp4-wait-abcdef12'" in s), -1)
+    _i_plan = next((i for i, s in enumerate(db7.executed) if "insert into public.schedule_plan" in s and "'mp4-wait-abcdef12'" in s), -1)
+    check("실행기록 done 먼저 → 슬롯 upsert", 0 <= _i_run < _i_plan, f"{_i_run} vs {_i_plan}")
+    _ksrc = inspect.getsource(U.keep_upload_slot_done)
+    check("시각 기준 uploaded_at(KST) 고정", "uploaded_at at time zone 'Asia/Seoul'" in _ksrc and "replace(tzinfo=KST)" in _ksrc)
+    _djson = wait_up.split("|| ", 1)[1] if "|| " in wait_up else ""
+    check("완료 슬롯 완료 detail 에 runner·handler 없음", bool(_djson) and '"runner"' not in _djson and '"handler"' not in _djson, _djson[:200])
+    _rt = (HERE / "mw_routines.py").read_text(encoding="utf-8")
+    check("mw_routines PLAN_SQL 은 runner='server' 만", "where enabled and coalesce(detail->>'runner', '') = 'server'" in _rt)
+    check("_deadline_sweep 도 같은 plans(PLAN_SQL) 를 받는다", "_deadline_sweep(db, plans, runs" in _rt)
     check("promo return slot_key", promo.get("slot_key") == "dyn-promo-abcdef12", str(promo))
 
     # nyunkkambbak 홍보 제목 → 눈깜빡(홍보)
@@ -166,9 +188,18 @@ try:
              "title": "T", "slot_key": "night-nonshop-0300", "run_date": "2026-12-22", "meta": {}}
     up10 = {"ok": True, "mode": "uploaded", "video_id": "VID123", "url": "https://youtu.be/VID123"}
     promo10 = U.promo_followup(db10, row10, up10)
-    plan10 = [s for s in db10.executed if "insert into public.schedule_plan" in s]
+    plan10 = [s for s in db10.executed if "insert into public.schedule_plan" in s and ("'dyn-pub-" in s or "'dyn-promo-" in s)]
     check("no publish_at -> no dyn rows", len(plan10) == 0, str(len(plan10)))
     check("no publish_at -> slot_key empty", promo10.get("slot_key") == "", str(promo10))
+    wait10 = next((s for s in db10.executed if "insert into public.schedule_plan" in s and "'mp4-wait-abcdef12'" in s), "")
+    check("no publish_at 에도 업로드 완료 슬롯 유지", bool(wait10) and "'제작'" in wait10)
+
+    # dry_run(실제 업로드 아님) → 전처럼 mp4-wait 를 끈다
+    db11 = FakeDB()
+    up11 = {"ok": True, "mode": "dry_run", "video_id": "dry-run-abcdef12", "url": "", "publish_at": ""}
+    U.promo_followup(db11, row10, up11)
+    check("dry_run still disables mp4-wait",
+          any("set enabled = false" in s and "'mp4-wait-abcdef12'" in s for s in db11.executed), str(db11.executed[-2:])[:200])
 
     # ------------------------------------------------------------ 6) 폐기 경로(_run_discards) → mp4-wait 비활성화
     db9 = FakeDB(discard_rows=[{"id": "abcdef12-3456-7890-abcd-ef1234567890", "video_url": "", "thumb_url": "",
