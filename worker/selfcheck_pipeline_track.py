@@ -54,9 +54,14 @@ def _row_uploaded():
 
 
 HUB_OK = {SLUG: {"slug": SLUG, "channel": "comma", "active": True, "updated_at": "2026-12-25 07:00:00+00"}}
+SNS_IG_ROW = {"id": "sns-ig-1", "platform": "instagram", "status": "posted", "topic": "패들2개 29,800원이면, 오늘 바로 코트로 끝",
+              "posted_url": "https://www.instagram.com/reel/T1/", "created_at": "2026-12-25 07:01:30+00",
+              "evidence": {"video_id": "B6jBVO6RQOw", "mp4_review_id": RID, "format": "reels",
+                           "post": {"at": "2026-12-25T07:01:30+09:00", "url": "https://www.instagram.com/reel/T1/"}}}
 SNS_POSTED = [{"id": "sns-1", "platform": "threads", "status": "posted", "topic": "쉼표 · 패들",
                "posted_url": "https://www.threads.com/@comma.seat/post/abc", "created_at": "2026-12-24 21:30:00+00",
-               "evidence": {"video_id": "B6jBVO6RQOw", "post": {"at": "2026-12-25T07:02:00+09:00"}}}]
+               "evidence": {"video_id": "B6jBVO6RQOw", "post": {"at": "2026-12-25T07:02:00+09:00"}}},
+              SNS_IG_ROW]
 SNS_SKIPPED = [{"id": "sns-2", "platform": "threads", "status": "skipped", "topic": "쉼표 · 패들",
                 "posted_url": "", "created_at": "2026-12-24 21:29:49+00",
                 "evidence": {"video_id": "B6jBVO6RQOw", "decision": "skipped_ai_review",
@@ -68,7 +73,7 @@ def test_stage_records():
     now = datetime(2026, 12, 25, 8, 0, 0, tzinfo=T.KST)
     recs = T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED, now=now)
     by = {(r["stage"], r["platform"]): r for r in recs}
-    ok = (len(recs) == 6 and by[("affiliate_link", "")]["ok"] is True
+    ok = (len(recs) == 7 and by[("affiliate_link", "")]["ok"] is True
           and by[("affiliate_link", "")]["evidence_url"] == "https://link.coupang.com/a/jKNkwcK1me"
           and by[("affiliate_link", "")]["evidence_id"] == "coupang"
           and by[("youtube_upload", "")]["ok"] is True and by[("youtube_upload", "")]["evidence_id"] == "B6jBVO6RQOw"
@@ -80,7 +85,12 @@ def test_stage_records():
           and by[("hub_register", "")]["evidence_url"] == "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma&p=" + SLUG
           and by[("sns", "threads")]["ok"] is True
           and by[("sns", "threads")]["evidence_url"] == "https://www.threads.com/@comma.seat/post/abc"
-          and by[("sns", "threads")]["evidence_at"] == "2026-12-25T07:02:00+09:00")
+          and by[("sns", "threads")]["evidence_at"] == "2026-12-25T07:02:00+09:00"
+          and by[("sns", "instagram")]["ok"] is True
+          and by[("sns", "instagram")]["evidence_url"] == "https://www.instagram.com/reel/T1/"
+          and by[("sns", "instagram")]["evidence_at"] == "2026-12-25T07:01:30+09:00"
+          and by[("sns", "threads")]["detail"]["platforms"] == {"threads": True, "instagram": True}
+          and by[("sns", "instagram")]["detail"]["platforms"] == {"threads": True, "instagram": True})
     check("stage_records: 실제 업로드 행 — 6단계 전부 O(제휴 링크·업로드·예약 공개·고정댓글·허브·SNS) + 증거 URL·ID·시각",
           ok, " | ".join(f"{r['stage']}={r['ok']}" for r in recs))
 
@@ -90,6 +100,40 @@ def test_stage_records():
     check("stage_records: SNS skipped → ok False · decision·사유 기록 · posted_url 없음",
           sns2["ok"] is False and sns2["detail"]["decision"] == "skipped_ai_review" and sns2["evidence_url"] == ""
           and "구매 유도" in " ".join(sns2["detail"]["issues"]), json.dumps(sns2["detail"], ensure_ascii=False)[:120])
+
+    # 2026-12-26 IR — 쇼핑 2채널 SNS 완료 기준: Threads 성공 AND Instagram 릴스 성공 둘 다일 때만 O (허위 완료 차단)
+    r_to = T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED[:1], now=now)   # threads posted 만
+    sns_to = {x["platform"]: x for x in r_to if x["stage"] == "sns"}
+    check("stage_records IR: threads 만 posted → 두 행 모두 X · 사유 'threads OK / instagram 미게시(기록 없음)'",
+          len(sns_to) == 2 and all(x["ok"] is False and x["evidence_url"] == "" for x in sns_to.values())
+          and sns_to["threads"]["detail"]["note"] == "threads OK / instagram 미게시(기록 없음)"
+          and sns_to["instagram"]["detail"]["note"] == "threads OK / instagram 미게시(기록 없음)"
+          and sns_to["threads"]["detail"]["platforms"] == {"threads": True, "instagram": False},
+          json.dumps(sns_to.get("threads", {}).get("detail", {}), ensure_ascii=False)[:160])
+    r_ig = T.stage_records(_row_uploaded(), HUB_OK, [SNS_IG_ROW], now=now)    # instagram 만 posted
+    sns_ig = {x["platform"]: x for x in r_ig if x["stage"] == "sns"}
+    check("stage_records IR: instagram 만 posted → 두 행 모두 X · 사유 'threads 미게시(기록 없음) / instagram OK'",
+          len(sns_ig) == 2 and all(x["ok"] is False for x in sns_ig.values())
+          and sns_ig["instagram"]["detail"]["note"] == "threads 미게시(기록 없음) / instagram OK"
+          and sns_ig["instagram"]["detail"]["platforms"] == {"threads": False, "instagram": True},
+          json.dumps(sns_ig.get("instagram", {}).get("detail", {}), ensure_ascii=False)[:160])
+    ig_fail = dict(SNS_IG_ROW, id="sns-ig-x", status="failed", posted_url="",
+                   evidence={"video_id": "B6jBVO6RQOw", "error": "status: ERROR: bad video"})
+    r_if = T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED[:1] + [ig_fail], now=now)
+    sns_if = {x["platform"]: x for x in r_if if x["stage"] == "sns"}
+    check("stage_records IR: threads OK + instagram failed → X · 사유 'threads OK / instagram 미게시(failed)'",
+          all(x["ok"] is False for x in sns_if.values())
+          and sns_if["threads"]["detail"]["note"] == "threads OK / instagram 미게시(failed)"
+          and sns_if["instagram"]["detail"]["status"] == "failed",
+          sns_if.get("threads", {}).get("detail", {}).get("note", ""))
+    r_any = T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED, now=now)
+    sns_any = {x["platform"]: x for x in r_any if x["stage"] == "sns"}
+    check("stage_records IR: threads+instagram 둘 다 posted → 두 행 모두 O · 각자 permalink 가 evidence_url · note 빈 값",
+          sns_any["threads"]["ok"] is True and sns_any["instagram"]["ok"] is True
+          and sns_any["threads"]["evidence_url"] == "https://www.threads.com/@comma.seat/post/abc"
+          and sns_any["instagram"]["evidence_url"] == "https://www.instagram.com/reel/T1/"
+          and sns_any["threads"]["detail"]["note"] == "" and sns_any["instagram"]["detail"]["note"] == "",
+          json.dumps({k: (v["ok"], v["evidence_url"]) for k, v in sns_any.items()}, ensure_ascii=False))
 
     # 미업로드(폐기) 행 — 업로드·예약·고정댓글 X, 허브 없음 X, SNS 없음 X
     row0 = {"id": "a38f8541-6c2c-44a9-bd1b-1da93fd1759c", "channel": "commafinds", "title": "25,600원 카본 플레이트 러닝화",
@@ -346,6 +390,11 @@ def test_record_and_sync():
     sch = T._notion_props({"stage": "schedule_publish", "title": "t", "detail": {"due_passed": True}}, "쉼표의자리", "예약 공개", True)
     note_txt = (sch.get("비고") or {}).get("rich_text", [{}])[0].get("text", {}).get("content", "")
     check("_notion_props v1.1 비고: 예약 공개는 '예약 공개 설정 · 공개 시각 경과' 로 적어 실제 공개와 구분", "예약 공개 설정" in note_txt and "경과" in note_txt, note_txt)
+    np_ig = T._notion_props({"stage": "sns", "platform": "instagram", "title": "t", "detail": {}}, "쉼표의자리", "SNS 게시", True)
+    nm = (np_ig.get("이름") or {}).get("title", [{}])[0].get("text", {}).get("content", "")
+    check("_notion_props IR: platform 있으면 이름에 플랫폼 한글(스레드·인스타그램)을 붙여 행 구분 · 단계는 'SNS 게시' 그대로",
+          "SNS 게시(인스타그램)" in nm and "[O]" in nm
+          and (np_ig.get("단계") or {}).get("rich_text", [{}])[0].get("text", {}).get("content") == "SNS 게시", nm)
 
 
 def test_tick_and_wiring():
