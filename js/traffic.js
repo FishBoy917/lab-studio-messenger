@@ -3,7 +3,7 @@
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
-import { refreshAll } from './data.js?v=65';
+import { refreshAll } from './data.js?v=66';
 import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js';
 
 
