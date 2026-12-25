@@ -315,7 +315,10 @@ def _wait_container(kind: str, container_id: str, token: str) -> dict:
                         params={"fields": "status_code,status", "access_token": token})
         if res["ok"]:
             body = res["json"] if isinstance(res["json"], dict) else {}
-            status = str(body.get("status") or body.get("status_code") or "").upper()
+            # 2026-12-25 CA — status_code 를 먼저 읽고(Instagram), 콜론 앞 상태 단어만 쓴다
+            #   (Instagram 의 status 는 "IN PROGRESS: MEDIA IS STILL BEING PROCESSED." 같은 설명 문장이다)
+            raw = str(body.get("status_code") or body.get("status") or "").strip().upper()
+            status = raw.split(":", 1)[0].strip().replace(" ", "_")
             last = status or "empty"
             if status in ("FINISHED", "PUBLISHED"):
                 return {"ok": True, "status": status}
@@ -413,7 +416,7 @@ def publish_threads_text(channel: str, text: str) -> dict:
 
 
 def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> dict:
-    """Threads 이미지 캐러셀(2~20장) — 항목 컨테이너들 → CAROUSEL 컨테이너 → 준비 대기 → 공개."""
+    """Threads 이미지 캐러셀(2~20장) — 항목 컨테이너들 → 항목 준비 대기 → CAROUSEL 컨테이너 → 준비 대기 → 공개."""
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -434,6 +437,13 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> 
         if not child:
             return {"ok": False, "error": "no_item_id"}
         children.append(child)
+    # 2026-12-25 CA — 부모(CAROUSEL)를 만들기 전에 항목 7장이 준비(FINISHED)될 때까지 기다린다
+    #   (준비 전 자식 ID 로 부모를 만들면 Meta 가 code 100 "하위 요소가 유효하지 않음" 을 돌려준다)
+    for child in children:
+        w = _wait_container("threads", child, token)
+        if not w.get("ok"):
+            return {"ok": False, "status": w.get("status"),
+                    "error": "item: " + str(w.get("error") or ""), "items": children}
     body = str(text or "").strip()[:THREADS_TEXT_LIMIT]
     res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
                 data={"media_type": "CAROUSEL", "children": ",".join(children), "text": body, "access_token": token})
@@ -749,7 +759,19 @@ def cardnews_caption(row: dict) -> str:
     출처·해시태그 줄은 남기고 요약부터 줄여 500자에 맞춘다."""
     meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
     cn = meta.get("cardnews_prepared") if isinstance(meta.get("cardnews_prepared"), dict) else {}
-    caption = str(cn.get("caption") or "").strip()
+    # 2026-12-25 CA — 뮤즈 caption 계약은 {first, body, hashtags} 객체다(dict 를 str() 로 그대로 게시하지 않는다)
+    raw_caption = cn.get("caption")
+    if isinstance(raw_caption, dict):
+        first = str(raw_caption.get("first") or "").strip()
+        body = str(raw_caption.get("body") or "").strip()
+        tags = raw_caption.get("hashtags")
+        if isinstance(tags, (list, tuple)):
+            tag_line = " ".join(str(t).strip() for t in tags if str(t).strip())
+        else:
+            tag_line = str(tags or "").strip()
+        caption = "\n\n".join(b for b in (first, body, tag_line) if b)
+    else:
+        caption = str(raw_caption or "").strip()
     if caption:
         return _fit_caption(caption, THREADS_TEXT_LIMIT)
     cover = cn.get("cover") if isinstance(cn.get("cover"), dict) else {}
