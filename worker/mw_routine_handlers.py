@@ -319,7 +319,16 @@ def handle_ledger(ctx: dict) -> dict:
                 status = v.get("status") or {}
                 details = v.get("contentDetails") or {}
                 age_hours = (now - published).total_seconds() / 3600.0
-                if age_hours >= 72:
+                dur_sec = _yt_duration_seconds(details.get("duration") or "")
+                is_long = dur_sec > 180          # 2026-12-25 NY(B): 롱폼(L) — 3분 초과(유튜브 자동 롱폼 분류·sync_youtube_traffic 180초와 같은 기준)
+                if is_long:
+                    # 마크 필수 조건: 04:00 퇴출 룰(D+3 & 300회 미만)을 롱폼에 그대로 쓰면 3일 만에 비공개된다
+                    #   → 롱폼은 D+14(336시간) & 300회 미만일 때만 퇴출 후보(그 전에는 watch)
+                    if age_hours >= 336:
+                        verdict = "evict" if views < 300 else "survive"
+                    else:
+                        verdict = "watch"
+                elif age_hours >= 72:
                     verdict = "evict" if views < 300 else "survive"
                 else:
                     verdict = "watch"
@@ -335,7 +344,8 @@ def handle_ledger(ctx: dict) -> dict:
                     "comments": comments, "published": published.strftime("%Y-%m-%d %H:%M"),
                     "published_iso": published.isoformat(),
                     "d3": (published + timedelta(hours=72)).strftime("%Y-%m-%d"),
-                    "duration_sec": _yt_duration_seconds(details.get("duration") or ""),
+                    "duration_sec": dur_sec,
+                    "format": "longform" if is_long else "shorts",
                     "verdict": verdict,
                 })
 
@@ -370,7 +380,7 @@ def handle_ledger(ctx: dict) -> dict:
                     rec["error"] = "skip_not_public:" + str(st.get("privacyStatus") or "")
                 elif fviews >= 300:
                     rec["error"] = "skip_views_" + str(fviews)
-                elif not pub or (now - pub).total_seconds() / 3600.0 < 72:
+                elif not pub or (now - pub).total_seconds() / 3600.0 < (336.0 if v.get("format") == "longform" else 72.0):
                     rec["error"] = "skip_age"
                 else:
                     _yt_set_private(v["id"], token, st)
@@ -380,13 +390,16 @@ def handle_ledger(ctx: dict) -> dict:
                 rec["error"] = str(error)[:200]
             evicted.append(rec)
             try:
-                reason = "d3_under300" if rec["ok"] else (rec["error"] or "failed")[:120]
-                db.q("insert into public.video_ledger (video_id, channel, title, views, published_at, evicted_at, reason) values ("
+                reason = (("d14_under300_longform" if v.get("format") == "longform" else "d3_under300") if rec["ok"]
+                          else (rec["error"] or "failed")[:120])
+                db.q("insert into public.video_ledger (video_id, channel, title, views, published_at, evicted_at, reason, format) values ("
                      + lit(v["id"]) + ", " + lit(v["channel_key"]) + ", " + lit(v["title"][:200]) + ", "
                      + str(int(v["views"])) + ", " + lit(v["published_iso"]) + "::timestamptz, "
-                     + (lit(now.isoformat()) + "::timestamptz" if rec["ok"] else "null") + ", " + lit(reason) + ") "
+                     + (lit(now.isoformat()) + "::timestamptz" if rec["ok"] else "null") + ", " + lit(reason) + ", "
+                     + lit(v.get("format") or "shorts") + ") "
                      "on conflict (video_id) do update set views = excluded.views, "
-                     "evicted_at = coalesce(excluded.evicted_at, public.video_ledger.evicted_at), reason = excluded.reason")
+                     "evicted_at = coalesce(excluded.evicted_at, public.video_ledger.evicted_at), reason = excluded.reason, "
+                     "format = excluded.format")
             except Exception as error:  # noqa: BLE001
                 log("WARN", f"video_ledger 기록 실패 {v['id']}: {str(error)[:120]}")
 
@@ -1907,6 +1920,63 @@ def handle_cabinet_check(ctx: dict) -> dict:
     return {"status": "done", "note": note, "link": "", "evidence": evidence}
 
 # ================================================================ 등록표
+# ================================================================ ⑬ 눈깜빡 롱폼 자동 컴필레이션 (2026-12-25 NY-B)
+def _nyun_views(db) -> dict:
+    """눈깜빡 업로드 영상 조회수(YouTube Data API) — 롱폼 편입 자격(1,000회+) 판정용. video_id → 조회수."""
+    key = _yt_key(db)
+    ch = next((c for c in _channels(db) if str((c or {}).get("key") or "") == "nyunkkambbak"), None)
+    if not ch:
+        return {}
+    uploads = "UU" + str(ch["channel_id"])[2:]
+    # 2026-12-25 v1.2(뮤즈 TASK-206 필수 보완 4): nextPageToken 페이지네이션 — 업로드 50개 제한을 없앤다(최대 500편)
+    ids, token = [], ""
+    while True:
+        params = {"part": "contentDetails", "maxResults": 50, "playlistId": uploads}
+        if token:
+            params["pageToken"] = token
+        playlist = _yt("playlistItems", params, key)
+        ids += [it.get("contentDetails", {}).get("videoId") for it in playlist.get("items", [])
+                if it.get("contentDetails", {}).get("videoId")]
+        token = str(playlist.get("nextPageToken") or "")
+        if not token or len(ids) >= 500:
+            break
+    views = {}
+    for i in range(0, len(ids), 50):
+        data = _yt("videos", {"part": "statistics", "id": ",".join(ids[i:i + 50])}, key)
+        for v in data.get("items", []):
+            views[str(v.get("id"))] = int((v.get("statistics") or {}).get("viewCount") or 0)
+    return views
+
+
+def handle_compile(ctx: dict) -> dict:
+    """longform-nyun-daily — 눈깜빡 대상 쇼츠 누적 길이가 ≥ 480초(8분)면 롱폼 컴필레이션 1편을 만들어
+    mp4_reviews(pending · format='longform') 로 올린다(대표님 #mp4 승인 → 기존 업로드). 미달이면 skipped."""
+    db, now, run_date = ctx["db"], ctx["now"], str(ctx["run_date"])[:10]
+    detail = (ctx.get("slot") or {}).get("detail") or {}
+    ch = str(detail.get("channel") or "nyunkkambbak")
+    if ch != "nyunkkambbak":
+        return {"status": "skipped", "note": f"롱폼 자동 컴필레이션은 눈깜빡 전용 — {ch} 건너뜀", "link": "",
+                "evidence": {"channel": ch}}
+    try:  # 개발 모드(제작 보류)에서는 무거운 렌더를 돌리지 않는다
+        import mw_mode
+        if mw_mode.routines_paused():
+            return {"status": "skipped", "note": "개발 모드 — 롱폼 컴필레이션 보류", "link": "",
+                    "evidence": {"paused": True}}
+    except Exception:  # noqa: BLE001
+        pass
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import longform_compiler
+    try:
+        views = _nyun_views(db)
+    except Exception as error:  # noqa: BLE001 - YouTube 조회 실패 시 DB 값(없으면 0)으로만 판정
+        views = {}
+        log("WARN", f"눈깜빡 조회수 조회 실패 — 롱폼 판정은 DB 값만 사용: {type(error).__name__}: {str(error)[:120]}")
+    return longform_compiler.maybe_compile(db, views=views, now=now,
+                                           slot_key=str(ctx.get("slot_key") or "longform-nyun-daily"))
+
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -1921,4 +1991,5 @@ HANDLERS = {
     "shop23": handle_shop23,
     "mini_night": handle_mini_night,
     "cabinet_check": handle_cabinet_check,
+    "compile": handle_compile,
 }
