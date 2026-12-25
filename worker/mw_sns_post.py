@@ -6,6 +6,7 @@
 2) post_to_threads() - Playwright로 Threads에 실제 게시 시도
 3) post_pending_sns() - mw_routines.tick()에서 호출되는 주 게시 루프
 4) AI 1차 검수 + 대표 승인 게이트 (임시 안정화 기간)
+   · 2026-12-26 P2: 스위치 post.switches.sns — OFF(수동·기본)=승인 글만 게시 · ON(자동)=검수 PASS pending 자동 승인·게시
 
 연결:
 - mw_routines.tick() → post_pending_sns() 매 tick 호출
@@ -396,6 +397,16 @@ def approved_sql(run_date: str) -> str:
             f"order by created_at asc limit 1")
 
 
+def pending_sql(run_date: str) -> str:
+    """2026-12-26 P2 — 자동 게시 후보: 대표 승인 대기(pending) threads 글(오늘 것만 — approved_sql 과 같은 창)."""
+    return (f"select id::text, slot_key, channel, platform, kind, topic, body, link_url, source, "
+            f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
+            f"where status='pending' and platform='threads' and kind in ('daily','ad') "
+            f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
+            f"or (source='followup' and (created_at at time zone 'Asia/Seoul')::date = {lit(run_date)}::date) ) "
+            f"order by created_at asc limit 10")
+
+
 def _gap_ok(db, now: datetime) -> bool:
     last_at = db.q("select coalesce(max((evidence->'post'->>'at')::timestamptz), null) as last_at "
                    "from public.sns_logs where status='posted'")
@@ -499,18 +510,92 @@ def _meta_tick(db, now) -> None:
         log("WARN", f"[Meta API] 주기 점검 오류: {str(error)[:160]}")
 
 
+# ---------------------------------------------------------------- SNS 자동 승인 (2026-12-26 P2 — 스위치 ON=자동)
+def auto_sns_issue(row: dict) -> str:
+    """SNS 자동 게시 게이트 — 통과면 '' · 아니면 보류 사유(짧은 한국어).
+
+    AI 검수 pass=true + issues 0 + 정책 검증(validate_draft) PASS 가 모두 맞아야 한다.
+    ad 글은 링크 확인(evidence.link_check.ok)이 False 면 자동으로 올리지 않는다(수동 몫)."""
+    ev = row.get("evidence") if isinstance(row.get("evidence"), dict) else {}
+    rev = ev.get("review") if isinstance(ev.get("review"), dict) else {}
+    if rev.get("pass") is not True:
+        return "AI 검수 통과 아님"
+    issues = rev.get("issues")
+    if not isinstance(issues, list) or len(issues) > 0:
+        return "AI 검수 지적 있음"
+    try:
+        valid, reason = validate_draft(row)
+    except Exception:  # noqa: BLE001 - 정책 검증을 못 하면 올리지 않는다
+        return "정책 검증 오류"
+    if not valid:
+        return "정책 검증 실패(" + str(reason) + ")"
+    lc = ev.get("link_check") if isinstance(ev.get("link_check"), dict) else {}
+    if str(row.get("kind") or "") == "ad" and lc.get("ok") is False:
+        return "링크 확인 실패"
+    return ""
+
+
+def _auto_approve_pending_sns(db, run_date: str, now: datetime) -> int:
+    """SNS 자동 게시 스위치 ON(자동) — AI 검수 pass + issues 0 + 정책 검증 PASS 인 pending 1건을 approved 로 올린다.
+    조건 미달·최근 14일 같은 주제(중복)·링크 확인 실패는 pending 그대로 두고 evidence.auto_hold 에 사유만 남긴다."""
+    try:
+        rows = db.q(pending_sql(run_date))
+    except Exception as error:  # noqa: BLE001 - 조회 실패면 이번 tick 자동 승인 없음(수동 흐름은 그대로)
+        log("WARN", f"[SNS 자동 승인] pending 조회 실패: {str(error)[:140]}")
+        return 0
+    for row in (rows if isinstance(rows, list) else []):
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        why = auto_sns_issue(row)
+        if not why:
+            try:
+                if is_duplicate_topic(db, row.get("topic"), now, row.get("channel")):
+                    why = "최근 14일 같은 주제 게시됨"
+            except Exception:  # noqa: BLE001 - 중복 확인 실패면 올리지 않는다
+                why = "중복 확인 실패"
+        if why:
+            try:
+                db.q(f"update public.sns_logs set evidence=coalesce(evidence,'{{}}'::jsonb) || "
+                     f"{_jsonb({'auto_hold': {'at': now.isoformat(), 'reason': why[:120]}})} where id={lit(row['id'])} "
+                     f"and coalesce(evidence->'auto_hold'->>'reason','') <> {lit(why[:120])}")
+            except Exception:  # noqa: BLE001 - 사유 기록 실패가 자동 승인을 막지 않는다
+                pass
+            continue
+        claimed = db.q(f"update public.sns_logs set status='approved', evidence=coalesce(evidence,'{{}}'::jsonb) || "
+                       f"{_jsonb({'auto_approved': True, 'auto_approved_at': now.isoformat(), 'auto_approved_by': '자동 스위치', 'auto_hold': None})} "
+                       f"where id={lit(row['id'])} and status='pending' returning id::text as id")
+        if isinstance(claimed, list) and claimed and str((claimed[0] or {}).get("id") or "") == str(row["id"]):
+            log("INFO", f"[SNS 자동 승인] {str(row.get('channel') or '')} · {str(row.get('kind') or '')} — {str(row.get('topic') or '')[:50]}")
+            return 1
+    return 0
+
+
+def _revert_auto_approved_sns(db, now: datetime) -> int:
+    """SNS 자동 게시 스위치를 다시 껐을 때(off · 수동) — 자동 승인으로 approved 가 됐지만 아직 게시 전인 글을
+    pending 으로 되돌린다(대표 재결재 대기). posted·failed 등은 건드리지 않는다."""
+    res = db.q(f"update public.sns_logs set status='pending', evidence=coalesce(evidence,'{{}}'::jsonb) || "
+               f"{_jsonb({'auto_approved': False, 'auto_reverted_at': now.isoformat()})} "
+               f"where status='approved' and coalesce(evidence->>'auto_approved','') = 'true' "
+               f"and coalesce(evidence->'post'->>'at','') = '' returning id::text as id")
+    n = len(res) if isinstance(res, list) else 0
+    if n:
+        log("INFO", f"[SNS 자동 승인 되돌림] {n}건 — 스위치 수동(off) 복귀 · 대표 재결재 대기")
+    return n
+
+
 def post_pending_sns(db, run_date: str, now: datetime) -> int:
     """대기 중인 SNS 게시 처리 — 처리 건수 반환.
-    2026-12-26 CS — SNS 게시 스위치(post.switches.sns): OFF(또는 못 읽음 = fail-closed)면 게시와 카드뉴스 캐러셀을
-    멈춘다. AI 1차 검수(pending)는 그대로 돌아 승인 대기만 쌓인다."""
+    2026-12-26 P2 — 스위치 post.switches.sns 는 '수동 승인(off·기본) ↔ 자동 승인(on)' 전환이다.
+    · 대표 승인이 끝난 글(approved)과 카드뉴스 캐러셀은 스위치와 무관하게 기존처럼 진행한다.
+    · 스위치 ON(자동)일 때만 AI 검수 pass·issues 0·정책 검증 PASS 인 pending 1건을 대표 승인 없이 approved 로 올려 게시한다.
+    · OFF(수동) → 자동 승인으로 approved 가 된 미게시 글을 pending 으로 되돌린다. unknown(못 읽음) → 자동 승인·되돌림 없음."""
     try:
-        from mw_settings import post_switch
-        sns_on = post_switch(db, "sns")
-    except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 못 읽음 → 막는 쪽
-        log("WARN", f"[SNS 게시 스위치] 확인 실패 — 게시 보류: {str(error)[:120]}")
-        sns_on = False
-    if sns_on:
-        _meta_tick(db, now)
+        from mw_settings import post_switch_state
+        sns_state = post_switch_state(db, "sns")
+    except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 못 읽음 → 수동과 같게(자동 승인 안 함)
+        log("WARN", f"[SNS 게시 스위치] 확인 실패 — 자동 승인 없이 진행: {str(error)[:120]}")
+        sns_state = "unknown"
+    _meta_tick(db, now)          # 오늘의 한 장 카드뉴스 캐러셀 — 승인된 영상의 부속 게시물 · 스위치와 무관
     if APPROVAL_GATE:
         # (A) AI 1차 검수 단계 — draft 후보 1건
         rows = db.q(candidate_sql(run_date))
@@ -539,9 +624,19 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
                  f"{_jsonb({'review': review, 'pending_at': now.isoformat()})} where id={lit(row['id'])}")
             return 1
 
-        # (B) 대표 승인(approved) 게시 단계 — 스위치 OFF 면 승인 글이 대기로 남는다
-        if not sns_on:
-            return 0
+        # (A2) 2026-12-26 P2 — 자동 모드(ON)면 검수 통과 pending 1건을 대표 승인 없이 approved 로 올린다
+        if sns_state == "on":
+            try:
+                _auto_approve_pending_sns(db, run_date, now)
+            except Exception as error:  # noqa: BLE001 - 자동 승인 오류가 수동 게시 흐름을 막지 않는다
+                log("WARN", f"[SNS 자동 승인] 오류: {str(error)[:140]}")
+        elif sns_state == "off":
+            try:
+                _revert_auto_approved_sns(db, now)
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"[SNS 자동 승인 되돌림] 오류: {str(error)[:140]}")
+
+        # (B) 대표 승인(approved) 게시 단계 — 수동 승인·자동 승인 모두 스위치와 무관하게 게시
         rows = db.q(approved_sql(run_date))
         row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
         if not row:
@@ -550,9 +645,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
             return 0
         return _finish_post(db, row, now)
 
-    # APPROVAL_GATE=0 — AI 검수 통과 후 즉시 게시 (기존 즉시 게시 흐름 + AI 검수)
-    if not sns_on:
-        return 0
+    # APPROVAL_GATE=0 — AI 검수 통과 후 즉시 게시 (기존 즉시 게시 흐름 + AI 검수 · 승인 단계가 없어 스위치 범위 밖)
     if not _gap_ok(db, now):
         return 0
     rows = db.q(candidate_sql(run_date))
