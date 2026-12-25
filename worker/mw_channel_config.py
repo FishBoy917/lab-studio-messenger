@@ -33,13 +33,13 @@ def news_visual_mode() -> str:
 KO_UPLOAD = {
     "tagline": "{name} 쇼츠", "link_prefix": "참고: ", "credits_prefix": "이미지 출처: ",
     "ai_notice": "이 영상은 AI 음성·편집이 사용되었습니다.",
-    "shopping_note": "상품 링크는 프로필(인포크 life.market)에 있어요.",
+    "shopping_note": "상품 링크는 프로필(허브)에 있어요.",
     "resale_note": "구매 정보는 고정댓글의 판매처 링크에서 확인할 수 있어요.",
 }
 KO_PINNED = {
     "info_tail": "출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요.",
-    "shopping_tail": "상품 링크는 프로필 인포크(life.market)에 있어요. 광고·제휴 링크가 포함되어 있습니다.",
-    "shop23_tail": "영상 속 제품은 프로필 링크(life.market) {zone} 구역에 있어요. 이 링크로 구매하시면 제가 수수료를 받습니다.",
+    "shopping_tail": "상품 링크는 프로필 허브에 있어요. 광고·제휴 링크가 포함되어 있습니다.",
+    "shop23_tail": "영상 속 제품은 프로필 링크(허브) {zone} 구역에 있어요. 이 링크로 구매하시면 제가 수수료를 받습니다.",
     "resale_tail": "영상 속 상품의 판매처는 아래 링크에서 확인할 수 있어요.",
 }
 KO_COMMENT = {
@@ -167,7 +167,7 @@ _COMMON_COMMA_FORMAT = {
     "pad": 0.16, "tail": 0.30, "motion_zoom": 1.045,
     "card": 940, "card_x": 70, "card_y": 270, "badge_y": 92,
     "footer_y": 1256, "cap_bottom": 1570, "cap_l": 70, "cap_r": 1010, "cap_size": 84, "cap_min": 54,  # 2026-12-24 ALIGN — cap_l·cap_r = 카드 박스(card_x 70 · 70+940=1010)와 같은 좌우 폭
-    "cta_affiliate": {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"},
+    "cta_affiliate": {"label": "프로필 링크", "sub": "허브", "chip": "프로필 링크 허브"},
     "cta_resale": {"label": "구매 링크", "sub": "고정댓글", "chip": "구매 링크는 고정댓글"},
 }
 
