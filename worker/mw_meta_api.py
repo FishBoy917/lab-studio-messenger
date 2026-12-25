@@ -55,6 +55,8 @@ META_ACCOUNTS = {
 }
 # 채널 → Meta 계정 키 (오늘의 한 장은 기존 쉼표 SNS @comma.seat 계정에 게시)
 CHANNEL_ACCOUNT = {"comma": "comma", "commafinds": "commafinds", "gakkeum": "comma"}
+# 2026-12-25 AZ — 오늘의 한 장 카드뉴스(7장)를 @comma.seat 와 함께 @alzzajikgu(쉼표 직구템)에도 게시
+CAROUSEL_FINDS_CHANNEL = "commafinds"
 
 THREADS_TEXT_LIMIT = 500
 THREADS_CAROUSEL_MAX = 20
@@ -872,16 +874,39 @@ def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict
         instagram = publish_instagram_carousel("gakkeum", caption, images)
         if instagram.get("ok") and db is not None:
             _patch_meta(db, rid, {"sns_carousel_instagram": instagram})
+    # 2026-12-25 AZ — 같은 카드뉴스 7장을 @alzzajikgu(쉼표 직구템) Threads·Instagram 에도 함께 게시한다
+    #   (직구 상품 영상이 없어도 일상·정보 글이 들어가 계정별 7:3 비율을 지킬 수 있다)
+    finds_prev = prev.get("threads_finds") if isinstance(prev.get("threads_finds"), dict) else {}
+    if finds_prev.get("ok"):
+        threads_finds = finds_prev
+    else:
+        threads_finds = publish_threads_carousel(CAROUSEL_FINDS_CHANNEL, caption, images)
+        if threads_finds.get("ok") and db is not None:
+            _patch_meta(db, rid, {"sns_carousel_threads_finds": threads_finds})
+    finds_ig_prev = prev.get("instagram_finds") if isinstance(prev.get("instagram_finds"), dict) else {}
+    if finds_ig_prev.get("ok"):
+        instagram_finds = finds_ig_prev
+    else:
+        instagram_finds = publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL, caption, images)
+        if instagram_finds.get("ok") and db is not None:
+            _patch_meta(db, rid, {"sns_carousel_instagram_finds": instagram_finds})
 
-    ok = bool(threads.get("ok")) and bool(instagram.get("ok"))
-    blocked = bool(threads.get("blocked") or instagram.get("blocked"))
+    ok = (bool(threads.get("ok")) and bool(instagram.get("ok"))
+          and bool(threads_finds.get("ok")) and bool(instagram_finds.get("ok")))
+    blocked = bool(threads.get("blocked") or instagram.get("blocked")
+                   or threads_finds.get("blocked") or instagram_finds.get("blocked"))
     errors = []
     if not threads.get("ok"):
         errors.append("threads: " + str(threads.get("error") or ""))
     if not instagram.get("ok"):
         errors.append("instagram: " + str(instagram.get("error") or ""))
+    if not threads_finds.get("ok"):
+        errors.append("threads_finds: " + str(threads_finds.get("error") or ""))
+    if not instagram_finds.get("ok"):
+        errors.append("instagram_finds: " + str(instagram_finds.get("error") or ""))
     return {"ok": ok, "blocked": blocked, "error": " · ".join(errors)[:300], "images": images, "caption": caption,
-            "threads": threads, "instagram": instagram, "at": atom.isoformat(timespec="seconds")}
+            "threads": threads, "instagram": instagram, "threads_finds": threads_finds,
+            "instagram_finds": instagram_finds, "at": atom.isoformat(timespec="seconds")}
 
 
 def _progress(meta: dict) -> dict:
@@ -889,29 +914,33 @@ def _progress(meta: dict) -> dict:
     return {"images": meta.get("sns_carousel_images") or [],
             "caption": meta.get("sns_carousel_caption") or "",
             "threads": meta.get("sns_carousel_threads") if isinstance(meta.get("sns_carousel_threads"), dict) else {},
-            "instagram": meta.get("sns_carousel_instagram") if isinstance(meta.get("sns_carousel_instagram"), dict) else {}}
+            "instagram": meta.get("sns_carousel_instagram") if isinstance(meta.get("sns_carousel_instagram"), dict) else {},
+            "threads_finds": meta.get("sns_carousel_threads_finds") if isinstance(meta.get("sns_carousel_threads_finds"), dict) else {},
+            "instagram_finds": meta.get("sns_carousel_instagram_finds") if isinstance(meta.get("sns_carousel_instagram_finds"), dict) else {}}
 
 
-def _sns_log_exists(db, review_id: str) -> bool:
-    """sns_logs 멱등 — 같은 mp4_review 의 daily 기록이 이미 있으면 다시 넣지 않는다."""
+def _sns_log_exists(db, review_id: str, channel: str = "gakkeum") -> bool:
+    """sns_logs 멱등 — 같은 mp4_review 의 해당 계정 채널 daily 기록이 이미 있으면 다시 넣지 않는다."""
     try:
-        rows = db.q("select 1 as x from public.sns_logs where channel = 'gakkeum' and kind = 'daily' "
+        rows = db.q("select 1 as x from public.sns_logs where channel = " + lit(channel) + " and kind = 'daily' "
                     "and evidence->>'mp4_review_id' = " + lit(review_id) + " limit 1")
         return bool(rows)
     except Exception:  # noqa: BLE001 - 확인 실패 시 기록을 막지 않는다(기록은 게시와 다른 단계)
         return False
 
 
-def _log_cardnews_sns(db, row: dict, res: dict, atom: datetime) -> str:
-    """카드 1건 = sns_logs kind='daily' 1행(platform='threads') — 7:3 일상 비율에 그대로 반영된다. 멱등."""
+def _log_cardnews_sns(db, row: dict, res: dict, atom: datetime, channel: str = "gakkeum") -> str:
+    """카드 1건 = sns_logs kind='daily' 1행(platform='threads') — 7:3 일상 비율에 그대로 반영된다. 멱등.
+    channel='commafinds' 면 @alzzajikgu 게시분(threads_finds·instagram_finds)을 기록한다."""
     rid = str(row.get("id") or "")
-    if _sns_log_exists(db, rid):
+    if _sns_log_exists(db, rid, channel):
         return ""
     meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
     cn = meta.get("cardnews_prepared") if isinstance(meta.get("cardnews_prepared"), dict) else {}
     topic = str(cn.get("title") or row.get("title") or "").strip()[:300]
-    threads = res.get("threads") if isinstance(res.get("threads"), dict) else {}
-    instagram = res.get("instagram") if isinstance(res.get("instagram"), dict) else {}
+    suffix = "_finds" if str(channel) == CAROUSEL_FINDS_CHANNEL else ""
+    threads = res.get("threads" + suffix) if isinstance(res.get("threads" + suffix), dict) else {}
+    instagram = res.get("instagram" + suffix) if isinstance(res.get("instagram" + suffix), dict) else {}
     ev = {"mp4_review_id": rid, "video_id": str(row.get("upload_video_id") or ""),
           "card_set": "life_card", "image_count": len(res.get("images") or []),
           "threads": {"url": threads.get("url") or "", "media_id": threads.get("media_id") or ""},
@@ -919,7 +948,7 @@ def _log_cardnews_sns(db, row: dict, res: dict, atom: datetime) -> str:
           "caption": (res.get("caption") or "")[:800], "at": atom.isoformat(timespec="seconds")}
     sql = ("insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, link_url, "
            "status, posted_url, evidence) values ("
-           + ", ".join([lit("routine"), lit(str(row.get("slot_key") or "")), lit("gakkeum"), lit("threads"),
+           + ", ".join([lit("routine"), lit(str(row.get("slot_key") or "")), lit(channel), lit("threads"),
                         lit("daily"), lit(topic), lit(str(res.get("caption") or "")[:4000]), lit(""),
                         lit("posted"), lit(str(threads.get("url") or "")[:500]), _jsonb(ev)]) +
            ") returning id::text as id")
@@ -965,14 +994,18 @@ def tick_cardnews_carousel(db, now: datetime | None = None) -> int:
                 "sns_carousel_status": "posted", "sns_carousel_error": "", "sns_carousel_next_at": None,
                 "sns_carousel_attempts": attempts + 1,
                 "sns_carousel": {"threads": res.get("threads") or {}, "instagram": res.get("instagram") or {},
+                                 "threads_finds": res.get("threads_finds") or {},
+                                 "instagram_finds": res.get("instagram_finds") or {},
                                  "images": res.get("images") or [], "caption": res.get("caption") or ""}})
             try:
                 _log_cardnews_sns(db, row, res, atom)
+                _log_cardnews_sns(db, row, res, atom, channel=CAROUSEL_FINDS_CHANNEL)
             except Exception as error:  # noqa: BLE001 - 기록 실패가 게시를 되돌리지 않는다
                 log("WARN", f"[오늘의 한 장 SNS] sns_logs 기록 실패: {str(error)[:140]}")
             log("INFO", f"[오늘의 한 장 SNS] 카드뉴스 캐러셀 게시 완료 {rid[:8]} — "
                         f"Threads {str((res.get('threads') or {}).get('url') or '-')[:70]} · "
-                        f"Instagram {str((res.get('instagram') or {}).get('url') or '-')[:70]}")
+                        f"Instagram {str((res.get('instagram') or {}).get('url') or '-')[:70]} · "
+                        f"@alzzajikgu Threads {str((res.get('threads_finds') or {}).get('url') or '-')[:70]}")
             return 1
         not_ready = bool(res.get("blocked")) or res.get("error") == "cardnews_images_missing"
         if not_ready:
@@ -991,6 +1024,8 @@ def tick_cardnews_carousel(db, now: datetime | None = None) -> int:
         patch = {"sns_carousel_status": "failed", "sns_carousel_error": str(res.get("error") or "")[:300],
                  "sns_carousel_attempts": new_attempts, "sns_carousel_claim_at": None}
         patch["sns_carousel"] = {"threads": res.get("threads") or {}, "instagram": res.get("instagram") or {},
+                                 "threads_finds": res.get("threads_finds") or {},
+                                 "instagram_finds": res.get("instagram_finds") or {},
                                  "images": res.get("images") or [], "caption": res.get("caption") or ""}
         if new_attempts >= MAX_ATTEMPTS:
             patch["sns_carousel_next_at"] = None
