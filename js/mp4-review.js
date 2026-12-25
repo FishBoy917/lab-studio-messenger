@@ -156,37 +156,36 @@ function reasonsHtml(id, isCab) {
     + '<div class="mp4-reasons mp4-rgroup" data-mid="' + esc(id) + '">' + reasonBoxes(id, 'edit') + '</div>';
 }
 
-/* ---------- 게시 스위치 (2026-12-26 CS) — post.switches { video, sns } · 실질 ON/OFF ---------- */
+/* ---------- 게시 스위치 (2026-12-26 P2) — post.switches { v:2, video, sns } · 수동 승인(off·기본) ↔ 자동 승인(on) ---------- */
 const SWITCH_KEY = 'post.switches';
+const SWITCH_V2 = 2;   // 2026-12-26 P2 — 값 모양 {"v":2,"video":bool,"sns":bool} · v 없음(1단계 값)은 수동으로 읽는다
 const SWITCH_DEFS = [
-  { key: 'video', label: '영상 게시' },
-  { key: 'sns', label: 'SNS 게시' }
+  { key: 'video', label: '영상 자동 게시' },
+  { key: 'sns', label: 'SNS 자동 게시' }
 ];
-// 워커 post_switch_state 와 같은 규칙 — 값 없음(null)=켜짐 · true 만 켜짐 · false·이상값·깨진 값=꺼짐
-function swPick(x) { return (x === undefined || x === null) ? true : x === true; }
+// 워커 post_switch_state 와 같은 규칙 — v===2 이고 x === true 만 자동(on) · 없음·1단계 값·이상값·깨진 값=수동(off)
 function swParse(raw) {
   let v = raw;
   if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { return { video: false, sns: false }; } }
-  if (v === undefined || v === null) return { video: true, sns: true };
-  if (typeof v !== 'object' || Array.isArray(v)) return { video: false, sns: false };
-  return { video: swPick(v.video), sns: swPick(v.sns) };
+  if (!v || typeof v !== 'object' || Array.isArray(v) || v.v !== SWITCH_V2) return { video: false, sns: false };
+  return { video: v.video === true, sns: v.sns === true };
 }
 async function loadSwitches(silent = false) {
   try {
     const { data, error } = await supabase.from('lab_settings').select('key,value').eq('key', SWITCH_KEY).maybeSingle();
     if (error) throw error;
-    const parsed = data ? swParse(data.value) : { video: true, sns: true };
+    const parsed = data ? swParse(data.value) : { video: false, sns: false };
     Object.assign(state.switches, parsed, { loaded: true, ok: true });
   } catch (err) {
     state.switches.loaded = true;
-    state.switches.ok = false;      // 못 읽음 — 워커도 새 게시를 막은 상태라 꺼짐으로 보여 주고 누를 수 없게 잠근다
+    state.switches.ok = false;      // 못 읽음 — 워커도 자동 승인 없이 수동으로 동작 · 화면은 수동으로 보여 주고 누를 수 없게 잠근다
     state.switches.video = false;
     state.switches.sns = false;
     if (!silent) console.warn('switch load failed', err);
   }
   paintSwitches();
 }
-function swWaitVideo() { return state.rows.filter((r) => r.status === 'approved' && !isUploadedAny(r)).length; }
+function swWaitVideo() { return state.rows.filter((r) => r.status === 'pending' && !isUploadedAny(r)).length; }
 function swWaitSns() {
   return (Array.isArray(state.snsRows) ? state.snsRows : []).filter((r) => r.status === 'pending' || r.status === 'approved').length;
 }
@@ -201,21 +200,21 @@ function paintSwitches() {
     const lock = !sw.ok || !!sw.busy;
     const n = d.key === 'sns' ? swWaitSns() : swWaitVideo();
     const hint = d.key === 'sns'
-      ? (on ? '켜짐 — 승인한 SNS 글이 게시돼요' : '꺼짐 — 승인한 SNS 글 게시를 멈춰요' + (n ? ' · 대기 ' + n + '건' : ''))
-      : (on ? '켜짐 — 승인한 영상을 올려 공개해요' : '꺼짐 — 새 업로드·예약 공개·고정댓글을 멈춰요' + (n ? ' · 업로드 대기 ' + n + '건' : ''));
+      ? (on ? '자동 — 검수 통과 SNS 글을 바로 게시해요(Threads 일상·광고 · 오늘 것)' : '수동 — 대표님이 승인한 글만 게시해요(Threads 일상·광고 · 오늘 것)' + (n ? ' · 대기 ' + n + '건' : ''))
+      : (on ? '자동 — 검수 통과 영상을 바로 승인·업로드해요' : '수동 — 대표님이 승인한 영상만 올라가요' + (n ? ' · 대기 ' + n + '건' : ''));
     return '<button type="button" class="mp4-sw' + (on ? ' on' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"'
       + ' data-mp4-sw="' + d.key + '" title="' + esc(d.label + ' — ' + hint) + '" aria-label="' + esc(d.label + ' — ' + hint) + '"' + (lock ? ' disabled' : '') + '>'
       + '<span class="mp4-sw-k">' + d.label + '</span>'
-      + '<span class="mp4-sw-v">' + (busy ? '저장 중…' : (on ? '켜짐' : '꺼짐')) + '</span>'
+      + '<span class="mp4-sw-v">' + (busy ? '저장 중…' : (on ? '자동' : '수동')) + '</span>'
       + '<span class="mp4-sw-track" aria-hidden="true"><i></i></span>'
       + '</button>';
-  }).join('') + (sw.ok ? '' : '<span class="mp4-sw-err" role="status">스위치 상태를 읽지 못해 잠갔어요 — 다시 확인 중</span>');
+  }).join('') + (sw.ok ? '' : '<span class="mp4-sw-err" role="status">스위치 상태를 읽지 못해 잠갔어요 — 자동 승인 없이 수동으로 동작 중</span>');
 }
 async function toggleSwitch(key) {
   const sw = state.switches;
   const def = SWITCH_DEFS.find((d) => d.key === key);
   if (!def || sw.busy || !sw.ok) return;
-  const next = { video: sw.video, sns: sw.sns };
+  const next = { v: SWITCH_V2, video: sw.video, sns: sw.sns };
   next[key] = !sw[key];
   sw.busy = key;
   paintSwitches();
@@ -224,7 +223,7 @@ async function toggleSwitch(key) {
     if (error) throw error;
     sw.busy = '';
     await loadSwitches();          // 로컬이 아니라 DB 값을 다시 읽어 표시한다
-    toast(def.label + (next[key] ? ' 켜짐 — 1분 안에 반영돼요' : ' 꺼짐 — 새 게시를 멈춰요 · 1분 안에 반영돼요'));
+    toast(def.label + (next[key] ? ' 자동 — 검수 통과 건을 바로 승인·게시해요' : ' 수동 — 대표님이 승인한 것만 올라가요(이미 시작한 업로드·예약 공개는 그대로)') + ' · 1분 안에 반영돼요');
   } catch (err) {
     sw.busy = '';
     await loadSwitches(true);      // 실패해도 DB 값으로 되돌아간다
@@ -673,6 +672,8 @@ function markBlock(r) {
     + '<div class="mp4-mark-head"><span class="mp4-mark-badge">마크 1차 시청각 검수 ' + badge + '</span>'
     + '</div>'
     + (r.mark_summary ? '<div class="mp4-mark-sum">' + esc(r.mark_summary) + '</div>' : '')
+    + ((r.status === 'pending' && r.meta && r.meta.auto_hold && Array.isArray(r.meta.auto_hold.reasons) && r.meta.auto_hold.reasons.length)
+      ? '<div class="mp4-mark-sum">🤖 자동 승인 보류 — ' + esc(r.meta.auto_hold.reasons.join(' · ')) + '</div>' : '')
     + detail + '</div>';
 }
 
