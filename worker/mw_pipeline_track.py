@@ -9,6 +9,8 @@
            pinned_comment(고정댓글) · hub_register(자체 허브 등록) · inpock(인포크) · sns(SNS 게시)
 - 기록 방식: reconcile(db) 이 mp4_reviews.meta · commerce_products · channel_counts(인포크 일일 집계) · sns_logs 라는
   '실제 결과 행'을 다시 읽어 O/X 를 만든다(서버가 스스로 보고한 값이 아니라 실측 증거).
+- 2026-12-25 PH: 자체 허브가 캐비넷 slug('cab-…')가 아닌 기존 행 slug('comma-crnk-pickleball' 등)로 올라간 상품은
+  같은 채널·같은 제휴 추적 링크(정규화 비교)로 허브 등록을 교차 매칭한다(slug 가 있으면 slug 먼저).
 - 실행: mw_routines.tick 이 180초에 한 번 tick(db) 을 부른다(틱당 3~4쿼리: 실측 읽기 1 + 일괄 upsert 1 + 노션 대상 1 + 변경분 있으면 표시 1 · 새 행 동기화는 만든 직후 표시 1쿼리씩 · 실패는 WARN 만 — 본 루틴을 막지 않는다).
 
 연결: worker/mw_routines.py (tick) · worker/mw_hub_register.py (자체 허브 등록) · sql/2026-12-25_0730_pipeline_tracking.sql
@@ -110,6 +112,24 @@ def _link_key(link: str) -> str:
         return ""
 
 
+def _url_key(url: str) -> str:
+    """2026-12-25 PH — 제휴 링크 교차 매칭용 정규화 키: 스킴·호스트 대소문자·쿼리·조각·끝 슬래시 차이를 무시한다
+    (경로 대소문자는 살린다 — link.coupang.com/a/xxxx 의 코드는 대소문자를 구분한다). 경로가 없으면 ''(비교 안 함).
+    예: 'HTTPS://Link.Coupang.com/a/jKNkwcK1me/?utm=1' → 'link.coupang.com/a/jKNkwcK1me'."""
+    s = str(url or "").strip()
+    if not s:
+        return ""
+    try:
+        u = urllib.parse.urlsplit(s if "://" in s else "//" + s.lstrip("/"))
+        host = (u.hostname or "").lower()
+        path = (u.path or "").rstrip("/")
+        if not host or not path:
+            return ""
+        return host + path
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def hub_slug_of(meta: dict) -> str:
     """mp4_reviews.meta → 자체 허브 slug — meta.hub.slug 우선, 없으면 캐비넷 페이지 id('cab-'+32자)."""
     meta = meta if isinstance(meta, dict) else {}
@@ -134,7 +154,8 @@ def _ev_dict(value) -> dict:
 
 
 def stage_records(row: dict, hub_map: dict | None = None, inpock_keys: set | None = None,
-                  inpock_at: str = "", sns_rows: list | None = None, now=None) -> list:
+                  inpock_at: str = "", sns_rows: list | None = None, now=None,
+                  hub_url_map: dict | None = None) -> list:
     """mp4_reviews 1행 + 실측 자료(commerce_products·channel_counts·sns_logs) → 단계별 기록 7종(dict) 목록."""
     row = row if isinstance(row, dict) else {}
     meta = _ev_dict(row.get("meta"))
@@ -201,13 +222,34 @@ def stage_records(row: dict, hub_map: dict | None = None, inpock_keys: set | Non
                             "note": "" if ok_pin else ("고정댓글 대기" if meta.get("pinned_pending") else "고정댓글 미등록")}})
 
     # ⑤ 자체 허브 등록 — commerce_products(slug) 에 active 행이 실제로 있는가
+    #   2026-12-25 PH: 허브가 캐비넷 slug('cab-…')가 아니라 같은 제휴 링크로 이미 있던 기존 행 slug
+    #   ('comma-crnk-pickleball' 등)로 올라간 상품은 slug 로 못 찾는다 → 캐비넷 상품(slug 있음)이면
+    #   같은 채널·같은 제휴 추적 링크(정규화 비교, hub_url_map[channel][_url_key(link)])로 한 번 더 맞춘다.
+    #   PH v1.1(뮤즈 TASK-214 필수 보완 1): slug 행이 내려갔으면(active=false) 링크 쪽 '활성' 행을 찾는다 —
+    #   비활성 slug 행이 활성 링크 행을 가리지 않게. 활성 링크 행이 없으면 기존 slug 행 표기 유지.
     slug = hub_slug_of(meta)
-    hub_row = (hub_map or {}).get(slug) if (slug and hub_map) else None
+    slug_row = (hub_map or {}).get(slug) if (slug and hub_map) else None
+    link_row = None
+    if slug and ok_link:
+        key = _url_key(link)
+        link_row = ((hub_url_map or {}).get(channel) or {}).get(key) if key else None
+    if slug_row is not None and slug_row.get("active") is not False:
+        hub_row, matched_by = slug_row, "slug"          # 살아 있는 slug 행이 먼저
+    elif link_row is not None and link_row.get("active") is not False:
+        hub_row, matched_by = link_row, "link"          # slug 행이 없거나 내려갔으면 활성 링크 행
+    elif slug_row is not None:
+        hub_row, matched_by = slug_row, "slug"          # 활성 링크 행 없음 → 기존 slug 행 표기 유지
+    elif link_row is not None:
+        hub_row, matched_by = link_row, "link"
+    else:
+        hub_row, matched_by = None, ""
+    hub_slug = str(hub_row.get("slug") or slug) if hub_row else slug
     ok_hub = bool(hub_row) and (hub_row.get("active") is not False)
     recs.append({"stage": "hub_register", "platform": "", "ok": ok_hub,
-                 "evidence_url": (f"{HUB_BASE}?ch={channel}&p={slug}" if ok_hub else ""),
-                 "evidence_id": slug, "evidence_at": _iso_norm(hub_row.get("updated_at") or "") if ok_hub else "",
-                 "detail": {"slug": slug, "note": "" if ok_hub else ("허브 미등록" if slug else "캐비넷 상품 아님")}})
+                 "evidence_url": (f"{HUB_BASE}?ch={channel}&p={hub_slug}" if ok_hub else ""),
+                 "evidence_id": hub_slug, "evidence_at": _iso_norm(hub_row.get("updated_at") or "") if ok_hub else "",
+                 "detail": {"slug": hub_slug, "cabinet_slug": slug, "matched_by": matched_by,
+                            "note": "" if ok_hub else ("허브 미등록" if slug else "캐비넷 상품 아님")}})
 
     # ⑥ 인포크 — 인포크 페이지 일일 집계(channel_counts.detail)에 이 제휴 링크가 실제로 있는가
     lk = _link_key(link)
@@ -359,9 +401,9 @@ def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
                   "   uploaded_at::text as uploaded_at, coalesce(meta,'{}'::jsonb) as meta "
                   "  from public.mp4_reviews where channel in ('comma','commafinds') "
                   f"  and created_at > now() - interval '{int(days)} days' order by created_at desc limit {int(limit)}) r), '[]'::json), "
-                  " 'hubs', coalesce((select json_agg(row_to_json(p)) from ("
-                  "  select slug, channel, active, updated_at::text as updated_at from public.commerce_products "
-                  "  where channel in ('comma','commafinds')) p), '[]'::json), "
+                  " 'hubs', coalesce((select json_agg(row_to_json(p) order by p.active desc, p.updated_at desc nulls last, p.slug) from ("
+                  "  select slug, channel, active, coalesce(affiliate_url,'') as affiliate_url, updated_at::text as updated_at "
+                  "  from public.commerce_products where channel in ('comma','commafinds')) p), '[]'::json), "
                   " 'inpock', coalesce((select json_agg(row_to_json(c)) from ("
                   "  select detail, updated_at::text as updated_at from public.channel_counts "
                   "  where platform in ('coupang','aliexpress') and metric = 'products') c), '[]'::json), "
@@ -372,6 +414,15 @@ def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
                   ") as rows")
     rows = ev.get("reviews") or []
     hub_map = {str(p.get("slug") or ""): p for p in (ev.get("hubs") or []) if isinstance(p, dict)}
+    # 2026-12-25 PH: slug 가 다른 기존 허브 행은 같은 채널·같은 제휴 링크(정규화)로 교차 매칭한다.
+    # 활성 행(active)이 먼저 오도록 json_agg(... order by p.active desc, p.updated_at desc nulls last, p.slug) 로 정렬하므로 setdefault = 활성 우선 · 같으면 최근 갱신 행.
+    hub_url_map = {}
+    for p in (ev.get("hubs") or []):
+        if not isinstance(p, dict):
+            continue
+        ch, uk = str(p.get("channel") or ""), _url_key(p.get("affiliate_url") or "")
+        if ch and uk:
+            hub_url_map.setdefault(ch, {}).setdefault(uk, p)
     inpock_keys, inpock_at = set(), ""
     for c in (ev.get("inpock") or []):
         d = _ev_dict(c.get("detail"))
@@ -390,7 +441,7 @@ def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
         vid = str(row.get("upload_video_id") or "")
         rid = str(row.get("id") or "")
         sns_rows = (sns_map.get(vid) or []) + [x for x in (sns_map.get(rid) or []) if x not in (sns_map.get(vid) or [])]
-        for rec in stage_records(row, hub_map, inpock_keys, inpock_at, sns_rows, now=now):
+        for rec in stage_records(row, hub_map, inpock_keys, inpock_at, sns_rows, now=now, hub_url_map=hub_url_map):
             records.append(_stage_row(rid, row, rec))
     changed = _upsert_records(db, records)
     return {"rows": len(rows), "records": changed, "attempted": len(records)}
