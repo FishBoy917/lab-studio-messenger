@@ -66,6 +66,7 @@
 #   mw_deploy.py      lab_deploy 검증·재기동 헬퍼
 #   mw_sync.py        lab_deploy 자동 반영(sync_deploy_files)
 #   mw_ops.py         lab_ops 원격 명령 큐·하트비트
+#   mw_speaker_broadcast.py  피클 반복 방송 3종 이관(승인건 재실·날씨·출근 준비 — 스피커·Open-Meteo)
 #   mw_relay.py       직원 릴레이 파이프라인
 #   mw_broadcast.py   전 직원 호출 처리
 #   mw_handle.py      대표 글 1건 처리(handle)
@@ -278,6 +279,12 @@ def main() -> None:
         log("INFO", f"구글 미니 스피커 워커 연결 — {mw_mini_speaker.POLL_INTERVAL:g}s 간격")
     except Exception as error:
         log("WARN", f"구글 미니 스피커 워커를 붙이지 못했습니다(답장은 계속): {error}")
+    try:  # 🔔 피클 반복 방송 3종 이관(SB) — 승인건 재실 방송 · 날씨 변화 · 출근 준비(스위치 SPEAKER_BROADCAST=1 일 때만 송출)
+        import mw_speaker_broadcast
+        mw_speaker_broadcast.start_loop(db)
+        log("INFO", f"반복 방송 워커 연결 — {mw_speaker_broadcast.POLL_SECONDS:g}s 간격 · 스위치 {'ON' if mw_speaker_broadcast.switch_on() else 'OFF'}")
+    except Exception as error:
+        log("WARN", f"반복 방송 워커를 붙이지 못했습니다(답장은 계속): {error}")
     try:  # 🛠️ 상시 자기정비 — 10분 주기
         import mw_selfheal
         mw_selfheal.start_loop(db)
