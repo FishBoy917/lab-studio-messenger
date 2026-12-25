@@ -166,8 +166,8 @@ check("6 등대 카드: parameters.channel lighthouse·template v4",
 check("6 벡터 카드: parameters.channel vector·파일", ev_vt["parameters"].get("channel") == "vector"
       and vt_out.exists() and vt_out.stat().st_size >= 4000)
 check("6 같은 내용도 채널 테마로 그림이 다르다", ev_vt["sha256"] != ev_lh["sha256"])
-check("6 채널 태그 문구", PC.NEWS_CARD_THEMES["lighthouse"]["tag"] == "등대지기 뉴스"
-      and PC.NEWS_CARD_THEMES["vector"]["tag"] == "벡터 라이더 랩 뉴스")
+check("6 채널 태그 문구(2026-12-25 C3V — '뉴스' 제거·벡터 영문)", PC.NEWS_CARD_THEMES["lighthouse"]["tag"] == "등대지기"
+      and PC.NEWS_CARD_THEMES["vector"]["tag"] == "Vector Rider Lab")
 
 # 7) _ensure_news_scene_images — card_only 면 4장면(등대)·3장면(벡터) 전부 뉴스 카드
 os.environ.pop("NEWS_VISUAL_MODE", None)
