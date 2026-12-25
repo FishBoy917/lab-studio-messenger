@@ -7,9 +7,10 @@ import { renderStats, renderDayStats, renderOffice } from './office.js?v=1';
 import { renderThreads, renderChat, renderDeliveries } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
 import { renderTraffic } from './traffic.js?v=2';
-import { renderDev } from './dev.js?v=1';
+import { renderDev } from './dev.js?v=2';
 import { isGemMessage } from './gems.js?v=1';
 import { loadIotCommands } from './iot-controls.js?v=4';
+import { pickBaseRow } from './traffic-util.js';
 
 /* ---------- 최상단 3상태 배지 공통 상태 ---------- */
 // 실시간 연결 상태: state.liveKind ('on' 정상 / 'err' 오류 / 'off' 연결 중·끊김)
@@ -148,16 +149,37 @@ export function subscribe() {
 }
 
 
+// 2026-12-25 Egress: 실시간 변경이 몰릴 때 자동 새로고침을 30초에 1번으로 묶고,
+// 백그라운드 탭(document.hidden)에서는 아예 돌리지 않는다 — 다시 보이면 한 번만 새로 읽는다.
+const AUTO_REFRESH_GAP_MS = 30000;
+let lastAutoRefreshAt = 0;
+
 export function scheduleRefresh() {
+  if (document.hidden) return;
   clearTimeout(state.refreshTimer);
-  state.refreshTimer = setTimeout(() => refreshAll(), 120);
+  const wait = Math.max(120, AUTO_REFRESH_GAP_MS - (Date.now() - lastAutoRefreshAt));
+  state.refreshTimer = setTimeout(() => {
+    if (document.hidden) return;
+    refreshAll();
+  }, wait);
 }
+
+// 백그라운드에 있는 동안 놓친 변경은 탭이 다시 보일 때 한 번만 새로 읽는다.
+// 방금 새로 읽었으면(5초 안) 탭을 빠르게 오가도 다시 읽지 않는다.
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(state.refreshTimer);
+  if (document.hidden || !state.session) return;
+  if (Date.now() - lastAutoRefreshAt < 5000) return;
+  state.refreshTimer = setTimeout(() => refreshAll(), 150);
+});
 
 /* ---------- 데이터 ---------- */
 export async function refreshAll() {
   const seq = ++state.seq;
+  lastAutoRefreshAt = Date.now();      // 자동(실시간) 새로고침 간격의 기준 시각
   const [tasks, feed, failed, office, day, iot, traffic, carry, counts, seasonRows, modeRow] = await Promise.all([
-    supabase.from("tasks").select("id,title,description,status,assignee,created_at,updated_at")
+    // 2026-12-25 Egress: description(행당 수 KB)은 목록에서 뺀다 — 개발현황 탭이 열릴 때 dev.js 가 그때만 읽는다.
+    supabase.from("tasks").select("id,title,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(300),
     supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
     supabase.from("deliveries").select("id,task_id,status,attempt_count,last_http_status,last_error,updated_at")
@@ -165,8 +187,9 @@ export async function refreshAll() {
     supabase.rpc("get_office"),
     supabase.rpc("get_day_stats"),
     supabase.from("iot_snapshots").select("captured_at,life_mode,presence,payload,updated_at").maybeSingle(),
+    // 2026-12-25 Egress: 목록은 가벼운 식별자만 — 무거운 payload 는 보여 줄 스냅샷과 비교 기준 1건만 아래에서 따로 읽는다.
     supabase.from("traffic_snapshots")
-      .select("id,captured_at,day_kst,source,note,payload")
+      .select("id,captured_at")
       .order("captured_at", { ascending: false }).limit(60),
     // 전날 이월된 대기·진행 업무 — 전광판 큰 숫자는 오늘 기준으로 두고, 보조 글씨로만 알린다.
     supabase.from("tasks").select("id", { count: "exact", head: true })
@@ -199,10 +222,29 @@ export async function refreshAll() {
   state.counts = counts.error ? state.counts : (counts.data ?? null);
   state.seasonals = seasonRows.error ? state.seasonals : (seasonRows.data ?? []);
   if (!traffic.error) {
-    state.trafficList = traffic.data ?? [];
-    state.traffic = state.trafficList[0] ?? null;
-    if (state.trafficSelected && !state.trafficList.some((r) => r.id === state.trafficSelected)) {
+    const list = traffic.data ?? [];
+    if (state.trafficSelected && !list.some((r) => r.id === state.trafficSelected)) {
       state.trafficSelected = null;   // 새 스냅샷이 들어와 선택한 기준이 사라지면 최신으로 되돌린다
+    }
+    // 화면(js/traffic.js)은 언제나 rows[0] 을 그린다 — 스냅샷을 고르는 UI 가 없다(trafficSelected 를 쓰는 화면 0).
+    // 보여 줄 행은 list[0] 하나로 고정한다. 나중에 선택 UI 가 생기면 traffic.js 와 같은 행을 여기서도 골라야 한다.
+    const snapRow = list[0] || null;
+    const base = snapRow ? pickBaseRow(list, snapRow) : null;
+    const needIds = [...new Set([snapRow && snapRow.id, base && base.row && base.row.id].filter(Boolean))];
+    let trafficOk = true;
+    if (needIds.length) {
+      // 비교 기준(전일 같은 시간대 → 없으면 직전)은 captured_at 만으로 고르고, payload 는 이 1~2건만 읽는다.
+      const pay = await supabase.from("traffic_snapshots").select("id,payload").in("id", needIds);
+      if (seq !== state.seq) return;
+      if (pay.error) trafficOk = false;
+      else {
+        const byId = new Map((pay.data ?? []).map((p) => [p.id, p.payload]));
+        for (const r of list) if (byId.has(r.id)) r.payload = byId.get(r.id);
+      }
+    }
+    if (trafficOk) {
+      state.trafficList = list;
+      state.traffic = snapRow;
     }
   }
 
