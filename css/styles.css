@@ -988,3 +988,18 @@
   .pg-seg-ic { font-size: 10px; }
   .pg-title { font-size: 13.5px; }
 }
+
+/* ===== #mp4 게시 스위치 — 실질 3D 토글 2개 (2026-12-26 CS) ===== */
+.mp4-switches { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.mp4-sw { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 128px; padding: 6px 12px 7px; border-radius: 12px; border: 1px solid #e3a7ad; background: linear-gradient(180deg, #fdecee 0%, #f7d3d7 100%); color: var(--bad); box-shadow: 0 3px 0 #d79aa2, 0 5px 8px -3px rgba(180, 35, 47, .3), inset 0 1px 0 #fff; font: inherit; text-align: left; cursor: pointer; transition: transform .06s ease, box-shadow .06s ease, filter .12s ease; }
+.mp4-sw .mp4-sw-k { font-size: 13px; font-weight: 800; letter-spacing: -.01em; line-height: 1.15; }
+.mp4-sw .mp4-sw-v { font-size: 11px; font-weight: 700; opacity: .95; }
+.mp4-sw .mp4-sw-h { font-size: 10.5px; font-weight: 600; opacity: .85; }
+.mp4-sw.on { border-color: #0b5c3a; background: linear-gradient(180deg, #1fa160 0%, #15803d 100%); color: #fff; box-shadow: 0 3px 0 #094a2f, 0 5px 8px -3px rgba(9, 74, 47, .45), inset 0 1px 0 rgba(255, 255, 255, .28); }
+.mp4-sw:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 transparent, inset 0 2px 5px rgba(0, 0, 0, .3); }
+.mp4-sw:disabled { border-color: var(--line); background: var(--dim-bg); color: var(--dim-ink); box-shadow: none; transform: none; filter: grayscale(1); opacity: .7; cursor: not-allowed; }
+[data-theme="dark"] .mp4-sw:not(.on):not(:disabled) { border-color: #6c3540; background: linear-gradient(180deg, #4a2530 0%, #351820 100%); color: #ffd0d6; box-shadow: 0 3px 0 #1a0d11, inset 0 1px 0 rgba(255, 255, 255, .12); }
+[data-theme="dark"] .mp4-sw.on { border-color: #1d8a55; background: linear-gradient(180deg, #1f9d5f 0%, #157a45 100%); color: #fff; box-shadow: 0 3px 0 #0b4227, inset 0 1px 0 rgba(255, 255, 255, .2); }
+[data-theme="dark"] .mp4-sw:active:not(:disabled) { box-shadow: 0 0 0 transparent, inset 0 2px 5px rgba(0, 0, 0, .5); }
+.mp4-sw-wait, .mp4-sw-err { font-size: 11.5px; font-weight: 600; color: var(--muted); align-self: center; }
+.mp4-sw-err { color: var(--bad); }
