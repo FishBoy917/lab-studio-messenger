@@ -1,0 +1,1010 @@
+# -*- coding: utf-8 -*-
+"""mw_meta_api.py — Meta 공식 API(Threads·Instagram Unified Login) SNS 게시 (2026-12-25 MA)
+
+기존 chrome-sns-profile 브라우저 게시(mw_sns_post.post_to_threads)를 Meta 공식 API 로 바꾸는 통합 모듈.
+  · Threads  : graph.threads.com/v1.0 — 글(TEXT) · 이미지 캐러셀(2~20장)
+  · Instagram: graph.facebook.com/{version} — 이미지 캐러셀(2~10장, Unified Login SUAT · 만료 없음)
+  · Threads 장기 토큰: 60일 만료 → 만료 10일 전(발급·연장 50일 뒤) /refresh_access_token 으로 자동 연장 + 실패/만료 임박 알림
+  · 오늘의 한 장 카드뉴스 7장: life_card_01~07.jpg → Supabase Storage 공개 URL → Threads·Instagram 캐러셀 게시
+
+안전 스위치(.env):
+  · SNS_PUBLISH_MODE = browser(기본) | api — 정확히 api 일 때만 Meta API, 그 밖의 값은 모두 browser(fail-closed)
+  · SNS_CAROUSEL_ENABLED = 0(기본) | 1 — 오늘의 한 장 카드뉴스 캐러셀 게시 (SNS_PUBLISH_MODE=api 일 때만)
+비밀값(.env · 금고 -> 집 서버 .env):
+  THREADS_TOKEN_COMMA_SEAT · THREADS_TOKEN_ALZZAJIKGU · INSTAGRAM_TOKEN_COMMA_SEAT · INSTAGRAM_TOKEN_ALZZAJIKGU
+  (선택) THREADS_TOKEN_COMMA_SEAT_EXPIRES · THREADS_TOKEN_ALZZAJIKGU_EXPIRES — 토큰 만료 ISO 시각(없으면 debug_token 조회)
+자동 연장 토큰 보관: <WORKSPACE_DIR>/.secrets/meta_tokens.json (워커 전용 · 저장소 밖 · 기본 D:\\LabStudio\\workspace\\.secrets · 저장 시 .bak 백업 1벌)
+
+연결: mw_sns_post._finish_post(Threads 글) · mw_sns_post.post_pending_sns → tick()(카드뉴스 캐러셀)
+      mw_selfheal.run_once → tick_token_refresh()(Threads 토큰 50일 연장)
+      mw_a1_producer.upload_to_storage(카드 이미지 업로드) · mw_messages.insert_reply(실패 알림)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from mw_core import KST, lit, log
+
+# ---------------------------------------------------------------- 설정
+THREADS_API = (os.environ.get("META_THREADS_API") or "https://graph.threads.com/v1.0").rstrip("/")
+THREADS_REFRESH_URL = (os.environ.get("META_THREADS_REFRESH_URL") or "https://graph.threads.com/refresh_access_token").rstrip("/")
+_GRAPH_VERSION = (os.environ.get("META_GRAPH_VERSION") or "v23.0").strip().strip("/")
+GRAPH_API = (os.environ.get("META_GRAPH_API") or ("https://graph.facebook.com/" + _GRAPH_VERSION)).rstrip("/")
+
+# 계정 ID 는 2026-12-25 발급 실호출(/me · /me/assigned_instagram_accounts)로 확인한 값. 토큰 값·만료일은 코드로 박지 않는다.
+META_ACCOUNTS = {
+    "comma": {
+        "handle": "comma.seat",
+        "threads_user": "29792375437071670", "threads_env": "THREADS_TOKEN_COMMA_SEAT",
+        "ig_user": "17841413013742203", "ig_env": "INSTAGRAM_TOKEN_COMMA_SEAT",
+    },
+    "commafinds": {
+        "handle": "alzzajikgu",
+        "threads_user": "29353970524301985", "threads_env": "THREADS_TOKEN_ALZZAJIKGU",
+        "ig_user": "17841455884859740", "ig_env": "INSTAGRAM_TOKEN_ALZZAJIKGU",
+    },
+}
+# 채널 → Meta 계정 키 (오늘의 한 장은 기존 쉼표 SNS @comma.seat 계정에 게시)
+CHANNEL_ACCOUNT = {"comma": "comma", "commafinds": "commafinds", "gakkeum": "comma"}
+
+THREADS_TEXT_LIMIT = 500
+THREADS_CAROUSEL_MAX = 20
+INSTAGRAM_CAROUSEL_MAX = 10      # 2026-12-24 리뉴얼 협의안 §1-8: 인스타 API 문서에 2~10장 오류 코드가 있어 10장으로 제한
+CAROUSEL_MIN = 2
+CARDNEWS_CARD_COUNT = 7          # life_card_01~07.jpg 정확히 7장만 (scene_* fallback 없음)
+TOKEN_TTL_DAYS = 60              # Threads 장기 토큰 수명
+TOKEN_REFRESH_DAYS = 50          # 발급·연장 50일 뒤(만료 10일 전) 자동 연장
+TOKEN_REFRESH_LEAD = timedelta(days=TOKEN_TTL_DAYS - TOKEN_REFRESH_DAYS)
+TOKEN_URGENT_DAYS = 3            # 만료 3일 전 재알림
+
+HTTP_TIMEOUT = int(os.environ.get("META_HTTP_TIMEOUT") or 30)
+WAIT_TIMEOUT = int(os.environ.get("META_WAIT_TIMEOUT") or 90)       # 미디어 컨테이너 준비 대기(초)
+WAIT_INTERVAL = float(os.environ.get("META_WAIT_INTERVAL") or 5)   # 상태 재확인 간격(초)
+
+MAX_ATTEMPTS = 3
+RETRY_BACKOFF_MIN = (5, 15)          # 실패 1회 → 5분 뒤 · 2회 → 15분 뒤 · 3회째는 중단+알림(대기 없음)
+SETUP_RETRY_MIN = 30                 # 토큰 없음·이미지 없음 등 준비 안 된 사유는 시도 횟수를 쓰지 않고 30분 뒤 재시도
+CAROUSEL_WINDOW = timedelta(hours=24)  # 게시 기한(pinned_due_at) 경과 뒤 이 창을 넘기면 게시하지 않고 expired
+STALE_CLAIM_MIN = 15                 # posting(게시 중 점유) 이 15분 넘게 남아 있으면 실패로 풀어 준다
+
+
+def _jsonb(value) -> str:
+    """Python 값 → Postgres JSONB 리터럴."""
+    return lit(json.dumps(value, ensure_ascii=False, default=str)) + "::jsonb"
+
+
+def _as_kst(now=None) -> datetime:
+    if now is None:
+        return datetime.now(KST)
+    return now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)
+
+
+def _parse_dt(value) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.astimezone(KST) if dt.tzinfo else dt.replace(tzinfo=KST)
+
+
+def _rows(db, sql: str) -> list[dict]:
+    data = db.q(sql)
+    if isinstance(data, list) and data:
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        return value or []
+    return []
+
+
+def _sig(token: str) -> str:
+    """토큰 지문(앞 12자) — .env 토큰이 재발급됐는지 비교용. 값 자체는 남기지 않는다."""
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()[:12] if token else ""
+
+
+# ---------------------------------------------------------------- 안전 스위치
+def _env_on(name: str) -> bool:
+    return str(os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def publish_mode() -> str:
+    """SNS 게시 경로 — SNS_PUBLISH_MODE 가 정확히 api 일 때만 공식 API, 그 밖의 값은 모두 browser(기존 Playwright · fail-closed)."""
+    return "api" if str(os.environ.get("SNS_PUBLISH_MODE") or "").strip().lower() == "api" else "browser"
+
+
+def carousel_enabled() -> bool:
+    """오늘의 한 장 7장 캐러셀 게시 — SNS_PUBLISH_MODE=api + SNS_CAROUSEL_ENABLED=1 둘 다일 때만."""
+    return publish_mode() == "api" and _env_on("SNS_CAROUSEL_ENABLED")
+
+
+def account_key(channel: str) -> str:
+    """채널 키 → Meta 계정 키(comma / commafinds). 계정이 없으면 빈 문자열."""
+    return CHANNEL_ACCOUNT.get(str(channel or "").strip(), "")
+
+
+# ---------------------------------------------------------------- 토큰 상태 파일
+def _state_path() -> Path:
+    """자동 연장 토큰 보관 파일 — 저장소 밖(WORKSPACE/.secrets). LAB_META_STATE_DIR 로 자리만 바꿀 수 있다."""
+    override = str(os.environ.get("LAB_META_STATE_DIR") or "").strip()
+    if override:
+        return Path(override) / "meta_tokens.json"
+    from mw_core import WORKSPACE_DIR
+    return Path(WORKSPACE_DIR) / ".secrets" / "meta_tokens.json"
+
+
+def _load_state() -> dict:
+    path = _state_path()
+    for candidate in (path, path.with_name(path.name + ".bak")):
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def _save_state(state: dict) -> None:
+    """원자적 저장 + 직전 상태 1벌 .bak 백업(상태 파일이 깨져도 새 토큰을 잃지 않는다)."""
+    path = _state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        if path.exists():
+            try:
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except OSError as error:
+        log("WARN", f"[Meta 토큰] 상태 저장 실패: {str(error)[:120]}")
+
+
+def _saved_threads(state: dict, key: str) -> dict:
+    threads = state.get("threads") if isinstance(state.get("threads"), dict) else {}
+    saved = threads.get(key) if isinstance(threads.get(key), dict) else {}
+    return saved
+
+
+def _env_threads_token(key: str) -> str:
+    return str(os.environ.get(META_ACCOUNTS[key]["threads_env"]) or "").strip()
+
+
+def _state_token_valid(saved: dict, key: str) -> bool:
+    """상태 파일 토큰을 써도 되는지 — .env 토큰이 재발급(지문 변경)됐으면 상태 토큰을 버린다."""
+    token = str(saved.get("access_token") or "").strip()
+    if not token:
+        return False
+    env_token = _env_threads_token(key)
+    if env_token and saved.get("env_sig") and saved.get("env_sig") != _sig(env_token):
+        return False
+    expires = _parse_dt(saved.get("expires_at"))
+    return expires is None or expires > _as_kst(None)
+
+
+def threads_token(channel: str, state: dict | None = None) -> str:
+    """Threads 토큰 — 자동 연장 상태 파일(유효기간 안 · .env 재발급 전) 우선, 없으면 .env 초기 토큰."""
+    key = account_key(channel)
+    if not key:
+        return ""
+    state = state if isinstance(state, dict) else _load_state()
+    saved = _saved_threads(state, key)
+    if _state_token_valid(saved, key):
+        return str(saved.get("access_token") or "").strip()
+    return _env_threads_token(key)
+
+
+def instagram_token(channel: str) -> str:
+    """Instagram(Unified Login SUAT · 만료 없음) 토큰 — .env 값만 쓴다."""
+    key = account_key(channel)
+    if not key:
+        return ""
+    return str(os.environ.get(META_ACCOUNTS[key]["ig_env"]) or "").strip()
+
+
+def _expiry_of(key: str, state: dict) -> datetime | None:
+    """Threads 토큰 만료 시각 — 상태 파일(.env 토큰 지문이 그대로일 때 · debug_token 으로 적은 만료도 재사용)
+    → env <ENV>_EXPIRES → 없음(호출부가 debug_token 조회)."""
+    saved = _saved_threads(state, key)
+    env_token = _env_threads_token(key)
+    sig_ok = (not env_token) or (not saved.get("env_sig")) or (saved.get("env_sig") == _sig(env_token))
+    if saved.get("expires_at") and sig_ok:
+        exp = _parse_dt(saved.get("expires_at"))
+        if exp:
+            return exp
+    return _parse_dt(os.environ.get(META_ACCOUNTS[key]["threads_env"] + "_EXPIRES"))
+
+
+def probe_threads_expiry(channel: str, state: dict | None = None, now: datetime | None = None):
+    """debug_token(읽기 전용)으로 Threads 토큰의 실제 만료를 확인 → 상태 파일에 적는다.
+    반환: datetime(만료) | "invalid"(토큰 무효) | None(확인 불가). 토큰 값은 로그·반환에 남기지 않는다."""
+    atom = _as_kst(now)
+    key = account_key(channel)
+    if not key:
+        return None
+    state = state if isinstance(state, dict) else _load_state()
+    token = threads_token(channel, state=state)
+    if not token:
+        return None
+    res = _http("GET", f"{THREADS_API}/debug_token", params={"input_token": token, "access_token": token})
+    if not res["ok"]:
+        return None
+    data = (res["json"] or {}).get("data") if isinstance(res["json"], dict) else None
+    if not isinstance(data, dict):
+        return None
+    if data.get("is_valid") is False:
+        return "invalid"
+    try:
+        expires_at = int(data.get("expires_at") or 0)
+    except (TypeError, ValueError):
+        expires_at = 0
+    if expires_at <= 0:
+        return None
+    exp = datetime.fromtimestamp(expires_at, KST)
+    threads_state = state.setdefault("threads", {})
+    saved = threads_state.get(key) if isinstance(threads_state.get(key), dict) else {}
+    saved = dict(saved)
+    saved["expires_at"] = exp.isoformat(timespec="seconds")
+    saved["token_checked_at"] = atom.isoformat(timespec="seconds")
+    saved["env_sig"] = _sig(_env_threads_token(key))
+    threads_state[key] = saved
+    _save_state(state)
+    return exp
+
+
+# ---------------------------------------------------------------- HTTP
+def _http(method: str, url: str, params: dict | None = None, data: dict | None = None,
+          timeout: int | None = None) -> dict:
+    """Meta API 호출 — 토큰·URL 은 로그·오류 문자열에 남기지 않고 응답만 돌려준다.
+    반환: {"ok": bool, "status": int, "json": dict, "error": str}"""
+    full = url
+    if params:
+        full += ("&" if "?" in full else "?") + urllib.parse.urlencode(params)
+    body = urllib.parse.urlencode(data).encode("utf-8") if data else None
+    req = urllib.request.Request(full, data=body, method=method, headers={
+        "User-Agent": "lab-studio-meta-api/1.0",
+        "Content-Type": "application/x-www-form-urlencoded",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or HTTP_TIMEOUT) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            payload = json.loads(raw or "{}")
+            return {"ok": True, "status": int(getattr(resp, "status", 200)), "json": payload, "error": ""}
+    except urllib.error.HTTPError as error:
+        detail = ""
+        try:
+            payload = json.loads(error.read().decode("utf-8", "replace") or "{}")
+            err = payload.get("error") if isinstance(payload, dict) else None
+            if isinstance(err, dict):
+                detail = str(err.get("error_user_msg") or err.get("message") or "")
+                if err.get("code") is not None:
+                    detail = (detail + f" (code {err.get('code')})").strip()
+        except Exception:  # noqa: BLE001 - 오류 본문 파싱 실패는 상태코드로 대신한다
+            detail = ""
+        return {"ok": False, "status": int(error.code), "json": {}, "error": (detail or f"HTTP {error.code}")[:300]}
+    except Exception as error:  # noqa: BLE001 - 네트워크 오류
+        return {"ok": False, "status": 0, "json": {}, "error": f"{type(error).__name__}: {str(error)[:200]}"}
+
+
+def _wait_container(kind: str, container_id: str, token: str) -> dict:
+    """미디어 컨테이너 준비 상태 폴링 — FINISHED/PUBLISHED 만 통과, ERROR/EXPIRED/그 밖의 값은 실패(fail-closed)."""
+    deadline = time.monotonic() + WAIT_TIMEOUT
+    last = ""
+    while True:
+        if kind == "threads":
+            res = _http("GET", f"{THREADS_API}/{container_id}",
+                        params={"fields": "status,error_message", "access_token": token})
+        else:
+            res = _http("GET", f"{GRAPH_API}/{container_id}",
+                        params={"fields": "status_code,status", "access_token": token})
+        if res["ok"]:
+            body = res["json"] if isinstance(res["json"], dict) else {}
+            status = str(body.get("status") or body.get("status_code") or "").upper()
+            last = status or "empty"
+            if status in ("FINISHED", "PUBLISHED"):
+                return {"ok": True, "status": status}
+            if status == "IN_PROGRESS":
+                pass
+            elif status in ("ERROR", "EXPIRED"):
+                return {"ok": False, "status": status,
+                        "error": (status + ": " + str(body.get("error_message") or ""))[:200]}
+            else:
+                return {"ok": False, "status": status, "error": f"unexpected_status:{last}"}
+        else:
+            last = res["error"]
+        if time.monotonic() >= deadline:
+            return {"ok": False, "status": last, "error": f"status_wait_timeout ({last[:120]})"}
+        time.sleep(max(0.0, WAIT_INTERVAL))
+
+
+def _threads_permalink(media_id: str, token: str, acc: dict) -> str:
+    res = _http("GET", f"{THREADS_API}/{media_id}", params={"fields": "permalink", "access_token": token})
+    if res["ok"] and isinstance(res["json"], dict):
+        url = str(res["json"].get("permalink") or "").strip()
+        if url:
+            return url
+    return f"https://www.threads.com/@{acc['handle']}"
+
+
+def _instagram_permalink(media_id: str, token: str) -> str:
+    res = _http("GET", f"{GRAPH_API}/{media_id}", params={"fields": "permalink", "access_token": token})
+    if res["ok"] and isinstance(res["json"], dict):
+        url = str(res["json"].get("permalink") or "").strip()
+        if url:
+            return url
+    return "https://www.instagram.com/"
+
+
+def _missing_token_result(env_key: str) -> dict:
+    return {"ok": False, "blocked": "missing_token", "error": env_key,
+            "alert": f"[홍보] SNS API 게시 막힘 — 토큰 없음({env_key}). 집 서버 .env 확인이 필요합니다.",
+            "manual": [f"집 서버 .env 에 {env_key} 추가 필요"]}
+
+
+def _unknown_channel_result(channel: str) -> dict:
+    return {"ok": False, "blocked": "unknown_channel", "error": f"Meta API 계정이 없는 채널: {channel}",
+            "alert": f"[홍보] SNS API 게시 막힘 — 채널 '{channel}' 은 Meta API 계정이 없습니다.",
+            "manual": [f"채널 '{channel}' 은 Meta API 토큰 계정 없음(browser 모드이거나 계정 확인 필요)"]}
+
+
+# ---------------------------------------------------------------- Threads 게시
+def _threads_publish_call(acc: dict, token: str, container_id: str) -> dict:
+    res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads_publish",
+                data={"creation_id": container_id, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "publish: " + res["error"], "container_id": container_id}
+    media_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not media_id:
+        return {"ok": False, "error": "no_media_id", "container_id": container_id}
+    url = _threads_permalink(media_id, token, acc)
+    return {"ok": True, "url": url, "media_id": media_id, "container_id": container_id,
+            "method": "meta_api", "verified": "media_id"}
+
+
+def _threads_publish(acc: dict, token: str, container_id: str, media: str = "CAROUSEL") -> dict:
+    """미디어(이미지 캐러셀)는 준비 상태를 확인한 뒤 게시, 글(TEXT)은 준비 상태 조회 없이 바로 게시."""
+    if media != "TEXT":
+        wait = _wait_container("threads", container_id, token)
+        if not wait.get("ok"):
+            return {"ok": False, "error": "status: " + str(wait.get("error") or ""), "container_id": container_id}
+    return _threads_publish_call(acc, token, container_id)
+
+
+def publish_threads_text(channel: str, text: str) -> dict:
+    """Threads 글(TEXT) 게시 — 500자를 넘으면 잘라내지 않고 blocked(text_too_long)로 알린다."""
+    key = account_key(channel)
+    if not key:
+        return _unknown_channel_result(channel)
+    acc = META_ACCOUNTS[key]
+    token = threads_token(channel)
+    if not token:
+        return _missing_token_result(acc["threads_env"])
+    body = str(text or "").strip()
+    if not body:
+        return {"ok": False, "error": "empty_text"}
+    if len(body) > THREADS_TEXT_LIMIT:
+        return {"ok": False, "blocked": "text_too_long", "error": f"len {len(body)}",
+                "alert": f"[홍보] Threads 자동 게시 막힘 — 승인된 본문이 {THREADS_TEXT_LIMIT}자를 넘어 API 로 게시할 수 없습니다({len(body)}자). 본문을 줄여 다시 승인해 주세요.",
+                "manual": [f"승인된 sns_logs 본문이 {THREADS_TEXT_LIMIT}자 초과 — 대표가 줄여 재승인"]}
+    res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
+                data={"media_type": "TEXT", "text": body, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "container: " + res["error"]}
+    container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not container_id:
+        return {"ok": False, "error": "no_container_id"}
+    return _threads_publish(acc, token, container_id, media="TEXT")
+
+
+def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> dict:
+    """Threads 이미지 캐러셀(2~20장) — 항목 컨테이너들 → CAROUSEL 컨테이너 → 준비 대기 → 공개."""
+    key = account_key(channel)
+    if not key:
+        return _unknown_channel_result(channel)
+    acc = META_ACCOUNTS[key]
+    token = threads_token(channel)
+    if not token:
+        return _missing_token_result(acc["threads_env"])
+    urls = [str(u).strip() for u in (image_urls or []) if str(u).strip()]
+    if len(urls) < CAROUSEL_MIN or len(urls) > THREADS_CAROUSEL_MAX:
+        return {"ok": False, "error": f"carousel_count ({len(urls)})"}
+    children: list[str] = []
+    for url in urls:
+        res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
+                    data={"media_type": "IMAGE", "image_url": url, "is_carousel_item": "true", "access_token": token})
+        if not res["ok"]:
+            return {"ok": False, "status": res["status"], "error": "item: " + res["error"]}
+        child = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+        if not child:
+            return {"ok": False, "error": "no_item_id"}
+        children.append(child)
+    body = str(text or "").strip()[:THREADS_TEXT_LIMIT]
+    res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
+                data={"media_type": "CAROUSEL", "children": ",".join(children), "text": body, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "carousel: " + res["error"]}
+    parent = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not parent:
+        return {"ok": False, "error": "no_carousel_id"}
+    out = _threads_publish(acc, token, parent, media="CAROUSEL")
+    out["items"] = children
+    return out
+
+
+# ---------------------------------------------------------------- Instagram 게시 (Unified Login · graph.facebook.com)
+def publish_instagram_carousel(channel: str, caption: str, image_urls: list[str]) -> dict:
+    """Instagram 이미지 캐러셀(2~10장) — 항목 컨테이너들 → CAROUSEL 컨테이너 → media_publish."""
+    key = account_key(channel)
+    if not key:
+        return _unknown_channel_result(channel)
+    acc = META_ACCOUNTS[key]
+    token = instagram_token(channel)
+    if not token:
+        return _missing_token_result(acc["ig_env"])
+    urls = [str(u).strip() for u in (image_urls or []) if str(u).strip()]
+    if len(urls) < CAROUSEL_MIN or len(urls) > INSTAGRAM_CAROUSEL_MAX:
+        return {"ok": False, "error": f"carousel_count ({len(urls)})"}
+    children: list[str] = []
+    for url in urls:
+        res = _http("POST", f"{GRAPH_API}/{acc['ig_user']}/media",
+                    data={"image_url": url, "is_carousel_item": "true", "access_token": token})
+        if not res["ok"]:
+            return {"ok": False, "status": res["status"], "error": "item: " + res["error"]}
+        child = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+        if not child:
+            return {"ok": False, "error": "no_item_id"}
+        children.append(child)
+    res = _http("POST", f"{GRAPH_API}/{acc['ig_user']}/media",
+                data={"media_type": "CAROUSEL", "children": ",".join(children),
+                      "caption": str(caption or "").strip()[:2200], "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "carousel: " + res["error"]}
+    container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not container_id:
+        return {"ok": False, "error": "no_carousel_id"}
+    wait = _wait_container("instagram", container_id, token)
+    if not wait.get("ok"):
+        return {"ok": False, "error": "status: " + str(wait.get("error") or ""), "container_id": container_id}
+    res = _http("POST", f"{GRAPH_API}/{acc['ig_user']}/media_publish",
+                data={"creation_id": container_id, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "publish: " + res["error"], "container_id": container_id}
+    media_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not media_id:
+        return {"ok": False, "error": "no_media_id", "container_id": container_id}
+    return {"ok": True, "url": _instagram_permalink(media_id, token), "media_id": media_id,
+            "container_id": container_id, "method": "meta_api", "items": children}
+
+
+# ---------------------------------------------------------------- Threads 토큰 자동 연장 (50일 주기)
+def _send_alert(db, text: str) -> None:
+    try:
+        from mw_messages import insert_reply
+        insert_reply(db, "ruda", text, None)
+    except Exception as error:  # noqa: BLE001 - 알림 저장 실패가 본 작업을 막지 않는다
+        log("WARN", f"[Meta 토큰] 알림 저장 오류: {str(error)[:120]}")
+
+
+def refresh_threads_token(channel: str, state: dict | None = None, now: datetime | None = None) -> dict:
+    """Threads 장기 토큰 연장 — 성공하면 새 토큰을 상태 파일에 저장(값은 로그에 남기지 않는다)."""
+    atom = _as_kst(now)
+    key = account_key(channel)
+    if not key:
+        return {"ok": False, "error": "unknown_channel"}
+    state = state if isinstance(state, dict) else _load_state()
+    token = threads_token(channel, state=state)
+    if not token:
+        return {"ok": False, "error": "missing_token"}
+    res = _http("GET", THREADS_REFRESH_URL,
+                params={"grant_type": "th_refresh_token", "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": res["error"]}
+    body = res["json"] if isinstance(res["json"], dict) else {}
+    new_token = str(body.get("access_token") or "").strip()
+    try:
+        expires_in = int(body.get("expires_in") or 0)
+    except (TypeError, ValueError):
+        expires_in = 0
+    if not new_token or expires_in <= 0:
+        return {"ok": False, "error": "invalid_refresh_response"}
+    expires_at = (atom + timedelta(seconds=expires_in)).isoformat(timespec="seconds")
+    threads_state = state.setdefault("threads", {})
+    old = threads_state.get(key) if isinstance(threads_state.get(key), dict) else {}
+    threads_state[key] = {"access_token": new_token, "expires_at": expires_at,
+                          "refreshed_at": atom.isoformat(timespec="seconds"),
+                          "prev_expires_at": str(old.get("expires_at") or ""),
+                          "env_sig": _sig(_env_threads_token(key)),
+                          "token_checked_at": atom.isoformat(timespec="seconds")}
+    _save_state(state)
+    return {"ok": True, "expires_at": expires_at, "expires_in": expires_in}
+
+
+def tick_token_refresh(db, now: datetime | None = None) -> int:
+    """만료 10일 전(발급·연장 50일 뒤) 도래한 Threads 토큰을 하루 1번 연장 시도.
+    만료 시각은 상태 파일 → env <ENV>_EXPIRES → debug_token 조회 순으로 읽는다(만료일 하드코딩 없음).
+    실패 알림은 계정·만료일마다 1회 · 만료 3일 전 임박 알림은 연장 시도 뒤에 1회(만료일마다)."""
+    atom = _as_kst(now)
+    today = atom.date().isoformat()
+    state = _load_state()
+    if not isinstance(state.get("threads"), dict):
+        state["threads"] = {}
+    alerted = state.get("alerted") if isinstance(state.get("alerted"), dict) else {}
+
+    exps: dict[str, datetime] = {}
+    for key in META_ACCOUNTS:
+        acc = META_ACCOUNTS[key]
+        exp = _expiry_of(key, state)
+        if not exp:
+            got = probe_threads_expiry(key, state=state, now=atom)
+            if got == "invalid":
+                log("WARN", f"[Meta 토큰] Threads @{acc['handle']} 토큰 무효(debug_token) — 재발급 필요")
+                stamp = today
+                if str(alerted.get(key + ":invalid") or "") != stamp:
+                    alerted[key + ":invalid"] = stamp
+                    _send_alert(db, f"[SNS] Threads 토큰 무효 — @{acc['handle']} · 콘솔에서 새 토큰을 발급받아 .env 를 바꿔 주세요.")
+                continue
+            exp = got if isinstance(got, datetime) else None
+        if exp:
+            exps[key] = exp
+
+    done = 0
+    if str(state.get("last_attempt_date") or "") != today:
+        due_keys = [k for k, e in exps.items() if atom >= e - TOKEN_REFRESH_LEAD]
+        if due_keys:
+            state["last_attempt_date"] = today
+            _save_state(state)
+            for key in due_keys:
+                acc = META_ACCOUNTS[key]
+                res = refresh_threads_token(key, state=state, now=atom)
+                if res.get("ok"):
+                    done += 1
+                    alerted.pop(key, None)
+                    alerted.pop(key + ":urgent", None)
+                    alerted.pop(key + ":invalid", None)
+                    state["last_result"] = {"channel": key, "ok": True, "at": atom.isoformat(timespec="seconds"),
+                                            "expires_at": res.get("expires_at") or "", "error": ""}
+                    log("INFO", f"[Meta 토큰] Threads @{acc['handle']} 자동 연장 완료 — 만료 {str(res.get('expires_at') or '')[:19]}")
+                    exps[key] = _expiry_of(key, state) or exps[key]
+                    continue
+                err = str(res.get("error") or "unknown")[:200]
+                state["last_result"] = {"channel": key, "ok": False, "at": atom.isoformat(timespec="seconds"), "error": err}
+                log("WARN", f"[Meta 토큰] Threads @{acc['handle']} 자동 연장 실패 — {err}")
+                if err == "missing_token":
+                    continue
+                stamp = exps[key].isoformat(timespec="seconds")
+                if str(alerted.get(key) or "") != stamp:
+                    alerted[key] = stamp
+                    _send_alert(db, f"[SNS] Threads 토큰 자동 연장 실패 — @{acc['handle']} · {err} · "
+                                    f"만료 {stamp[:10]} 전에 새 토큰 발급이 필요합니다.")
+
+    # 만료 3일 전 임박 재알림 — 연장 시도 뒤의 만료로 판정(오래 꺼져 있다 켜진 날에는 시도부터 하고 알린다)
+    for key, exp in exps.items():
+        acc = META_ACCOUNTS[key]
+        if exp - atom <= timedelta(days=TOKEN_URGENT_DAYS):
+            stamp = exp.isoformat(timespec="seconds")
+            if str(alerted.get(key + ":urgent") or "") != stamp:
+                alerted[key + ":urgent"] = stamp
+                _send_alert(db, f"[SNS] Threads 토큰 만료 임박 — @{acc['handle']} · 만료 {stamp[:10]}. "
+                                f"자동 연장이 확인되지 않았습니다. 집 서버 로그·상태 파일을 확인하고 필요하면 새 토큰을 발급해 주세요.")
+                log("WARN", f"[Meta 토큰] Threads @{acc['handle']} 만료 임박({stamp[:10]}) — 연장 확인 필요")
+    state["alerted"] = alerted
+    _save_state(state)
+    return done
+
+
+# ---------------------------------------------------------------- 오늘의 한 장 카드뉴스 7장 캐러셀
+_CAROUSEL_DUE_EXPR = ("coalesce((meta->>'pinned_due_at')::timestamptz, "
+                      "(meta->>'publish_at_utc')::timestamptz + interval '60 seconds')")
+
+CAROUSEL_CANDIDATE_SQL = (
+    "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+    " select id::text as id, channel, coalesce(title,'') as title, coalesce(slot_key,'') as slot_key,"
+    "        coalesce(upload_video_id,'') as upload_video_id, coalesce(meta,'{}'::jsonb) as meta,"
+    "        " + _CAROUSEL_DUE_EXPR + " as due_at"
+    " from public.mp4_reviews"
+    " where channel = 'gakkeum' and upload_status = 'uploaded'"
+    "   and jsonb_typeof(meta->'cardnews_prepared') = 'object'"
+    "   and coalesce(meta->>'sns_carousel_status','') in ('', 'failed')"
+    "   and coalesce((meta->>'sns_carousel_attempts')::int, 0) < 3"
+    "   and " + _CAROUSEL_DUE_EXPR + " between now() - interval '24 hours' and now()"
+    "   and (meta->>'sns_carousel_next_at' is null or (meta->>'sns_carousel_next_at')::timestamptz <= now())"
+    " order by due_at asc limit 1) x"
+)
+
+# 기한(pinned_due_at) 경과 뒤 24시간 창을 넘긴 행은 게시하지 않고 expired 로 표시(과거분 일괄 게시 방지)
+CAROUSEL_EXPIRE_SQL = (
+    "update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+    "'{\"sns_carousel_status\": \"expired\", \"sns_carousel_error\": \"expired_window\"}'::jsonb"
+    " where channel = 'gakkeum' and upload_status = 'uploaded'"
+    "   and jsonb_typeof(meta->'cardnews_prepared') = 'object'"
+    "   and coalesce(meta->>'sns_carousel_status','') in ('', 'failed')"
+    "   and " + _CAROUSEL_DUE_EXPR + " < now() - interval '24 hours'"
+)
+
+# 게시 중(posting) 점유가 15분 넘게 남은 행 — 실패로 풀면서 시도 1회를 소모한다(무한 재게시 방지)
+STALE_CLAIM_ROWS_SQL = (
+    "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+    " select id::text as id, coalesce(title,'') as title, coalesce(meta,'{}'::jsonb) as meta"
+    " from public.mp4_reviews"
+    " where channel = 'gakkeum' and upload_status = 'uploaded'"
+    "   and coalesce(meta->>'sns_carousel_status','') = 'posting'"
+    "   and (meta->>'sns_carousel_claim_at')::timestamptz < now() - interval '15 minutes'"
+    " order by (meta->>'sns_carousel_claim_at')::timestamptz asc limit 5) x"
+)
+
+
+def _recover_stale_claims(db, atom: datetime) -> int:
+    """15분 넘게 posting 으로 남은 점유를 failed 로 풀고 attempts 를 1 소모(3회면 중단 알림 · 아니면 백오프).
+    해제는 조건부 UPDATE(그 사이 상태·점유 시각이 그대로인 posting 행만) — 실제로 해제된 행에만 알림을 보낸다."""
+    rows = _rows(db, STALE_CLAIM_ROWS_SQL)
+    released = 0
+    for row in rows:
+        rid = str(row.get("id") or "")
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        claim_at = str(meta.get("sns_carousel_claim_at") or "")
+        attempts = int(meta.get("sns_carousel_attempts") or 0) + 1
+        patch = {"sns_carousel_status": "failed", "sns_carousel_error": "stale_claim",
+                 "sns_carousel_attempts": attempts, "sns_carousel_claim_at": None}
+        if attempts >= MAX_ATTEMPTS:
+            patch["sns_carousel_next_at"] = None
+        else:
+            patch["sns_carousel_next_at"] = (atom + timedelta(minutes=RETRY_BACKOFF_MIN[attempts - 1])).isoformat(timespec="seconds")
+        sql = ("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+               + _jsonb(patch)
+               + " where id = " + lit(rid) + "::uuid"
+               + " and coalesce(meta->>'sns_carousel_status','') = 'posting'"
+               + " and coalesce(meta->>'sns_carousel_claim_at','') = " + lit(claim_at)
+               + " returning id::text as id")
+        try:
+            res = db.q(sql)
+        except Exception as error:  # noqa: BLE001 - 해제 실패한 행은 다음 tick 에서 다시 본다
+            log("WARN", f"[오늘의 한 장 SNS] 게시 점유 해제 실패 {rid[:8]}: {str(error)[:140]}")
+            continue
+        if not (isinstance(res, list) and res and isinstance(res[0], dict) and res[0].get("id")):
+            continue          # 그 사이 posted 로 바뀌었거나 다른 프로세스가 먼저 해제 — 건드리지 않는다
+        released += 1
+        log("WARN", f"[오늘의 한 장 SNS] 게시 점유 해제 {rid[:8]} — attempts {attempts}/{MAX_ATTEMPTS}")
+        if attempts >= MAX_ATTEMPTS:
+            _send_alert(db, f"[홍보] 오늘의 한 장 카드뉴스 SNS 게시 중단 — {str(row.get('title') or '')[:60]} · "
+                            f"게시 중 점유가 3회 풀려 더 시도하지 않습니다(stale_claim). 집 서버 로그 확인이 필요합니다.")
+    return released
+
+
+def cardnews_image_files(video_id: str) -> list[Path]:
+    """카드뉴스 카드 파일 — life_card_01~07.jpg 정확히 7장만. 하나라도 없으면 빈 목록(scene_* fallback 없음)."""
+    root = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
+    base = root / "03_assets" / str(video_id)
+    files = [base / f"life_card_{i:02d}.jpg" for i in range(1, CARDNEWS_CARD_COUNT + 1)]
+    if all(f.is_file() for f in files):
+        return files
+    return []
+
+
+def upload_cardnews_images(video_id: str) -> list[str]:
+    """life_card_01~07.jpg → Supabase Storage(mp4-reviews/sns-cards/<video_id>/) 공개 URL 7개."""
+    files = cardnews_image_files(video_id)
+    if len(files) != CARDNEWS_CARD_COUNT:
+        return []
+    try:
+        from mw_a1_producer import upload_to_storage
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[오늘의 한 장 SNS] 이미지 업로더 불러오기 실패: {str(error)[:120]}")
+        return []
+    urls: list[str] = []
+    for i, fp in enumerate(files, 1):
+        try:
+            size = fp.stat().st_size
+            if size <= 0 or size > 8 * 1024 * 1024:
+                return []
+            urls.append(str(upload_to_storage(fp, f"sns-cards/{video_id}/card-{i:02d}.jpg", "image/jpeg")))
+        except Exception as error:  # noqa: BLE001 - 한 장 실패면 캐러셀 전체를 시도하지 않는다
+            log("WARN", f"[오늘의 한 장 SNS] 카드 업로드 실패 {str(video_id)[:8]} #{i}: {str(error)[:120]}")
+            return []
+    return urls
+
+
+def _clip_line_boundary(text: str, limit: int) -> str:
+    """limit 자 이내로 — 줄 경계에서 자르고 넘치면 말줄임표."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    nl = cut.rfind("\n")
+    if nl >= limit // 2:
+        return cut[:nl].rstrip() + "…"
+    return cut.rstrip() + "…"
+
+
+def _fit_caption(caption: str, limit: int) -> str:
+    """뮤즈 caption 이 limit 을 넘으면 끝줄의 해시태그·출처 줄은 남기고 본문을 줄 경계로 줄인다."""
+    if len(caption) <= limit:
+        return caption
+    lines = caption.split("\n")
+    tail: list[str] = []
+    while lines and (lines[-1].lstrip().startswith("#") or lines[-1].strip().startswith("출처")):
+        tail.insert(0, lines.pop())
+    tail_text = ("\n" + "\n".join(tail)) if tail else ""
+    room = max(20, limit - len(tail_text) - 1)
+    head = _clip_line_boundary("\n".join(lines).rstrip(), room)
+    return (head + tail_text)[:limit]
+
+
+def cardnews_caption(row: dict) -> str:
+    """카드뉴스 캡션(Threads 500자 이내) — 뮤즈 caption 우선, 없으면 표지 제목 + 요약(뒤에서부터 줄임) + 출처 + 해시태그.
+    출처·해시태그 줄은 남기고 요약부터 줄여 500자에 맞춘다."""
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    cn = meta.get("cardnews_prepared") if isinstance(meta.get("cardnews_prepared"), dict) else {}
+    caption = str(cn.get("caption") or "").strip()
+    if caption:
+        return _fit_caption(caption, THREADS_TEXT_LIMIT)
+    cover = cn.get("cover") if isinstance(cn.get("cover"), dict) else {}
+    head = str(cover.get("title") or cn.get("title") or meta.get("topic") or row.get("title") or "").strip()
+    summary = [str(x).strip() for x in (cn.get("summary") or []) if str(x).strip()]
+    sources = [s for s in (cn.get("sources") or []) if isinstance(s, dict) and str(s.get("name") or "").strip()]
+    source_line = ("출처: " + str(sources[0].get("name") or "").strip()) if sources else ""
+    try:
+        from mw_channel_config import CHANNEL_CONFIG
+        tags = " ".join(str(t) for t in (CHANNEL_CONFIG.get("gakkeum", {}).get("hashtags") or []) if str(t).strip())
+    except Exception:  # noqa: BLE001
+        tags = ""
+
+    def compose(lines: list[str]) -> str:
+        parts = [head]
+        if lines:
+            parts += [""] + lines
+        if source_line:
+            parts += ["", source_line]
+        if tags:
+            parts += ["", tags]
+        return "\n".join(parts).strip()
+
+    lines = summary[:3]
+    while lines and len(compose(lines)) > THREADS_TEXT_LIMIT:
+        lines = lines[:-1]
+    out = compose(lines)
+    if len(out) > THREADS_TEXT_LIMIT:
+        tail = ("\n\n" + source_line if source_line else "") + ("\n\n" + tags if tags else "")
+        room = max(10, THREADS_TEXT_LIMIT - len(tail) - 1)
+        out = (head[:room].rstrip() + "…" + tail)[:THREADS_TEXT_LIMIT]
+    return out
+
+
+def _publish_due(meta: dict) -> datetime | None:
+    """게시 기한 = pinned_due_at(게시+1분) · 없으면 publish_at_utc+60초 · 둘 다 없으면 None(게시 안 함)."""
+    due = _parse_dt(meta.get("pinned_due_at"))
+    if due:
+        return due
+    published = _parse_dt(meta.get("publish_at_utc"))
+    return (published + timedelta(seconds=60)) if published else None
+
+
+def _claim_carousel(db, review_id: str, atom: datetime) -> bool:
+    """게시 전 점유(claim) — 상태가 '' 또는 failed 인 행만 posting 으로 바꾼다. 실패하면 다른 처리 중."""
+    sql = ("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+           + _jsonb({"sns_carousel_status": "posting", "sns_carousel_claim_at": atom.isoformat(timespec="seconds")})
+           + " where id = " + lit(review_id) + "::uuid"
+             " and coalesce(meta->>'sns_carousel_status','') in ('', 'failed')"
+             " returning id::text as id")
+    try:
+        rows = db.q(sql)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[오늘의 한 장 SNS] 게시 점유 실패 {review_id[:8]}: {str(error)[:140]}")
+        return False
+    return bool(rows) and isinstance(rows[0], dict) and bool(rows[0].get("id"))
+
+
+def _patch_meta(db, review_id: str, patch: dict) -> None:
+    db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+         + _jsonb(patch) + " where id = " + lit(review_id) + "::uuid")
+
+
+def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict | None = None,
+                              db=None, review_id: str = "") -> dict:
+    """카드뉴스 7장 → Storage 공개 URL → Threads·Instagram 캐러셀 게시.
+    db 를 주면 플랫폼 성공 직후마다 진행(성공분)을 meta 에 바로 저장한다(크래시로 인한 중복 게시 차단)."""
+    atom = _as_kst(now)
+    prev = prev if isinstance(prev, dict) else {}
+    video_id = str(row.get("id") or "").strip()
+    rid = review_id or video_id
+
+    images = [str(u) for u in (prev.get("images") or []) if str(u).strip()]
+    if len(images) < CAROUSEL_MIN:
+        images = upload_cardnews_images(video_id)
+        if len(images) >= CAROUSEL_MIN and db is not None:
+            _patch_meta(db, rid, {"sns_carousel_images": images})
+    if len(images) < CAROUSEL_MIN:
+        return {"ok": False, "error": "cardnews_images_missing", "not_ready": True, "blocked": False}
+
+    caption = str(prev.get("caption") or "").strip()
+    if not caption:
+        caption = cardnews_caption(row)
+        if caption and db is not None:
+            _patch_meta(db, rid, {"sns_carousel_caption": caption})
+
+    threads_prev = prev.get("threads") if isinstance(prev.get("threads"), dict) else {}
+    if threads_prev.get("ok"):
+        threads = threads_prev
+    else:
+        threads = publish_threads_carousel("gakkeum", caption, images)
+        if threads.get("ok") and db is not None:
+            _patch_meta(db, rid, {"sns_carousel_threads": threads})
+    ig_prev = prev.get("instagram") if isinstance(prev.get("instagram"), dict) else {}
+    if ig_prev.get("ok"):
+        instagram = ig_prev
+    else:
+        instagram = publish_instagram_carousel("gakkeum", caption, images)
+        if instagram.get("ok") and db is not None:
+            _patch_meta(db, rid, {"sns_carousel_instagram": instagram})
+
+    ok = bool(threads.get("ok")) and bool(instagram.get("ok"))
+    blocked = bool(threads.get("blocked") or instagram.get("blocked"))
+    errors = []
+    if not threads.get("ok"):
+        errors.append("threads: " + str(threads.get("error") or ""))
+    if not instagram.get("ok"):
+        errors.append("instagram: " + str(instagram.get("error") or ""))
+    return {"ok": ok, "blocked": blocked, "error": " · ".join(errors)[:300], "images": images, "caption": caption,
+            "threads": threads, "instagram": instagram, "at": atom.isoformat(timespec="seconds")}
+
+
+def _progress(meta: dict) -> dict:
+    """meta 에 저장된 진행 상태(이미지·캡션·플랫폼 성공분)를 publish_cardnews_carousel 의 prev 모양으로."""
+    return {"images": meta.get("sns_carousel_images") or [],
+            "caption": meta.get("sns_carousel_caption") or "",
+            "threads": meta.get("sns_carousel_threads") if isinstance(meta.get("sns_carousel_threads"), dict) else {},
+            "instagram": meta.get("sns_carousel_instagram") if isinstance(meta.get("sns_carousel_instagram"), dict) else {}}
+
+
+def _sns_log_exists(db, review_id: str) -> bool:
+    """sns_logs 멱등 — 같은 mp4_review 의 daily 기록이 이미 있으면 다시 넣지 않는다."""
+    try:
+        rows = db.q("select 1 as x from public.sns_logs where channel = 'gakkeum' and kind = 'daily' "
+                    "and evidence->>'mp4_review_id' = " + lit(review_id) + " limit 1")
+        return bool(rows)
+    except Exception:  # noqa: BLE001 - 확인 실패 시 기록을 막지 않는다(기록은 게시와 다른 단계)
+        return False
+
+
+def _log_cardnews_sns(db, row: dict, res: dict, atom: datetime) -> str:
+    """카드 1건 = sns_logs kind='daily' 1행(platform='threads') — 7:3 일상 비율에 그대로 반영된다. 멱등."""
+    rid = str(row.get("id") or "")
+    if _sns_log_exists(db, rid):
+        return ""
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    cn = meta.get("cardnews_prepared") if isinstance(meta.get("cardnews_prepared"), dict) else {}
+    topic = str(cn.get("title") or row.get("title") or "").strip()[:300]
+    threads = res.get("threads") if isinstance(res.get("threads"), dict) else {}
+    instagram = res.get("instagram") if isinstance(res.get("instagram"), dict) else {}
+    ev = {"mp4_review_id": rid, "video_id": str(row.get("upload_video_id") or ""),
+          "card_set": "life_card", "image_count": len(res.get("images") or []),
+          "threads": {"url": threads.get("url") or "", "media_id": threads.get("media_id") or ""},
+          "instagram": {"url": instagram.get("url") or "", "media_id": instagram.get("media_id") or ""},
+          "caption": (res.get("caption") or "")[:800], "at": atom.isoformat(timespec="seconds")}
+    sql = ("insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, link_url, "
+           "status, posted_url, evidence) values ("
+           + ", ".join([lit("routine"), lit(str(row.get("slot_key") or "")), lit("gakkeum"), lit("threads"),
+                        lit("daily"), lit(topic), lit(str(res.get("caption") or "")[:4000]), lit(""),
+                        lit("posted"), lit(str(threads.get("url") or "")[:500]), _jsonb(ev)]) +
+           ") returning id::text as id")
+    rows = db.q(sql)
+    return str(rows[0].get("id") or "") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else ""
+
+
+def tick_cardnews_carousel(db, now: datetime | None = None) -> int:
+    """게시 기한이 지난 '오늘의 한 장' 업로드 완료분 1건을 Threads·Instagram 캐러셀로 게시(1 tick 1건).
+    기한 뒤 24시간 창을 넘긴 행은 expired 로 제외 · 실패는 백오프(1회 +5분 · 2회 +15분 · 3회째 중단) · 준비 안 된 사유는 시도 횟수 미소모."""
+    if not carousel_enabled():
+        return 0
+    atom = _as_kst(now)
+    today = atom.date().isoformat()
+    try:
+        _recover_stale_claims(db, atom)
+        db.q(CAROUSEL_EXPIRE_SQL)
+    except Exception as error:  # noqa: BLE001 - 정리 실패가 게시를 막지 않는다
+        log("WARN", f"[오늘의 한 장 SNS] 만료·점유 정리 오류: {str(error)[:160]}")
+    rows = _rows(db, CAROUSEL_CANDIDATE_SQL)
+    for row in rows[:1]:
+        rid = str(row.get("id") or "")
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        due = _publish_due(meta)
+        if not due or atom < due:
+            continue
+        if atom > due + CAROUSEL_WINDOW:
+            _patch_meta(db, rid, {"sns_carousel_status": "expired", "sns_carousel_error": "expired_window"})
+            continue
+        nxt = _parse_dt(meta.get("sns_carousel_next_at"))
+        if nxt and atom < nxt:
+            continue
+        if not _claim_carousel(db, rid, atom):
+            continue
+        attempts = int(meta.get("sns_carousel_attempts") or 0)
+        prev = _progress(meta)
+        try:
+            res = publish_cardnews_carousel(row, atom, prev=prev, db=db, review_id=rid)
+        except Exception as error:  # noqa: BLE001 - 예외도 실패로 기록해 점유가 남지 않게 한다
+            res = {"ok": False, "blocked": False, "error": f"{type(error).__name__}: {str(error)[:200]}"}
+        if res.get("ok"):
+            _patch_meta(db, rid, {
+                "sns_carousel_status": "posted", "sns_carousel_error": "", "sns_carousel_next_at": None,
+                "sns_carousel_attempts": attempts + 1,
+                "sns_carousel": {"threads": res.get("threads") or {}, "instagram": res.get("instagram") or {},
+                                 "images": res.get("images") or [], "caption": res.get("caption") or ""}})
+            try:
+                _log_cardnews_sns(db, row, res, atom)
+            except Exception as error:  # noqa: BLE001 - 기록 실패가 게시를 되돌리지 않는다
+                log("WARN", f"[오늘의 한 장 SNS] sns_logs 기록 실패: {str(error)[:140]}")
+            log("INFO", f"[오늘의 한 장 SNS] 카드뉴스 캐러셀 게시 완료 {rid[:8]} — "
+                        f"Threads {str((res.get('threads') or {}).get('url') or '-')[:70]} · "
+                        f"Instagram {str((res.get('instagram') or {}).get('url') or '-')[:70]}")
+            return 1
+        not_ready = bool(res.get("blocked")) or res.get("error") == "cardnews_images_missing"
+        if not_ready:
+            # 토큰·이미지 준비 안 됨 — 시도 횟수를 쓰지 않고 30분 뒤 다시 본다
+            retry_at = (atom + timedelta(minutes=SETUP_RETRY_MIN)).isoformat(timespec="seconds")
+            patch = {"sns_carousel_status": "failed", "sns_carousel_error": str(res.get("error") or "")[:300],
+                     "sns_carousel_next_at": retry_at}
+            if str(meta.get("sns_carousel_setup_alert_date") or "") != today:
+                patch["sns_carousel_setup_alert_date"] = today
+                _send_alert(db, f"[SNS] 오늘의 한 장 카드뉴스 게시 준비 안 됨 — {str(row.get('title') or '')[:50]} · "
+                                f"{str(res.get('error') or '')[:120]} · 30분마다 다시 시도합니다.")
+            _patch_meta(db, rid, patch)
+            log("WARN", f"[오늘의 한 장 SNS] 준비 안 됨 {rid[:8]} — {str(res.get('error') or '')[:160]} (시도 횟수 유지)")
+            continue
+        new_attempts = attempts + 1
+        patch = {"sns_carousel_status": "failed", "sns_carousel_error": str(res.get("error") or "")[:300],
+                 "sns_carousel_attempts": new_attempts, "sns_carousel_claim_at": None}
+        patch["sns_carousel"] = {"threads": res.get("threads") or {}, "instagram": res.get("instagram") or {},
+                                 "images": res.get("images") or [], "caption": res.get("caption") or ""}
+        if new_attempts >= MAX_ATTEMPTS:
+            patch["sns_carousel_next_at"] = None
+            _send_alert(db, f"[홍보] 오늘의 한 장 카드뉴스 SNS 게시 실패 — {str(row.get('title') or '')[:60]} · "
+                            f"3회 시도 후 중단({str(res.get('error') or '')[:160]}). 집 서버 로그 확인이 필요합니다.")
+        else:
+            patch["sns_carousel_next_at"] = (atom + timedelta(
+                minutes=RETRY_BACKOFF_MIN[min(new_attempts, len(RETRY_BACKOFF_MIN)) - 1])).isoformat(timespec="seconds")
+        _patch_meta(db, rid, patch)
+        log("WARN", f"[오늘의 한 장 SNS] 카드뉴스 캐러셀 게시 실패 {rid[:8]} ({new_attempts}/{MAX_ATTEMPTS}) — {str(res.get('error') or '')[:160]}")
+    return 0
+
+
+# ---------------------------------------------------------------- 주기 점검 (mw_sns_post.post_pending_sns 가 매 tick 호출)
+def tick(db, now: datetime | None = None) -> dict:
+    """오늘의 한 장 카드뉴스 캐러셀 게시 점검 — SNS_PUBLISH_MODE=api + SNS_CAROUSEL_ENABLED=1 일 때만 돈다.
+    (Threads 토큰 자동 연장 tick_token_refresh 는 mw_selfheal.run_once 가 개발 모드와 무관하게 10분마다 부른다.)"""
+    out = {"carousels": 0}
+    if carousel_enabled():
+        try:
+            out["carousels"] = tick_cardnews_carousel(db, now)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"[오늘의 한 장 SNS] 주기 점검 오류: {str(error)[:160]}")
+    return out
+
+
+# ---------------------------------------------------------------- 전환 전 점검
+def preflight() -> dict:
+    """전환 전 체크리스트용 — 스위치와 토큰 4종 존재 여부만 돌려준다(값은 담지 않는다).
+    ok 가 False 면 SNS_PUBLISH_MODE=api 로 바꾸지 않는다."""
+    out = {"publish_mode": publish_mode(), "carousel_enabled": carousel_enabled(), "tokens": {}, "ok": True}
+    for key, acc in META_ACCOUNTS.items():
+        t_ok = bool(threads_token(key) or _env_threads_token(key))
+        i_ok = bool(instagram_token(key))
+        out["tokens"][key] = {"threads_env": acc["threads_env"], "threads": t_ok,
+                              "ig_env": acc["ig_env"], "instagram": i_ok}
+        out["ok"] = out["ok"] and t_ok and i_ok
+    out["ready_for_api"] = bool(out["ok"]) and out["publish_mode"] == "api"
+    return out
