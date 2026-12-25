@@ -492,7 +492,7 @@ def _cardnews_validate(cardnews: dict, conf: dict | None = None) -> bool:
     """오늘의 한 장 카드뉴스 대본(뮤즈 반환 JSON) 검증 — 확정 규격표(§2-7) · N3-2 _validate_cardnews 와 같은 기준.
 
     표지 1(제목 1~18자·부제 1~26자) + 본문 4(제목 1~16자·불릿 정확히 2줄·줄당 ≤20자) + 요약 3줄(≤20자)
-    + 마무리(cta_sns.line — '저장' 정확히 1개·≤20자) + tts 7줄(공백 제외 92~124자, 마지막 줄에 질문·구독)
+    + 마무리(cta_sns.line — '구독' 정확히 1개·'저장' 0개·≤20자) + tts 7줄(공백 제외 92~124자, 마지막 줄에 질문·구독)
     + 출처 1개 이상(name·date 둘 다 필수) + 금지어(무료·단독 0원) 없음.
     """
     cn = cardnews if isinstance(cardnews, dict) else {}
@@ -518,7 +518,7 @@ def _cardnews_validate(cardnews: dict, conf: dict | None = None) -> bool:
     if any(len(str(x or "").strip()) > CARDNEWS_LINE_MAX or not str(x or "").strip() for x in summary):
         return False
     cta_line = str(cta.get("line") or "").strip()
-    if cta_line.count("저장") != 1 or len(cta_line) > CARDNEWS_CTA_MAX:
+    if cta_line.count("구독") != 1 or "저장" in cta_line or len(cta_line) > CARDNEWS_CTA_MAX:
         return False
     if not all(str(x or "").strip() for x in tts):
         return False
@@ -2313,7 +2313,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         # 2026-12-24 CN — 오늘의 한 장: 소재·대본은 뮤즈 전담(job["cardnews_prepared"]). 서버 LLM 대본 생성 금지.
         script = _cardnews_muse_script(job, job.get("cardnews_prepared") or {})
         script_src = "muse-cardnews"
-        # 2026-12-24 CN(v1.2) — 마지막 장면 text 는 cta_sns.line('저장') 이고 구독·질문은 마지막 tts 줄에 있다
+        # 2026-12-24 CN(v1.2) — 마지막 장면 text 는 cta_sns.line('구독') 이고 질문·구독은 마지막 tts 줄에 있다
         # → _validate_script(news=True) 로 낭독 tts 의 구독 안내를 인정한다(뉴스 경로와 같은 플래그 · found TASK-146 필수 보완 1)
         if not _cardnews_validate(script.get("cardnews")) or not _validate_script(script, conf=conf, news=True):
             return {**_cardnews_compose_blocked(job, "muse_cardnews"), "channel": conf["key"], "topic": topic}
