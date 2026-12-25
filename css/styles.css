@@ -989,17 +989,27 @@
   .pg-title { font-size: 13.5px; }
 }
 
-/* ===== #mp4 게시 스위치 — 실질 3D 토글 2개 (2026-12-26 CS) ===== */
-.mp4-switches { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
-.mp4-sw { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 128px; padding: 6px 12px 7px; border-radius: 12px; border: 1px solid #e3a7ad; background: linear-gradient(180deg, #fdecee 0%, #f7d3d7 100%); color: var(--bad); box-shadow: 0 3px 0 #d79aa2, 0 5px 8px -3px rgba(180, 35, 47, .3), inset 0 1px 0 #fff; font: inherit; text-align: left; cursor: pointer; transition: transform .06s ease, box-shadow .06s ease, filter .12s ease; }
-.mp4-sw .mp4-sw-k { font-size: 13px; font-weight: 800; letter-spacing: -.01em; line-height: 1.15; }
-.mp4-sw .mp4-sw-v { font-size: 11px; font-weight: 700; opacity: .95; }
-.mp4-sw .mp4-sw-h { font-size: 10.5px; font-weight: 600; opacity: .85; }
-.mp4-sw.on { border-color: #0b5c3a; background: linear-gradient(180deg, #1fa160 0%, #15803d 100%); color: #fff; box-shadow: 0 3px 0 #094a2f, 0 5px 8px -3px rgba(9, 74, 47, .45), inset 0 1px 0 rgba(255, 255, 255, .28); }
-.mp4-sw:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 transparent, inset 0 2px 5px rgba(0, 0, 0, .3); }
-.mp4-sw:disabled { border-color: var(--line); background: var(--dim-bg); color: var(--dim-ink); box-shadow: none; transform: none; filter: grayscale(1); opacity: .7; cursor: not-allowed; }
-[data-theme="dark"] .mp4-sw:not(.on):not(:disabled) { border-color: #6c3540; background: linear-gradient(180deg, #4a2530 0%, #351820 100%); color: #ffd0d6; box-shadow: 0 3px 0 #1a0d11, inset 0 1px 0 rgba(255, 255, 255, .12); }
-[data-theme="dark"] .mp4-sw.on { border-color: #1d8a55; background: linear-gradient(180deg, #1f9d5f 0%, #157a45 100%); color: #fff; box-shadow: 0 3px 0 #0b4227, inset 0 1px 0 rgba(255, 255, 255, .2); }
-[data-theme="dark"] .mp4-sw:active:not(:disabled) { box-shadow: 0 0 0 transparent, inset 0 2px 5px rgba(0, 0, 0, .5); }
-.mp4-sw-wait, .mp4-sw-err { font-size: 11.5px; font-weight: 600; color: var(--muted); align-self: center; }
+/* ===== #mp4 게시 스위치 — IoT 현황 딸깍 토글 스위치 2개 (2026-12-26 · 대문 카드 축소) ===== */
+.mp4-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mp4-sw { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 7px 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); box-shadow: 0 1px 0 rgba(16, 24, 40, .08); font: inherit; line-height: 1; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .06s ease, box-shadow .06s ease, border-color .12s ease, background .12s ease; }
+.mp4-sw::before { content: ""; position: absolute; inset: -4px; border-radius: 999px; }
+.mp4-sw .mp4-sw-k { font-size: 12px; font-weight: 700; letter-spacing: -.01em; color: var(--ink); }
+.mp4-sw .mp4-sw-v { min-width: 52px; padding: 2px 6px; border-radius: 999px; background: var(--tint-2); color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: -.01em; text-align: center; white-space: nowrap; }
+.mp4-sw .mp4-sw-track { position: relative; flex: 0 0 auto; width: 42px; height: 24px; border-radius: 999px; background: var(--field-line); box-shadow: inset 0 1px 3px rgba(16, 24, 40, .28); transition: background .18s ease, box-shadow .18s ease; }
+.mp4-sw .mp4-sw-track i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 40, .38); transition: transform .18s ease; }
+.mp4-sw.on { border-color: var(--on-line); background: var(--on-bg); }
+.mp4-sw.on .mp4-sw-v { background: var(--ok-soft); color: var(--ok); }
+.mp4-sw.on .mp4-sw-track { background: var(--ok); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .18); }
+.mp4-sw.on .mp4-sw-track i { transform: translateX(18px); }
+.mp4-sw:focus-visible { outline: 2px solid var(--brand-line); outline-offset: 2px; }
+.mp4-sw:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 1px 2px rgba(16, 24, 40, .2); }
+.mp4-sw:disabled { border-color: var(--line); background: var(--dim-bg); color: var(--dim-ink); box-shadow: none; transform: none; filter: grayscale(.7); opacity: .6; cursor: not-allowed; }
+[data-theme="dark"] .mp4-sw { border-color: var(--line); background: var(--panel-2); box-shadow: 0 1px 0 #070d18, inset 0 1px 0 rgba(255, 255, 255, .05); }
+[data-theme="dark"] .mp4-sw.on { border-color: var(--on-line); background: var(--on-bg); }
+[data-theme="dark"] .mp4-sw.on .mp4-sw-v { background: var(--ok-soft); color: var(--on-ink); }
+[data-theme="dark"] .mp4-sw .mp4-sw-track { background: #33415c; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .5); }
+[data-theme="dark"] .mp4-sw.on .mp4-sw-track { background: var(--ok); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35); }
+[data-theme="dark"] .mp4-sw:active:not(:disabled) { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .5); }
+.mp4-sw-wait, .mp4-sw-err { font-size: 11.5px; font-weight: 600; color: var(--muted); align-self: center; white-space: nowrap; }
 .mp4-sw-err { color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { .mp4-sw .mp4-sw-track, .mp4-sw .mp4-sw-track i, .mp4-sw { transition: none; } }
