@@ -562,13 +562,25 @@ def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[i
     lines: list[str] = []
     font: ImageFont.FreeTypeFont | None = None
     fits = False
+    _paras = [p for p in str(text).split("\n") if p.strip()]      # 2026-12-25 FN — 대본 text 의 줄바꿈(\n)은 자막 줄 경계로 지킨다
     while size >= int(min_font):
         font = ImageFont.truetype(font_path, size)
-        lines = wrap_text(text, font, max_w, draw)
+        lines = []
+        for _p in _paras:
+            lines.extend(wrap_text(_p, font, max_w, draw))
         if len(lines) <= max_lines and (not max_chars or all(len(x) <= int(max_chars) for x in lines)):
             fits = True
             break
         size -= 4
+    if not fits:      # 2026-12-25 FN(v1.1) — 문단(줄바꿈)을 지키면 상한을 못 맞출 때 기존처럼 개행을 합쳐 접는 폴백
+        for _sz in range(84, int(min_font) - 1, -4):
+            font = ImageFont.truetype(font_path, _sz)
+            _m = wrap_text(text, font, max_w, draw)
+            if len(_m) <= max_lines and (not max_chars or all(len(x) <= int(max_chars) for x in _m)):
+                lines = _m
+                size = _sz
+                fits = True
+                break
     if not fits:
         return False
     assert font is not None
