@@ -782,7 +782,7 @@ def _news_card_image(script, conf, sc, out: Path, src_name: str, src_date: str, 
         ok = out.exists() and out.stat().st_size >= 4000
         return {"path": str(out) if ok else "", "source": "chart", "match": "verified" if ok else "mismatch",
                 "credit": ("자체 카드 — 출처 " + " · ".join(x for x in (src_name, src_date) if x)).strip(),
-                "chart": {k: ev.get(k) for k in ("type", "parameters", "answer", "prompt_hint", "template_version", "seed", "sha256")},
+                "chart": {k: ev.get(k) for k in ("type", "parameters", "answer", "prompt_hint", "template_version", "seed", "sha256", "motion")},
                 "card_facts": facts}
     except Exception as err:  # noqa: BLE001
         _log(log_fn, "WARN", f"A1 뉴스 카드 생성 실패: {str(err)[:140]}")
@@ -893,6 +893,129 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
     return results
 
 
+_CARD3_BACKDROP_TIMEOUT = 6.0       # 배경 조회 호출 1회 타임아웃(초)
+_CARD3_BACKDROP_DEADLINE_SEC = 8.0  # 배경 조회 전체 상한(초) — 검색·내려받기 합계가 넘으면 그라데이션 폴백(렌더 앞 대기 상한)
+
+
+def card3_backdrop(title: str, video_id: str, log_fn=None) -> str:
+    """주제별 무료 배경 사진 슬롯(2026-12-25 C3M) — .env 의 PEXELS_API_KEY → PIXABAY_API_KEY 순으로 1장 받아 저장.
+    키가 없거나 검색·내려받기 실패(타임아웃 포함)면 조용히 "" — 조립기가 채널 그라데이션 배경으로 폴백한다(에러 없음).
+    v1.1: 조회 전체에 8초 상한(_CARD3_BACKDROP_DEADLINE_SEC) · 캐시 파일명에 검색어 해시(제목이 바뀌는 수정 요청에서 옛 사진 재사용 방지)
+    · 어느 사진인지 추적용 backdrop_meta.json(제공처·검색어·작가·원본 페이지)."""
+    try:
+        outdir = ASSET_ROOT / str(video_id)
+        outdir.mkdir(parents=True, exist_ok=True)
+        qs = _card3_backdrop_queries(title)      # 한글 제목 → 영문 낱말(KO_EN) 순으로 시도 — 한글 검색 결과가 없으면 영문으로 한 번 더
+        if not qs:
+            return ""
+        out = outdir / ("backdrop_" + hashlib.md5(qs[0].encode("utf-8")).hexdigest()[:8] + ".jpg")
+        if _valid_image(out):
+            return str(out)
+        deadline = time.time() + float(_CARD3_BACKDROP_DEADLINE_SEC)
+
+        def _left() -> float:
+            return min(float(_CARD3_BACKDROP_TIMEOUT), deadline - time.time())
+
+        url, src, q, credit = "", "", qs[0], ""
+        pk = (os.environ.get("PEXELS_API_KEY") or "").strip()
+        bk = (os.environ.get("PIXABAY_API_KEY") or "").strip()
+        if pk:
+            for _q in qs:
+                if _left() < 0.5:
+                    break
+                try:
+                    raw = _card3_backdrop_fetch(
+                        "https://api.pexels.com/v1/search?query=" + urllib.parse.quote(_q) + "&per_page=1&orientation=portrait",
+                        {"Authorization": pk}, timeout=_left())
+                    photos = (json.loads(raw.decode("utf-8")) or {}).get("photos") or []
+                except Exception as err:  # noqa: BLE001
+                    _log(log_fn, "WARN", f"A1 카드 모션 Pexels 실패(그라데이션 폴백): {type(err).__name__}: {str(err)[:100]}")
+                    break
+                if photos:
+                    ph = photos[0] or {}
+                    s_ = ph.get("src") or {}
+                    url, src, q = str(s_.get("portrait") or s_.get("large") or s_.get("large2x") or ""), "Pexels", _q
+                    credit = " · ".join(str(x) for x in (ph.get("photographer"), ph.get("url")) if x)
+                    break
+        if not url and bk:
+            for _q in qs:
+                if _left() < 0.5:
+                    break
+                try:
+                    raw = _card3_backdrop_fetch(
+                        "https://pixabay.com/api/?key=" + urllib.parse.quote(bk) + "&q=" + urllib.parse.quote(_q)
+                        + "&image_type=photo&orientation=vertical&safesearch=true&per_page=3", {}, timeout=_left())
+                    hits = (json.loads(raw.decode("utf-8")) or {}).get("hits") or []
+                except Exception as err:  # noqa: BLE001
+                    _log(log_fn, "WARN", f"A1 카드 모션 Pixabay 실패(그라데이션 폴백): {type(err).__name__}: {str(err)[:100]}")
+                    break
+                if hits:
+                    h_ = hits[0] or {}
+                    url, src, q = str(h_.get("largeImageURL") or ""), "Pixabay", _q
+                    credit = " · ".join(str(x) for x in (h_.get("user"), h_.get("pageURL")) if x)
+                    break
+        if not url.startswith("http") or _left() < 0.5:
+            return ""
+        data = _card3_backdrop_fetch(url, {}, timeout=_left())
+        if len(data) < 8000:
+            return ""
+        tmp = outdir / "backdrop_dl.jpg"
+        tmp.write_bytes(data)
+        try:
+            with Image.open(tmp) as im:
+                im = im.convert("RGB")
+                if im.size[0] < 480 or im.size[1] < 640:
+                    return ""
+                im.save(out, "JPEG", quality=92)
+        finally:
+            tmp.unlink(missing_ok=True)
+        if _valid_image(out):
+            try:      # 사진 추적(라이선스 표기 의무는 없지만 어느 사진인지 남긴다)
+                (outdir / "backdrop_meta.json").write_text(json.dumps(
+                    {"provider": src, "query": q, "credit": credit, "file": out.name}, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+            _log(log_fn, "INFO", f"A1 카드 모션 배경 사진 ← {src} · '{q}' · {credit[:120]}")
+            return str(out)
+    except Exception as err:  # noqa: BLE001 — 어떤 실패도 렌더를 막지 않는다(그라데이션 폴백)
+        _log(log_fn, "WARN", f"A1 카드 모션 배경 실패(그라데이션 폴백): {type(err).__name__}: {str(err)[:100]}")
+    return ""
+
+
+def _card3_backdrop_query(title: str) -> str:
+    """주제 제목 → 검색어(특수문자·날짜 제거 · 앞 4어절 최대 30자)."""
+    s = re.sub(r"[^\w가-힣 ]+", " ", str(title or ""))
+    s = re.sub(r"\d{4}\s*년|\d{1,2}\s*월|\d{1,2}\s*일", " ", s)
+    words = [w for w in s.split() if w]
+    return " ".join(words[:4])[:30].strip()
+
+
+def _card3_backdrop_queries(title: str) -> list[str]:
+    """검색어 후보 — ① 한글 제목 그대로 ② KO_EN 사전으로 주제 낱말을 영문으로 옮긴 것(중복 제거).
+    Pexels·Pixabay 의 한글 검색 결과가 비면 영문 검색어로 한 번 더 시도한다."""
+    out: list[str] = []
+    ko = _card3_backdrop_query(title)
+    if ko:
+        out.append(ko)
+    low = str(title or "")
+    words: list[str] = []
+    for k, v in KO_EN:
+        if k and k in low and v:
+            for w in str(v).split():
+                if w not in words:
+                    words.append(w)
+    en = " ".join(words)[:40].strip()
+    if en and en not in out:
+        out.append(en)
+    return out
+
+
+def _card3_backdrop_fetch(url: str, headers: dict, timeout: float = 6.0) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "lab-studio-card3/1.0", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(4000000)
+
+
 def _life_card_pad(card_path: Path, out: Path, bg=(247, 246, 241)) -> bool:
     """1080×1350 생활 카드를 1080×1920 세로 캔버스 맨 위(상단 채널 헤더가 프레임 꼭대기)에 패드 배치(크롭 없음 · 아래는 카드 배경색 + 하단 낭독 자막 자리).
     2026-12-25 CT — 세로 중앙(285) 패치 → 상단(0) 배치: 하단 낭독 자막 박스와 카드 본문·푸터가 겹치지 않게 한다."""
@@ -942,7 +1065,7 @@ def _ensure_life_card_images(script: dict, conf: dict, video_id: str, topic: str
             if _life_card_pad(card_path, out):
                 rec.update({"path": str(out), "match": "verified", "credit": "자체 카드뉴스 — 출처 " + src_name,
                             "chart": {k: ev.get(k) for k in ("type", "parameters", "answer", "prompt_hint",
-                                                              "template_version", "seed", "sha256")}})
+                                                              "template_version", "seed", "sha256", "motion")}})
             else:
                 rec["match"] = "mismatch"
         except Exception as error:  # noqa: BLE001
