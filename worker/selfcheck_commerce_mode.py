@@ -141,8 +141,8 @@ def test_comma_cta():
     with env_ctx("resale"):
         snap_a = P.comma_is_resale({**job, "commerce_mode": "affiliate"}, conf)
     ok = (r is True and cta_r["chip"] == "구매 링크는 고정댓글" and cta_r["label"] == "구매 링크"
-          and a is False and cta_a["chip"] == "프로필 링크 life.market" and cta_a["label"] == "프로필 링크"
-          and cta_a["sub"] == "life.market"
+          and a is False and cta_a["chip"] == "프로필 링크 허브" and cta_a["label"] == "프로필 링크"
+          and cta_a["sub"] == "허브"
           and snap_r is True and snap_a is False and no_cab is False and cf is False)
     check("comma_is_resale·cta: 사입 모드=국내 사입(고정댓글 칩) / 제휴 모드=국내도 제휴(프로필 칩) / 스냅샷 우선",
           ok, f"r={r} a={a} snap_r={snap_r} snap_a={snap_a} chip_a={cta_a.get('chip')}")
@@ -214,7 +214,7 @@ def test_is_resale_and_upload():
            and desc_res.splitlines()[0] == "테스트 상품 2개 19,900원"          # 사입 행은 첫 줄 고지 없음
            and C.KO_UPLOAD["resale_note"] in desc_res and "쿠팡 파트너스" not in desc_res)
     ok4 = (C.KO_PINNED["shopping_tail"] in pin_aff and C.KO_COMMENT["disclosure"] in pin_aff
-           and "인포크" in pin_aff and pin_aff.endswith(cp_link)
+           and "허브" in pin_aff and pin_aff.endswith(cp_link)
            and C.KO_COMMENT["disclosure_aliexpress"] in pin_cf
            and C.KO_COMMENT["disclosure"] not in pin_legacy                 # 기존(캐비넷 아님) 행 무변경
            and C.KO_PINNED["resale_tail"] in pin_res and "쿠팡 파트너스" not in pin_res)
