@@ -32,10 +32,11 @@
   ROGI_MAX_PER_HOUR   한 시간에 자동 커밋할 최대 건수 (기본 6)
   ROGI_DEV_STATUS     우선순위를 읽을 dev-status.json 경로 (기본: 저장소의 dev-status.json)
   ROGI_BLOCK_DEFERRED 1 이면 `start_after` 가 미래인 지시를 건너뛴다(기본: 건너뛰지 않음)
+  ROGI_MAX_FILE_BYTES 파일 하나 최대 바이트 (기본 350,000 · 2026-12-25 RF-1: 200,000 → 350,000)
 
 안전장치
   - `.env`·비밀값·state/log/lock 파일은 수정 대상에서 제외한다. 파일 삭제는 하지 않는다.
-  - 수정 파일은 한 번에 4개, 파일당 200KB 까지. 찾을 원문은 그 파일 안에서 정확히 1번만 나와야 한다.
+  - 수정 파일은 한 번에 4개, 파일당 350KB(ROGI_MAX_FILE_BYTES, 기본 350,000 bytes) 까지. 찾을 원문은 그 파일 안에서 정확히 1번만 나와야 한다.
   - 구문 검증이 하나라도 실패하면 파일을 원래대로 되돌리고 `on_hold` 로 보고한다.
   - 푸시가 실패하면 시작 시점 커밋으로 `git reset --hard` 하고 `on_hold` 로 보고한다.
   - 저장소에 미커밋 변경이 있으면 손대지 않는다(사람이 작업 중인 것으로 본다).
@@ -90,7 +91,18 @@ LOG_NAME = "rogi.log"
 LOG_MAX_BYTES = 2_000_000
 
 MAX_FILES = 4                 # 한 번에 바꾸는 파일 수
-MAX_FILE_BYTES = 200_000      # 파일 하나 최대 크기
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    """정수 환경변수 — 비었거나 0 이하·숫자가 아니면 기본값."""
+    try:
+        value = int(str(os.environ.get(name, "")).strip() or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+MAX_FILE_BYTES = _env_positive_int("ROGI_MAX_FILE_BYTES", 350_000)   # 파일 하나 최대 크기 (2026-12-25 RF-1: 200,000 → 350,000)
 MAX_CONTEXT_CHARS = 120_000   # 모델에 넣는 코드 전체 길이
 MAX_FILE_CHARS = 40_000       # 파일 하나를 모델에 넣을 때 최대 길이
 COMPACT_TOTAL_CHARS = 14_000  # Groq(TPM 8,000) 폴백용 축약 컨텍스트
@@ -1930,7 +1942,7 @@ def freelance_prompt(instruction: str, title: str, repo_name: str) -> str:
 AIDER_SLIM_READ_MAX = 2
 AIDER_SLIM_PROMPT_CHARS = 6000
 AIDER_SLIM_PROMPT_LINES = 200
-AIDER_SLIM_CONTEXT_BYTES = MAX_FILE_BYTES      # 200,000 bytes — 파일 1개 상한과 같은 값(편집 1 + 참조 합계)
+AIDER_SLIM_CONTEXT_BYTES = MAX_FILE_BYTES      # 파일 1개 상한과 같은 값(편집 1 + 참조 합계) — 2026-12-25 RF-1: MAX_FILE_BYTES 와 함께 350,000
 AIDER_SLIM_TIMEOUT = 420                       # 기본 7분 (ROGI_AIDER_SLIM_TIMEOUT)
 AIDER_SLIM_FAIL_COOLDOWN = 1800                # 실패 뒤 같은 지시 aider 재시도 간격(초)
 AIDER_SLIM_UI_EXTS = (".html", ".js", ".jsx", ".ts", ".tsx", ".css")
