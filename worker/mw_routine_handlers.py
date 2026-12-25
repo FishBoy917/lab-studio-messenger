@@ -9,7 +9,7 @@
 이관 대상(피클 scheduled-actions → 집 서버) 7종 / 12 슬롯
   ① night-ledger-0400               → handle_ledger       새벽 영상 정리·기록 (YouTube Data API 실측·판정)
   ② dash-0900 · dash-1400 · dash-2000 → handle_dashboard  관제실 대시보드 자료 갱신 (스냅샷·eval_summary)
-  ③ partner-2045                     → handle_partner      제휴 상품 수 동기화 (인포크 → channel_counts)
+  ③ partner-2045                     → handle_partner      (2026-12-25 IP) 인포크 폐기 — 슬롯 비활성 · 부르면 skipped 반환
   ④ traffic-1930                     → handle_traffic_ideas  트래픽 개선안 조사 (모아 일일 지시 등록)
     report-2055                      → handle_traffic_report 트래픽 보고서 준비 (오늘 숫자 집계·기록)
   ⑤ dawn-grok-0500                   → handle_grok         해외 AI·테크 트렌드 (RSS + Gemini/Groq 요약)
@@ -536,7 +536,7 @@ def handle_dashboard(ctx: dict) -> dict:
     else:
         line_warn = "이전 스냅샷이 없어 증감 비교 없음"
 
-    line_next = "09·14·20시 대시보드와 트래픽 [새로고침] 때 갱신 · 상품 수는 20:45 제휴 동기화 슬롯이 갱신"
+    line_next = "09·14·20시 대시보드와 트래픽 [새로고침] 때 갱신 · 상품 수는 자체 허브(활성 상품) 기준 자동 집계"
 
     eval_lines = [{"kind": "up", "text": line_up},
                   {"kind": "warn", "text": line_warn},
@@ -548,8 +548,8 @@ def handle_dashboard(ctx: dict) -> dict:
     iot = db.q("select updated_at::text as updated_at from public.iot_snapshots order by updated_at desc limit 1")
     iot_at = _ts_kst((iot[0].get("updated_at") if isinstance(iot, list) and iot else "") or "")
     iot_age = int((now - iot_at).total_seconds() / 60) if iot_at else None
-    counts = db.q("select max(updated_at)::text as updated_at, sum(case when platform in ('coupang','aliexpress') "
-                  "then count else 0 end) as products from public.channel_counts")
+    counts = db.q("select max(updated_at)::text as updated_at, count(*) as products "
+                  "from public.commerce_products where active")
     cc_at = _ts_kst((counts[0].get("updated_at") if isinstance(counts, list) and counts else "") or "")
     cc_products = int((counts[0].get("products") if isinstance(counts, list) and counts else 0) or 0)
 
@@ -569,44 +569,14 @@ def handle_dashboard(ctx: dict) -> dict:
     }
 
 
-# ================================================================ ③ 제휴 상품 수
+# ================================================================ ③ 제휴 상품 수 (2026-12-25 IP — 인포크 폐기로 중지)
 def handle_partner(ctx: dict) -> dict:
-    """partner-2045 — scripts/sync_partner_counts.py (인포크 페이지 → channel_counts) 를 실행한다."""
-    db = ctx["db"]
-    script = REPO_ROOT / "scripts" / "sync_partner_counts.py"
-    if not script.exists():
-        raise RuntimeError(f"스크립트 없음: {script}")
-    env = dict(os.environ)
-    env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run([sys.executable, str(script)], cwd=str(REPO_ROOT), env=env,
-                          capture_output=True, timeout=180, **proc_flags())
-    out = (proc.stdout or b"").decode("utf-8", "replace")
-    err = (proc.stderr or b"").decode("utf-8", "replace")
-    if proc.returncode != 0:
-        raise RuntimeError(f"sync_partner_counts rc={proc.returncode}: {(err or out).strip()[:300]}")
-    summary = {}
-    pos = out.find("{")
-    if pos >= 0:
-        try:
-            summary, _ = json.JSONDecoder().raw_decode(out[pos:])
-        except ValueError:
-            summary = {}
-    total = summary.get("inpock_total")
-    coupang = summary.get("coupang")
-    aliexpress = summary.get("aliexpress")
-    delta = summary.get("delta")
-    note = (f"인포크 상품 {total}개 (쿠팡 {coupang} / 알리 {aliexpress}) · "
-            f"직전 대비 {'-' if delta is None else f'{delta:+d}'}")
-    if delta is not None and (delta <= -10 or delta >= 20):
-        note += " · ⚠ 큰 변동 — 페이지 확인 필요"
-        try:
-            insert_reply(db, "ruda",
-                         f"🛒 [제휴 상품 수] 인포크 상품이 직전 대비 {delta:+d}개({total}개)로 바뀌었습니다 — "
-                         f"실제 변동인지 페이지 확인이 필요합니다.", None)
-        except Exception:  # noqa: BLE001
-            pass
-    return {"status": "done", "note": note, "link": "",
-            "evidence": {"summary": summary, "tail": out.strip()[-300:]}}
+    """partner-2045 — 2026-12-25 IP: 인포크(life.market) 페이지 스크랩 폐기로 슬롯 비활성(schedule_plan.enabled=false).
+    부르면 아무것도 하지 않고 skipped 를 돌려준다 — 등록 상품 수는 자체 허브(commerce_products 활성) 기준으로
+    get_channel_counts() 가 자동 집계한다. SNS 누적 게시 수는 scripts/sync_partner_counts.py 의
+    --instagram / --threads / --youtube-community 인자로 수동 갱신한다."""
+    return {"status": "skipped", "note": "인포크 폐기(2026-12-25 IP) — partner-2045 비활성 · 등록 상품 수는 자체 허브 기준 자동 집계",
+            "link": "", "evidence": {"skipped": "inpock_removed"}}
 
 
 # ================================================================ ④-1 트래픽 개선안
@@ -673,7 +643,7 @@ def handle_traffic_ideas(ctx: dict) -> dict:
 
 # ================================================================ ④-2 트래픽 보고서
 def handle_traffic_report(ctx: dict) -> dict:
-    """report-2055 — 오늘 traffic_snapshots 첫/마지막 비교 + channel_counts 로 트래픽 보고 자료를 남긴다."""
+    """report-2055 — 오늘 traffic_snapshots 첫/마지막 비교 + channel_counts(SNS)·commerce_products(상품) 로 트래픽 보고 자료를 남긴다."""
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
     rows = db.q("select captured_at::text as captured_at, payload::text as payload "
                 "from public.traffic_snapshots "
@@ -696,10 +666,14 @@ def handle_traffic_report(ctx: dict) -> dict:
     counts = db.q("select platform, label, count, updated_at::text as updated_at "
                   "from public.channel_counts order by platform")
     counts = counts if isinstance(counts, list) else []
-    products = {c["platform"]: int(c.get("count") or 0) for c in counts
-                if c.get("platform") in ("coupang", "aliexpress")}
     sns = {c["platform"]: int(c.get("count") or 0) for c in counts
            if c.get("platform") in ("instagram", "threads", "youtube_community")}
+    # 2026-12-25 IP — 등록 상품 수는 자체 허브(commerce_products 활성) 기준 자동 집계 (인포크 페이지 스크랩 폐기)
+    hub_rows = db.q("select affiliate_platform as platform, count(*)::int as count "
+                    "from public.commerce_products where active group by affiliate_platform")
+    hub_rows = hub_rows if isinstance(hub_rows, list) else []
+    products = {c["platform"]: int(c.get("count") or 0) for c in hub_rows
+                if c.get("platform") in ("coupang", "aliexpress")}
     last_eval = (last_payload.get("eval_summary") or {})
 
     report = {
@@ -710,7 +684,7 @@ def handle_traffic_report(ctx: dict) -> dict:
         "subs": subs, "channels": per,
         "products": products, "products_total": sum(products.values()),
         "sns": sns, "eval_summary": last_eval,
-        "manual": ["쿠팡 파트너스·알리 어필리에이트·인포크 관리자 수치(클릭·수익)는 서버 로그인 불가 — 수동 확인"],
+        "manual": ["쿠팡 파트너스·알리 어필리에이트 관리자 수치(클릭·수익)는 서버 로그인 불가 — 수동 확인"],
     }
     out_path = ROUTINE_DIR / f"traffic-report-{run_date}.json"
     _save_json(out_path, report)
