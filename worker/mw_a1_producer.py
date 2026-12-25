@@ -2021,6 +2021,11 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
     _cab = cabinet_meta(job)
     if _cab:
         meta["cabinet"] = _cab
+    # 2026-12-25 C3V — 카드 3채널(등대·벡터·오늘의 한 장) 수정 재제작이 원 대본을 되살릴 수 있게 뮤즈 대본(prepared)을 함께 저장
+    if isinstance(job.get("muse_prepared"), dict) and job.get("muse_prepared"):
+        meta["muse_prepared"] = job["muse_prepared"]
+    if isinstance(job.get("cardnews_prepared"), dict) and job.get("cardnews_prepared"):
+        meta["cardnews_prepared"] = job["cardnews_prepared"]
     if conf.get("key") in COMMA_FORMAT_CHANNELS:
         meta["comma_format"] = {"style": "comma", "scenes": 4, "pitch": conf.get("pitch") or ""}
     sql = f"""
