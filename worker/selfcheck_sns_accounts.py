@@ -188,8 +188,53 @@ try:
         check("followup 쇼핑 comma 기존대로 ad 초안 + 링크",
               n == 1 and w.get("kind") == "ad" and bool(w.get("link_url")) and w.get("link_ok") is True
               and "👉" in str(w.get("body") or ""))
+
+        # (d) 2026-12-25 SHP — 직구(commafinds) 후속: 알리 상품에 '쿠팡 파트너스' 문구 금지
+        written.clear()
+        seen_args = []
+        S.generate_ad_draft = lambda db_, product, ch=None: (seen_args.append((dict(product), ch)) or None)
+        task_cf = {"id": "44444444-4444-4444-4444-444444444444",
+                   "title": "[홍보 후속] 쉼표 직구템 · UGREEN 블루투스 무선 마우스",
+                   "description": "- 채널: 쉼표 직구템 (commafinds)\n- 업로드 영상 ID: SQPVm2diIcI", "status": "pending"}
+        db_cf = FakeQ(rows=[task_cf])
+        n = S.process_promo_followups(db_cf)
+        w = written[0] if written else {}
+        body = str(w.get("body") or "")
+        check("followup commafinds(알리): generate_ad_draft 에 affiliate_platform=aliexpress 전달",
+              n == 1 and len(seen_args) == 1 and seen_args[0][0].get("affiliate_platform") == "aliexpress",
+              str(seen_args)[:120])
+        check("followup commafinds(알리) 템플릿: 알리익스프레스 어필리에이트 문구 · 쿠팡 파트너스 없음",
+              "알리익스프레스 어필리에이트" in body and "쿠팡 파트너스" not in body and "수수료를 받습니다" in body,
+              body[-90:])
+        check("followup commafinds(알리) 템플릿 validate_draft 통과", _validate_ok(w))
     finally:
         S.check_links, S.write_log, S.generate_ad_draft = orig_cl, orig_wl, orig_gad
+
+    # ------------------------------------------------ 5b) 2026-12-25 SHP — 대가성 문구 판매처 분기(알리=어필리에이트 · 쿠팡=파트너스)
+    check("channel_affiliate_platform: comma→coupang · commafinds→aliexpress · 모르는 채널→other",
+          S.channel_affiliate_platform("comma") == "coupang" and S.channel_affiliate_platform("commafinds") == "aliexpress"
+          and S.channel_affiliate_platform("") == "other")
+    check("ad_disclosure: 알리=알리익스프레스 어필리에이트 · 쿠팡=쿠팡 파트너스 · 그 외=제휴 링크 문구(모두 '수수료를 받습니다' 포함)",
+          "알리익스프레스 어필리에이트" in S.ad_disclosure("aliexpress") and "쿠팡 파트너스" not in S.ad_disclosure("aliexpress")
+          and "쿠팡 파트너스" in S.ad_disclosure("coupang")
+          and all("수수료를 받습니다" in S.ad_disclosure(x) for x in ("aliexpress", "coupang", "other")))
+    prompts = []
+    orig_gen = S._generate
+    try:
+        S._generate = lambda persona, prompt: (prompts.append(prompt) or "UGREEN 무선 마우스 소개 글입니다. 좋은 제품이에요.", "groq:test")
+        d_ali = S.generate_ad_draft(FakeQ(), {"title": "UGREEN 무선 마우스", "channel": "commafinds",
+                                               "affiliate_platform": "aliexpress"}, "commafinds")
+        pr_ali = prompts[-1] if prompts else ""
+        d_cp = S.generate_ad_draft(FakeQ(), {"title": "브리타 필터", "channel": "comma",
+                                              "affiliate_platform": "coupang"}, "comma")
+        pr_cp = prompts[-1] if prompts else ""
+    finally:
+        S._generate = orig_gen
+    check("generate_ad_draft: 프롬프트·본문 자동 첨부 모두 판매처 문구 — 알리 상품에 '쿠팡 파트너스' 없음",
+          bool(d_ali) and "알리익스프레스 어필리에이트" in pr_ali and "쿠팡 파트너스" not in pr_ali
+          and "알리익스프레스 어필리에이트" in (d_ali or {}).get("body", "") and "쿠팡 파트너스" not in (d_ali or {}).get("body", "")
+          and "쿠팡 파트너스" in pr_cp and "쿠팡 파트너스" in (d_cp or {}).get("body", ""),
+          (pr_ali[:80] if pr_ali else "") + " || " + ((d_ali or {}).get("body", "")[-80:]))
 
     # ------------------------------------------------ 6) write_log — 링크 없음(None) 이 실제 INSERT SQL 에서 null 로 나간다
     wsqls = []
