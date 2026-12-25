@@ -259,7 +259,7 @@ def test_record_and_sync():
     class DB_nochange(DB):
         def q(self, sql):
             self.sqls.append(sql)
-            if sql.strip().startswith("insert"):
+            if "insert into public.pipeline_tracking" in sql:   # 2026-12-25 SHP — _upsert_records 는 CTE(with …) 한 문장
                 return []      # WHERE 가드에 걸려 갱신 행 없음(값 동일)
             return [{"rows": []}]
 
@@ -520,12 +520,47 @@ def test_batch_429_guard():
     check("PTR 상수: TICK_INTERVAL_S 180초 유지 — 정상 틱 3~4쿼리 = 1~1.3쿼리/분(한도 120요청/분의 약 1%)", T.TICK_INTERVAL_S == 180)
 
 
+def test_sns_placeholder_prune():
+    """2026-12-25 SHP — 스테일 SNS 빈 플랫폼(platform='') 안내 행 정리: 플랫폼 행(threads)이 생기면 같은 upsert 문(CTE)에서 지운다."""
+    class DBP:
+        def __init__(self):
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            return [{"id": "row-1"}]
+
+    db = DBP()
+    n = T._upsert_records(db, [{
+        "mp4_review_id": RID, "channel": "commafinds", "title": "UGREEN 무선 마우스", "video_id": "SQPVm2diIcI",
+        "video_url": "https://www.youtube.com/shorts/SQPVm2diIcI", "stage": "sns", "platform": "threads", "ok": False,
+        "evidence_url": "", "evidence_id": "eaf791bd-734c-4d0b-821c-0248b0d7685d", "evidence_at": None,
+        "detail": {"status": "skipped", "decision": "skipped_ai_review", "note": "skipped_ai_review"}}])
+    sql = db.sqls[0] if db.sqls else ""
+    check("PTR 스테일 SNS 정리: 일괄 upsert 1문(CTE) — upsert + 같은 리뷰의 빈 플랫폼 sns 안내 행(platform='') delete · 응답은 upsert 행 id 그대로",
+          n == 1 and len(db.sqls) == 1 and sql.startswith("with x as (select * from jsonb_to_recordset(")
+          and "ups as (insert into public.pipeline_tracking" in sql and "returning id::text as id)" in sql
+          and "del as (delete from public.pipeline_tracking t where t.stage = 'sns' and coalesce(t.platform, '') = ''" in sql
+          and "x.stage = 'sns' and coalesce(x.platform, '') <> ''" in sql
+          and sql.rstrip().endswith("select id::text as id from ups"), sql[:120])
+
+    db2 = DBP()
+    T._upsert_records(db2, [{
+        "mp4_review_id": RID, "channel": "comma", "title": "패들", "video_id": "", "video_url": "",
+        "stage": "sns", "platform": "", "ok": False, "evidence_url": "", "evidence_id": "", "evidence_at": None,
+        "detail": {"note": "SNS 게시 기록 없음"}}])
+    s2 = db2.sqls[0] if db2.sqls else ""
+    check("PTR 스테일 SNS 정리: 빈 플랫폼 안내 레코드만 보내면 delete 는 platform 있는 같은 리뷰만 지운다(조건 x.platform <> '')",
+          "coalesce(x.platform, '') <> ''" in s2 and "\"platform\": \"\"" in s2)
+
+
 test_stage_records()
 test_hub_cross_match()
 test_helpers()
 test_record_and_sync()
 test_tick_and_wiring()
 test_batch_429_guard()
+test_sns_placeholder_prune()
 
 if fails:
     print("FAIL (%d건 / %d)" % (len(fails), total))
