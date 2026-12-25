@@ -64,6 +64,14 @@ check("② 단위 뒤 영문자 경계: 40Watt 오인식 없음", not P.COMMA_NU
 check("② 종이 규격 인식: B4(인디고 달력 상품명)", bool(P.COMMA_NUM_UNIT_RE.search("인디고 2027 기본 대형 B4 탁상 달력")))
 check("② 종이 규격 인식: A4", bool(P.COMMA_NUM_UNIT_RE.search("A4 용지")))
 check("② 종이 규격 경계: AB4·B44 미인식", not P.COMMA_NUM_UNIT_RE.search("AB4 케이블") and not P.COMMA_NUM_UNIT_RE.search("B44 박스"))
+# 2026-12-25 CM-1/CM-2: 마우스 규격 토큰(DPI·버튼·2.4G) — UGREEN 직구 1편 실전에서 빠져 있던 단위
+for _u in ("케이블 없이 5000DPI, 22,925원이면 끝", "UGREEN 블루투스 5.4 무선 마우스 2.4G", "무선 마우스 6버튼"):
+    check(f"② 규격 단위 인식(마우스): {_u[:18]}", bool(P.COMMA_NUM_UNIT_RE.search(_u)))
+check("② 마우스 단위 경계: 5000DPIx·2.4Ghz 미인식", not P.COMMA_NUM_UNIT_RE.search("5000DPIx")
+      and not P.COMMA_NUM_UNIT_RE.search("2.4Ghz"))
+check("② UGREEN 좋은 제목 _comma_title_ok 통과(전 오탐 반려)",
+      P._comma_title_ok("케이블 없이 5000DPI, 22,925원이면 끝") is True)
+check("② UGREEN 폴백 규격 인식(제목·1컷 검사)", P._comma_title_ok("5000DPI 22,925원") is True)
 
 # ---------------------------------------------------------------- ③④⑤ Ortizan 폴백
 _fb = P._comma_fallback_script(ORT, CONF)
