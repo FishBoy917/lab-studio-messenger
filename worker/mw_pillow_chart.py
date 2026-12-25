@@ -920,8 +920,16 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
     img = Image.new("RGB", (W, H), th["bg"])
     d = ImageDraw.Draw(img)
     acc, ink = th["acc"], (33, 37, 45)
+    mel = []      # 2026-12-25 C3M — 2D 모션 요소(그리기 순서 = z-order · rect 는 최종 그림의 글자·판 좌표 그대로 · 그림 자체는 변경 없음)
+
+    def _mb(x, y_, t_, f_, pad: int = 6):
+        b = d.textbbox((x, y_), str(t_), font=f_)
+        return [int(b[0]) - pad, int(b[1]) - pad, int(b[2]) + pad, int(b[3]) + pad]
+
     d.rectangle([0, 0, W, 190], fill=acc)
     d.text((70, 62), str(tag), font=F(58), fill=th["header_txt"])
+    mel.append({"role": "header", "rect": [0, 0, W, 190], "fill": list(th["bg"]), "anim": "wipe"})
+    mel.append({"role": "tag", "rect": _mb(70, 62, tag, F(58)), "fill": list(acc), "anim": "fade_up"})
     # 2026-12-25 CT — 본문(제목·강조선·불릿) 가운데 정렬 + 세로 중앙 배치(헤더 190 ~ 출처 판 1030 사이)
     tsize = 78
     tlines = wrap(d, title, F(tsize), W - 140)
@@ -940,9 +948,15 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
         blocks.append((fsz, _lns[:2]))
     block_h = 100 * len(tlines) + 46 + sum(int(fsz * 1.4) * len(_lns) + 40 for fsz, _lns in blocks)   # 2026-12-25 C3V — 가로 강조선 제거(여백 46)
     y = 190 + max(24, (1010 - 190 - block_h) // 2)
+    _tb = None
     for ln in tlines:
         _tw = d.textlength(ln, font=F(tsize))
+        _lb = d.textbbox(((W - _tw) / 2, y), ln, font=F(tsize))
+        _tb = [min(_tb[0], _lb[0]), min(_tb[1], _lb[1]), max(_tb[2], _lb[2]), max(_tb[3], _lb[3])] if _tb else list(_lb)
         d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink); y += 100
+    if _tb:
+        mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
+                    "fill": list(th["bg"]), "anim": "fade_up", "text": " ".join(tlines)})
     y += 46   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
     for i, (fsz, _lns) in enumerate(blocks, 1):
         _step = int(fsz * 1.4)
@@ -950,20 +964,38 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
             break
         _w = max(d.textlength(ln, font=F(fsz)) for ln in _lns)
         _tx = int((W - _w) / 2)                # 2026-12-25 CT — 불릿 줄 가운데 정렬 · 번호 원은 왼쪽에
+        _b_top = y
         d.ellipse([_tx - 70, y + 16, _tx - 22, y + 64], fill=acc)
         _nw = d.textlength(str(i), font=F(40))
         d.text((_tx - 46 - _nw / 2, y + 19), str(i), font=F(40), fill=th["num_txt"])
+        _bb = None
         for ln in _lns:
+            _lb = d.textbbox((_tx, y), ln, font=F(fsz))
+            _bb = [min(_bb[0], _lb[0]), min(_bb[1], _lb[1]), max(_bb[2], _lb[2]), max(_bb[3], _lb[3])] if _bb else list(_lb)
             d.text((_tx, y), ln, font=F(fsz), fill=ink); y += _step
+        if _bb:
+            mel.append({"role": "bullet", "rect": [_tx - 76, _b_top + 8, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 64) + 6],
+                        "fill": list(th["bg"]), "anim": "fade_up", "text": " ".join(_lns)})
         y += 40
     # 출처 플레이트는 편집기 하단 베일(화면 35% 아래)·자막 구역(SAFE_BOTTOM 1560) 위 — 1030~1270
     d.rectangle([0, 1030, W, 1270], fill=th["plate"])
+    mel.append({"role": "box", "rect": [0, 1030, W, 1270], "fill": list(th["bg"]), "anim": "wipe"})
     src = clean_text("출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상"))
+    _sbb = None
     for k, ln in enumerate(wrap(d, src, F(52), W - 140)[:2]):
         _sw = d.textlength(ln, font=F(52))
+        _lb = d.textbbox(((W - _sw) / 2, 1046 + k * 64), ln, font=F(52))
+        _sbb = [min(_sbb[0], _lb[0]), min(_sbb[1], _lb[1]), max(_sbb[2], _lb[2]), max(_sbb[3], _lb[3])] if _sbb else list(_lb)
         d.text(((W - _sw) / 2, 1046 + k * 64), ln, font=F(52), fill=ink)
     _ft = f"자체 인포그래픽 · {th['label']} {index}/{total}"
-    d.text(((W - d.textlength(_ft, font=F(40))) / 2, 1198), _ft, font=F(40), fill=(100, 94, 86))   # 2026-12-25 FN — 푸터 대비 4.41(벡터)·4.52(등대) → 5.13·5.25(≥4.5)
+    _ftx = (W - d.textlength(_ft, font=F(40))) / 2
+    _ftb = d.textbbox((_ftx, 1198), _ft, font=F(40))
+    d.text((_ftx, 1198), _ft, font=F(40), fill=(100, 94, 86))   # 2026-12-25 FN — 푸터 대비 4.41(벡터)·4.52(등대) → 5.13·5.25(≥4.5)
+    if _sbb:
+        mel.append({"role": "source", "rect": [int(_sbb[0]) - 6, int(_sbb[1]) - 6, int(_sbb[2]) + 6, min(1270, int(_sbb[3]) + 6)],
+                    "fill": list(th["plate"]), "anim": "fade_up", "text": src})
+    mel.append({"role": "footer", "rect": [int(_ftb[0]) - 6, int(_ftb[1]) - 6, int(_ftb[2]) + 6, min(1270, int(_ftb[3]) + 6)],
+                "fill": list(th["plate"]), "anim": "fade"})
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, "JPEG", quality=95)
@@ -973,7 +1005,8 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
             "channel": str(channel or "lighthouse")},
             "answer": str(title or "")[:100], "prompt_hint": "article facts infographic with source footer",
             "width": W, "height": H, "template_version": NEWS_TEMPLATE_VERSION, "seed": 0,
-            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(out)}
+            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(out),
+            "motion": {"v": 1, "card": "news", "canvas": [W, H], "panel_h": 1270, "bg": list(th["bg"]), "elements": mel}}
 
 
 # ============================================================ 오늘의 한 장 — 생활 카드뉴스 1080×1350 (2026-12-24 CN)
