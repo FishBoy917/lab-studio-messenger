@@ -247,6 +247,8 @@ def stage_records(row: dict, hub_map: dict | None = None, sns_rows: list | None 
     by_plat = {}
     for s in (sns_rows or []):
         p = str(s.get("platform") or "").strip().lower() or "other"
+        if p not in ("threads", "instagram"):
+            continue        # 2026-12-26 SNSLOG: SNS 게시 완료 기준은 Threads·Instagram 두 곳뿐 — 유튜브 고정댓글(pinned_comment) 행은 ④ 고정댓글 단계가 따로 세므로 뺀다
         if p not in by_plat:
             by_plat[p] = s      # rows 는 created_at desc 정렬 → 플랫폼별 최신 1건
     if not by_plat:
