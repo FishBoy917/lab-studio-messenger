@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """selfcheck_news_filter.py — 뉴스 주제 필터(7일 중복·30개 블랙리스트·타겟·메타·트래픽·quota) 자체 점검 (DB·네트워크 없음).
-통과 → SELFCHECK OK 14/14 · exit 0 / 실패 → FAIL · exit 1
+2026-12-25 NR — 트래픽은 뉴스 RSS 언급수 단일 기준(YouTube 조회수 조회 폐지) + RSS 429 간격·재시도 점검 추가
+통과 → SELFCHECK OK · exit 0 / 실패 → FAIL · exit 1
 """
+import inspect
 import os
 import sys
 import tempfile
+import urllib.error
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -78,10 +81,100 @@ r_no = H._news_traffic(None, {"topic": "기초연금", "link": "https://news.goo
 check("official link pass", r_ok.get("passed") is True)
 check("official link missing block", r_no.get("passed") is False)
 
-# 9) YouTube 할당량 누계·상한 시 quota_skip (DB 호출 없음)
-H._yt_quota(NOW, 9000, "search")
-r_q = H._news_traffic(None, {"topic": "배달 수수료 인상"}, {"key": "vector"}, NOW)
-check("quota cap skip", r_q.get("reason") == "quota_skip" and r_q.get("passed") is True)
+# 9) 2026-12-25 NR — 뉴스 채널 트래픽은 뉴스 RSS 언급수 단일 기준 (YouTube 조회수 조회 없음)
+def _yt_boom(*a, **k):
+    raise AssertionError("뉴스 트래픽에서 YouTube API 를 부르면 안 된다")
+
+
+_yt_saved = (H._yt, H._yt_quota, H._yt_key)
+H._yt, H._yt_quota, H._yt_key = _yt_boom, _yt_boom, _yt_boom
+try:
+    r_v1 = H._news_traffic(None, {"topic": "배달 수수료 인상"}, {"key": "vector"}, NOW, mentions=1)
+    r_v0 = H._news_traffic(None, {"topic": "배달 수수료 인상"}, {"key": "vector"}, NOW, mentions=0)
+    r_v2 = H._news_traffic(None, {"topic": "배달 수수료 인상"}, {"key": "vector"}, NOW, mentions=2)
+    r_g1 = H._news_traffic(None, {"topic": "생활 물가 인상"}, {"key": "gakkeum"}, NOW, mentions=1)
+    r_g0 = H._news_traffic(None, {"topic": "생활 물가 인상"}, {"key": "gakkeum"}, NOW, mentions=0)
+finally:
+    H._yt, H._yt_quota, H._yt_key = _yt_saved
+check("vector mentions 1 → pass (YouTube 조회 없음)",
+      r_v1.get("passed") is True and "news_mentions_ok" in r_v1.get("reason", "") and r_v1.get("mentions") == 1, str(r_v1))
+check("vector mentions 0 → block", r_v0.get("passed") is False and "news_mentions_low" in r_v0.get("reason", ""), str(r_v0))
+check("vector mentions 2 → pass", r_v2.get("passed") is True, str(r_v2))
+check("gakkeum mentions 1 → pass · 0 → block", r_g1.get("passed") is True and r_g0.get("passed") is False, str(r_g1) + str(r_g0))
+check("기준 1건 — vector·gakkeum alt_news_mentions == 1",
+      H.TOPIC_TRAFFIC["vector"]["alt_news_mentions"] == 1 and H.TOPIC_TRAFFIC["gakkeum"]["alt_news_mentions"] == 1)
+
+# 10) 2026-12-25 NR — 판독(JSON) 후보는 source_url 만 있다(link 없음) → source_url 로 원문 기사 확인
+_pick = H._parse_mark_picks('{"picks":[{"channel":"lighthouse","topic":"주택연금 지방 가입 개편","keywords":["주택연금"],"facts":["f"],"reason":"r","urgency":1,"source":{"name":"매일경제","date":"2026-12-25","time":"04:30","url":"https://www.mk.co.kr/news/economy/1","official_url":"","official_image_url":""}}]}')[0]
+check("pick: source_url 있음 · link 없음", "link" not in _pick and _pick.get("source_url", "").startswith("https://www.mk.co.kr"))
+_dec_orig = H._decode_gnews_url
+H._decode_gnews_url = lambda link, timeout=15: link if str(link).startswith("http") and "news.google.com" not in str(link) else ""
+try:
+    r_pick = H._news_traffic(None, _pick, conf_l, NOW)
+finally:
+    H._decode_gnews_url = _dec_orig
+check("lighthouse pick: source_url 로 인포그래픽 출처 통과",
+      r_pick.get("passed") is True and r_pick.get("reason") == "infographic_source_ok"
+      and r_pick.get("needs_infographic") is True and r_pick.get("article_url") == "https://www.mk.co.kr/news/economy/1", str(r_pick))
+
+# 11) 2026-12-25 NR — Google 뉴스 RSS 429: 간격을 벌리고 1회 재시도
+RSS_OK = (b"<rss><channel><item><title>t</title><link>https://example.com/1</link>"
+          b"<pubDate>Thu, 25 Dec 2026 01:00:00 +0900</pubDate></item></channel></rss>")
+_calls = {"http": 0, "sleep": []}
+_http_orig, _sleep_orig = H._http_get, H.time.sleep
+
+
+def _http_429_once(url, timeout=20):
+    _calls["http"] += 1
+    if _calls["http"] == 1:
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+    return RSS_OK
+
+
+H._http_get = _http_429_once
+H.time.sleep = lambda s: _calls["sleep"].append(s)
+try:
+    _items_retry = H._rss_items("https://news.google.com/rss/search?q=t")
+finally:
+    H._http_get, H.time.sleep = _http_orig, _sleep_orig
+check("RSS 429 → 1회 재시도로 성공", len(_items_retry) == 1 and _calls["http"] == 2, str(_calls))
+check("RSS 429 → 재시도 전 대기(>= RSS_429_SLEEP_S) · 요청 간격 대기",
+      max(_calls["sleep"] or [0]) >= H.RSS_429_SLEEP_S and len(_calls["sleep"]) >= 2, str(_calls["sleep"]))
+
+# 11-b) 429 두 번이면 포기(빈 목록 · 재시도는 1회만) · 일반 오류는 재시도 없음
+_calls2 = {"http": 0}
+
+
+def _http_429_always(url, timeout=20):
+    _calls2["http"] += 1
+    raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+
+H._http_get, H.time.sleep = _http_429_always, (lambda s: None)
+try:
+    _items_giveup = H._rss_items("https://news.google.com/rss/search?q=t")
+finally:
+    H._http_get, H.time.sleep = _http_orig, _sleep_orig
+check("RSS 429 두 번 → 빈 목록(재시도 1회만)", _items_giveup == [] and _calls2["http"] == 2, str(_calls2))
+
+_calls3 = {"http": 0}
+
+
+def _http_boom(url, timeout=20):
+    _calls3["http"] += 1
+    raise RuntimeError("boom")
+
+
+H._http_get, H.time.sleep = _http_boom, (lambda s: None)
+try:
+    _items_err = H._rss_items("https://news.google.com/rss/search?q=t")
+finally:
+    H._http_get, H.time.sleep = _http_orig, _sleep_orig
+check("RSS 일반 오류 → 재시도 없음(1회)", _items_err == [] and _calls3["http"] == 1, str(_calls3))
+
+# 12) Google 뉴스 링크 해제(_decode_gnews_url)도 간격·429 재시도 경유
+_src_decode = inspect.getsource(H._decode_gnews_url)
+check("Google 뉴스 링크 해제 GET/POST → _rss_fetch·_rss_post 경유", "_rss_fetch(" in _src_decode and "_rss_post(" in _src_decode)
 
 if fails:
     print("FAIL")
