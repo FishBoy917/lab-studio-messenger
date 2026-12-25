@@ -96,6 +96,66 @@ def affiliate_disclosure(link: str = "") -> str:
     return AFFILIATE_DISCLOSURE.get(affiliate_platform(link)) or AFFILIATE_DISCLOSURE["other"]
 
 
+# ---------------------------------------------------------------- 2026-12-25 NY — 눈깜빡 전용 제휴·롱폼 설정 조회(다른 5채널 무관)
+def _nyun_block(key: str) -> dict:
+    """눈깜빡 설정 블록 사본 — CHANNEL_CONFIG['nyunkkambbak'][key] (없으면 {})."""
+    conf = CHANNEL_CONFIG.get("nyunkkambbak") or {}
+    block = conf.get(key)
+    return dict(block) if isinstance(block, dict) else {}
+
+
+def nyun_affiliate_conf() -> dict:
+    """눈깜빡 제휴 상수 — env 로 덮어쓴다(BLINK_AFFILIATE_ENABLED · BLINK_AFFILIATE_URL · BLINK_AFFILIATE_TRACKING_ID)."""
+    c = _nyun_block("affiliate")
+    flag = str(os.environ.get(c.get("enabled_env") or "BLINK_AFFILIATE_ENABLED", "") or "").strip().lower()
+    if flag in ("0", "false", "off", "no"):
+        c["enabled"] = False
+    url = str(os.environ.get(c.get("link_env") or "BLINK_AFFILIATE_URL", "") or "").strip()
+    if url:
+        c["default_link"] = url
+    tid = str(os.environ.get(c.get("tracking_env") or "BLINK_AFFILIATE_TRACKING_ID", "") or "").strip()
+    if tid:
+        c["tracking_id"] = tid
+    return c
+
+
+def nyun_affiliate_enabled() -> bool:
+    """눈깜빡 제휴 자동화가 켜졌는가(기본 ON — BLINK_AFFILIATE_ENABLED=0 으로 끈다)."""
+    return bool(nyun_affiliate_conf().get("enabled"))
+
+
+def nyun_affiliate_link() -> str:
+    """눈깜빡 기본 제휴 링크 — 테스트 기간 Infinity Cube(blinked) 링크."""
+    return str(nyun_affiliate_conf().get("default_link") or "").strip()
+
+
+def nyun_affiliate_tracking_id() -> str:
+    """눈깜빡 전용 알리 트래킹ID — 기본 blinked."""
+    return str(nyun_affiliate_conf().get("tracking_id") or "blinked").strip() or "blinked"
+
+
+def nyun_description_disclosure() -> str:
+    """눈깜빡 설명란 첫 줄 영문 제휴 고지."""
+    return str(nyun_affiliate_conf().get("description_disclosure") or "").strip()
+
+
+def nyun_pinned_comment() -> str:
+    """눈깜빡 검증된 고정댓글 문안(생 URL 없음 — Link in bio)."""
+    return str(nyun_affiliate_conf().get("pinned_comment") or "").strip()
+
+
+def nyun_longform_conf() -> dict:
+    """눈깜빡 롱폼 컴필레이션 상수 — env NYUN_LONGFORM_MIN_SECONDS 로 트리거 초(기본 480)를 바꿀 수 있다."""
+    c = _nyun_block("longform")
+    try:
+        raw = str(os.environ.get("NYUN_LONGFORM_MIN_SECONDS", "") or "").strip()
+        if raw:
+            c["min_clip_seconds"] = max(1, int(float(raw)))
+    except ValueError:
+        pass
+    return c
+
+
 SCENE_VISUAL = {"kind": "scene", "label": "장면 시각 자료(확보 이미지 또는 A1 자동 실사 소싱)"}
 PRODUCT_VISUAL = {"kind": "product", "label": "실물 상품 사진/샘플",
                   "fail_reason": "실물 이미지/샘플 미확보 — 쇼핑 채널은 실물 이미지가 없으면 제작 후보로 올리지 않는다"}
@@ -250,6 +310,56 @@ CHANNEL_CONFIG = {
                           "👉 https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"),
         "followup_url": "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ",
         "qm_tone": "영어 25~30초 체감형 착시 실험. 1컷(3~4초) 강한 호기심 훅+응시 안내 → 2컷(최소 15초) 가운데 응시점을 뚫어지게 보는 정적 응시(낭독 후 BGM만 흐르는 것은 의도된 연출) → 3컷(7~10초) 결과 확인·질문·Subscribe 유도 흐름을 지킨다. BGM은 가볍고 빠른 회전의 미니멀한 분위기. 긴 설명·과장된 효과음·한국어 혼입은 금지.",
+        # 2026-12-25 NY(A) — 눈깜빡 글로벌 제휴 2주 테스트 자동화 (전용 트래킹ID blinked · Link in bio 고정댓글 · Studio 자동 고정)
+        #   TASK-112 판단 근거: 쇼츠 댓글·설명 링크는 클릭 불가 → 프로필 링크(Link in bio)로 보내고 고정댓글은 고정 문안 그대로.
+        "affiliate": {
+            "enabled": True,
+            "platform": "aliexpress",
+            "tracking_id": "blinked",
+            "default_link": "https://s.click.aliexpress.com/e/_c45jDntY",
+            "product_id": "1005009580206114",
+            "source_url": "https://www.aliexpress.com/item/1005009580206114.html",
+            "link_env": "BLINK_AFFILIATE_URL",
+            "tracking_env": "BLINK_AFFILIATE_TRACKING_ID",
+            "enabled_env": "BLINK_AFFILIATE_ENABLED",
+            "disclosure": "(affiliate link) #ad",
+            "description_disclosure": "(affiliate link) #ad — I may earn a commission from purchases through the link in my channel profile.",
+            "pinned_comment": ("What did you see first? 👀\n"
+                               "I found a little illusion cube that does this in real life — link in channel profile (bio) 👆\n"
+                               "(affiliate link) #ad"),
+            "auto_pin": True,
+        },
+        # 2026-12-25 NY(B) — 눈깜빡 롱폼 자동 컴필레이션 (대상 쇼츠 누적 길이 ≥ 480초 자동 감지 · 날짜 하드코딩 없음)
+        "longform": {
+            "enabled": True,
+            "min_clip_seconds": 480,
+            "min_views": 1000,
+            "clip_min_sec": 15,
+            "max_clips": 30,
+            "intro_sec": 12.0,
+            "outro_sec": 12.0,
+            "title_card_sec": 3.0,
+            "width": 1920, "height": 1080, "fps": 30, "lufs": -14,
+            "voice": "en-US-AriaNeural", "rate": "+10%",
+            "bgm": "blinking",
+            "hashtags": ["#opticalillusion", "#opticalillusions", "#braintest", "#eyetest", "#visualtest"],
+            "tags": ["optical illusion", "optical illusions", "eye test", "brain teaser", "visual test",
+                     "mind trick", "color illusion", "checker shadow illusion"],
+            "title_template": "{n} Optical Illusions That Fool Your Brain — Stare 15 Seconds Each (Vol. {vol})",
+            "desc_intro": "{n} quick optical illusions. Stare at the center dot for 15 seconds and see what happens.",
+            "desc_outro": "Did your eyes fool you? Tell us in the comments.\nSubscribe for a new illusion every day.",
+            "ai_notice": "Narration and editing in this video were made with AI.",
+            "pinned_tail": "Chapters in the description 👇",
+            "chart_names": {
+                "afterimage": "Afterimage Illusion", "motion_aftereffect": "Motion Aftereffect",
+                "cafe_wall": "Café Wall Illusion", "hering": "Hering Illusion",
+                "muller_lyer": "Müller-Lyer Illusion", "ebbinghaus": "Ebbinghaus Illusion",
+                "checker_shadow": "Checker Shadow Illusion", "ponzo": "Ponzo Illusion",
+                "hermann_grid": "Hermann Grid Illusion", "scintillating_grid": "Scintillating Grid Illusion",
+                "zollner": "Zöllner Illusion", "poggendorff": "Poggendorff Illusion",
+                "kanizsa_triangle": "Kanizsa Triangle", "jastrow": "Jastrow Illusion",
+            },
+        },
     },
 }
 
