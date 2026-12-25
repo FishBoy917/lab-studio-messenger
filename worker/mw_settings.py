@@ -5,7 +5,7 @@
   테이블이 아직 없거나(SELECT 실패) 행이 없으면 호출자가 준 default 를 그대로 돌려준다.
 · 60초 TTL 캐시 — 워커 루틴 tick 안에서 만료 시 1회만 조회한다(재기동 불필요).
 · 비밀값(API 키·토큰)은 이 테이블에 넣지 않는다.
-· 2026-12-26 CS: 게시 스위치 post.switches — post_switch() 는 읽지 못하면 막는 쪽(fail-closed).
+· 2026-12-26 P2: 게시 스위치 post.switches — '수동 승인(off·기본) ↔ 자동 승인(on)' 전환 스위치. 값 모양 {"v": 2, "video": bool, "sns": bool} (v 없음·1단계 값 → 수동).
 
 연결: mw_routine_handlers.handle_news(news.channels · news.max_per_run)
       mw_sourcing_agent / mw_routine_handlers.handle_pre_source(sourcing.categories)
@@ -18,6 +18,7 @@ from mw_core import log
 
 CACHE_TTL_S = 60
 POST_SWITCH_KEY = "post.switches"
+POST_SWITCH_V = 2          # 2026-12-26 P2 — 스위치 값 버전(2 = 수동↔자동 전환 스위치 · 없으면 수동으로 읽는다)
 _cache = {"at": 0.0, "items": {}, "ok": False}
 
 
@@ -57,36 +58,35 @@ def get_setting(db, key: str, default=None):
 
 
 def post_switch_state(db, name: str) -> str:
-    """게시 스위치(post.switches[name]) 상태 — 'on' | 'off' | 'unknown'.
+    """게시 스위치(post.switches[name]) 상태 — 'on'(자동) | 'off'(수동) | 'unknown'(못 읽음).
 
-    · 읽기 성공 + 키·값 없음 → 'on' (지금처럼 게시 — 현행 유지 기본값)
-    · 읽기 성공 + 값 true → 'on' · false → 'off' · true/false 외의 이상한 값·깨진 값 → 'off'
-    · 읽지 못함(DB 오류·응답 이상·db 없음) → 'unknown' (호출자가 fail-closed 로 판단)
+    2026-12-26 P2(2단계) — 이 스위치는 '멈춤'이 아니라 '수동 승인(off·기본) ↔ 자동 승인(on)' 전환 스위치다.
+    · 읽기 성공 + 키·값 없음(기본) → 'off' (수동 승인 — 대표님이 승인한 것만 업로드·게시)
+    · 읽기 성공 + {"v": 2, name: true} → 'on' (자동 — 검수 PASS·게이트 통과 pending 을 대표 승인 없이 승인·게시)
+    · false·이름 누락·v 없음(1단계 CS 값)·이상한 값·깨진 값 → 'off' (수동 · fail-safe)
+    · 읽지 못함(DB 오류·응답 이상·db 없음) → 'unknown' (호출자는 수동과 같게 본다 — 자동 승인 안 함)
     """
     _load_all(db)
     if not _cache.get("ok"):
         return "unknown"
     raw = (_cache.get("items") or {}).get(POST_SWITCH_KEY)
     if raw is None:
-        return "on"
+        return "off"
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:  # noqa: BLE001 - 깨진 값 → 꺼짐
+        except Exception:  # noqa: BLE001 - 깨진 값 → 수동
             return "off"
-    if not isinstance(raw, dict):
-        return "off"
-    value = raw.get(name)
-    if value is None:
-        return "on"
-    return "on" if value is True else "off"
+    if not isinstance(raw, dict) or raw.get("v") != POST_SWITCH_V:
+        return "off"                       # 1단계(CS) 값·모르는 모양 → 수동으로 읽는다(자동으로 튀지 않게)
+    return "on" if raw.get(name) is True else "off"
 
 
 def post_switch(db, name: str) -> bool:
-    """게시 스위치 켜짐 여부 — 'on' 만 True. 'off'·'unknown'(못 읽음) 은 False(fail-closed).
+    """자동 게시 스위치가 켜졌는가(자동 모드) — 'on' 만 True. 'off'(수동)·'unknown'(못 읽음) 은 False.
 
-    새 업로드·SNS 게시·고정댓글처럼 막아도 돌이키기 쉬운(안 한 것) 게시를 막는 쪽에 쓴다.
-    이미 건 예약 공개 보류·재개는 post_switch_state() 로 'off'/'on' 일 때만 손대고, 'unknown' 이면 건드리지 않는다.
+    True 일 때만 워커가 검수 PASS·게이트 통과 pending 건을 대표 승인 없이 자동 승인한다.
+    대표가 직접 승인한 건의 업로드·게시는 이 값과 무관하게(수동 모드에서도) 그대로 진행한다.
     """
     return post_switch_state(db, name) == "on"
 
