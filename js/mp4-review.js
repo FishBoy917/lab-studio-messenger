@@ -301,8 +301,10 @@ export function initMp4Review() {
       }
       const btn = e.target.closest('[data-mp4-filter]');
       if (!btn) return;
-      state.filter = btn.dataset.mp4Filter || 'all';
-      paint();
+      const next = btn.dataset.mp4Filter || 'all';
+      if (state.filter === next) { paint(); return; }
+      state.filter = next;
+      loadMp4();      // 필터가 바뀔 때만 그 필터에 보일 카드의 meta · mark_result 도 함께 다시 읽는다
     });
   }
   $('mp4-refresh')?.addEventListener('click', () => { loadMp4(); loadSnsReview(); });
@@ -324,6 +326,7 @@ export function initMp4Review() {
   state.timer = setInterval(() => {
     const pane = $('tab-mp4');
     if (!pane || pane.classList.contains('hidden')) return;
+    if (document.hidden) return;   // 2026-12-25 Egress: 백그라운드 탭에서는 폴링하지 않는다
     if (state.busy) return;
     if (isEditing()) return;   // 사유 체크·기타 입력·녹음 중에는 15초 자동 새로고침을 건너뛴다
     loadMp4(true);
@@ -337,6 +340,17 @@ export function renderMp4Review() {
   loadSnsReview();
 }
 
+// 2026-12-25 Egress: 목록 조회에서 무거운 meta · mark_result(jsonb)를 뺀다.
+// 화면에 실제로 그릴 카드(지금 필터)의 것만 id 묶음 1회로 따로 읽어 붙인다(대개 1~4행).
+const MP4_LIST_COLS = 'id,created_at,channel,channel_name,title,file_path,video_url,thumb_url,duration_sec,'
+  + 'size_bytes,status,reviewed_by,reviewed_at,mark_overall,mark_summary,slot_key,run_date,source,'
+  + 'revision_round,parent_id,revision_note,upload_status,upload_url,uploaded_at,promo_task_id,format';
+
+function rowsForFilter(rows) {
+  return rows.filter((r) => r.status !== 'discarded'
+    && (state.filter === 'uploaded' ? isUploadedToday(r) : (!isUploadedAny(r) && (state.filter === 'all' || r.status === state.filter))));
+}
+
 export async function loadMp4(silent = false) {
   // 입력 중인 코멘트(초안)나 체크한 사유가 있으면 자동 새로고침은 건넌다 — 타이핑이 지워지지 않게
   if (silent && isEditing()) return;
@@ -344,12 +358,21 @@ export async function loadMp4(silent = false) {
   try {
     const { data, error } = await supabase
       .from('mp4_reviews')
-      .select('*')
+      .select(MP4_LIST_COLS)
       .order('created_at', { ascending: false })
       .limit(60);
     if (seq !== state.loadSeq) return;
     if (error) throw error;
-    state.rows = Array.isArray(data) ? data : [];
+    const list = Array.isArray(data) ? data : [];
+    const ids = rowsForFilter(list).map((r) => r.id);
+    const extra = {};
+    if (ids.length) {
+      const det = await supabase.from('mp4_reviews').select('id,meta,mark_result').in('id', ids);
+      if (seq !== state.loadSeq) return;
+      if (det.error) throw det.error;
+      for (const d of (det.data || [])) extra[d.id] = d;
+    }
+    state.rows = list.map((r) => (extra[r.id] ? Object.assign({}, r, { meta: extra[r.id].meta, mark_result: extra[r.id].mark_result }) : r));
     paint();
   } catch (err) {
     if (seq !== state.loadSeq) return;
@@ -504,9 +527,7 @@ function paint() {
 
   const box = $('mp4-list');
   if (!box) return;
-  const rows = state.rows.filter((r) =>
-    r.status !== 'discarded' && (state.filter === 'uploaded' ? isUploadedToday(r) : (!isUploadedAny(r) && (state.filter === 'all' || r.status === state.filter)))
-  );
+  const rows = rowsForFilter(state.rows);
   if (!rows.length) {
     const empty = state.filter === 'pending'
       ? '승인 대기 중인 영상이 없습니다.'
