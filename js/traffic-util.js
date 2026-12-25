@@ -217,7 +217,7 @@ export function autoEvalLines(channels, base, baseViews, payload) {
   }
   const p = payload?.partners || {};
   const revenue = num(p.coupang?.revenue_krw) + num(p.aliexpress?.est_usd) * 1000;
-  if (!revenue) out.push({ kind: "warn", text: "제휴 수익 0원 — 인포크 클릭·쿠팡 구매 확인" });
+  if (!revenue) out.push({ kind: "warn", text: "제휴 수익 0원 — 쿠팡 구매·알리 클릭 확인" });
   return out;
 }
 
@@ -253,9 +253,9 @@ export function renderTrafficEval(snap, payload, channels, base, baseViews) {
 }
 
 // 제휴 상품 수 · SNS 게시 수 — 화면이 읽는 값이 비어 있으면 마지막 실측 기본값으로 깨지지 않게 채운다.
-// (실제 값은 public.channel_counts · get_channel_counts() — 하루 1회 20:45 배치와 수동 갱신이 함께 쓴다)
+// (상품 수는 자체 허브 commerce_products 활성 상품 기준으로 get_channel_counts() 가 자동 집계 · SNS 는 channel_counts)
 export const COUNT_FALLBACK = {
-  products: { inpock: 25, coupang: 19, aliexpress: 6, updated_at: null },
+  products: { coupang: 23, aliexpress: 10, updated_at: null },
   sns: { total: 15, instagram: 2, threads: 2, youtube_community: 11, updated_at: null }
 };
 
@@ -264,8 +264,8 @@ export function channelCounts() {
   const p = c.products || {};
   const s = c.sns || {};
   const real = (v) => Number.isFinite(Number(v)) && Number(v) > 0;
-  const products = real(p.inpock)
-    ? { inpock: Number(p.inpock), coupang: Number(p.coupang || 0), aliexpress: Number(p.aliexpress || 0), updated_at: p.updated_at || null }
+  const products = (real(p.coupang) || real(p.aliexpress))
+    ? { coupang: Number(p.coupang || 0), aliexpress: Number(p.aliexpress || 0), updated_at: p.updated_at || null }
     : COUNT_FALLBACK.products;
   const sns = Number.isFinite(Number(s.total))
     ? { total: Number(s.total), instagram: Number(s.instagram || 0), threads: Number(s.threads || 0), youtube_community: Number(s.youtube_community || 0), updated_at: s.updated_at || null }
@@ -283,10 +283,8 @@ export function renderChannelCounts() {
     el.textContent = text;
     el.title = title;
   };
-  set("tr-inpock-count", `상품 ${n(products.inpock)}개 (쿠팡 ${n(products.coupang)} / 알리 ${n(products.aliexpress)})`,
-    `인포크 등록 상품 ${when(products.updated_at)}`);
-  set("tr-coupang-count", `등록 ${n(products.coupang)}개`, `쿠팡 파트너스 등록 상품 ${when(products.updated_at)}`);
-  set("tr-ali-count", `등록 ${n(products.aliexpress)}개`, `알리 제휴 등록 상품 ${when(products.updated_at)}`);
+  set("tr-coupang-count", `등록 ${n(products.coupang)}개`, `자체 허브 등록 상품 (쿠팡) ${when(products.updated_at)}`);
+  set("tr-ali-count", `등록 ${n(products.aliexpress)}개`, `자체 허브 등록 상품 (알리) ${when(products.updated_at)}`);
   set("tr-sns", `${n(sns.total)}건`, `SNS 누적 게시 ${when(sns.updated_at)}`);
   set("tr-sns-sub", `인스타 ${n(sns.instagram)} · 스레드 ${n(sns.threads)} · 유튜브 커뮤니티 ${n(sns.youtube_community)}`,
     `@comma.seat 게시물 누적 ${when(sns.updated_at)}`);
