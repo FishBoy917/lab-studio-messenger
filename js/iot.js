@@ -3,7 +3,7 @@
    연결: iot-board.js(renderIot) · iot-controls.js(자동화/계절/로그) · data.js
    ===================================================================== */
 import { $, state, supabase, sleep } from './core.js';
-import { refreshAll, scheduleRefresh } from './data.js?v=66';
+import { refreshAll, scheduleRefresh } from './data.js?v=67';
 import { loadIotCommands, renderIotCommandLog } from './iot-controls.js?v=4';
 
 /* ---------- IoT 현황 ---------- */
