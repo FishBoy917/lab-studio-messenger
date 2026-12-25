@@ -2,7 +2,7 @@
 """selfcheck_card_layout.py — 카드 3채널(오늘의 한 장·등대지기·벡터) 디자인·자막 + 눈깜빡 전환 개선(CT) 자체 점검 (2026-12-25)
 
 DB·네트워크 없음. 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
-① 뉴스 카드(등대·벡터) — 제목·불릿·출처·푸터 가운데 정렬 + 본문 세로 중앙 배치 · template 2026-12-25.v4
+① 뉴스 카드(등대·벡터) — 제목·불릿·출처·푸터 가운데 정렬 + 본문 세로 중앙 배치 · template 2026-12-25.v6
 ② 오늘의 한 장 — 대표 그린 강조색 #96EC84(대비 규칙: 위에는 짙은 글자 #1F2430 만) · 상단 헤더 바 · 가운데 정렬·세로 중앙
 ③ card_only(기본) 카드 장면 하단 낭독 자막 켜짐(no_subtitle 없음) · photo_mixed 카드·공식 이미지 장면은 기존처럼 끔 · cardnews 도 켜짐
 ④ 눈깜빡 — transition_sec 0.35 + --no-motion 유지 · 조립기 크로스디졸브(xfade) 분기 · 다른 채널은 transition_sec 없음
@@ -85,7 +85,7 @@ _title_y = next((r[2] for r in dr if r[0] == "기초연금 제도 안내"), 0)
 _last = next((r for r in dr if r[0] == "대상: 만 65세 이상"), (0, 0, 0))
 check("① 뉴스 카드 본문 세로 중앙 배치(헤더 190~출처 판 1030 안 · 제목 y 300~360)",
       300 <= _title_y <= 360 and _last[2] + 84 <= 1010, f"title_y={_title_y} last={_last[2]}")
-check("① 뉴스 템플릿 v5 · 가운데 정렬 코드", ev.get("template_version") == "2026-12-25.v5"
+check("① 뉴스 템플릿 v6 · 가운데 정렬 코드", ev.get("template_version") == "2026-12-25.v6"
       and "d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink)" in inspect.getsource(PC.generate_news_infographic))
 
 # ---------------------------------------------------------------- ② 오늘의 한 장 색·대비·헤더
