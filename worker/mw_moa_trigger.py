@@ -2201,6 +2201,15 @@ def _register_new(db, candidate, now, dry, reserved, seen, result):
             result["actions"].append({"type": "register_plan", "key": key, "task_no": task_no})
             reserved.append(task_no)
             return None
+        # 2026-12-26 SH — 뮤즈가 실제로 읽는 소싱 TASK 지시서 본문 맨 위에 「## 0. 최근 반복 탈락 자동 경고」 구간을 붙인다
+        try:
+            if str(candidate.get("kind") or "") in ("restock", "sourcing"):
+                from mw_sourcing_selfheal import task_alert_prefix
+                _prefix = task_alert_prefix(db)
+                if _prefix:
+                    cells[4] = _prefix + "\n\n" + str(cells[4] or "")
+        except Exception as _error:  # noqa: BLE001 — 접두어 실패가 TASK 등록을 막지 않는다
+            log("WARN", f"소싱 지시서 자동 경고 접두어 생략: {type(_error).__name__}: {str(_error)[:120]}")
         block_id = notion_append_row(cells)
         rows2 = notion_list_rows()
         if _duplicate_task_no(rows2, task_no):
