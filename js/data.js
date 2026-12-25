@@ -6,7 +6,7 @@ import { $, state, supabase, kstDayStartIso, shortWhen } from './core.js';
 import { renderStats, renderDayStats, renderOffice } from './office.js?v=1';
 import { renderThreads, renderChat, renderDeliveries } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
-import { renderTraffic } from './traffic.js?v=2';
+import { renderTraffic } from './traffic.js?v=3';
 import { renderDev } from './dev.js?v=2';
 import { isGemMessage } from './gems.js?v=1';
 import { loadIotCommands } from './iot-controls.js?v=4';
