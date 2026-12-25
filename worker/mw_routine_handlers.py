@@ -1995,6 +1995,15 @@ def handle_compile(ctx: dict) -> dict:
                                            slot_key=str(ctx.get("slot_key") or "longform-nyun-daily"))
 
 
+# ================================================================ ⑭ 네이버 블로그 원자료 자동 등록 (2026-12-26 BR)
+def handle_blog_handoff(ctx: dict) -> dict:
+    """blog-raw-0900 — 평일 09:00 노션 📝 블로그 원자료함에 원자료 1건(상태=원자료 대기 · 7:3) 자동 등록.
+    후보 선정·중복 방지·노션 쓰기는 mw_blog_handoff.handoff 가 한다(이 핸들러는 슬롯 문맥만 넘긴다)."""
+    from mw_blog_handoff import handoff
+    return handoff(ctx["db"], now=ctx.get("now"), run_date=str(ctx.get("run_date") or "")[:10],
+                   slot_key=str(ctx.get("slot_key") or "blog-raw-0900"))
+
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -2010,4 +2019,5 @@ HANDLERS = {
     "mini_night": handle_mini_night,
     "cabinet_check": handle_cabinet_check,
     "compile": handle_compile,
+    "blog_handoff": handle_blog_handoff,
 }
