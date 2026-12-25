@@ -54,8 +54,6 @@ def _row_uploaded():
 
 
 HUB_OK = {SLUG: {"slug": SLUG, "channel": "comma", "active": True, "updated_at": "2026-12-25 07:00:00+00"}}
-INPOCK = {"link.coupang.com/a/jKNkwcK1me"}
-INPOCK_AT = "2026-12-24 21:33:18.108628+00"
 SNS_POSTED = [{"id": "sns-1", "platform": "threads", "status": "posted", "topic": "쉼표 · 패들",
                "posted_url": "https://www.threads.com/@comma.seat/post/abc", "created_at": "2026-12-24 21:30:00+00",
                "evidence": {"video_id": "B6jBVO6RQOw", "post": {"at": "2026-12-25T07:02:00+09:00"}}}]
@@ -68,9 +66,9 @@ SNS_SKIPPED = [{"id": "sns-2", "platform": "threads", "status": "skipped", "topi
 def test_stage_records():
     from datetime import datetime
     now = datetime(2026, 12, 25, 8, 0, 0, tzinfo=T.KST)
-    recs = T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED, now=now)
+    recs = T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED, now=now)
     by = {(r["stage"], r["platform"]): r for r in recs}
-    ok = (len(recs) == 7 and by[("affiliate_link", "")]["ok"] is True
+    ok = (len(recs) == 6 and by[("affiliate_link", "")]["ok"] is True
           and by[("affiliate_link", "")]["evidence_url"] == "https://link.coupang.com/a/jKNkwcK1me"
           and by[("affiliate_link", "")]["evidence_id"] == "coupang"
           and by[("youtube_upload", "")]["ok"] is True and by[("youtube_upload", "")]["evidence_id"] == "B6jBVO6RQOw"
@@ -80,43 +78,42 @@ def test_stage_records():
           and by[("pinned_comment", "")]["ok"] is True and by[("pinned_comment", "")]["evidence_id"] == "Ugx_o0abYwuhhBbckCd4AaABAg"
           and by[("hub_register", "")]["ok"] is True and by[("hub_register", "")]["evidence_id"] == SLUG
           and by[("hub_register", "")]["evidence_url"] == "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma&p=" + SLUG
-          and by[("inpock", "")]["ok"] is True and by[("inpock", "")]["evidence_id"] == "link.coupang.com/a/jKNkwcK1me"
           and by[("sns", "threads")]["ok"] is True
           and by[("sns", "threads")]["evidence_url"] == "https://www.threads.com/@comma.seat/post/abc"
           and by[("sns", "threads")]["evidence_at"] == "2026-12-25T07:02:00+09:00")
-    check("stage_records: 실제 업로드 행 — 7단계 전부 O(제휴 링크·업로드·예약 공개·고정댓글·허브·인포크·SNS) + 증거 URL·ID·시각",
+    check("stage_records: 실제 업로드 행 — 6단계 전부 O(제휴 링크·업로드·예약 공개·고정댓글·허브·SNS) + 증거 URL·ID·시각",
           ok, " | ".join(f"{r['stage']}={r['ok']}" for r in recs))
 
     # SNS 가 skipped(대표 06:29 실측: skipped_ai_review) → X + 사유·decision
-    r2 = T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_SKIPPED, now=now)
+    r2 = T.stage_records(_row_uploaded(), HUB_OK, SNS_SKIPPED, now=now)
     sns2 = [r for r in r2 if r["stage"] == "sns"][0]
     check("stage_records: SNS skipped → ok False · decision·사유 기록 · posted_url 없음",
           sns2["ok"] is False and sns2["detail"]["decision"] == "skipped_ai_review" and sns2["evidence_url"] == ""
           and "구매 유도" in " ".join(sns2["detail"]["issues"]), json.dumps(sns2["detail"], ensure_ascii=False)[:120])
 
-    # 미업로드(폐기) 행 — 업로드·예약·고정댓글 X, 허브 없음 X, 인포크 없음 X
+    # 미업로드(폐기) 행 — 업로드·예약·고정댓글 X, 허브 없음 X, SNS 없음 X
     row0 = {"id": "a38f8541-6c2c-44a9-bd1b-1da93fd1759c", "channel": "commafinds", "title": "25,600원 카본 플레이트 러닝화",
             "upload_status": "", "upload_video_id": "", "upload_url": "", "uploaded_at": "",
             "meta": {"link": "https://ko.aliexpress.com/item/1005013807975609.html",
                      "cabinet": {"page_id": "43f670c1-3c75-8128-ba46-f038b23541ad"}}}
-    r3 = T.stage_records(row0, {}, set(), "", [])
+    r3 = T.stage_records(row0, {}, [])
     by3 = {r["stage"]: r for r in r3}
     row_mix = _row_uploaded(); row_mix["meta"]["link"] = "https://s.click.aliexpress.com/e/_c38qOY8t"   # 국내 채널에 알리 링크
-    mix = {r["stage"]: r for r in T.stage_records(row_mix, HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED, now=now)}
+    mix = {r["stage"]: r for r in T.stage_records(row_mix, HUB_OK, SNS_POSTED, now=now)}
     row_cf = _row_uploaded(); row_cf["channel"] = "commafinds"; row_cf["meta"]["link"] = "https://s.click.aliexpress.com/e/_c38qOY8t"
-    cf = {r["stage"]: r for r in T.stage_records(row_cf, HUB_OK, set(), INPOCK_AT, SNS_POSTED, now=now)}
+    cf = {r["stage"]: r for r in T.stage_records(row_cf, HUB_OK, SNS_POSTED, now=now)}
     check("stage_records v1.1: 제휴 링크는 채널-몰 짝까지 — comma+알리 링크 → X(채널-몰 짝 불일치) · commafinds+s.click → O",
           mix["affiliate_link"]["ok"] is False and "채널-몰 짝 불일치" in mix["affiliate_link"]["detail"]["note"]
           and cf["affiliate_link"]["ok"] is True, f"{mix['affiliate_link']['ok']}/{mix['affiliate_link']['detail']['note'][:40]}")
-    check("stage_records: 미업로드(폐기) 행 — 제휴 링크 X(추적 링크 아님) · 업로드·예약·고정댓글·허브·인포크·SNS 모두 X + 사유",
+    check("stage_records: 미업로드(폐기) 행 — 제휴 링크 X(추적 링크 아님) · 업로드·예약·고정댓글·허브·SNS 모두 X + 사유",
           by3["affiliate_link"]["ok"] is False and by3["youtube_upload"]["ok"] is False
           and by3["schedule_publish"]["ok"] is False and by3["pinned_comment"]["ok"] is False
-          and by3["hub_register"]["ok"] is False and by3["inpock"]["ok"] is False and by3["sns"]["ok"] is False
+          and by3["hub_register"]["ok"] is False and by3["sns"]["ok"] is False
           and "제휴 추적 링크 아님" in by3["affiliate_link"]["detail"]["note"]
           and "SNS 게시 기록 없음" in by3["sns"]["detail"]["note"])
 
     # 예약 공개 시각이 아직 안 지났으면 due_passed False (O 는 유지)
-    early = T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED,
+    early = T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED,
                             now=datetime(2026, 12, 25, 6, 30, 0, tzinfo=T.KST))
     sp = [r for r in early if r["stage"] == "schedule_publish"][0]
     check("stage_records: 예약 공개 시각 전이면 due_passed=False (O 는 유지)", sp["ok"] is True and sp["detail"]["due_passed"] is False)
@@ -131,7 +128,7 @@ def test_hub_cross_match():
             "affiliate_url": "https://link.coupang.com/a/jKNkwcK1me", "updated_at": "2026-12-25 06:44:45+00"}
     url_map = {"comma": {"link.coupang.com/a/jKNkwcK1me": crnk}}
 
-    h = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, INPOCK, INPOCK_AT, SNS_POSTED,
+    h = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, SNS_POSTED,
                                                 now=now, hub_url_map=url_map)}["hub_register"]
     check("허브 교차 매칭(PH): slug(cab-…)가 없어도 같은 채널·같은 제휴 링크(정규화)로 맞춘다 → ok True · evidence_id=실제 허브 slug · 근거 URL ?p=comma-crnk-pickleball · matched_by=link",
           h["ok"] is True and h["evidence_id"] == "comma-crnk-pickleball"
@@ -140,33 +137,33 @@ def test_hub_cross_match():
           and h["detail"]["cabinet_slug"] == SLUG and h["detail"]["note"] == "",
           json.dumps({k: h[k] for k in ("ok", "evidence_id", "evidence_url", "detail")}, ensure_ascii=False)[:160])
 
-    h2 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), HUB_OK, INPOCK, INPOCK_AT, SNS_POSTED,
+    h2 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), HUB_OK, SNS_POSTED,
                                                  now=now, hub_url_map=url_map)}["hub_register"]
     check("허브 교차 매칭(PH): slug 로 먼저 맞으면 slug 우선(matched_by=slug · evidence_id=cab-… · 같은 채널 링크 색인 무시)",
           h2["ok"] is True and h2["evidence_id"] == SLUG and h2["detail"]["matched_by"] == "slug", str(h2["detail"])[:120])
 
     dead = dict(crnk, slug="comma-old", active=False)
-    h3 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, INPOCK, INPOCK_AT, SNS_POSTED,
+    h3 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, SNS_POSTED,
                                                  now=now, hub_url_map={"comma": {"link.coupang.com/a/jKNkwcK1me": dead}})}["hub_register"]
     check("허브 교차 매칭(PH): 같은 링크라도 active=False(내려간 행)면 ok False · 근거 URL 빈 값 · 증거 ID 는 그 행 slug",
           h3["ok"] is False and h3["evidence_url"] == "" and h3["evidence_id"] == "comma-old" and h3["evidence_at"] == "",
           json.dumps({k: h3[k] for k in ("ok", "evidence_id", "evidence_url")}, ensure_ascii=False))
 
-    h4 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, INPOCK, INPOCK_AT, SNS_POSTED,
+    h4 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {}, SNS_POSTED,
                                                  now=now, hub_url_map={"commafinds": {"link.coupang.com/a/jKNkwcK1me": crnk}})}["hub_register"]
     check("허브 교차 매칭(PH): 같은 링크라도 다른 채널 색인이면 맞추지 않는다 → ok False(허브 미등록)",
           h4["ok"] is False and "허브 미등록" in h4["detail"]["note"], str(h4["detail"])[:120])
 
     row_orig = _row_uploaded()
     row_orig["meta"]["link"] = "https://www.coupang.com/vp/products/1"
-    h5 = {x["stage"]: x for x in T.stage_records(row_orig, {}, INPOCK, INPOCK_AT, SNS_POSTED,
+    h5 = {x["stage"]: x for x in T.stage_records(row_orig, {}, SNS_POSTED,
                                                  now=now, hub_url_map={"comma": {"www.coupang.com/vp/products/1": crnk}})}["hub_register"]
     check("허브 교차 매칭(PH): 제휴 추적 링크가 아닌 원본 링크는 링크로 맞추지 않는다 → ok False",
           h5["ok"] is False and h5["detail"]["matched_by"] == "", str(h5["detail"])[:120])
 
     nocab = _row_uploaded()
     nocab["meta"].pop("cabinet", None)
-    h6 = {x["stage"]: x for x in T.stage_records(nocab, {}, INPOCK, INPOCK_AT, SNS_POSTED,
+    h6 = {x["stage"]: x for x in T.stage_records(nocab, {}, SNS_POSTED,
                                                  now=now, hub_url_map=url_map)}["hub_register"]
     check("허브 교차 매칭(PH): 캐비넷 상품이 아닌 행(slug 없음)은 링크로 맞추지 않는다 → ok False · matched_by '' · 캐비넷 상품 아님",
           h6["ok"] is False and h6["detail"]["matched_by"] == "" and h6["detail"]["note"] == "캐비넷 상품 아님"
@@ -174,7 +171,7 @@ def test_hub_cross_match():
 
     # v1.1(뮤즈 TASK-214 필수 보완 1): 비활성 slug 행이 활성 링크 행을 가리지 않는다
     dead_slug = {"slug": SLUG, "channel": "comma", "active": False, "affiliate_url": "", "updated_at": "2026-12-20 00:00:00+00"}
-    h7 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {SLUG: dead_slug}, INPOCK, INPOCK_AT, SNS_POSTED,
+    h7 = {x["stage"]: x for x in T.stage_records(_row_uploaded(), {SLUG: dead_slug}, SNS_POSTED,
                                                  now=now, hub_url_map=url_map)}["hub_register"]
     check("허브 교차 매칭 v1.1(뮤즈 TASK-214): 캐비넷 slug 행이 내려갔어도(active=false) 같은 링크의 활성 행이 있으면 그 행으로 완료(ok True · matched_by=link · evidence_id=comma-crnk-pickleball)",
           h7["ok"] is True and h7["evidence_id"] == "comma-crnk-pickleball" and h7["detail"]["matched_by"] == "link"
@@ -202,12 +199,12 @@ def test_hub_cross_match():
            "upload_url": "https://www.youtube.com/shorts/B6jBVO6RQOw", "uploaded_at": "2026-12-24 21:29:39.457367+00",
            "meta": {"link": "https://link.coupang.com/a/jKNkwcK1me",
                     "cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c"}}}
-    db = DBR({"reviews": [rev], "hubs": [crnk], "inpock": [], "sns": []})
+    db = DBR({"reviews": [rev], "hubs": [crnk], "sns": []})
     T.reconcile(db)
     rd_sql = db.sqls[0] if db.sqls else ""
     wr_sql = db.sqls[1] if len(db.sqls) > 1 else ""
     i = wr_sql.find('"stage": "hub_register"')
-    j = wr_sql.find('"stage": "inpock"', i) if i >= 0 else -1
+    j = wr_sql.find('"stage": "sns"', i) if i >= 0 else -1
     hub_chunk = wr_sql[i:j] if (i >= 0 and j > i) else (wr_sql[i:i + 400] if i >= 0 else "")
     check("reconcile PH: 허브 읽기에 affiliate_url 포함 · active 우선 정렬 · 링크가 같은 기존 행이 있으면 hub_register ok true(evidence comma-crnk-pickleball · 허브 미등록 아님)",
           "affiliate_url" in rd_sql and "json_agg(row_to_json(p) order by p.active desc, p.updated_at desc nulls last, p.slug)" in rd_sql
@@ -219,13 +216,11 @@ def test_helpers():
     ok = (T._iso_norm("2026-12-24 21:29:39.4+00") == "2026-12-24T21:29:39.4+00:00"
           and T._iso_norm("2026-12-25T06:59:32.047029+09:00") == "2026-12-25T06:59:32.047029+09:00"
           and T._iso_norm("") == ""
-          and T._link_key("https://link.coupang.com/a/jKNkwcK1me?x=1") == "link.coupang.com/a/jKNkwcK1me"
-          and T._link_key("https://s.click.aliexpress.com/e/_c38qOY8t") == "s.click.aliexpress.com/e/_c38qOY8t"
           and T._is_tracking_link("https://link.coupang.com/a/x") is True
           and T._is_tracking_link("https://www.coupang.com/vp/products/1") is False
           and T.hub_slug_of({"hub": {"slug": "cab-x"}}) == "cab-x"
           and T.hub_slug_of({"cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c"}}) == SLUG)
-    check("도우미: 시각 정규화 · 인포크 링크 키 · 제휴 추적 링크 판별 · 허브 slug(meta.hub 우선, 없으면 캐비넷 page_id)", ok)
+    check("도우미: 시각 정규화 · 제휴 추적 링크 판별 · 허브 slug(meta.hub 우선, 없으면 캐비넷 page_id) · 인포크 링크 키(_link_key) 제거", ok and not hasattr(T, "_link_key"))
 
 
 def test_record_and_sync():
@@ -356,7 +351,7 @@ def test_record_and_sync():
 def test_tick_and_wiring():
     T._LAST_TICK["at"] = 0.0
     calls = []
-    with patch.object(T, "reconcile", lambda db, **k: (calls.append("reconcile") or {"rows": 1, "records": 7})), \
+    with patch.object(T, "reconcile", lambda db, **k: (calls.append("reconcile") or {"rows": 1, "records": 6})), \
          patch.object(T, "sync_notion", lambda db, **k: (calls.append("notion") or {"synced": 0})):
         a = T.tick(object(), now=1000.0)
         b = T.tick(object(), now=1001.0)
@@ -374,18 +369,31 @@ def test_tick_and_wiring():
     ok_sql = (p.is_file() and "create table if not exists public.pipeline_tracking" in sql
               and "unique (mp4_review_id, stage, platform)" in sql
               and all(s in sql for s in ("affiliate_link", "youtube_upload", "schedule_publish", "pinned_comment",
-                                          "hub_register", "inpock", "sns"))
+                                          "hub_register", "sns"))
               and "enable row level security" in sql and "service_role" in sql and "되돌리기" in sql)
-    check("SQL 카드(별도): pipeline_tracking 테이블 · 7단계 CHECK · (mp4_review_id, stage, platform) unique · RLS · 되돌리기", ok_sql)
+    check("초기 SQL(이력 2026-12-25_0730): pipeline_tracking 테이블 · (mp4_review_id, stage, platform) unique · RLS · 되돌리기", ok_sql)
+
+    q = ROOT / "sql" / "2026-12-25_1800_inpock_removal.sql"
+    qsql = q.read_text(encoding="utf-8") if q.is_file() else ""
+    ok_ip = (q.is_file()
+             and "delete from public.pipeline_tracking where stage = 'inpock'" in qsql
+             and "drop constraint if exists pipeline_tracking_stage_check" in qsql
+             and "check (stage in ('affiliate_link','youtube_upload','schedule_publish','pinned_comment','hub_register','sns'))" in qsql
+             and "update public.schedule_plan set enabled = false" in qsql and "where slot_key = 'partner-2045'" in qsql
+             and "create or replace function public.get_channel_counts()" in qsql
+             and "affiliate_platform = 'coupang'" in qsql and "affiliate_platform = 'aliexpress'" in qsql
+             and "drop column if exists inpock_compatible" in qsql and "되돌리기" in qsql)
+    check("SQL 카드(신규 IP): 인포크 제거 — inpock 행 삭제 · CHECK 6단계 · partner-2045 비활성 · get_channel_counts() 자체 허브 집계 · inpock_compatible 컬럼 삭제 · 되돌리기", ok_ip)
 
     reconcile_src = inspect.getsource(T.reconcile)
-    check("reconcile: 실측 결과 행(mp4_reviews · commerce_products · channel_counts · sns_logs)을 다시 읽어 O/X 를 만든다",
-          all(x in reconcile_src for x in ("public.mp4_reviews", "public.commerce_products", "public.channel_counts",
-                                            "public.sns_logs", "stage_records(")))
+    check("reconcile: 실측 결과 행(mp4_reviews · commerce_products · sns_logs)을 다시 읽어 O/X 를 만든다 — channel_counts·inpock 잔존 0",
+          all(x in reconcile_src for x in ("public.mp4_reviews", "public.commerce_products",
+                                            "public.sns_logs", "stage_records("))
+          and "channel_counts" not in reconcile_src and "inpock" not in reconcile_src)
 
 
 def test_batch_429_guard():
-    """2026-12-25 PTR — HTTP 429 긴급 소패치: 틱당 쿼리 수(140건 upsert → 1쿼리 · 새 행은 만든 직후 표시 · PATCH 행은 루프 끝 1쿼리)."""
+    """2026-12-25 PTR — HTTP 429 긴급 소패치: 틱당 쿼리 수(140건 → 120건 upsert 1쿼리 · 새 행은 만든 직후 표시 · PATCH 행은 루프 끝 1쿼리)."""
     class DBB:
         def __init__(self, out=None):
             self.sqls, self.out = [], out
@@ -404,13 +412,13 @@ def test_batch_429_guard():
         row = {"id": rid, "channel": "comma", "title": "상품 %d" % i, "upload_video_id": "VID%02d" % i,
                "upload_url": "https://www.youtube.com/shorts/VID%02d" % i, "upload_status": "uploaded",
                "uploaded_at": "2026-12-24 21:29:39.457367+00", "meta": {}}
-        for rec in T.stage_records(row, {}, set(), "", []):
+        for rec in T.stage_records(row, {}, []):
             records.append(T._stage_row(rid, row, rec))
     db = DBB()
     n = T._upsert_records(db, records)
     sql = db.sqls[0] if db.sqls else ""
-    check("PTR 일괄 upsert: 140건(20편×7단계) → 쿼리 1회 · jsonb_to_recordset 1개 · 140레코드 전부 payload",
-          len(db.sqls) == 1 and n == 1 and "jsonb_to_recordset(" in sql and sql.count('"mp4_review_id":') == 140
+    check("PTR 일괄 upsert: 120건(20편×6단계) → 쿼리 1회 · jsonb_to_recordset 1개 · 120레코드 전부 payload",
+          len(db.sqls) == 1 and n == 1 and "jsonb_to_recordset(" in sql and sql.count('"mp4_review_id":') == 120
           and "on conflict (mp4_review_id, stage, platform) do update" in sql,
           "%d쿼리 · %d건" % (len(db.sqls), sql.count('"mp4_review_id":')))
 
@@ -426,16 +434,17 @@ def test_batch_429_guard():
            "upload_url": "https://www.youtube.com/shorts/B6jBVO6RQOw", "uploaded_at": "2026-12-24 21:29:39.457367+00",
            "meta": {"link": "https://link.coupang.com/a/jKNkwcK1me",
                     "cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c"}}}
-    ev = {"reviews": [rev], "hubs": [], "inpock": [], "sns": []}
+    ev = {"reviews": [rev], "hubs": [], "sns": []}
     db3 = DBB(out=ev)
     res = T.reconcile(db3)
     read_sql = db3.sqls[0] if db3.sqls else ""
     write_sql = db3.sqls[1] if len(db3.sqls) > 1 else ""
-    check("reconcile PTR: 실측 4종 1쿼리 읽기(json_build_object — mp4_reviews·commerce_products·channel_counts·sns_logs) + 일괄 upsert 1쿼리 = 총 2쿼리 · records=실제 변경 수(기존 뜻)",
+    check("reconcile PTR: 실측 3종 1쿼리 읽기(json_build_object — mp4_reviews·commerce_products·sns_logs · channel_counts 없음) + 일괄 upsert 1쿼리 = 총 2쿼리 · records=실제 변경 수(기존 뜻)",
           len(db3.sqls) == 2 and all(x in read_sql for x in ("public.mp4_reviews", "public.commerce_products",
-                                                            "public.channel_counts", "public.sns_logs"))
+                                                            "public.sns_logs"))
+          and "channel_counts" not in read_sql and "inpock" not in read_sql
           and "json_build_object(" in read_sql and "insert into public.pipeline_tracking" in write_sql
-          and res == {"rows": 1, "records": 1, "attempted": 7}, "%d쿼리 %s" % (len(db3.sqls), res))
+          and res == {"rows": 1, "records": 1, "attempted": 6}, "%d쿼리 %s" % (len(db3.sqls), res))
 
     calls = []
 
