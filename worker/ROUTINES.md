@@ -9,7 +9,7 @@
 |---|---|
 | `worker/mw_routines.py` | 공통 루틴 러너. `messenger_worker.py` 가 스레드로 시작(`start_loop(db)`), 20초 주기 |
 | `worker/mw_routine_handlers.py` | 루틴별 작은 핸들러 8개 (`HANDLERS` 등록표) |
-| `scripts/sync_partner_counts.py` | 인포크 제휴 상품 수 → `public.channel_counts` |
+| `scripts/sync_partner_counts.py` | SNS 누적 게시 수(인자) → `public.channel_counts` (2026-12-25 IP — 등록 상품 수는 자체 허브 commerce_products 자동 집계) |
 | `sql/2026-12-18_1900_schedule_routines.sql` | `schedule_plan` · `schedule_runs` · `get_schedule_week` · `push_schedule_run` + 시드 |
 
 ## 스케줄 레지스트리 (Supabase)
@@ -41,7 +41,7 @@
 | news-0900/1300/1800 | 09:00·13:00·18:00 | `news` | Google News RSS → 키워드 필터·중복 제거 → 마크 뉴스 판독(JSON 선택) → 뮤즈 뉴스 자료 인계(`[MUSE_NEWS]`, `NEWS_HANDOFF_ENABLED=1`) · 긴급 시 메신저 알림 (전환기 옛 키 news-0915/2015 도 창 호환) |
 | scout-1430 | 14:30 화·목·토 | `scout` | 키워드군 YouTube 검색(14일) → 상위 1~2편 Gemini 요약 → `workspace/mark-scout/scout-YYYY-MM-DD.md` |
 | traffic-1930 | 19:30 | `traffic_ideas` | `public.tasks` 에 모아 '[일일 트래픽 개선안]' 지시 등록 → 폴러 조사 보고 → 완료 대기 |
-| partner-2045 | 20:45 | `partner` | `scripts/sync_partner_counts.py` 실행 |
+| partner-2045 | 20:45 | `partner` | (2026-12-25 IP) 인포크 폐기로 비활성(enabled=false) · 부르면 skipped 반환 |
 | report-2055 | 20:55 | `traffic_report` | 오늘 스냅샷 첫/마지막 비교 + channel_counts 집계 → `routines/traffic-report-YYYY-MM-DD.json` |
 | shop23-produce-1030 | 10:30 매일 | `shop23` | 등대·벡터 상품 쇼츠 — `[쇼핑쇼츠] <채널명> — <주제>` pending 1건 → A1 제작(제작회의·마크 검수) → `mp4_reviews` pending(대표 승인) → 승인 뒤 `mw_upload` 가 23:00 빈 슬롯(`publish-2300-shop`, 하루 1편 · `next_shop23_publish_at`)에 publishAt 예약 |
 
@@ -54,7 +54,7 @@
 ## 서버에서 못 하는 부분 (수동/피클 몫 — `evidence.manual`)
 
 - YouTube Studio 비공개 전환 · 노션 관리대장/TASK-012/TASK-039 갱신(노션 토큰 없음)
-- 쿠팡 파트너스·알리 어필리에이트·인포크 관리자 로그인 수치(클릭·수익)
+- 쿠팡 파트너스·알리 어필리에이트 관리자 로그인 수치(클릭·수익)
 - 고정댓글 게시(대표 승인 필요)
 
 ## 수동 점검
