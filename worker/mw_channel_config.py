@@ -561,8 +561,11 @@ NEWS_TARGET_FILTER = {
 }
 
 # 뉴스 후보 트래픽 합격선(기본값 — 실운영 분포로 보정 가능)
+# 2026-12-25 NR — 뉴스 3채널 트래픽은 뉴스 RSS 언급수 단일 기준(alt_news_mentions 3→1).
+#   YouTube 조회수(min_views·days_within·min_comments·min_sub_ratio)는 뉴스 채널 판정에 쓰지 않는다(키는 호환용으로 남김).
 TOPIC_TRAFFIC = {
-    "vector": {"days_within": 3, "min_views": 1000, "min_comments": 5, "min_sub_ratio": 0.5, "alt_news_mentions": 3},
+    "vector": {"days_within": 3, "min_views": 1000, "min_comments": 5, "min_sub_ratio": 0.5, "alt_news_mentions": 1},
+    "gakkeum": {"alt_news_mentions": 1},
     "lighthouse": {"days_within": 7, "official_required": True},
 }
 
