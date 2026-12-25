@@ -3,7 +3,7 @@
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
-import { refreshAll } from './data.js?v=66';
+import { refreshAll } from './data.js?v=67';
 import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js';
 
 
@@ -20,13 +20,11 @@ export function renderTraffic() {
   if (!payload) {
     const headEl = $("tr-headmeta");
     if (headEl) headEl.textContent = "";
-    for (const [id, v] of [["tr-views", "-"], ["tr-inpock", "-"], ["tr-coupang", "-"], ["tr-ali", "-"]]) $(id).textContent = v;
+    for (const [id, v] of [["tr-views", "-"], ["tr-coupang", "-"], ["tr-ali", "-"]]) $(id).textContent = v;
     $("tr-views-sub").textContent = "-";
-    $("tr-inpock-sub").textContent = "-";
     $("tr-coupang-sub").textContent = "-";
     $("tr-ali-sub").textContent = "-";
     $("tr-views-delta")?.replaceChildren();
-    $("tr-inpock-delta")?.replaceChildren();
     $("tr-coupang-delta")?.replaceChildren();
     $("tr-ali-delta")?.replaceChildren();
     const noBase = $("tr-baseline");
@@ -76,17 +74,14 @@ export function renderTraffic() {
   }
 
   const partners = payload.partners || {};
-  const ip = partners.inpock || {};
   const cp = partners.coupang || {};
   const al = partners.aliexpress || {};
-  $("tr-inpock").textContent = `${num(ip.total).toLocaleString("ko-KR")}회`;
-  $("tr-inpock-sub").textContent = `클릭 ${num(ip.clicks)}`;
   $("tr-coupang").textContent = `${num(cp.revenue_krw).toLocaleString("ko-KR")}원`;
   $("tr-coupang-sub").textContent = `클릭 ${num(cp.clicks)}`;
   $("tr-ali").textContent = `$${num(al.est_usd).toFixed(2)}`;
   $("tr-ali-sub").textContent = `외부클릭 ${num(al.external_clicks)}${al.note ? ` · ${al.note}` : ""}`;
 
-  // 제휴 3카드도 위 '채널 조회 합계'와 같은 방법으로 증감을 붙인다.
+  // 제휴 2카드도 위 '채널 조회 합계'와 같은 방법으로 증감을 붙인다.
   // 기준은 같은 비교 스냅샷(전일 같은 시간대 → 없으면 직전)이고, 보조 지표(클릭·수익)는 실제로 움직였을 때만 덧붙인다.
   const prevPartners = base ? (base.row.payload?.partners || null) : null;
   const signed = (n, unit = "") => `${n > 0 ? "+" : n < 0 ? "-" : ""}${Math.abs(n).toLocaleString("ko-KR")}${unit}`;
@@ -108,10 +103,6 @@ export function renderTraffic() {
     el.replaceChildren(chip);
   };
 
-  // 인포크 — 방문 수 증감 + 클릭 수 변동
-  paintPartner("tr-inpock-delta", ip, prevPartners?.inpock, "total", [
-    prevPartners?.inpock && subNote("클릭", ip.clicks, prevPartners.inpock.clicks, (d) => signed(d))
-  ]);
   // 쿠팡 파트너스 — 클릭 수 증감 + 수익 변동(0원이 아닐 때만)
   paintPartner("tr-coupang-delta", cp, prevPartners?.coupang, "clicks", [
     prevPartners?.coupang && (num(cp.revenue_krw) || num(prevPartners.coupang.revenue_krw))
