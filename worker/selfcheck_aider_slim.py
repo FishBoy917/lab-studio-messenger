@@ -49,12 +49,15 @@ ui = R.aider_slim_plan(repo, ["index.html", "worker/a.py", "worker/b.py", "js/ma
 ck(ui["ok"] and ui["editable"] == ["index.html"] and ui["read"] == ["js/main.js", "js/core.js"])
 py = R.aider_slim_plan(repo, ["worker/a.py", "index.html", "worker/nope.py", "worker/b.py", "js/main.js"], "worker/a.py 지시", files)
 ck(py["ok"] and py["read"] == ["worker/b.py"])  # 비-UI: UI 입구·없는 파일은 참조에서 빠진다
-(repo / "worker/big.py").write_text("가" * 66500, encoding="utf-8")  # 199,500 bytes — 합계 상한 초과 참조는 건너뛴다
+(repo / "worker/big.py").write_text("가" * 116334, encoding="utf-8")  # 349,002 bytes — a.py(1,000) 와 합치면 350,000 상한 초과 → 참조는 건너뛴다
 bp = R.aider_slim_plan(repo, ["worker/a.py", "worker/big.py", "worker/b.py"], "", files)
 ck(bp["ok"] and bp["read"] == ["worker/b.py"] and bp["bytes"] < R.AIDER_SLIM_CONTEXT_BYTES)
-(repo / "worker/huge.py").write_text("가" * 66667, encoding="utf-8")  # 200,001 bytes — bytes 기준으로 건너뛴다
+(repo / "worker/huge.py").write_text("가" * 116667, encoding="utf-8")  # 350,001 bytes — bytes 기준으로 건너뛴다
 hg = R.aider_slim_plan(repo, ["worker/huge.py"], "", files)
 ck(hg["ok"] is False and "컨텍스트 과다" in hg["note"])
+(repo / "worker/prod.py").write_text("가" * 68300, encoding="utf-8")  # 204,900 bytes — 200KB 넘는 운영 파일(mw_a1_producer 204,809 bytes)도 350,000 상한 안이면 통과
+pg = R.aider_slim_plan(repo, ["worker/prod.py"], "", files)
+ck(pg["ok"] and pg["read"] == [] and pg["bytes"] == 204900)
 nf = R.aider_slim_plan(repo, ["worker/new.py", "worker/nope.py"], "", files + ["worker/new.py"])
 ck(nf["ok"] and nf["bytes"] == 0 and nf["read"] == [])  # 신규 파일 대상(없음)은 0 bytes 로 통과
 
