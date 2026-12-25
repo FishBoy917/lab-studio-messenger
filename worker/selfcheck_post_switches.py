@@ -349,14 +349,26 @@ try:
     check("mp4-review.js: 15초 갱신·새로고침에도 스위치 다시 읽기",
           "loadSnsReview(true);\n    loadSwitches(true);\n  }, 15000);" in mp4
           and "loadSnsReview(); loadSwitches(true); });" in mp4)
-    check("styles.css: 3D 스위치 스타일(.mp4-sw · on/off · active · disabled · dark)",
+    check("styles.css: 딸깍 토글 스위치 스타일(.mp4-sw · on/off · active · disabled · dark)",
           all(x in css for x in (".mp4-sw {", ".mp4-sw.on {", ".mp4-sw:active:not(:disabled)",
                                  ".mp4-sw:disabled {", '[data-theme="dark"] .mp4-sw.on')))
-    check("캐시 버프: styles 19 · main 76 · tabs 19 · mp4-review 17",
-          "css/styles.css?v=19" in idx and "./js/main.js?v=76" in idx
-          and "from './mp4-review.js?v=17'" in tabs
-          and "import { setTab } from './tabs.js?v=19';" in rd("js/auth.js")
-          and "from'./tabs.js?v=19'" in rd("js/notify.js"))
+    check("mp4-review.js: 딸깍 토글 — 짧은 상태(켜짐/꺼짐)·상세는 title·aria-label·대문 카드 잔존 0",
+          '<span class="mp4-sw-track" aria-hidden="true"><i></i></span>' in mp4
+          and " title=\"' + esc(d.label + ' — ' + hint) + '\" aria-label=\"' + esc(d.label + ' — ' + hint) + '\"" in mp4
+          and "mp4-sw-h" not in mp4)
+    check("mp4-review.js: esc() 가 큰따옴표·작은따옴표까지 이스케이프(속성 안전)",
+          "replace(/\"/g, '&quot;')" in mp4.split('function esc(s) {', 1)[1][:260]
+          and "replace(/'/g, '&#39;')" in mp4.split('function esc(s) {', 1)[1][:260])
+    check("styles.css: 딸깍 토글 pill(.mp4-sw-track 42×24 · 흰 노브 i · on 초록 · OFF 회색 · 터치영역/감속)",
+          ".mp4-sw .mp4-sw-track {" in css and ".mp4-sw .mp4-sw-track i {" in css
+          and ".mp4-sw.on .mp4-sw-track {" in css and ".mp4-sw.on .mp4-sw-track i {" in css
+          and "width: 42px; height: 24px;" in css
+          and ".mp4-sw::before {" in css and "prefers-reduced-motion: reduce" in css)
+    check("캐시 버프: styles 20 · main 77 · tabs 20 · mp4-review 18",
+          "css/styles.css?v=20" in idx and "./js/main.js?v=77" in idx
+          and "from './mp4-review.js?v=18'" in tabs
+          and "import { setTab } from './tabs.js?v=20';" in rd("js/auth.js")
+          and "from'./tabs.js?v=20'" in rd("js/notify.js"))
 
 except Exception as exc:  # noqa: BLE001
     check("run", False, f"{type(exc).__name__}: {exc}")
