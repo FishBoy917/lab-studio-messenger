@@ -215,6 +215,9 @@ try:
                 return {"ok": True, "status": 200, "json": {"id": f"i{calls['n']}"}, "error": ""}
             if data.get("media_type") == "CAROUSEL":
                 return {"ok": True, "status": 200, "json": {"id": "p1"}, "error": ""}
+        if method == "GET" and re.match(r".*/i[1-7]$", url):
+            calls["child"] = calls.get("child", 0) + 1
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
         if method == "GET" and url.endswith("/p1"):
             calls["st"] += 1
             return {"ok": True, "status": 200,
@@ -237,6 +240,11 @@ try:
     ck(par["data"].get("children") == "i1,i2,i3,i4,i5,i6,i7" and par["data"].get("text") == "캡션",
        "threads 캐러셀 children·text")
     ck(calls["st"] == 2, "threads 캐러셀 준비 상태 2회 확인")
+    # 2026-12-25 CA — 자식 7장 준비(FINISHED) 확인 뒤에 부모(CAROUSEL)를 만든다
+    kid_idx = [i for i, c in enumerate(fh.calls) if c["method"] == "GET" and re.match(r".*/i[1-7]$", c["url"])]
+    car_idx = [i for i, c in enumerate(fh.calls) if c["data"].get("media_type") == "CAROUSEL"][0]
+    ck(calls.get("child") == 7 and len(kid_idx) == 7 and max(kid_idx) < car_idx,
+       "threads 캐러셀 자식 7장 준비(FINISHED) 확인 뒤 부모 생성")
     r = M.publish_threads_carousel("comma", "x", IMGS[:1])
     ck(r.get("ok") is False and "carousel_count" in str(r.get("error")), "threads 캐러셀 1장 거부")
     r = M.publish_threads_carousel("comma", "x", IMGS * 3)
@@ -263,6 +271,8 @@ try:
     def h_unknown(i, m, u, p, d):
         if m == "POST" and u.endswith("/threads") and d.get("media_type") == "IMAGE":
             return {"ok": True, "status": 200, "json": {"id": "ii"}, "error": ""}
+        if m == "GET" and u.endswith("/ii"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
         if m == "POST" and u.endswith("/threads") and d.get("media_type") == "CAROUSEL":
             return {"ok": True, "status": 200, "json": {"id": "p2"}, "error": ""}
         if m == "GET" and u.endswith("/p2"):
@@ -276,6 +286,8 @@ try:
     def h_error(i, m, u, p, d):
         if m == "POST" and u.endswith("/threads") and d.get("media_type") == "IMAGE":
             return {"ok": True, "status": 200, "json": {"id": "ii"}, "error": ""}
+        if m == "GET" and u.endswith("/ii"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
         if m == "POST" and u.endswith("/threads") and d.get("media_type") == "CAROUSEL":
             return {"ok": True, "status": 200, "json": {"id": "p3"}, "error": ""}
         if m == "GET" and u.endswith("/p3"):
@@ -286,8 +298,30 @@ try:
     r = M.publish_threads_carousel("comma", "x", IMGS)
     ck(r.get("ok") is False and "status:" in str(r.get("error")), "threads 캐러셀 ERROR 상태 실패")
 
+    # 2026-12-25 CA — 자식 항목이 ERROR 면 부모를 만들지 않고 바로 실패(item:)
+    ce = {"n": 0, "parent": 0}
+
+    def h_child_error(i, m, u, p, d):
+        if m == "POST" and u.endswith("/threads") and d.get("media_type") == "IMAGE":
+            ce["n"] += 1
+            return {"ok": True, "status": 200, "json": {"id": f"ci{ce['n']}"}, "error": ""}
+        if m == "GET" and u.endswith("/ci2"):
+            return {"ok": True, "status": 200, "json": {"status": "ERROR", "error_message": "IMAGE_DOWNLOAD_FAILED"}, "error": ""}
+        if m == "GET" and re.match(r".*/ci\d+$", u):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if m == "POST" and u.endswith("/threads") and d.get("media_type") == "CAROUSEL":
+            ce["parent"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "p4"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + u}
+
+    fh_ce = FakeHTTP(h_child_error)
+    M._http = fh_ce
+    r = M.publish_threads_carousel("comma", "x", IMGS)
+    ck(r.get("ok") is False and str(r.get("error", "")).startswith("item:") and "IMAGE_DOWNLOAD_FAILED" in str(r.get("error"))
+       and ce["parent"] == 0 and len(r.get("items") or []) == 7, "threads 자식 ERROR → 부모 만들지 않고 즉시 실패")
+
     # ---------------------------------------------------------------- 4) Instagram 캐러셀 (Unified Login · graph.facebook.com)
-    igc = {"n": 0}
+    igc = {"n": 0, "poll": 0}
 
     def h_ig(idx, method, url, params, data):
         if method == "POST" and url == "https://graph.facebook.com/v23.0/17841413013742203/media":
@@ -297,7 +331,12 @@ try:
             if data.get("media_type") == "CAROUSEL":
                 return {"ok": True, "status": 200, "json": {"id": "ip1"}, "error": ""}
         if method == "GET" and url.endswith("/ip1"):
-            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED", "id": "ip1"}, "error": ""}
+            igc["poll"] += 1
+            if igc["poll"] == 1:
+                return {"ok": True, "status": 200,
+                        "json": {"status_code": "IN_PROGRESS", "status": "IN PROGRESS: MEDIA IS STILL BEING PROCESSED.", "id": "ip1"}, "error": ""}
+            return {"ok": True, "status": 200,
+                    "json": {"status_code": "FINISHED", "status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED.", "id": "ip1"}, "error": ""}
         if method == "POST" and url.endswith("/17841413013742203/media_publish"):
             return {"ok": True, "status": 200, "json": {"id": "im1"}, "error": ""}
         if method == "GET" and url.endswith("/im1"):
@@ -309,6 +348,7 @@ try:
     r = M.publish_instagram_carousel("gakkeum", "인스타 캡션", IMGS)
     ck(r.get("ok") and r.get("url") == "https://www.instagram.com/p/XYZ/" and r.get("media_id") == "im1",
        "instagram 캐러셀 성공")
+    ck(igc["poll"] == 2, "instagram status_code 우선 — IN_PROGRESS→FINISHED(status 설명 문장 무시)")
     par = [c for c in fh.calls if c["data"].get("media_type") == "CAROUSEL"][0]
     ck(par["data"].get("children") == "ic1,ic2,ic3,ic4,ic5,ic6,ic7" and par["data"].get("caption") == "인스타 캡션",
        "instagram 캐러셀 children·caption")
@@ -321,6 +361,42 @@ try:
     ck(r.get("ok") is False and r.get("blocked") == "missing_token" and r.get("error") == "INSTAGRAM_TOKEN_COMMA_SEAT",
        "instagram 토큰 없음 blocked")
     os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = "ig-comma"
+
+    # 2026-12-25 CA — _wait_container 상태 판정: status_code 우선 · status 설명 문장의 콜론 앞 단어
+    wseq = {"n": 0}
+
+    def h_wait(i, m, u, p, d):
+        wseq["n"] += 1
+        if wseq["n"] == 1:
+            return {"ok": True, "status": 200,
+                    "json": {"status_code": "IN_PROGRESS", "status": "IN PROGRESS: MEDIA IS STILL BEING PROCESSED."}, "error": ""}
+        return {"ok": True, "status": 200,
+                "json": {"status_code": "FINISHED", "status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED."}, "error": ""}
+
+    M._http = FakeHTTP(h_wait)
+    w = M._wait_container("instagram", "icw", "ig-comma")
+    ck(w.get("ok") is True and w.get("status") == "FINISHED" and wseq["n"] == 2,
+       "_wait_container IG status_code 우선(설명 문장 무시 · 2회 폴링)")
+    M._http = FakeHTTP(lambda i, m, u, p, d: {"ok": True, "status": 200,
+                                               "json": {"status_code": "ERROR", "status": "ERROR: SOMETHING FAILED", "error_message": "bad image"}, "error": ""})
+    w = M._wait_container("instagram", "ixe", "ig-comma")
+    ck(w.get("ok") is False and w.get("status") == "ERROR" and "bad image" in str(w.get("error")), "_wait_container ERROR 즉시 실패")
+    M._http = FakeHTTP(lambda i, m, u, p, d: {"ok": True, "status": 200,
+                                               "json": {"status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED."}, "error": ""})
+    w = M._wait_container("instagram", "isf", "ig-comma")
+    ck(w.get("ok") is True and w.get("status") == "FINISHED", "_wait_container status 문장만 와도 콜론 앞 단어")
+    wseq2 = {"n": 0}
+
+    def h_wait2(i, m, u, p, d):
+        wseq2["n"] += 1
+        if wseq2["n"] == 1:
+            return {"ok": True, "status": 200, "json": {"status": "in progress: still working"}, "error": ""}
+        return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+
+    M._http = FakeHTTP(h_wait2)
+    w = M._wait_container("instagram", "isn", "ig-comma")
+    ck(w.get("ok") is True and wseq2["n"] == 2, "_wait_container status 문장만 와도 콜론 앞 단어(IN_PROGRESS→FINISHED)")
+    M._http = orig_http
 
     # ---------------------------------------------------------------- 5) Threads 토큰 자동 연장
     reset_state()
@@ -442,6 +518,29 @@ try:
     ck(len(M.cardnews_caption({"meta": {"cardnews_prepared": {"caption": "라" * 700}}})) <= 500, "caption 필드 500자 절단")
     cap_ht = M.cardnews_caption({"meta": {"cardnews_prepared": {"caption": ("마" * 600) + "\n\n#오늘의한장 #카드뉴스"}}})
     ck(len(cap_ht) <= 500 and cap_ht.endswith("#오늘의한장 #카드뉴스"), "뮤즈 caption 500자 초과 — 끝줄 해시태그 보존")
+    # 2026-12-25 CA — 뮤즈 caption 계약 {first, body, hashtags} dict 를 줄로 조립한다(dict 문자열 게시 금지)
+    row_dict = json.loads(json.dumps(row_cn))
+    row_dict["meta"]["cardnews_prepared"]["caption"] = {
+        "first": "2027년 복권제도가 크게 달라져요.",
+        "body": "전자복권 7종이 끝나고 9월부터 새 복권이 나와요.",
+        "hashtags": ["#오늘의한장", "#카드뉴스", "#복권제도"],
+    }
+    cap_dict = M.cardnews_caption(row_dict)
+    ck(cap_dict == "2027년 복권제도가 크게 달라져요.\n\n전자복권 7종이 끝나고 9월부터 새 복권이 나와요.\n\n#오늘의한장 #카드뉴스 #복권제도",
+       "caption dict → first·body·hashtags 줄 조립")
+    ck("{" not in cap_dict and "'first'" not in cap_dict and len(cap_dict) <= 500, "caption dict 문자열 노출 0")
+    row_dict_long = json.loads(json.dumps(row_dict))
+    row_dict_long["meta"]["cardnews_prepared"]["caption"] = {
+        "first": "복권 제도가 바뀝니다.",
+        "body": "\n".join("가" * 60 for _ in range(12)),
+        "hashtags": ["#오늘의한장", "#카드뉴스"],
+    }
+    cap_dict_long = M.cardnews_caption(row_dict_long)
+    ck(len(cap_dict_long) <= 500 and cap_dict_long.endswith("#오늘의한장 #카드뉴스")
+       and cap_dict_long.startswith("복권 제도가 바뀝니다.\n\n"), "caption dict 500자 맞춤 — 해시태그 줄 보존")
+    row_dict_empty = json.loads(json.dumps(row_dict))
+    row_dict_empty["meta"]["cardnews_prepared"]["caption"] = {"first": "첫 줄", "body": "본문", "hashtags": []}
+    ck(M.cardnews_caption(row_dict_empty) == "첫 줄\n\n본문", "caption dict 해시태그 없이 조립")
 
     asset = Path(os.environ["LAB_VIDEO_ROOT"]) / "03_assets" / row_cn["id"]
     asset.mkdir(parents=True, exist_ok=True)
@@ -545,6 +644,8 @@ try:
             if method == "POST" and data.get("media_type") == "IMAGE":
                 ph["n"] += 1
                 return {"ok": True, "status": 200, "json": {"id": f"ti{ph['n']}"}, "error": ""}
+            if method == "GET" and re.match(r".*/ti\d+$", url):
+                return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
             if method == "POST" and data.get("media_type") == "CAROUSEL":
                 return {"ok": True, "status": 200, "json": {"id": "tp"}, "error": ""}
             if method == "GET" and url.endswith("/tp"):
@@ -560,7 +661,8 @@ try:
             if method == "POST" and data.get("media_type") == "CAROUSEL":
                 return {"ok": True, "status": 200, "json": {"id": "ip"}, "error": ""}
             if method == "GET" and url.endswith("/ip"):
-                return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+                return {"ok": True, "status": 200,
+                        "json": {"status_code": "FINISHED", "status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED."}, "error": ""}
             if method == "POST" and url.endswith("/media_publish"):
                 return {"ok": True, "status": 200, "json": {"id": "im"}, "error": ""}
             if method == "GET" and url.endswith("/im"):
@@ -608,6 +710,8 @@ try:
         if url.startswith(M.THREADS_API):
             if method == "POST" and data.get("media_type") == "IMAGE":
                 return {"ok": True, "status": 200, "json": {"id": "ti"}, "error": ""}
+            if method == "GET" and url.endswith("/ti"):
+                return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
             if method == "POST" and data.get("media_type") == "CAROUSEL":
                 return {"ok": True, "status": 200, "json": {"id": "tp"}, "error": ""}
             if method == "GET" and url.endswith("/tp"):
@@ -637,7 +741,7 @@ try:
         {"ok": False, "status": 500, "json": {}, "error": "threads should be reused"} if u.startswith(M.THREADS_API) else
         ({"ok": True, "status": 200, "json": {"id": "ii"}, "error": ""} if m == "POST" and d.get("is_carousel_item") == "true" else
          {"ok": True, "status": 200, "json": {"id": "ip"}, "error": ""} if m == "POST" and d.get("media_type") == "CAROUSEL" else
-         {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""} if m == "GET" and u.endswith("/ip") else
+         {"ok": True, "status": 200, "json": {"status_code": "FINISHED", "status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED."}, "error": ""} if m == "GET" and u.endswith("/ip") else
          {"ok": True, "status": 200, "json": {"id": "im"}, "error": ""} if m == "POST" and u.endswith("/media_publish") else
          {"ok": True, "status": 200, "json": {"permalink": "https://www.instagram.com/p/IG1/"}, "error": ""})))
     M._http = fh2
@@ -711,6 +815,9 @@ try:
     ck("coalesce(meta->>'sns_carousel_status','') = 'posting'" in src and "coalesce(meta->>'sns_carousel_claim_at','') = " in src, "stale 점유 해제 조건부 UPDATE")
     ck("mp4_review_id" in src and "_sns_log_exists" in src, "sns_logs 멱등")
     ck(src.count("log(") >= 15, "로그 호출 존재")
+    ck("for child in children:" in src and '_wait_container("threads", child, token)' in src, "Threads 캐러셀 자식 준비 대기 배선")
+    ck('body.get("status_code") or body.get("status")' in src and 'raw.split(":", 1)[0]' in src, "컨테이너 상태 status_code 우선")
+    ck("isinstance(raw_caption, dict)" in src and 'raw_caption.get("hashtags")' in src, "caption dict 조립 배선")
 
     import mw_sns_post as P
     psrc = inspect.getsource(P)
