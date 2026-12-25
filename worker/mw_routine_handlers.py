@@ -24,10 +24,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -165,10 +167,66 @@ def _feed_date(raw: str) -> datetime | None:
         return None
 
 
+# 2026-12-25 NR — Google 뉴스 RSS 429(요청 과다) 방지: 요청 간격 + 429 1회 재시도.
+#   12-25 09:01 실측: 29개 쿼리를 간격 없이 16초에 보내 11개가 429 · 간격을 2.5초 이상 벌린 29개는 429 0(전부 성공).
+RSS_MIN_GAP_S = 1.8       # 연속 RSS 요청 최소 간격(초)
+RSS_JITTER_S = 0.8        # 간격에 더하는 무작위 흔들림(초)
+RSS_429_SLEEP_S = 4.0     # HTTP 429 를 받았을 때 1회 재시도 전 대기(초)
+_RSS_PACE_STATE = {"last": 0.0}
+
+
+def _rss_pace() -> None:
+    """연속 RSS 요청 사이를 RSS_MIN_GAP_S(+무작위 흔들림) 이상 벌린다 — 429 완화."""
+    wait = RSS_MIN_GAP_S + random.uniform(0, RSS_JITTER_S) - (time.time() - _RSS_PACE_STATE["last"])
+    if wait > 0:
+        time.sleep(wait)
+    _RSS_PACE_STATE["last"] = time.time()
+
+
+def _rss_fetch(url: str, timeout: int = 20) -> bytes:
+    """Google 뉴스 GET 요청 1건 — 간격을 벌리고, HTTP 429 면 한 번만 쉬었다 다시 받는다."""
+    error = None
+    for attempt in range(2):
+        _rss_pace()
+        try:
+            return _http_get(url, timeout=timeout)
+        except urllib.error.HTTPError as err:
+            error = err
+            if err.code == 429 and attempt == 0:
+                time.sleep(RSS_429_SLEEP_S + random.uniform(0, 1.0))
+                continue
+            break
+        except Exception as err:  # noqa: BLE001
+            error = err
+            break
+    raise error
+
+
+def _rss_post(req: urllib.request.Request, timeout: int = 15) -> bytes:
+    """Google 뉴스 POST 요청 1건 — 간격을 벌리고, HTTP 429 면 한 번만 쉬었다 다시 받는다."""
+    error = None
+    for attempt in range(2):
+        _rss_pace()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as err:
+            error = err
+            if err.code == 429 and attempt == 0:
+                time.sleep(RSS_429_SLEEP_S + random.uniform(0, 1.0))
+                continue
+            break
+        except Exception as err:  # noqa: BLE001
+            error = err
+            break
+    raise error
+
+
 def _rss_items(url: str, timeout: int = 20) -> list[dict]:
-    """RSS/Atom → [{title, link, published(datetime KST|None), summary}] (실패 시 빈 목록)."""
+    """RSS/Atom → [{title, link, published(datetime KST|None), summary}] (실패 시 빈 목록).
+    2026-12-25 NR — 요청 간격(_rss_pace) + 429 1회 재시도(_rss_fetch)."""
     try:
-        raw = _http_get(url, timeout=timeout)
+        raw = _rss_fetch(url, timeout=timeout)
         root = ET.fromstring(raw)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"RSS 실패 {url[:80]}: {str(error)[:120]}")
@@ -970,7 +1028,7 @@ def _decode_gnews_url(link: str, timeout: int = 15) -> str:
         return link if link.startswith("http") and "news.google.com" not in link else ""
     token = m.group(1)
     try:
-        page = _http_get("https://news.google.com/rss/articles/" + token + "?hl=ko&gl=KR&ceid=KR:ko", timeout=timeout).decode("utf-8", "replace")
+        page = _rss_fetch("https://news.google.com/rss/articles/" + token + "?hl=ko&gl=KR&ceid=KR:ko", timeout=timeout).decode("utf-8", "replace")
         elem = ""
         for tag in re.findall(r'<[^>]*data-n-a-sg="[^"]+"[^>]*>', page):
             if "data-n-a-ts=" in tag:
@@ -984,8 +1042,7 @@ def _decode_gnews_url(link: str, timeout: int = 15) -> str:
         body = ("f.req=" + urllib.parse.quote(json.dumps([[["Fbv4je", inner]]]))).encode("utf-8")
         req = urllib.request.Request("https://news.google.com/_/DotsSplashUi/data/batchexecute", data=body,
                                      headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
+        raw = _rss_post(req, timeout=timeout).decode("utf-8", "replace")
         for line in raw.splitlines():
             if line.startswith('[["wrb.fr"'):
                 frame = json.loads(line)[0]
@@ -1004,7 +1061,7 @@ def _resolve_lighthouse_source(cand: dict) -> dict:
     official = _official_link_in(blob)
     article_url = ""
     if not official:
-        article_url = _decode_gnews_url(str(cand.get("link") or ""))
+        article_url = _decode_gnews_url(str(cand.get("link") or cand.get("source_url") or ""))
         if article_url:
             try:
                 html_text = _http_get(article_url, timeout=15).decode("utf-8", "replace")
@@ -1020,10 +1077,14 @@ def _news_publisher(title: str) -> str:
     return parts[-1].strip()[:40] if len(parts) > 1 else ""
 
 
+NEWS_ALT_MENTIONS_DEFAULT = 1   # 2026-12-25 NR — 뉴스 RSS 같은 사건 기사 1건 이상(예전 3건 · 실측상 단독 보도 1~2건이 대부분)
+
+
 def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) -> dict:
-    """후보 1건 트래픽 점검.
-    lighthouse: 공식 출처 링크(go.kr·or.kr·gov) 확인이 합격 조건.
-    vector: YouTube 검색(같은 날 캐시 → 있으면 재사용, 일일 9000유닛 상한) 평균 조회수 ≥ min_views 또는 관련 기사 mentions ≥ alt_news_mentions."""
+    """후보 1건 트래픽 점검 — 2026-12-25 NR 뉴스 RSS 단일 기준(YouTube 조회수 조회 폐지).
+    lighthouse: 공식 출처 링크(go.kr·or.kr·gov)면 통과 · 공식 출처 필수 주제(official_only)는 공식 링크 없으면 차단 ·
+      아니면 원문 기사 URL+언론사명이 있을 때 인포그래픽 출처로 통과(needs_infographic).
+    vector·gakkeum: 뉴스 RSS 에서 같은 사건 기사가 몇 건 잡혔는지(mentions) ≥ alt_news_mentions(기본 1)면 통과."""
     ch = conf.get("key") or cand.get("channel") or ""
     rule = TOPIC_TRAFFIC.get(ch) or {}
     out = {"channel": ch, "source_url": cand.get("source_url") or "", "link": cand.get("link") or ""}
@@ -1046,53 +1107,12 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
         else:
             out.update({"passed": False, "reason": "official_source_missing"})
         return out
-    q = " ".join(_norm_news_title(cand.get("topic") or "").split()[:4]) or str(cand.get("topic") or "")[:30]
-    cache_path = STATE_DIR / "yt_search_cache.json"
-    cache = _load_json(cache_path, {}) or {}
-    today = now.date().isoformat()
-    cache = {k: v for k, v in cache.items() if isinstance(v, dict) and str(v.get("date") or "") == today}
-    hit = cache.get(q)
-    if hit:
-        stats = hit.get("stats") or {}
-    else:
-        quota = _yt_quota(now)
-        if int(quota.get("remaining") or 0) < YT_SEARCH_UNITS + 5:
-            out.update({"passed": True, "reason": "quota_skip", "quota": quota.get("remaining")})
-            return out
-        try:
-            key = _yt_key(db)
-            after = (now - timedelta(days=int(rule.get("days_within") or 3))).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-            data = _yt("search", {"part": "snippet", "type": "video", "q": q, "order": "viewCount",
-                                  "publishedAfter": after, "relevanceLanguage": "ko", "maxResults": 5}, key)
-            _yt_quota(now, YT_SEARCH_UNITS, "search")
-            ids = [((i.get("id") or {}).get("videoId")) for i in (data.get("items") or [])]
-            ids = [x for x in ids if x][:5]
-            views, comments = [], []
-            if ids:
-                vids = _yt("videos", {"part": "statistics", "id": ",".join(ids)}, key)
-                _yt_quota(now, YT_LIST_UNITS, "list")
-                for v in vids.get("items") or []:
-                    st = v.get("statistics") or {}
-                    views.append(int(st.get("viewCount") or 0))
-                    comments.append(int(st.get("commentCount") or 0))
-            stats = {"top_views": max(views) if views else 0,
-                     "avg_views": int(sum(views) / len(views)) if views else 0,
-                     "avg_comments": int(sum(comments) / len(comments)) if comments else 0,
-                     "count": len(views)}
-            cache[q] = {"date": today, "stats": stats}
-            try:
-                STATE_DIR.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass
-            _save_json(cache_path, cache)
-        except Exception as error:  # noqa: BLE001 - 트래픽 확인 실패는 차단하지 않는다
-            out.update({"passed": True, "reason": "traffic_unavailable:" + str(error)[:80]})
-            return out
-    min_views = int(rule.get("min_views") or 1000)
-    alt_mentions = int(rule.get("alt_news_mentions") or 3)
-    ok = int(stats.get("avg_views") or 0) >= min_views or int(mentions or 0) >= alt_mentions
-    out.update({"passed": bool(ok), "query": q, "stats": stats, "mentions": int(mentions or 0),
-                "reason": ("traffic_ok" if ok else f"traffic_low(avg_views {stats.get('avg_views')} < {min_views}, mentions {mentions} < {alt_mentions})")})
+    alt_mentions = int(rule.get("alt_news_mentions") or NEWS_ALT_MENTIONS_DEFAULT)
+    count = int(mentions or 0)
+    ok = count >= alt_mentions
+    out.update({"passed": bool(ok), "mentions": count,
+                "reason": (f"news_mentions_ok(mentions {count} >= {alt_mentions})" if ok
+                           else f"news_mentions_low(mentions {count} < {alt_mentions})")})
     return out
 
 
@@ -1510,7 +1530,7 @@ def handle_news(ctx: dict) -> dict:
         cand["traffic"] = traffic
         if not traffic.get("passed", True):
             meeting_results.append({"channel": ch, "topic": cand["topic"][:120], "result": "skipped",
-                                    "reasons": [traffic.get("reason") or "traffic_low"]})
+                                    "reasons": [traffic.get("reason") or "news_mentions_low"]})
             _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
             continue
         _msrc = cand.get("source") if isinstance(cand.get("source"), dict) else {}
