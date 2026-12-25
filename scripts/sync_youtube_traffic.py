@@ -13,7 +13,7 @@ GitHub Actions(`.github/workflows/youtube-traffic-sync.yml`)가 30분마다 이 
   3) 길이 180초 이하 = 쇼츠, 그보다 길면 롱폼으로 나눠
      쇼츠는 공개 D+7 이내 최신 3편, 롱폼은 D+15 이내 최신 2편만 남긴다(라이브·예약 제외).
      기간 안에 한 편도 없으면 빈 카드가 되지 않도록 가장 최근 1편을 fallback 으로 남긴다.
-  4) 제휴 3사(인포크·쿠팡·알리) 수치는 API로 못 받으므로 직전 스냅샷 값을 그대로 이어받는다.
+  4) 제휴 2사(쿠팡·알리) 수치는 API로 못 받으므로 직전 스냅샷 값을 그대로 이어받는다(2026-12-25 IP — 인포크 폐기).
   5) eval_summary 3줄(상승·주의·진행)을 숫자로 자동 작성해 push_traffic_snapshot 으로 insert.
      증감은 '지금 추적 중인 영상'만으로 센다(같은 영상 증가분 + 새 영상 조회수).
 
@@ -54,7 +54,6 @@ SHORTS_MAX, SHORTS_WINDOW_DAYS = 3, 7
 LONG_MAX, LONG_WINDOW_DAYS = 2, 15
 
 PARTNER_FALLBACK = {   # 직전 스냅샷을 못 읽었을 때만 쓰는 마지막 확인값(2026-12-13 21:00 실측)
-    "inpock": {"total": 102, "clicks": 0},
     "coupang": {"revenue_krw": 0, "clicks": 6},
     "aliexpress": {"external_clicks": 15, "est_usd": 16.14, "note": "본인 구매 제외 · 정산 전"},
 }
@@ -159,6 +158,7 @@ def prev_payload() -> dict:
 def clean_partner_notes(partners: dict) -> dict:
     """이월 표시('(12-13 21:00 값 이월)' 등)는 다음 스냅샷에도 계속 붙으므로 걷어 낸다."""
     out = json.loads(json.dumps(partners, ensure_ascii=False))
+    out.pop("inpock", None)   # 2026-12-25 IP — 인포크 폐기: 옛 스냅샷에 남은 partners.inpock 는 더 싣지 않는다
     for info in out.values():
         if isinstance(info, dict) and isinstance(info.get("note"), str):
             note = info["note"]
@@ -234,7 +234,7 @@ def build_eval(channels: list[dict], prev: dict, partners: dict) -> dict:
     if fresh_low:
         warn = f"오늘 공개 {len(fresh_low)}편 초반 {fmt(min(v['views'] for v in fresh_low))}회 — 1시간 관찰"
     elif not revenue:
-        warn = "제휴 수익 0원 — 인포크 클릭·쿠팡 구매 확인"
+        warn = "제휴 수익 0원 — 쿠팡 구매·알리 클릭 확인"
     else:
         warn = "제휴 수익 발생 — 정산 주기 확인"
 
@@ -282,7 +282,7 @@ def build_payload() -> dict:
         "note": ("YouTube Data API v3 공개 통계를 30분마다 자동 수집합니다. 조회수는 API 값(스튜디오와 수 분 차이 가능), "
                  "구독·영상 수는 채널 전체 기준입니다. 추적 영상은 쇼츠 최대 3편(공개 D+7 이내)·롱폼 최대 2편(D+15 이내)을 "
                  "최신순으로 보여 주고, 기간 안에 영상이 없으면 가장 최근 1편을 남깁니다(쇼츠 = 180초 이하). "
-                 "제휴 3사(인포크·쿠팡·알리) 수치는 API로 받을 수 없어 직전 스냅샷 값을 이어받습니다."),
+                 "제휴 2사(쿠팡·알리) 수치는 API로 받을 수 없어 직전 스냅샷 값을 이어받습니다."),
         "tracking": {"shorts": {"max": SHORTS_MAX, "days": SHORTS_WINDOW_DAYS, "max_seconds": SHORTS_MAX_SECONDS},
                       "long": {"max": LONG_MAX, "days": LONG_WINDOW_DAYS}},
         "channels": channels,
