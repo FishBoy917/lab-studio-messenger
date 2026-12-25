@@ -6,14 +6,13 @@
      · mw_sns_post.post_pending_sns(Threads 자동 게시)
 
 하는 일
-  1) 채널별 자체 허브 링크 우선 연결 — link_for(db, channel):
-       commerce_products 에 그 채널의 활성 상품이 있으면
+  1) 채널별 자체 허브 링크 연결 — link_for(db, channel):
        https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=<channel>
-       없으면 인포크 종합몰(https://link.inpock.co.kr/life.market) 폴백.
+       (2026-12-25 IP — 인포크 종합몰 폐기: 등록 상품 수와 무관하게 허브로 보낸다)
   2) 일상 스레드/인스타 홍보 초안 생성 — Groq(openai/gpt-oss-120b) → 실패 시 Gemini 무료 모델 폴백.
      12/17~12/18 수동 홍보 루틴의 문구 규칙 그대로: 허위 1인칭 체험담 금지, 효과 과장·근거 없는 수치·
      제품명·가격·구매 링크 금지, 존댓말 단문, 마지막 질문, 해시태그 ≤ 2.
-  3) 상품/자체 허브/인포크 링크 유효성 검사(HTTP 상태) — 허브 링크 200 을 완료 기준으로 한다.
+  3) 상품/자체 허브 링크 유효성 검사(HTTP 상태) — 허브 링크 200 을 완료 기준으로 한다.
      쿠팡 파트너스 링크의 403 은 데이터센터 IP 차단(12/17 실측)이라 실패가 아닌 reachable_unknown 경고.
   4) 실행 이력 public.sns_logs 기록(status='draft').
   5) 7:3 비율(최근 10건 일상 7 : 광고 3) 유지 — 광고 초안은 최근 10건 광고가 3건 미만일 때만 1건.
@@ -42,7 +41,6 @@ from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPI
 # ---------------------------------------------------------------- 상수
 HUB_BASE = (os.environ.get("LAB_HUB_BASE") or
             "https://fishboy917.github.io/lab-studio-messenger/hub.html").strip()
-INPOCK_URL = "https://link.inpock.co.kr/life.market"
 DEFAULT_CHANNEL = "comma"
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 AD_RATIO_WINDOW = 10          # 최근 10건 기준
@@ -280,22 +278,11 @@ def hub_link(channel: str) -> str:
     return f"{HUB_BASE}?ch={ch}"
 
 
-def channel_has_products(db, channel: str) -> bool:
-    try:
-        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
-                         f"select 1 from public.commerce_products where active and channel = {lit(channel)} limit 1) t")
-        return bool(rows)
-    except Exception as error:  # noqa: BLE001 - 테이블이 아직 없으면 인포크 폴백
-        log("WARN", f"commerce_products 확인 실패: {str(error)[:140]}")
-        return False
-
-
 def link_for(db, channel: str) -> str:
-    """채널별 자체 허브 링크 우선, 등록 상품이 없으면 인포크 종합몰 폴백."""
+    """채널별 자체 허브 링크 — 2026-12-25 IP: 인포크 종합몰 폐기, 등록 상품이 없어도 허브로 보낸다.
+    모르는 채널이면 기본 채널(comma) 허브 링크."""
     ch = (channel or DEFAULT_CHANNEL).strip()
-    if ch in CHANNEL_NAMES and channel_has_products(db, ch):
-        return hub_link(ch)
-    return INPOCK_URL
+    return hub_link(ch if ch in CHANNEL_NAMES else DEFAULT_CHANNEL)
 
 
 def check_links(urls: list[str]) -> list[dict]:
