@@ -135,7 +135,14 @@ def platform_enabled(platform: str) -> bool:
     return p in PER_ENV and link_mode(p) != "off"
 
 
-def ali_tracking_id() -> str:
+def ali_tracking_id(channel: str = "") -> str:
+    """알리 트래킹ID — 전역 ALIEXPRESS_TRACKING_ID(없으면 'default').
+    2026-12-25 NY: channel 이 있으면 그 채널 전용 env(ALIEXPRESS_TRACKING_ID_<CHANNEL 대문자>)를 우선한다."""
+    ch = str(channel or "").strip().upper()
+    if ch:
+        per = str(_env("ALIEXPRESS_TRACKING_ID_" + ch) or "").strip()
+        if per:
+            return per
     return _env("ALIEXPRESS_TRACKING_ID") or "default"
 
 
@@ -539,7 +546,7 @@ def _extract_affiliate(obj, platform: str) -> str:
 
 
 # ---------------------------------------------------------------- 발급 경로 — 알리 공식 API(api 모드)
-def _ali_api(url: str) -> dict:
+def _ali_api(url: str, tracking_id: str = "") -> dict:
     app_key = _env("ALIEXPRESS_APP_KEY")
     secret = _env("ALIEXPRESS_APP_SECRET")
     if not app_key or not secret:
@@ -549,7 +556,8 @@ def _ali_api(url: str) -> dict:
     # MissingParameter: promotion_link_type 을 돌려준다(실호출 resp_code 200 확인 형식).
     params = {"method": "aliexpress.affiliate.link.generate", "app_key": app_key,
               "timestamp": str(int(time.time() * 1000)), "sign_method": "md5", "v": "2.0", "format": "json",
-              "promotion_link_type": "0", "source_values": url, "tracking_id": ali_tracking_id()}
+              "promotion_link_type": "0", "source_values": url,
+              "tracking_id": str(tracking_id or "").strip() or ali_tracking_id()}
     params["sign"] = ali_sign(params, secret)
     body = urllib.parse.urlencode(params).encode("utf-8")
     req = urllib.request.Request(ALIEXPRESS_API_URL, data=body, method="POST",
@@ -618,8 +626,9 @@ def _run_browser(tool: str, params: dict, timeout_s=None) -> dict:
                 pass
 
 
-def _browser_generate(url: str, runner=None) -> dict:
-    resp = (runner or _run_browser)("aliexpress_link", {"url": url, "tracking_id": ali_tracking_id()})
+def _browser_generate(url: str, runner=None, tracking_id: str = "") -> dict:
+    resp = (runner or _run_browser)("aliexpress_link", {"url": url,
+                                                        "tracking_id": str(tracking_id or "").strip() or ali_tracking_id()})
     data = (resp or {}).get("data") if isinstance(resp, dict) else None
     link = str((data or {}).get("affiliate_url") or "").strip() if isinstance(data, dict) else ""
     if isinstance(resp, dict) and resp.get("ok") and is_affiliate_link(link):
@@ -630,21 +639,21 @@ def _browser_generate(url: str, runner=None) -> dict:
     return {"ok": False, "reason": err[:120], "fatal": fatal}
 
 
-def _generate_once(url: str, platform: str, mode: str, runner=None) -> dict:
+def _generate_once(url: str, platform: str, mode: str, runner=None, tracking_id: str = "") -> dict:
     if mode == "browser":
         if platform not in BROWSER_PLATFORMS:
             return {"ok": False, "reason": "browser_blocked_policy", "fatal": True}
-        return _browser_generate(url, runner=runner)
+        return _browser_generate(url, runner=runner, tracking_id=tracking_id)
     if mode == "api":
         if platform == "aliexpress":
-            return _ali_api(url)
+            return _ali_api(url, tracking_id=tracking_id)
         if platform == "coupang":
             return _coupang_api(url)
     return {"ok": False, "reason": "unsupported_platform", "fatal": True}
 
 
 # ---------------------------------------------------------------- 공개 진입점
-def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=None) -> dict:
+def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=None, tracking_id: str = "") -> dict:
     """원본 판매처 URL → 제휴 추적 링크.
 
     반환: {"ok", "affiliate_url", "platform", "method", "reason", "attempts", "skipped", "queued"}
@@ -654,6 +663,8 @@ def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=N
     """
     src = str(url or "").strip()
     day = _today(today)
+    # 2026-12-25 NY: 채널별 트래킹ID — 호출부가 넘긴 tracking_id 우선, 없으면 channel 전용 env → 전역
+    tid = str(tracking_id or "").strip() or ali_tracking_id(channel)
 
     def _fail(reason, platform="", attempts=0, skipped=False, queued=0):
         return {"ok": False, "affiliate_url": "", "platform": platform, "method": "", "reason": reason,
@@ -684,7 +695,7 @@ def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=N
     elif mode == "api":
         for attempt in (1, 2):                  # 1회 재시도 포함 최대 2회
             attempts = attempt
-            result = _generate_once(src, platform, mode, runner=runner)
+            result = _generate_once(src, platform, mode, runner=runner, tracking_id=tid)
             if result.get("ok") or result.get("fatal"):
                 break
     else:                                       # browser — 시도마다 상한·간격을 다시 확인(원자적 확인+기록)
@@ -696,7 +707,7 @@ def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=N
             attempts = attempt
             if wait > 0:
                 time.sleep(wait)     # 사람 속도 간격(시도마다) — v1.5(뮤즈 TASK-125): 예약 시각까지 그대로 잔다(15초 상한으로 자르지 않음)
-            result = _generate_once(src, platform, mode, runner=runner)
+            result = _generate_once(src, platform, mode, runner=runner, tracking_id=tid)
             if result.get("ok") or result.get("fatal"):
                 break
 
