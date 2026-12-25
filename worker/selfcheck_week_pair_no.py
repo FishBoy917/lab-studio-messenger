@@ -279,11 +279,11 @@ mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
 check("schedule-bridge week.js v=18", "from './week.js?v=18'" in sb)
 check("main schedule-bridge.js v=16", "import './schedule-bridge.js?v=16';" in mj)
-check("index main.js v=75", "./js/main.js?v=75" in idx)
+check("index main.js v=76", "./js/main.js?v=76" in idx)
 check("구버전 잔존 0 (week v16/v17)", "week.js?v=16" not in sb + mj + idx and "week.js?v=17" not in sb + mj + idx)
 check("구버전 잔존 0 (schedule-bridge v14)", "schedule-bridge.js?v=14" not in mj + idx)
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 18/16/75", "./week.js?v=18" in mws and "./schedule-bridge.js?v=16" in mws and "./js/main.js?v=75" in mws)
+check("mp4_wait_slot 캐시 단언 18/16/76", "./week.js?v=18" in mws and "./schedule-bridge.js?v=16" in mws and "./js/main.js?v=76" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
