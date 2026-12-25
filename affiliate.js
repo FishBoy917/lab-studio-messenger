@@ -21,7 +21,7 @@ const STORE_VARIANT = "ls_aff_variant_v1";
 
 const PLATFORMS = {
   threads: { label: "스레드", limit: 500, hint: "본문 링크 클릭 가능 · 하루 2건 이하" },
-  instagram: { label: "인스타그램", limit: 2200, hint: "캡션 링크는 클릭 불가 → 프로필 인포크 경유" },
+  instagram: { label: "인스타그램", limit: 2200, hint: "캡션 링크는 클릭 불가 → 프로필 허브 경유" },
   youtube: { label: "유튜브 게시물", limit: 5000, hint: "게시물은 1:1 이미지 권장 · 링크 클릭은 고급 기능" }
 };
 
@@ -60,7 +60,7 @@ const CAUTION_RULES = [
 ];
 
 // 단축 URL 호스트 — 제휴 링크를 단축·변형하면 추적이 끊겨 정책 위반이다.
-// (쿠팡 link.coupang.com·인포크 inpock.co.kr은 원본 도메인이므로 여기 없다)
+// (쿠팡 link.coupang.com 은 원본 도메인이므로 여기 없다)
 const SHORTENERS = ["bit.ly", "tinyurl.com", "is.gd", "me2.do", "han.gl", "url.kr", "vo.la", "buly.kr",
   "lnk.to", "t.co", "ow.ly", "cutt.ly", "rebrand.ly", "han.gl", "abit.ly", "kl.am"];
 
@@ -368,7 +368,7 @@ function buildCaption(d) {
   lines.push("", tone.caption);
   const link = d.link.trim();
   if (d.channel === "instagram") {
-    lines.push("", "👉 프로필의 인포크 링크에서 같은 상품을 확인하실 수 있습니다.");
+    lines.push("", "👉 프로필의 허브 링크에서 같은 상품을 확인하실 수 있습니다.");
     if (link) lines.push(`(상품 링크: ${link})`);
   } else if (link) {
     lines.push("", `상품 링크: ${link}`);
