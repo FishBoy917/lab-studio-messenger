@@ -1200,12 +1200,12 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         _check_banned(line)   # 2026-12-24 CN(v1.3) — 금지어는 CTA 문장만(§2-7 금지어 검사와 같은 범위: sources 는 검증 대상 아님) → 렌더에서만 반려하는 간극 제거
         if not line:
             raise ValueError("cta line 없음")
-        if "저장" not in line:
-            raise ValueError("cta line 에 '저장' 필요")
+        if "구독" not in line or "저장" in line:
+            raise ValueError("cta line 에 '구독' 필요('저장' 금지)")
         if not src_name:
             raise ValueError("cta source_name 없음(출처 필수)")
         lo, hi = LIFE_CARD_LIMITS["cta"]
-        csize, clines = _life_fit(d, line, F, usable, hi, lo, 1, 20)   # 2026-12-24 CN(v1.2) — 마무리 CTA 는 1줄(확정 규격표 '저장' 1개·1줄 ≤20자)
+        csize, clines = _life_fit(d, line, F, usable, hi, lo, 1, 20)   # 2026-12-24 CN(v1.2) — 마무리 CTA 는 1줄(확정 규격표 '구독' 1개·1줄 ≤20자)
         src = "출처: " + src_name + (" (" + src_date + ")" if src_date else "")
         # 2026-12-24 CN(v1.3) — 출처를 2줄에서 조용히 자르지 않는다(뮤즈 TASK-161): 줄 수만큼 다 그리고, 푸터 자리를 넘으면 반려
         _src_lines = wrap_words(src, F(36), usable, d)
