@@ -52,6 +52,9 @@ CHANNELS = CHANNEL_CONFIG      # 6채널 설정 단일 기준(worker/mw_channel_
 # 2026-12-19: BGM 볼륨은 전역 상수 대신 채널별 CHANNEL_CONFIG[k]["bgm_volume"] — 기본값 DEFAULT_BGM_VOLUME(0.10)
 FORMAT_VERSION = "v4 (구도F6+레고훅+BGM)"   # 대표님 지시 #56345 — BGM 적용 A1 파이프라인 생성 영상부터 v4 표기
 NYUN_TRANSITION_SEC = 0.35   # 2026-12-25 CT — 눈깜빡 컷 전환 크로스디졸브(최소 0.3~0.4초 중 0.35초)
+CARD_FONT_CHANNELS = ("lighthouse", "vector", "gakkeum")   # 2026-12-25 FN — 카드 3채널(카드·하단 자막 글꼴 Pretendard)
+CARD_FONT_PATH = REPO_ROOT / "assets" / "fonts" / "Pretendard-Bold.otf"
+CARD_FONT_PATHS = (str(CARD_FONT_PATH), r"C:\Windows\Fonts\Pretendard-Bold.otf")   # 2026-12-25 FN(v1.1) — 저장소 동봉 → 시스템 Pretendard 순서(카드와 자막이 같은 폰트를 고르게)
 
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash", "gemini-flash-latest")
@@ -1323,6 +1326,10 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
     draft_mp4 = DRAFT_DIR / f"{video_id}.mp4"
     cmd = [sys.executable, "-X", "utf8", str(ASSEMBLER), "--script", str(draft_json), "--out", str(draft_mp4),
            "--channel", channel_label, "--srt", "--motion"]
+    if str(conf.get("key") or "") in CARD_FONT_CHANNELS:
+        _card_fp = next((fp for fp in CARD_FONT_PATHS if Path(fp).is_file()), "")
+        if _card_fp:
+            cmd += ["--font", _card_fp]   # 2026-12-25 FN — 카드 3채널 하단 자막 글꼴 Pretendard(저장소 동봉 → 시스템 경로 · 없으면 기존 폰트 폴백)
     if script_json.get("motion") is False:
         cmd.append("--no-motion")      # 2026-12-24 N10b — 카드/공식 장면 뉴스는 줌 모션 끔
     if script_json.get("lufs"):
@@ -1403,7 +1410,7 @@ QM_FRAME_BLOCK = (
     "아래 키를 items 객체 안에 추가해 판정하세요]\n"
     "⑱ 깨진 글자 금지(no_tofu): 자막·배지·카드·출처 어디에도 □·▯ 같은 깨진 글자(폰트가 못 그려 네모로 나온 문자)가 하나라도 보이면 fail — 함께 보낸 장면 스틸(최대 720px 축소본)에서 보여도 fail. "
     "기호는 '!', '-', '~', '·' 처럼 읽히는 문자여야 한다. "
-    "예외는 맑은 고딕 고유의 획 맞닿음('헤'의 ㅎ·ㅓ, '서'의 ㅅ·ㅓ처럼 원래 붙어 있는 글자)뿐이다 — 그 밖에 축소본에서 글자가 뭉개져 읽을 수 없으면 fail.\n"
+    "예외는 맑은 고딕을 쓰는 채널의 고유 획 맞닿음('헤'의 ㅎ·ㅓ, '서'의 ㅅ·ㅓ처럼 원래 붙어 있는 글자)뿐이다 — 등대지기·벡터 라이더 랩·오늘의 한 장은 Pretendard 글꼴이라 이 예외가 적용되지 않는다. 그 밖에 축소본에서 글자가 뭉개져 읽을 수 없으면 fail.\n"
     "⑲ 글자 잘림·겹침·단어 깨짐 금지(no_truncation): 제목·배지·자막·카드 글자가 화면 밖으로 잘리거나 다른 글자와 겹치거나, "
     "한글 단어가 중간에서 줄바꿈(예: '자/식', '시/대')으로 끊겨 있으면 fail. 폭이 넘쳐 글씨를 자동으로 줄인 것(배지·제목 축소)은 잘림이 아니므로 fail 아님.\n"
     "⑳ 상품 옵션·색상 일치(option_match): 상품 사진이 나오는 영상은 제목·대본의 상품명(개수·슬롯 수·용량·사이즈·모델·색상)과 실제 장면 사진의 상품·문구·색상이 같아야 한다. "
@@ -1418,9 +1425,10 @@ QM_FRAME_BLOCK = (
 
 
 # 2026-12-24 N3 — 뉴스 2채널 QM ㉑~㉓(3초 훅·숫자 상한·실익·행동 1줄) — news_issue 한정
-NEWS_QM_KEYS = ("item21_news_hook", "item22_number_cap", "item23_action_line")
+# 2026-12-25 FN — QM ㉔(쉬운 말: 어려운 금융·경제·행정 용어를 풀이 없이 쓰면 fail) 추가
+NEWS_QM_KEYS = ("item21_news_hook", "item22_number_cap", "item23_action_line", "item24_easy_words")
 QM_NEWS_BLOCK = (
-    "\n[뉴스 대본 계약 검수 — ㉑~㉓ · 위 [판정 규칙]의 ①~⑪(＋⑱~⑳) 에 더해 ㉑~㉓ 도 모두 pass 여야 overall=\"pass\" 이며, "
+    "\n[뉴스 대본 계약 검수 — ㉑~㉔ · 위 [판정 규칙]의 ①~⑪(＋⑱~⑳) 에 더해 ㉑~㉔ 도 모두 pass 여야 overall=\"pass\" 이며, "
     "아래 키를 items 객체 안에 추가해 판정하세요] — ② 길이 판정은 코드가 ffprobe 로 잰 실측값이 우선한다(마크 ②는 참고).\n"
     "㉑ 첫 3초 훅(news_hook): 첫 3초(첫 문장)에 시청자 상황·손익을 찌르는 1문장이 자막·음성에 있는가? "
     "등대지기 = 통계·제목형 첫 문장(\"…가 79% 늘었습니다\") 금지, 첫 장면에 핵심 숫자 1개 포함 / "
@@ -1430,13 +1438,19 @@ QM_NEWS_BLOCK = (
     "카드 하단 출처 표기(출처: 언론사 · 날짜) 제외. 3개 이상이면 fail(코드 N6a 가 같은 규칙으로 먼저 거른다 — 통과분만 렌더됨).\n"
     "㉓ 실익·행동 1줄(action_line): 등대지기 = \"오늘 뭘 확인하면 되나\" 실익·행동 1줄이 ③(셋째) 장면 자막(text)에 있는가 / "
     "벡터 = 실전 대응·꿀팁 1줄이 3장면이면 ③(마지막 장면) text 첫 줄, 4장면이면 ③ text 첫 줄에 있는가. 없으면 fail.\n"
+    "㉔ 쉬운 말(easy_words): 등대지기 — 제목·자막(text)·카드 불릿(card_facts)·낭독(tts)에 시니어가 바로 알기 어려운 금융·경제·행정 전문용어가 풀이 없이 그대로 나오면 fail이다. "
+    "예: '환헤지'·'수탁자 책임활동'·'전략적자산배분' 같은 말을 쉬운 생활 단어로 바꾸지 않거나 풀지 않고 쓴 경우(예: 환헤지 → '환율 방어'). "
+    "제목·자막·카드 불릿은 괄호로 짧게 풀어 쓴 것도 pass('환헤지(환율 변동 대비)' 형식 허용) — 낭독(tts)은 괄호를 읽지 않으므로 쉬운 생활 단어로 바꾸거나 말로 풀어 쓴 것만 pass(예: '환헤지, 즉 환율 변동에 대비하는 조치'). "
+    "국민연금·기초연금·국민연금공단·기금운용위원회 같은 기관·제도 이름은 그대로 둬도 pass. "
+    "벡터 라이더 랩은 수수료·정산·배달료 같은 현장 용어는 허용하고, 현장에서 안 쓰는 어려운 금융·법률 용어만 같은 기준으로 본다.\n"
     "출력 JSON 의 items 안에 추가할 키: \"item21_news_hook\":{\"pass\":true,\"evidence\":\"..\"}, "
-    "\"item22_number_cap\":{\"pass\":true,\"evidence\":\"..\"}, \"item23_action_line\":{\"pass\":true,\"evidence\":\"..\"}\n"
+    "\"item22_number_cap\":{\"pass\":true,\"evidence\":\"..\"}, \"item23_action_line\":{\"pass\":true,\"evidence\":\"..\"}, "
+    "\"item24_easy_words\":{\"pass\":true,\"evidence\":\"..\"}\n"
 )
 
 
 def _news_verdict_backstop(verdict: dict) -> dict:
-    """2026-12-24 N3 — 뉴스 2채널 ㉑~㉓ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail) + 사유(fatal_defects)."""
+    """2026-12-24 N3 · 2026-12-25 FN — 뉴스 2채널 ㉑~㉔ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail) + 사유(fatal_defects)."""
     if not isinstance(verdict, dict):
         return verdict
     items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
@@ -1903,7 +1917,7 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
                 verdict = _comma_verdict_backstop(verdict, conf)
             verdict = _frame_verdict_backstop(verdict, conf)    # 2026-12-24 FT ⑱~⑳ 백스톱 · 2026-12-25 SHP 쇼핑 2채널 옵션 교차 모순
             if job.get("news_issue"):
-                verdict = _news_verdict_backstop(verdict)       # 2026-12-24 N3 — 뉴스 2채널 ㉑~㉓ 백스톱
+                verdict = _news_verdict_backstop(verdict)       # 2026-12-24 N3 · FN — 뉴스 2채널 ㉑~㉔ 백스톱
             verdict = _revision_verdict_backstop(verdict, job)  # 2026-12-24 RV — 수정 요청 반영 확인(누락·fail → 자동 반려)
             verdict["summary"] = str(verdict.get("summary") or "")[:600]
             verdict["model"] = model
