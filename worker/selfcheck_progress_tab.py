@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_progress_tab.py — 관제실 「진행현황」 탭(9단계 진행 배지 · 실시간 갱신) 자체 점검 (2026-12-25 PG)
+"""selfcheck_progress_tab.py — 관제실 「진행현황」 탭(8단계 진행 배지 · 실시간 갱신) 자체 점검 (2026-12-25 PG · IP 8단계)
 
 DB·네트워크·외부패키지 없이 `python selfcheck_progress_tab.py` 로 실행한다.
 통과 → SELFCHECK OK n/n · exit 0, 실패 → FAIL (n건 ...) · exit 1
@@ -56,34 +56,35 @@ check("index.html 쇼핑 2채널 한정 안내 문구", '쇼핑 2채널(쉼표�
 check("index.html 일자 기준 안내 문구 — 예정 시각 포함", '일자 기준은 기본이 오늘이고' in idx and '오늘(KST 00:00~23:59)' in idx and '「최근 3일」·「최근 24건」으로 넓혀 볼 수 있어요' in idx and '예정 시각' in idx)
 check("index.html 바닥 고지 — 쇼핑 2채널의 최근 24건만 조회", '쇼핑 2채널(쉼표의자리·쉼표 직구템)의 최근 24건(폐기 제외)만 조회합니다' in idx)
 check("index.html styles.css?v=18 (버프)", 'css/styles.css?v=18' in idx)
-check("index.html 9단계 진행 배지 배지 표기", '9단계 진행 배지' in idx)
-check("index.html main.js?v=74 (버프)", './js/main.js?v=74' in idx)
+check("index.html 8단계 진행 배지 배지 표기", '8단계 진행 배지' in idx)
+check("index.html main.js?v=75 (버프)", './js/main.js?v=75' in idx)
 check("index.html 바닥 고지 — 출고 전 캐비넷 대기 상품 미표시", '출고 전 캐비넷 대기 상품은 아직 표시되지 않고' in idx)
 check("index.html 바닥 고지 — 최근 24건 밖으로 밀리면 빠짐", '최근 24건 밖으로 밀리면 빠져요' in idx)
 check("index.html 바닥 고지 — 배지 신선도(탭을 열 때 갱신)", '막힘 배지 ⛔N은 진행현황 탭을 열 때 갱신돼요' in idx)
 
 # ---------------------------------------------------------------- 2) tabs.js
-check("tabs.js progress 모듈 import v=2 (progress.js 내용 변경 버프)", "import { renderProgress } from './progress.js?v=2';" in tabs)
+check("tabs.js progress 모듈 import v=3 (progress.js 내용 변경 버프)", "import { renderProgress } from './progress.js?v=3';" in tabs)
 check("tabs.js TABS 에 progress (mp4 뒤)", '"mp4", "progress",' in tabs)
 check("tabs.js tab-progress hidden 토글", '$("tab-progress")?.classList.toggle("hidden", state.tab !== "progress");' in tabs)
 check("tabs.js progress 탭에서 renderProgress() 호출", 'if (state.tab === "progress") renderProgress();' in tabs)
 check("tabs.js 기존 탭 순서 보존(office·traffic·week·mp4)", '"office", "traffic", "week", "mp4"' in tabs)
-check("tabs.js importers 5곳 모두 v=17 (최종 캐시 1:1)",
-      "import { setTab } from './tabs.js?v=17';" in auth and "import { setTab } from './tabs.js?v=17';" in gems_js
-      and "import { setTab } from './tabs.js?v=17';" in week_js and "import './tabs.js?v=17';" in main_js
-      and "from'./tabs.js?v=17'" in notify_js)
+check("tabs.js importers 5곳 모두 v=18 (최종 캐시 1:1)",
+      "import { setTab } from './tabs.js?v=18';" in auth and "import { setTab } from './tabs.js?v=18';" in gems_js
+      and "import { setTab } from './tabs.js?v=18';" in week_js and "import './tabs.js?v=18';" in main_js
+      and "from'./tabs.js?v=18'" in notify_js)
 check("main.js auth.js?v=3 (auth.js 내용 변경 버프)", "import './auth.js?v=3';" in main_js)
-check("구버전 잔존 0 (tabs v15/v16 · auth v1/v2 · main v72/v73)",
+check("구버전 잔존 0 (tabs v15/v16/v17 · auth v1/v2 · main v72/v73/v74)",
       "tabs.js?v=15" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=16" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
+      and "tabs.js?v=17" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "auth.js?v=1" not in main_js and "auth.js?v=2" not in main_js
-      and "main.js?v=72" not in idx and "main.js?v=73" not in idx)
-check("기존 selfcheck 5종 버프 단언 갱신(17 · 74)",
-      'tabs.js importers 5곳 모두 v=17' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=74' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=74' in read("worker/selfcheck_mp4_wait_slot.py")
-      and './js/main.js?v=74' in read("worker/selfcheck_week_pair_no.py")
-      and 'tabs.js importers 5곳 모두 v=17' in read("worker/selfcheck_egress_light.py"))
+      and "main.js?v=72" not in idx and "main.js?v=73" not in idx and "main.js?v=74" not in idx)
+check("기존 selfcheck 5종 버프 단언 갱신(18 · 75)",
+      'tabs.js importers 5곳 모두 v=18' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=75' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=75' in read("worker/selfcheck_mp4_wait_slot.py")
+      and './js/main.js?v=75' in read("worker/selfcheck_week_pair_no.py")
+      and 'tabs.js importers 5곳 모두 v=18' in read("worker/selfcheck_egress_light.py"))
 
 # ---------------------------------------------------------------- 3) progress.js
 check("progress.js RPC 이름", "supabase.rpc('get_pipeline_progress'" in js and "p_limit: LIMIT" in js)
@@ -139,24 +140,24 @@ check("상태 필터 4종(전체·진행 중·막힘·완료) — 쇼핑만 보�
 check("탭 배지 ⛔N 은 일자 필터와 무관하게 쇼핑 전체 기준",
       "const b = all.filter((x) => x.sum.blocked > 0).length;" in js and "일자 필터와 무관하게 쇼핑 전체 기준" in js)
 
-# 9단계 순서 — DEFS 를 순서대로
+# 8단계 순서 — DEFS 를 순서대로
 m = re.search(r"const STEP_DEFS = \[(.*?)\];", js, re.S)
 defs_txt = m.group(1) if m else ""
 labels = re.findall(r"label: '([^']+)'", defs_txt)
-check("9단계 라벨 순서", labels == ['소싱', '입/출고', 'MP4 생성·검수', '제휴 링크', '유튜브 업로드', '공개', '홍보', '자체 허브', '인포크'], labels)
+check("8단계 라벨 순서", labels == ['소싱', '입/출고', 'MP4 생성·검수', '제휴 링크', '유튜브 업로드', '공개', '홍보', '자체 허브'], labels)
 keys = re.findall(r"key: '([^']+)'", defs_txt)
-check("9단계 키 9종", keys == ['sourcing', 'inout', 'mp4', 'affiliate', 'upload', 'publish', 'promo', 'hub', 'inpock'], keys)
+check("8단계 키 8종", keys == ['sourcing', 'inout', 'mp4', 'affiliate', 'upload', 'publish', 'promo', 'hub'], keys)
 shoponly = re.findall(r"shopOnly: (true|false)", defs_txt)
-check("비쇼핑 4채널은 4·8·9(제휴 링크·자체 허브·인포크) 생략", shoponly == ['false', 'false', 'false', 'true', 'false', 'false', 'false', 'true', 'true'], shoponly)
+check("비쇼핑 4채널은 4·8(제휴 링크·자체 허브) 생략", shoponly == ['false', 'false', 'false', 'true', 'false', 'false', 'false', 'true'], shoponly)
 check("단계 필터 — shopOnly 는 쇼핑 2채널에만", "STEP_DEFS.filter((d) => !d.shopOnly || shop)" in js and "SHOP_CHANNELS = new Set(['comma', 'commafinds'])" in js)
 _short = re.findall(r"short: '([^']+)'", defs_txt)
-check("막대 짧은 단계명 9개 순서(소싱·입출고·MP4·제휴·업로드·공개·홍보·허브·인포크)",
-      _short == ['소싱', '입출고', 'MP4', '제휴', '업로드', '공개', '홍보', '허브', '인포크'], str(_short))
-check("2단 구조 — 위: 채널·이름·진행률 n/9·상태 / 아래: 가로 1줄 9구간 막대(pg-steps)",
+check("막대 짧은 단계명 8개 순서(소싱·입출고·MP4·제휴·업로드·공개·홍보·허브)",
+      _short == ['소싱', '입출고', 'MP4', '제휴', '업로드', '공개', '홍보', '허브'], str(_short))
+check("2단 구조 — 위: 채널·이름·진행률 n/8·상태 / 아래: 가로 1줄 8구간 막대(pg-steps)",
       "function segHtml(s, openKey)" in js and '<div class="pg-steps" role="group" aria-label="' in js
       and '<span class="pg-prog"' in js and "row.doneN + '/' + steps.length" in js
       and "const doneN = steps.filter((s) => s.res.state === 'done').length;" in js)
-check("9구간 막대 — 구간마다 막대(pg-seg-bar)와 짧은 단계명(pg-seg-lb) · 누르면 상세 펼침 유지(data-pg-step · aria-expanded)",
+check("8구간 막대 — 구간마다 막대(pg-seg-bar)와 짧은 단계명(pg-seg-lb) · 누르면 상세 펼침 유지(data-pg-step · aria-expanded)",
       'class="pg-seg st-' in js and '<span class="pg-seg-bar" aria-hidden="true">' in js
       and '<span class="pg-seg-lb" aria-hidden="true">' in js
       and 'data-pg-step="' in js and 'aria-expanded="' in js and "pg-detail" in js)
@@ -169,7 +170,7 @@ check("공개 — 예약 시각 전이면 진행 중 · 지나면 완료", "공�
 check("홍보 — 고정댓글+SNS 묶음 · 비쇼핑은 고정댓글만", "function stepPromo(it)" in js and "function stepPromoDirect(it)" in js
       and "function snsAgg(" in js and "function pinFromTracking(" in js)
 check("SNS 결정 코드를 쉬운 말로(내부 코드 노출 0)", "SNS_DECISION_KO" in js and "AI 검수에서 건너뜀" in js and "중복이라 건너뜀" in js)
-check("인포크 — 지금은 수동", "인포크 등록은 지금 직접 해요" in js and "state: 'manual'" in js)
+check("인포크 단계 제거(IP) — 인포크·inpock 문구 0", "인포크" not in js and "inpock" not in js and "stepInpock" not in js)
 check("소싱·입출고 — 쇼핑 캐비넷 / 비쇼핑 대본·소재", "it.cabinet" in js and "it.cab_used_at" in js and "it.has_script" in js)
 check("MP4 생성·검수 — 승인 대기/승인/보류/수정/폐기", all(x in js for x in ("'pending'", "'approved'", "'hold'", "'revision'", "'discarded'")))
 
@@ -191,7 +192,7 @@ check("progress.js stopProgress — 구독 해제·목록 비움·재구독 가�
 
 # ---------------------------------------------------------------- 4) CSS
 check("styles.css 진행현황 스타일 블록", ".pg-card {" in css and ".pg-steps {" in css and ".pg-detail {" in css)
-check("styles.css 9구간 막대 — 구간 5상태 색(.pg-seg.st-*)", all((".pg-seg.st-" + k) in css for k in ('done', 'doing', 'wait', 'blocked', 'manual')))
+check("styles.css 8구간 막대 — 구간 5상태 색(.pg-seg.st-*)", all((".pg-seg.st-" + k) in css for k in ('done', 'doing', 'wait', 'blocked', 'manual')))
 check("styles.css 막대 색 구분 — 완료 초록 · 진행 중 파랑(흐름) · 막힘 빨강 · 수동 노랑 점선 · 대기 회색 빈 막대",
       '.pg-seg.st-done .pg-seg-bar { background: linear-gradient(180deg, #34c26b 0%, #15803d 100%)' in css
       and '.pg-seg.st-doing .pg-seg-bar { background: linear-gradient(90deg, #2f5fe0 0%, #6b9bff 50%, #2f5fe0 100%)' in css
@@ -202,7 +203,7 @@ check("styles.css 막대 색 구분 — 완료 초록 · 진행 중 파랑(흐�
 check("styles.css 3D 눌림(막대 양각 box-shadow · 누름 :active) · 일자 칩 3D(.pg-chip)", '.pg-seg-bar {' in css and '.pg-seg:active .pg-seg-bar' in css
       and '.pg-chip:active:not(:disabled)' in css and 'box-shadow: 0 2px 0' in css)
 check("styles.css 다크 모드 변형", '[data-theme="dark"] .pg-seg.st-done .pg-seg-bar' in css and '[data-theme="dark"] .pg-chip:not(.on)' in css)
-check("styles.css 선택 눌림(.pg-seg.open) · 진행률 n/9 배지(.pg-prog)", ".pg-seg.open" in css and ".pg-prog {" in css)
+check("styles.css 선택 눌림(.pg-seg.open) · 진행률 n/8 배지(.pg-prog)", ".pg-seg.open" in css and ".pg-prog {" in css)
 check("styles.css 일자 기준 필터 줄(.pg-date · .pg-date-label · .pg-date-btn)", ".pg-date {" in css and ".pg-date-label {" in css and ".pg-date-btn {" in css)
 check("styles.css 모바일 390px 가로 1줄 유지(짧은 라벨 축소 · 막대 높이 16px)", "@media (max-width: 640px)" in css and ".pg-seg-lb { font-size: 9.5px;" in css and ".pg-seg-bar { height: 16px; }" in css)
 check("styles.css 진행 중 흐름 애니메이션 — 모션 최소화 설정이면 끔", "@media (prefers-reduced-motion: reduce)" in css)
