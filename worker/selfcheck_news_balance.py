@@ -19,6 +19,8 @@ os.chdir(HERE)
 import mw_routine_handlers as H  # noqa: E402
 from mw_core import KST  # noqa: E402
 
+_REAL_NEWS_TRAFFIC = H._news_traffic   # 2026-12-25 NW-2: _install_mocks 가 가짜로 바꾸기 전 진짜 함수
+
 fails = []
 CHECKED = []
 
@@ -496,6 +498,149 @@ check("I: 판독 프롬프트 — 채널 목록·출력 스키마에 오늘의 �
 check("I: 오늘의 한 장 채널 지침 주입", "· 오늘의 한 장 채널 지침: 한 장 지침" in _prompt_i, _prompt_i[-160:])
 check("I: 기존 긴급 기준·빈 결과 문구 그대로",
       "긴급한 순" in _prompt_i and '쓸 만한 것이 없으면 {"picks":[]} 만 출력' in _prompt_i)
+
+# ================================================================ 12) 시나리오 J — 2026-12-25 NW-1: 판독 JSON 필드 보존 · 요약 주제 매칭 보강 · RSS 출처 폴백
+#   gk2 실전 재실행 실측(2026-12-25 13:45): ① 등대지기 — 원문 URL 해제 성공(elderlypress 57261)인데
+#   publisher(모델 source.name) 빈 값 → official_source_missing ② 벡터 — 모델 주제 문장이 RSS 제목과 유사도 미달
+#   → news_mentions_low(mentions 0 < 1). 두 탈락이 모두 같은 기사 매칭(제목 유사도 뿐)에서 생겼다.
+_LH_IT = {"title": "국민연금을 받아도 기초연금을 받을 수 있나 - 고령자주택신문",
+          "link": "https://news.google.com/rss/articles/test-j801",
+          "article_url": "https://www.elderlypress.co.kr/news/articleView.html?idxno=57261",
+          "source_name": "고령자주택신문"}
+_VEC_IT = {"title": "[연말기획 / 위기의 식탁②] 플랫폼 거래비용에 짓눌린 외식업계···소비자 가격 부담도 확대 - 서울파이낸스",
+           "link": "https://news.google.com/rss/articles/test-j811",
+           "article_url": "https://www.seoulfn.com/news/articleView.html?idxno=646616",
+           "source_name": "서울파이낸스"}
+_PICK_LH = {"channel": "lighthouse", "topic": "국민연금과 기초연금 중복 수령 기준 및 감액 조건 안내",
+            "keywords": ["국민연금", "기초연금", "감액"], "facts": ["중복 수령 가능"], "reason": "노후 자금 직결",
+            "urgency": 2, "source": {"name": "", "date": "2026-12-25", "time": "11:00",
+                                     "url": "https://www.elderlypress.co.kr/news/articleView.html?idxno=57261",
+                                     "official_url": "", "official_image_url": ""}}
+_PICK_VEC = {"channel": "vector", "topic": "플랫폼 거래비용 가중과 이중가격제 확산으로 본 배달시장 진단",
+             "keywords": ["플랫폼 거래비용", "외식업계", "이중가격제"], "facts": ["거래비용 부담 확대"], "reason": "배달 라이더 영향",
+             "urgency": 2, "source": {"name": "", "date": "2026-12-25", "time": "10:30",
+                                      "url": "https://www.seoulfn.com/news/articleView.html?idxno=646616",
+                                      "official_url": "", "official_image_url": ""}}
+_J_JSON_LH = json.dumps({"picks": [_PICK_LH]}, ensure_ascii=False)
+_J_JSON_VEC = json.dumps({"picks": [_PICK_VEC]}, ensure_ascii=False)
+_JP = H._parse_mark_picks(json.dumps({"picks": [_PICK_LH, _PICK_VEC]}, ensure_ascii=False))
+check("J0: JSON 판독 2건 — source_url·keywords·facts 보존", len(_JP) == 2
+      and _JP[1].get("source_url", "").endswith("idxno=646616") and _JP[1].get("keywords") == ["플랫폼 거래비용", "외식업계", "이중가격제"]
+      and _JP[0].get("facts") == ["중복 수령 가능"], str(_JP[1].get("keywords")))
+check("J1: 제목 유사도 실패해도 원문 URL 일치 → 같은 기사",
+      not H._news_topic_similar(_VEC_IT["title"], _JP[1]["topic"]) and H._news_cand_match(_VEC_IT, _JP[1]) is True)
+_JP_NURL = dict(_JP[1], source_url="")
+check("J2: URL 없어도 확인 키워드 2개↑ 겹침 → 같은 기사", H._news_cand_match(_VEC_IT, _JP_NURL) is True)
+_JP_BAD = dict(_JP[1], source_url="", keywords=["이중가격제", "수수료 개편"])
+check("J2: 키워드 1개 겹침뿐이면 다른 기사(오매칭 없음)", H._news_cand_match(_VEC_IT, _JP_BAD) is False)
+
+_J_SPY = []
+_J_CUR = {"text": "", "article": ""}
+
+
+def _fake_llm_j(persona, prompt, key=None, max_tokens=None):
+    PROMPTS.append(prompt)
+    return (_J_CUR["text"], "mock:llm-json")
+
+
+def _fake_decode_j(link, timeout=15):
+    if "821" in link:   # v1.1 J9 — 키워드만 겹치는 다른 기사는 다른 원문 URL
+        return "https://www.dailywelfare.example/news/1"
+    return _J_CUR["article"]
+
+
+def _fake_article_j(url, timeout=15):
+    return ""
+
+
+def _spy_traffic(db, cand, conf, now, mentions=0):
+    out = _REAL_NEWS_TRAFFIC(db, cand, conf, now, mentions=mentions)
+    _J_SPY.append({"channel": cand.get("channel"), "source_name": cand.get("source_name"),
+                   "mentions": mentions, "keywords": cand.get("keywords"),
+                   "passed": out.get("passed"), "reason": out.get("reason"),
+                   "out_source_name": out.get("source_name")})
+    return out
+
+
+import mw_a1_meeting as M  # noqa: E402
+
+M.run_production_meeting = lambda db, job, conf, day: {"result": "pass", "reasons": []}
+
+# J-A) 등대지기 단독 — 모델 source.name 빈 값 → RSS 원문 출처명 폴백 → 인포그래픽 경로 통과
+_J_CUR.update({"text": _J_JSON_LH, "article": _LH_IT["article_url"]})
+_J_SPY.clear()
+TMP_J1 = Path(tempfile.mkdtemp(prefix="news_balance_j1_"))
+_use_dir(TMP_J1)
+_install_mocks(_build_query_map([_ent(_LH_IT["title"], _kt(11, 0), 801)], []))
+H._llm, H._decode_gnews_url, H._news_article_text = _fake_llm_j, _fake_decode_j, _fake_article_j
+H._news_traffic = _spy_traffic
+try:
+    rj1 = H.handle_news(_ctx(NOW))
+finally:
+    H._news_traffic = _REAL_NEWS_TRAFFIC
+check("J3: 등대지기 — publisher 빈 값 + RSS 출처 폴백 → 인포그래픽 통과",
+      len(_J_SPY) == 1 and _J_SPY[0]["channel"] == "lighthouse" and _J_SPY[0]["passed"] is True
+      and _J_SPY[0]["reason"] == "infographic_source_ok" and _J_SPY[0]["out_source_name"] == "고령자주택신문"
+      and _J_SPY[0]["source_name"] == "고령자주택신문", str(_J_SPY))
+check("J4: handle_news JSON 판독 — 후보 keywords 보존(빈 목록 아님)",
+      bool(_J_SPY) and _J_SPY[0].get("keywords") == ["국민연금", "기초연금", "감액"], str(_J_SPY))
+
+# J-B) 벡터 단독 — 요약 주제 문장이어도 원문 URL·키워드로 같은 기사 → mentions 1↑ → 통과
+_J_CUR.update({"text": _J_JSON_VEC, "article": _VEC_IT["article_url"]})
+_J_SPY.clear()
+TMP_J2 = Path(tempfile.mkdtemp(prefix="news_balance_j2_"))
+_use_dir(TMP_J2)
+_install_mocks(_build_query_map([], [_ent(_VEC_IT["title"], _kt(10, 30), 811)]))
+H._llm, H._decode_gnews_url, H._news_article_text = _fake_llm_j, _fake_decode_j, _fake_article_j
+H._news_traffic = _spy_traffic
+try:
+    rj2 = H.handle_news(_ctx(NOW))
+finally:
+    H._news_traffic = _REAL_NEWS_TRAFFIC
+check("J5: 벡터 후보 mentions ≥ 1 — 요약 주제 문장도 같은 기사로 집계",
+      len(_J_SPY) == 1 and _J_SPY[0]["channel"] == "vector" and _J_SPY[0]["mentions"] >= 1, str(_J_SPY))
+check("J6: 벡터 트래픽 news_mentions_ok 통과",
+      bool(_J_SPY) and _J_SPY[0]["passed"] is True and "news_mentions_ok" in str(_J_SPY[0]["reason"]), str(_J_SPY))
+check("J7: 벡터 후보 keywords 보존", bool(_J_SPY) and _J_SPY[0].get("keywords") == ["플랫폼 거래비용", "외식업계", "이중가격제"],
+      str(_J_SPY))
+
+# J-C) v1.1 — 키워드만 겹치는 다른 기사(등급 1)가 먼저 있어도 출처는 원문 기사(등급 3) 것 · 키워드만이면 폴백 안 함
+_J_DECOY_IT = {"title": "기초연금·국민연금 문의 폭주 - 데일리복지",
+               "link": "https://news.google.com/rss/articles/test-j821",
+               "article_url": "https://www.dailywelfare.example/news/1", "source_name": "데일리복지"}
+check("J8: 매칭 등급 — 원문 URL 일치 3 · 키워드만 겹침 1",
+      H._news_cand_rank(_LH_IT, _JP[0]) == 3 and H._news_cand_rank(_J_DECOY_IT, _JP[0]) == 1
+      and H._news_cand_rank(_LH_IT, dict(_JP[0], source_url="")) == 1,
+      f"{H._news_cand_rank(_LH_IT, _JP[0])} / {H._news_cand_rank(_J_DECOY_IT, _JP[0])} / {H._news_cand_rank(_LH_IT, dict(_JP[0], source_url=''))}")
+_J_CUR.update({"text": _J_JSON_LH, "article": _LH_IT["article_url"]})
+_J_SPY.clear()
+TMP_J3 = Path(tempfile.mkdtemp(prefix="news_balance_j3_"))
+_use_dir(TMP_J3)
+_install_mocks(_build_query_map([_ent(_J_DECOY_IT["title"], _kt(11, 0), 821), _ent(_LH_IT["title"], _kt(11, 5), 801)], []))
+H._llm, H._decode_gnews_url, H._news_article_text = _fake_llm_j, _fake_decode_j, _fake_article_j
+H._news_traffic = _spy_traffic
+try:
+    rj3 = H.handle_news(_ctx(NOW))
+finally:
+    H._news_traffic = _REAL_NEWS_TRAFFIC
+check("J9: 키워드만 겹치는 기사가 먼저 있어도 출처는 원문 기사(고령자주택신문)",
+      len(_J_SPY) == 1 and _J_SPY[0]["source_name"] == "고령자주택신문"
+      and _J_SPY[0]["reason"] == "infographic_source_ok" and _J_SPY[0]["mentions"] == 2, str(_J_SPY))
+_J_SPY.clear()
+_J_CUR.update({"text": json.dumps({"picks": [dict(_PICK_LH, source=dict(_PICK_LH["source"], url=""))]}, ensure_ascii=False),
+               "article": ""})
+TMP_J4 = Path(tempfile.mkdtemp(prefix="news_balance_j4_"))
+_use_dir(TMP_J4)
+_install_mocks(_build_query_map([_ent(_LH_IT["title"], _kt(11, 5), 801)], []))
+H._llm, H._decode_gnews_url, H._news_article_text = _fake_llm_j, _fake_decode_j, _fake_article_j
+H._news_traffic = _spy_traffic
+try:
+    rj4 = H.handle_news(_ctx(NOW))
+finally:
+    H._news_traffic = _REAL_NEWS_TRAFFIC
+check("J10: URL·제목 유사도 없이 키워드만 겹치면 출처 폴백 안 함(등급 1)",
+      len(_J_SPY) == 1 and _J_SPY[0]["source_name"] == "" and _J_SPY[0]["passed"] is False
+      and _J_SPY[0]["reason"] == "official_source_missing", str(_J_SPY))
 
 if fails:
     print("FAIL")
