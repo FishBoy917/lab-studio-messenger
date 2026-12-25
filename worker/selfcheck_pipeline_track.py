@@ -154,12 +154,13 @@ def test_record_and_sync():
                          evidence_at="2026-12-24 21:29:39.457367+00", detail={"upload_status": "uploaded"})
     sql = db.sqls[0] if db.sqls else ""
     ok_sql = ("insert into public.pipeline_tracking" in sql and "on conflict (mp4_review_id, stage, platform) do update" in sql
-              and "'youtube_upload'" in sql and "true" in sql and "::timestamptz" in sql and "::uuid" in sql
+              and "jsonb_to_recordset(" in sql and '"stage": "youtube_upload"' in sql and '"ok": true' in sql
+              and "evidence_at timestamptz" in sql and "::uuid" in sql
               and "where public.pipeline_tracking.ok is distinct from excluded.ok" in sql
               and "or public.pipeline_tracking.detail is distinct from excluded.detail" in sql)
     bad_stage = T.record_stage(DB(), RID, "unknown_stage", True)
     bad_err = T.record_stage(DB(fail=True), RID, "sns", False, platform="threads")
-    check("record_stage: upsert SQL(키 mp4_review_id·stage·platform · v1.1 값이 바뀐 행만 갱신하는 WHERE 가드) · 모르는 단계 False · DB 오류여도 예외 없이 False",
+    check("record_stage PTR: 일괄 upsert SQL(키 mp4_review_id·stage·platform · jsonb_to_recordset 1쿼리 · 값이 바뀐 행만 갱신하는 WHERE 가드) · 모르는 단계 False · DB 오류여도 예외 없이 False",
           ok1 and ok_sql and bad_stage is False and bad_err is False, sql[:80])
 
     class DB_nochange(DB):
@@ -190,10 +191,10 @@ def test_record_and_sync():
         r_ok = T.sync_notion(db2)
     body = calls[0][2] if calls else {}
     props = (body or {}).get("properties", {})
-    upd = [s for s in db2.sqls if "update public.pipeline_tracking set notion_page_id" in s]
+    upd = [s for s in db2.sqls if "update public.pipeline_tracking" in s and "jsonb_to_recordset" in s]
     sel_sql = next((s for s in db2.sqls if "from public.pipeline_tracking" in s), "")
-    check("sync_notion: NOTION_TRACKING_DB_ID 없으면 생략 · 새 행은 POST /pages 로 생성(parent database_id·이름·단계·결과·증거 URL·시각) 후 notion_page_id 저장",
-          r_no.get("skipped") is True and r_ok.get("ok") is True and r_ok.get("synced") == 1
+    check("sync_notion PTR: NOTION_TRACKING_DB_ID 없으면 생략 · 새 행은 POST /pages 로 생성(parent database_id·이름·단계·결과·증거 URL·시각) 후 만든 직후 표시(1쿼리)",
+          r_no.get("skipped") is True and r_ok.get("ok") is True and r_ok.get("synced") == 1 and r_ok.get("marked") == 1 and r_ok.get("unmarked") == 0
           and calls and calls[0][0] == "POST" and calls[0][1] == "/pages"
           and (body.get("parent") or {}).get("database_id") == "db-1234"
           and props.get("이름", {}).get("title") and "[O]" in props["이름"]["title"][0]["text"]["content"]
@@ -201,8 +202,9 @@ def test_record_and_sync():
           and props.get("결과", {}).get("rich_text", [{}])[0].get("text", {}).get("content") == "O"
           and (props.get("증거 URL") or {}).get("url", "").startswith("https://fishboy917.github.io/")
           and (props.get("시각") or {}).get("date", {}).get("start") == "2026-12-25T07:00:00+00:00"
-          and len(upd) == 1 and "notion_page_id = 'notion-page-1'" in upd[0] and "notion_synced_at = now()" in upd[0],
-          f"synced={r_ok.get('synced')} props={list(props)[:6]}")
+          and len(upd) == 1 and '"page_id": "notion-page-1"' in upd[0] and "notion_synced_at = now()" in upd[0]
+          and "coalesce(nullif(x.page_id, ''), t.notion_page_id)" in upd[0],
+          f"synced={r_ok.get('synced')} marked={r_ok.get('marked')} props={list(props)[:6]}")
 
     # v1.1(뮤즈 TASK-189 필수 보완 1) — 대상 조회: 미생성 행 + 변경된 행(notion_synced_at < updated_at) · 오래된 것부터
     check("sync_notion v1.1 대상 조회: 노션 행 없는 행 or 변경된 행(notion_synced_at < updated_at) · updated_at 오름차순(오래된 것부터)",
@@ -224,10 +226,12 @@ def test_record_and_sync():
     with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", fake_notion2):
         r_patch = T.sync_notion(db3)
     p_upd = [s for s in db3.sqls if "update public.pipeline_tracking" in s]
-    check("sync_notion v1.1: X→O 로 바뀐 행(notion_page_id 있음) → PATCH /pages/{id} 로 속성 갱신(결과 O) + notion_synced_at 기록(POST 0)",
-          r_patch.get("synced") == 1 and len(calls2) == 1 and calls2[0][0] == "PATCH" and calls2[0][1] == "/pages/notion-page-1"
+    check("sync_notion PTR: X→O 로 바뀐 행(notion_page_id 있음) → PATCH /pages/{id} 로 속성 갱신(결과 O) + page_id 빈 값은 기존 notion_page_id 유지 · notion_synced_at 기록(POST 0)",
+          r_patch.get("synced") == 1 and r_patch.get("marked") == 1 and r_patch.get("unmarked") == 0 and len(calls2) == 1 and calls2[0][0] == "PATCH"
+          and calls2[0][1] == "/pages/notion-page-1"
           and calls2[0][2]["properties"]["결과"]["rich_text"][0]["text"]["content"] == "O"
-          and "notion_page_id =" not in p_upd[0] and "notion_synced_at = now()" in p_upd[0],
+          and len(p_upd) == 1 and '"page_id": ""' in p_upd[0] and "notion_synced_at = now()" in p_upd[0]
+          and "coalesce(nullif(x.page_id, ''), t.notion_page_id)" in p_upd[0],
           f"{calls2[0][0] if calls2 else None} {calls2[0][1] if calls2 else ''}")
 
     # v1.2(뮤즈 TASK-190 필수 보완 2) — O→X 로 바뀐 행 PATCH: 증거 URL·시각을 null 로 명시해 비운다
@@ -264,7 +268,7 @@ def test_tick_and_wiring():
         a = T.tick(object(), now=1000.0)
         b = T.tick(object(), now=1001.0)
         c = T.tick(object(), now=1000.0 + T.TICK_INTERVAL_S + 1)
-    check("tick: 180초 간격 게이트 — 첫 호출 reconcile+notion · 1초 뒤 생략 · 181초 뒤 다시 실행",
+    check("tick: TICK_INTERVAL_S(180초) 간격 게이트 — 첫 호출 reconcile+notion · 1초 뒤 생략 · 181초 뒤 다시 실행",
           "reconcile" in a and "notion" in a and b == {"skipped": True} and "reconcile" in c and calls.count("reconcile") == 2)
 
     import mw_routines as R
@@ -287,10 +291,147 @@ def test_tick_and_wiring():
                                             "public.sns_logs", "stage_records(")))
 
 
+def test_batch_429_guard():
+    """2026-12-25 PTR — HTTP 429 긴급 소패치: 틱당 쿼리 수(140건 upsert → 1쿼리 · 새 행은 만든 직후 표시 · PATCH 행은 루프 끝 1쿼리)."""
+    class DBB:
+        def __init__(self, out=None):
+            self.sqls, self.out = [], out
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("select"):
+                return [{"rows": self.out if self.out is not None else []}]
+            if "update public.pipeline_tracking" in sql:
+                return [{"id": "row-%d" % i} for i in range(sql.count('"page_id":'))]
+            return [{"id": "row-1"}]
+
+    records = []
+    for i in range(20):
+        rid = "%08d-1111-1111-1111-111111111111" % i
+        row = {"id": rid, "channel": "comma", "title": "상품 %d" % i, "upload_video_id": "VID%02d" % i,
+               "upload_url": "https://www.youtube.com/shorts/VID%02d" % i, "upload_status": "uploaded",
+               "uploaded_at": "2026-12-24 21:29:39.457367+00", "meta": {}}
+        for rec in T.stage_records(row, {}, set(), "", []):
+            records.append(T._stage_row(rid, row, rec))
+    db = DBB()
+    n = T._upsert_records(db, records)
+    sql = db.sqls[0] if db.sqls else ""
+    check("PTR 일괄 upsert: 140건(20편×7단계) → 쿼리 1회 · jsonb_to_recordset 1개 · 140레코드 전부 payload",
+          len(db.sqls) == 1 and n == 1 and "jsonb_to_recordset(" in sql and sql.count('"mp4_review_id":') == 140
+          and "on conflict (mp4_review_id, stage, platform) do update" in sql,
+          "%d쿼리 · %d건" % (len(db.sqls), sql.count('"mp4_review_id":')))
+
+    dup = [records[0], dict(records[0], title="나중 값")]
+    db2 = DBB()
+    T._upsert_records(db2, dup)
+    s2 = db2.sqls[0] if db2.sqls else ""
+    check("PTR 일괄 upsert: 같은 키(mp4_review_id·stage·platform) 중복 → 1건으로 합침(마지막 값) · 빈 목록은 쿼리 0",
+          len(db2.sqls) == 1 and s2.count('"mp4_review_id":') == 1 and "나중 값" in s2
+          and T._upsert_records(DBB(), []) == 0)
+
+    rev = {"id": RID, "channel": "comma", "title": "패들", "upload_status": "uploaded", "upload_video_id": "B6jBVO6RQOw",
+           "upload_url": "https://www.youtube.com/shorts/B6jBVO6RQOw", "uploaded_at": "2026-12-24 21:29:39.457367+00",
+           "meta": {"link": "https://link.coupang.com/a/jKNkwcK1me",
+                    "cabinet": {"page_id": "43f670c1-3c75-819a-ae70-d4ea53fe754c"}}}
+    ev = {"reviews": [rev], "hubs": [], "inpock": [], "sns": []}
+    db3 = DBB(out=ev)
+    res = T.reconcile(db3)
+    read_sql = db3.sqls[0] if db3.sqls else ""
+    write_sql = db3.sqls[1] if len(db3.sqls) > 1 else ""
+    check("reconcile PTR: 실측 4종 1쿼리 읽기(json_build_object — mp4_reviews·commerce_products·channel_counts·sns_logs) + 일괄 upsert 1쿼리 = 총 2쿼리 · records=실제 변경 수(기존 뜻)",
+          len(db3.sqls) == 2 and all(x in read_sql for x in ("public.mp4_reviews", "public.commerce_products",
+                                                            "public.channel_counts", "public.sns_logs"))
+          and "json_build_object(" in read_sql and "insert into public.pipeline_tracking" in write_sql
+          and res == {"rows": 1, "records": 1, "attempted": 7}, "%d쿼리 %s" % (len(db3.sqls), res))
+
+    calls = []
+
+    def fake_notion(method, path, body=None):
+        calls.append((method, path, body))
+        return {"id": "page-%d" % len(calls)}
+
+    rows = [{"id": "%08d-2222-2222-2222-222222222222" % i, "channel": "comma", "title": "t%d" % i, "stage": "hub_register",
+             "platform": "", "ok": True, "evidence_url": "", "evidence_id": "", "evidence_at": None,
+             "detail": {}, "notion_page_id": ""} for i in range(25)]
+    db4 = DBB(out=rows)
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", fake_notion):
+        r4 = T.sync_notion(db4)
+    upd = [s for s in db4.sqls if "update public.pipeline_tracking" in s]
+    check("sync_notion PTR: 새 행 25행 = DB 26쿼리(대상 조회 1 + 만든 직후 표시 25) · 노션 POST 25회 · 25페이지 id 모두 그 자리에서 표시",
+          len(db4.sqls) == 26 and len(upd) == 25 and len(calls) == 25 and r4.get("synced") == 25 and r4.get("marked") == 25
+          and r4.get("unmarked") == 0 and all(('"page_id": "page-%d"' % i) in upd[i - 1] for i in range(1, 26)),
+          "%d쿼리 %s" % (len(db4.sqls), r4))
+
+    rows_patch = [dict(r, notion_page_id="notion-page-%d" % (i + 1)) for i, r in enumerate(rows)]
+    db5 = DBB(out=rows_patch)
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", lambda m, p, b=None: {"id": "x"}):
+        r5 = T.sync_notion(db5)
+    check("sync_notion PTR: 기존 노션 행 25행(PATCH) = DB 2쿼리(대상 조회 1 + 루프 끝 일괄 표시 1) · page_id 빈 값 유지 · 표시가 실패해도 다시 PATCH 는 멱등",
+          len(db5.sqls) == 2 and r5.get("synced") == 25 and r5.get("marked") == 25 and r5.get("unmarked") == 0
+          and '"page_id": ""' in [s for s in db5.sqls if "update public.pipeline_tracking" in s][0],
+          "%d쿼리 %s" % (len(db5.sqls), r5))
+
+    class DBFailFirst(DBB):
+        def __init__(self, out=None):
+            super().__init__(out)
+            self.upd_fail = 1
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("select"):
+                return [{"rows": self.out if self.out is not None else []}]
+            if "update public.pipeline_tracking" in sql and self.upd_fail > 0:
+                self.upd_fail -= 1
+                raise RuntimeError("HTTP 429")
+            if "update public.pipeline_tracking" in sql:
+                return [{"id": "row-%d" % i} for i in range(sql.count('"page_id":'))]
+            return [{"id": "row-1"}]
+
+    rows1 = [dict(rows[0], id="99999999-9999-4999-8999-999999999999")]
+    db6 = DBFailFirst(out=rows1)
+    calls6 = []
+
+    def fake_notion6(method, path, body=None):
+        calls6.append((method, path, body))
+        return {"id": "page-77"}
+
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", fake_notion6):
+        r6 = T.sync_notion(db6)
+    upd6 = [s for s in db6.sqls if "update public.pipeline_tracking" in s]
+    check("sync_notion PTR v1.1: 새 행 표시가 1차에 실패해도 루프 끝 일괄 표시에서 재시도 → notion_page_id 기록 · POST 1회(다음 틱 중복 POST 0)",
+          len(calls6) == 1 and len(upd6) == 2 and '"page_id": "page-77"' in upd6[1]
+          and r6.get("synced") == 1 and r6.get("marked") == 1 and r6.get("unmarked") == 0,
+          "%s upd=%d" % (r6, len(upd6)))
+
+    class DBAlwaysFail(DBB):
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.strip().startswith("select"):
+                return [{"rows": self.out if self.out is not None else []}]
+            raise RuntimeError("HTTP 500")
+
+    db7 = DBAlwaysFail(out=rows1)
+    with patch.dict(os.environ, {"NOTION_TRACKING_DB_ID": "db-1234"}), patch.object(T, "_notion_call", lambda m, p, b=None: {"id": "page-77"}):
+        r7 = T.sync_notion(db7)
+    check("sync_notion PTR v1.1: 표시가 끝내 실패하면 synced 1 ≠ marked 0 · unmarked 1 로 반환(조용히 성공으로 세지 않음)",
+          r7.get("synced") == 1 and r7.get("marked") == 0 and r7.get("unmarked") == 1, str(r7))
+
+    bad_ts = T._stage_row(RID, {"channel": "comma", "title": "t"},
+                          {"stage": "youtube_upload", "ok": True, "evidence_at": "not-a-date"})
+    good_ts = T._stage_row(RID, {"channel": "comma", "title": "t"},
+                           {"stage": "youtube_upload", "ok": True, "evidence_at": "2026-12-24 21:29:39.457367+00"})
+    check("PTR 일괄 upsert: 잘못된 시각 1건이 배치 전체를 실패시키지 않게 _stage_row 가 evidence_at 을 None 으로 — 정상 ISO 는 그대로",
+          bad_ts["evidence_at"] is None and good_ts["evidence_at"] == "2026-12-24T21:29:39.457367+00:00",
+          "%s / %s" % (bad_ts["evidence_at"], good_ts["evidence_at"]))
+
+    check("PTR 상수: TICK_INTERVAL_S 180초 유지 — 정상 틱 3~4쿼리 = 1~1.3쿼리/분(한도 120요청/분의 약 1%)", T.TICK_INTERVAL_S == 180)
+
+
 test_stage_records()
 test_helpers()
 test_record_and_sync()
 test_tick_and_wiring()
+test_batch_429_guard()
 
 if fails:
     print("FAIL (%d건 / %d)" % (len(fails), total))
