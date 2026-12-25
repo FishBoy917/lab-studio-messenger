@@ -48,6 +48,17 @@ GOLD["consts"]["channel_theme"]["gakkeum"] = "clean Korean life cardnews, neutra
 GOLD["consts"]["channel_queries"]["gakkeum"] = ["korean life tips", "daily life infographic", "home living tips", "korean lifestyle card"]
 GOLD["misc"]["meeting_fit_block"] = "   · 벡터 라이더 랩: 주제 3트랙 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈 / C. 공감·썰 중 하나에 속해야 pass. 뉴스 헤드라인 요약만 있으면 fail. 그 이슈가 배달 노동자의 생계·현장에 미치는 영향 (단가·수수료·배달료·사고·안전·세무·정산 등)을 여러 방면으로 확인·검증한 내용이어야 pass. 채널 성장·구독자·유튜버 메타 주제는 즉시 탈락.\n   · 등대지기: 주제 범위 — ① 건강(당뇨·치매 등) ② 경제(연금·상속 등, 전문 금융·정책 용어 대신 시니어 눈높이의 쉬운 생활 단어) ③ 감성(인생 이야기) ④ 국뽕(한국 성과·자긍심 이슈: K-방산·누리호 등) ⑤ 전국 공통 복지·제도 중 하나에 40~70대 시니어 삶에 직접 쓸모 있는 공식 근거 중심이어야 pass. 특정 시·군·구·읍면동 한정 모집·공고·지원(지자체 공고문)은 탈락. 단순한 내용(물 마셔라·날씨 등)·해법 없는 우울한 주제·젊은 층 주제·의료 진단·치료 지시·투자 추천도 탈락.\n   · 쉼표의자리·쉼표 직구템: 일상에 쓸모 있고 검색량·판매 지표가 검증된 인기 상품이며 실물 이미지로 상품이 확인돼야 pass.\n   · 오늘의 한 장: 뉴스 소재를 3줄 훅으로 요약한 생활 카드뉴스여야 pass. 등대지기(시니어·연금·복지·금융)·벡터(배달·라이더·현장) 영역 소재·정치·갈등 소재는 fail.\n   · 눈깜빡: 착시·시각 실험 등 심심한 사람 누구나 볼 소재여야 pass."
 GOLD["payload"]["gakkeum"] = {"title": "테스트 제목 Sample Title", "description": "테스트 제목 Sample Title\n\n오늘의 한 장 쇼츠\n참고: https://example.com/item/1\n이미지 출처: Wikimedia Commons — Test (CC BY-SA 3.0)\n\n이 영상은 AI 음성·편집이 사용되었습니다.\n#오늘의한장 #카드뉴스 #뉴스요약 #생활정보", "tags": ["#오늘의한장", "#카드뉴스", "#뉴스요약", "#생활정보"], "categoryId": "22", "defaultLanguage": "ko", "defaultAudioLanguage": "ko"}
+
+# 2026-12-25 IP — 인포크 폐기·자체 허브 단일화: CTA 문구 교체(프로필 링크 허브) 반영 — GOLD 한 줄 리터럴은 그대로 두고 항목만 덮어쓴다
+for _ch in ("comma", "commafinds", "shop23_lighthouse", "shop23_vector"):
+    GOLD["payload"][_ch]["description"] = GOLD["payload"][_ch]["description"].replace(
+        "상품 링크는 프로필(인포크 life.market)에 있어요.", "상품 링크는 프로필(허브)에 있어요.")
+for _ch in ("comma", "commafinds"):
+    GOLD["pinned_upload"][_ch] = GOLD["pinned_upload"][_ch].replace(
+        "상품 링크는 프로필 인포크(life.market)에 있어요.", "상품 링크는 프로필 허브에 있어요.")
+for _ch in ("shop23_lighthouse", "shop23_vector"):
+    GOLD["pinned_upload"][_ch] = GOLD["pinned_upload"][_ch].replace(
+        "프로필 링크(life.market)", "프로필 링크(허브)")
 HANGUL = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 CH = ["comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak"]
 fails = []
