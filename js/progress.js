@@ -1,5 +1,5 @@
 /* =====================================================================
-   📋 progress.js — 관제실 「진행현황」 탭 — 쇼핑 2채널 9구간 진행 막대 (2026-12-25 · PH)
+   📋 progress.js — 관제실 「진행현황」 탭 — 쇼핑 2채널 8구간 진행 막대 (2026-12-25 · PH · IP 8구간)
    - 대상: 쇼핑 2채널(comma·commafinds)만. RPC 가 쇼핑 2채널만 돌려주고, 화면에서도 한 번 더 걸러
      비쇼핑 4채널은 조회·표시하지 않는다.
    - 데이터: RPC get_pipeline_progress 1회 호출 — 최근 mp4_reviews 24건(폐기 제외) + pipeline_tracking(단계별 기록)을
@@ -7,8 +7,8 @@
    - 일자 기준 필터 3단: 오늘(기본) · 최근 3일 · 최근 24건 — KST 하루 경계 기준.
      '오늘 활동' = 생성·승인·업로드·공개·고정댓글·캐비넷 출고·단계 기록 시각 중 하나라도 오늘(KST 00:00~23:59)인 항목
      (어제 만든 영상이 오늘 올라온 경우도 들어온다).
-   - 2단 구조: 위 = 상품 이름(+채널·날짜·완료 n/9) · 아래 = 가로 1줄 9구간 연결 막대
-     (① 소싱 → ② 입/출고 → ③ MP4 생성·검수 → ④ 제휴 링크 → ⑤ 유튜브 업로드 → ⑥ 공개 → ⑦ 홍보 → ⑧ 자체 허브 → ⑨ 인포크).
+   - 2단 구조: 위 = 상품 이름(+채널·날짜·완료 n/8) · 아래 = 가로 1줄 8구간 연결 막대
+     (① 소싱 → ② 입/출고 → ③ MP4 생성·검수 → ④ 제휴 링크 → ⑤ 유튜브 업로드 → ⑥ 공개 → ⑦ 홍보 → ⑧ 자체 허브).
    - 막대 색 5종: 완료(초록) / 진행 중(파랑) / 막힘(빨강) / 수동(노랑 점선) / 대기(회색 빈 막대) — 구간을 누르면 그 자리 아래에 근거·사유를 펼친다.
    - 실시간: Supabase Realtime(pipeline_tracking · mp4_reviews) → 바뀌면 다시 읽어 화면을 갱신.
             폴백으로 탭이 보일 때만 30초 주기 조회하고, 백그라운드 탭(document.hidden)은 조회하지 않는다.
@@ -30,7 +30,8 @@ const CHANNEL_NAMES = {
 const SHOP_CHANNELS = new Set(['comma', 'commafinds']);
 const PLATFORM_NAMES = { threads: '스레드', instagram: '인스타그램', youtube: '유튜브' };
 
-// 9단계 — shopOnly 는 쇼핑 2채널에만 있는 단계(비쇼핑은 건너뜀)
+// 8단계 — shopOnly 는 쇼핑 2채널에만 있는 단계(비쇼핑은 건너뜀)
+//   (2026-12-25 IP — 단계 하나 삭제 · 9단계 → 8단계)
 const STEP_DEFS = [
   { key: 'sourcing',  n: 1, label: '소싱',          short: '소싱',   shopOnly: false },
   { key: 'inout',     n: 2, label: '입/출고',       short: '입출고', shopOnly: false },
@@ -39,8 +40,7 @@ const STEP_DEFS = [
   { key: 'upload',    n: 5, label: '유튜브 업로드', short: '업로드', shopOnly: false },
   { key: 'publish',   n: 6, label: '공개',          short: '공개',   shopOnly: false },
   { key: 'promo',     n: 7, label: '홍보',          short: '홍보',   shopOnly: false },
-  { key: 'hub',       n: 8, label: '자체 허브',     short: '허브',   shopOnly: true },
-  { key: 'inpock',    n: 9, label: '인포크',        short: '인포크', shopOnly: true }
+  { key: 'hub',       n: 8, label: '자체 허브',     short: '허브',   shopOnly: true }
 ];
 const STATE_LABEL = { done: '완료', doing: '진행 중', wait: '대기', blocked: '막힘', manual: '수동' };
 const STATE_ICON = { done: '✓', doing: '⏳', wait: '·', blocked: '⛔', manual: '✋' };
@@ -294,13 +294,6 @@ function stepHub(it) {
   return { state: 'blocked', note: '자체 허브에 아직 없어요' + (r && r.note ? ' — ' + r.note : '') };
 }
 
-function stepInpock(it) {
-  const r = trOne(it, 'inpock');
-  if (r && r.ok) return { state: 'done', when: r.at, url: r.url, note: '인포크 페이지에 링크가 있어요' };
-  if (it.upload_status !== 'uploaded') return { state: 'wait', note: '업로드 뒤에 인포크에 등록해요' };
-  return { state: 'manual', note: '인포크 등록은 지금 직접 해요' };
-}
-
 // 홍보 상세 — 고정댓글 + SNS 플랫폼별
 function promoSubs(it) {
   const subs = [];
@@ -331,8 +324,7 @@ export function computeSteps(it, nowMs) {
     upload: stepUpload(it),
     publish: stepPublish(it, nowMs),
     promo: stepPromo(it),
-    hub: stepHub(it),
-    inpock: stepInpock(it)
+    hub: stepHub(it)
   };
   return STEP_DEFS.filter((d) => !d.shopOnly || shop).map((d) => {
     const out = { def: d, res: res[d.key] };
@@ -383,7 +375,7 @@ function detailHtml(st) {
   return parts.join('');
 }
 
-// 9구간 연결 막대의 구간 1개 — 막대(색) + 짧은 단계명. 누르면 아래 상세가 펼쳐진다.
+// 8구간 연결 막대의 구간 1개 — 막대(색) + 짧은 단계명. 누르면 아래 상세가 펼쳐진다.
 function segHtml(s, openKey) {
   const st = s.res.state;
   const on = openKey === s.def.key;
