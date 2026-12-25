@@ -1102,6 +1102,18 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
     bg, ink, acc, muted = LIFE_CARD_BG, LIFE_CARD_INK, LIFE_CARD_ACCENT, LIFE_CARD_MUTED
     img = Image.new("RGB", (W, H), bg)
     d = ImageDraw.Draw(img)
+    mel = []      # 2026-12-25 C3M — 2D 모션 요소(그리기 순서 = z-order · rect 는 최종 그림의 글자·판 좌표 그대로 · 그림 자체는 변경 없음)
+
+    def _mb(x, y_, t_, f_, pad: int = 6):
+        b = d.textbbox((x, y_), str(t_), font=f_)
+        return [int(b[0]) - pad, int(b[1]) - pad, int(b[2]) + pad, int(b[3]) + pad]
+
+    def _lines_bb(lines, y0: int, step: int, font):
+        bb = None
+        for j, ln in enumerate(lines):
+            b = d.textbbox(((W - d.textlength(ln, font=font)) / 2, y0 + j * step), ln, font=font)
+            bb = [min(bb[0], b[0]), min(bb[1], b[1]), max(bb[2], b[2]), max(bb[3], b[3])] if bb else list(b)
+        return bb if bb else [0, 0, 1, 1]
 
     def _check_banned(*texts):
         blob = " ".join(str(x or "") for x in texts)
@@ -1116,7 +1128,11 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
     d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)
     d.text((M, 42), LIFE_CARD_TAG, font=F(54), fill=ink)
     _pg, _pf = f"{int(index)}/{int(total)}", F(46)
-    d.text((W - M - d.textlength(_pg, font=_pf), 47), _pg, font=_pf, fill=ink)
+    _pgx = W - M - d.textlength(_pg, font=_pf)
+    d.text((_pgx, 47), _pg, font=_pf, fill=ink)
+    mel.append({"role": "header", "rect": [0, 0, W, LIFE_CARD_HEADER_H], "fill": list(bg), "anim": "wipe"})
+    mel.append({"role": "tag", "rect": _mb(M, 42, LIFE_CARD_TAG, F(54)), "fill": list(acc), "anim": "fade_up"})
+    mel.append({"role": "page", "rect": _mb(_pgx, 47, _pg, _pf), "fill": list(acc), "anim": "fade_up"})
 
     AREA_TOP = LIFE_CARD_HEADER_H + 30
     AREA_BOTTOM = H - M - 44 - 34      # 하단 푸터(32px) 위
@@ -1138,12 +1154,17 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             ssize, slines = _life_fit(d, sub, F, usable, hi2, lo2, 1, 26)
         block_h = tstep * len(tlines) + 50 + (ssize if slines else 0)   # 2026-12-25 C3V — 가로 강조선 제거(여백 50)
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        _tb = _lines_bb(tlines, y, tstep, F(tsize))
         for ln in tlines:
             _center(ln, y, F(tsize), ink)
             y += tstep
+        mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
+                    "fill": list(bg), "anim": "fade_up", "text": " ".join(tlines)})
         y += 50   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
         if slines:
             _center(slines[0], y, F(ssize), muted)
+            mel.append({"role": "sub", "rect": _mb((W - d.textlength(slines[0], font=F(ssize))) / 2, y, slines[0], F(ssize)),
+                        "fill": list(bg), "anim": "fade_up", "text": slines[0]})
         answer = title
 
     elif kind == "body":
@@ -1170,17 +1191,26 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         hstep, bstep = int(hsize * 1.22), int(bsize * 1.42)
         block_h = hstep * len(hlines) + 56 + sum(len(w) * bstep + 30 for w in wrapped) - 30   # 2026-12-25 C3V — 가로 강조선 제거(여백 56)
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        _tb = _lines_bb(hlines, y, hstep, F(hsize))
         for ln in hlines:
             _center(ln, y, F(hsize), ink)
             y += hstep
+        mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
+                    "fill": list(bg), "anim": "fade_up", "text": " ".join(hlines)})
         y += 56   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
         f = F(bsize)
         for wi in wrapped:
             tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 불릿 줄 가운데 정렬 · 점은 왼쪽에
+            _b_top = y
             d.ellipse([tx - 56, y + 16, tx - 30, y + 42], fill=acc)
+            _bb = None
             for ln in wi:
+                _lb = d.textbbox((tx, y), ln, font=f)
+                _bb = [min(_bb[0], _lb[0]), min(_bb[1], _lb[1]), max(_bb[2], _lb[2]), max(_bb[3], _lb[3])] if _bb else list(_lb)
                 d.text((tx, y), ln, font=f, fill=ink)
                 y += bstep
+            mel.append({"role": "bullet", "rect": [tx - 62, _b_top + 8, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 42) + 6],
+                        "fill": list(bg), "anim": "fade_up", "text": " ".join(wi)})
             y += 30
         answer = head
 
@@ -1210,18 +1240,27 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         hstep, istep = int(hsize * 1.22), int(size * 1.42)
         block_h = hstep + 56 + sum(len(w) * istep + 34 for w in wrapped) - 34   # 2026-12-25 C3V — 가로 강조선 제거(여백 56)
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        _hb = _lines_bb([head], y, hstep, F(hsize))
         _center(head, y, F(hsize), ink)
+        mel.append({"role": "title", "rect": [int(_hb[0]) - 6, int(_hb[1]) - 6, int(_hb[2]) + 6, int(_hb[3]) + 6],
+                    "fill": list(bg), "anim": "fade_up", "text": head})
         y += hstep + 56   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
         f = F(size)
         for n, wi in enumerate(wrapped, 1):
             tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 가운데 정렬 · 번호 원은 왼쪽에
+            _b_top = y
             d.ellipse([tx - 84, y + 10, tx - 28, y + 66], fill=acc)
             num = str(n)
             nw = d.textlength(num, font=F(38))
             d.text((tx - 56 - nw / 2, y + 18), num, font=F(38), fill=ink)
+            _bb = None
             for ln in wi:
+                _lb = d.textbbox((tx, y), ln, font=f)
+                _bb = [min(_bb[0], _lb[0]), min(_bb[1], _lb[1]), max(_bb[2], _lb[2]), max(_bb[3], _lb[3])] if _bb else list(_lb)
                 d.text((tx, y), ln, font=f, fill=ink)
                 y += istep
+            mel.append({"role": "bullet", "rect": [tx - 90, _b_top + 4, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 66) + 6],
+                        "fill": list(bg), "anim": "fade_up", "text": " ".join(wi)})
             y += 34
         answer = items[0]
 
@@ -1243,19 +1282,32 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         _src_lines = wrap_words(src, F(36), usable, d)
         block_h = len(clines) * int(csize * 1.3) + 80 + len(_src_lines) * 46   # 2026-12-25 C3V — 가로 강조선 제거
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        _tb = _lines_bb(clines, y, int(csize * 1.3), F(csize))
         for ln in clines:
             _center(ln, y, F(csize), ink)
             y += int(csize * 1.3)
+        mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
+                    "fill": list(bg), "anim": "fade_up", "text": " ".join(clines)})
         y += 80
         _src_slot = max(0, (AREA_BOTTOM - y) // 46)
         if len(_src_lines) > _src_slot:
             raise ValueError(f"card_overflow — 출처 {_src_slot}줄 초과: {src[:30]!r}")
+        _sb = None
         for k, ln in enumerate(_src_lines):
+            _lb = d.textbbox(((W - d.textlength(ln, font=F(36))) / 2, y + k * 46), ln, font=F(36))
+            _sb = [min(_sb[0], _lb[0]), min(_sb[1], _lb[1]), max(_sb[2], _lb[2]), max(_sb[3], _lb[3])] if _sb else list(_lb)
             _center(ln, y + k * 46, F(36), muted)
+        if _sb:
+            mel.append({"role": "source", "rect": [int(_sb[0]) - 6, int(_sb[1]) - 6, int(_sb[2]) + 6, int(_sb[3]) + 6],
+                        "fill": list(bg), "anim": "fade_up", "text": src})
         answer = line
 
     # 2026-12-25 CT(v2) — 하단 푸터 가운데 정렬(모든 카드 공통)
-    d.text(((W - d.textlength(LIFE_CARD_FOOTER, font=F(32))) / 2, H - M - 44), LIFE_CARD_FOOTER, font=F(32), fill=muted)
+    _fx = (W - d.textlength(LIFE_CARD_FOOTER, font=F(32))) / 2
+    _fb = d.textbbox((_fx, H - M - 44), LIFE_CARD_FOOTER, font=F(32))
+    d.text((_fx, H - M - 44), LIFE_CARD_FOOTER, font=F(32), fill=muted)
+    mel.append({"role": "footer", "rect": [int(_fb[0]) - 6, int(_fb[1]) - 6, int(_fb[2]) + 6, min(H, int(_fb[3]) + 6)],
+                "fill": list(bg), "anim": "fade"})
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1266,4 +1318,5 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
                                                  "source_date": str(data.get("source_date") or "")},
             "answer": str(answer or "")[:100], "prompt_hint": "life cardnews " + kind,
             "width": W, "height": H, "template_version": LIFE_CARD_TEMPLATE_VERSION, "seed": 0,
-            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(out)}
+            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "path": str(out),
+            "motion": {"v": 1, "card": "life", "canvas": [W, H], "panel_h": H, "bg": list(bg), "elements": mel}}
