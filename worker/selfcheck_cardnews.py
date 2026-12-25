@@ -245,7 +245,7 @@ with tempfile.TemporaryDirectory() as td10:
     with Image.open(td10 / "pad.jpg") as _im1:
         _im1 = _im1.convert("RGB")
         _ppx, _rpx = _im1.getpixel((8, 8)), _im1.getpixel((8, 1800))
-    ck("10", evc.get("template_version") == "2026-12-25.v3"
+    ck("10", evc.get("template_version") == "2026-12-25.v4"
        and all(abs(a - b) <= 3 for a, b in zip(_hpx, PC.LIFE_CARD_ACCENT)) and _bpx == PC.LIFE_CARD_BG
        and abs(_head_center_x - 540) < 1 and abs(_hd[2] - 518) <= 2 and _tw == ["2027년 복권", "확 바뀐다"]
        and _pc and all(abs(a - b) <= 3 for a, b in zip(_ppx, PC.LIFE_CARD_ACCENT)) and _rpx == PC.LIFE_CARD_BG
