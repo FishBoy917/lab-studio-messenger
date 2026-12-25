@@ -936,12 +936,12 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
             fsz -= 6
             _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
         blocks.append((fsz, _lns[:2]))
-    block_h = 100 * len(tlines) + 70 + sum(int(fsz * 1.4) * len(_lns) + 40 for fsz, _lns in blocks)
+    block_h = 100 * len(tlines) + 46 + sum(int(fsz * 1.4) * len(_lns) + 40 for fsz, _lns in blocks)   # 2026-12-25 C3V — 가로 강조선 제거(여백 46)
     y = 190 + max(24, (1010 - 190 - block_h) // 2)
     for ln in tlines:
         _tw = d.textlength(ln, font=F(tsize))
         d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink); y += 100
-    d.rectangle([W // 2 - 75, y + 10, W // 2 + 75, y + 22], fill=acc); y += 70
+    y += 46   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
     for i, (fsz, _lns) in enumerate(blocks, 1):
         _step = int(fsz * 1.4)
         if y + _step * len(_lns) > 1010:      # 2026-12-24 FT — 불릿 끝 좌표 기준(출처 판 1030 침범 방지)
