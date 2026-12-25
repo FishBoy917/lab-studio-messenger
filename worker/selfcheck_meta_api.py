@@ -68,6 +68,8 @@ class FakeDB:
             return [{"id": m.group(1) if m else "x"}]
         if "from public.sns_logs where channel = 'gakkeum' and kind = 'daily'" in sql:
             return [{"x": 1}] if self.log_exists else []
+        if "from public.sns_logs where channel = 'commafinds' and kind = 'daily'" in sql:
+            return [{"x": 1}] if self.log_exists else []
         if "insert into public.sns_logs" in sql:
             return [{"id": "log-1"}]
         return []
@@ -636,37 +638,42 @@ try:
        "상태 바뀐 stale 행 무시(조건부 UPDATE) · 중단 알림 없음")
     ck(not any("insert into public.sns_logs" in x for x in db_st3.sqls), "상태 바뀐 stale 행은 기록도 없음")
 
-    # 정상 게시: claim → 포스팅 → posted · sns_logs daily 1행
+    # 정상 게시: claim → 포스팅 → posted · sns_logs daily 2행(@comma.seat · @alzzajikgu)
     ph = {"n": 0}
 
     def h_ok(i, method, url, params, data):
+        # 2026-12-25 AZ — 계정 구분: @alzzajikgu(29353970524301985 · 17841455884859740) / @comma.seat(나머지)
+        finds = url.endswith("finds") or "29353970524301985" in url or "17841455884859740" in url
+        tag = "finds" if finds else "seat"
         if url.startswith(M.THREADS_API):
             if method == "POST" and data.get("media_type") == "IMAGE":
                 ph["n"] += 1
-                return {"ok": True, "status": 200, "json": {"id": f"ti{ph['n']}"}, "error": ""}
-            if method == "GET" and re.match(r".*/ti\d+$", url):
+                return {"ok": True, "status": 200, "json": {"id": f"ti{tag}{ph['n']}"}, "error": ""}
+            if method == "GET" and re.match(r".*/ti(?:finds|seat)\d+$", url):
                 return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
             if method == "POST" and data.get("media_type") == "CAROUSEL":
-                return {"ok": True, "status": 200, "json": {"id": "tp"}, "error": ""}
-            if method == "GET" and url.endswith("/tp"):
+                return {"ok": True, "status": 200, "json": {"id": f"tp{tag}"}, "error": ""}
+            if method == "GET" and re.search(r"/tp(?:finds|seat)$", url):
                 return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
             if method == "POST" and url.endswith("/threads_publish"):
-                return {"ok": True, "status": 200, "json": {"id": "tm"}, "error": ""}
-            if method == "GET" and url.endswith("/tm"):
-                return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/T1"}, "error": ""}
+                return {"ok": True, "status": 200, "json": {"id": f"tm{tag}"}, "error": ""}
+            if method == "GET" and re.search(r"/tm(?:finds|seat)$", url):
+                link = "https://www.threads.com/@alzzajikgu/post/AZ1" if finds else "https://www.threads.com/@comma.seat/post/T1"
+                return {"ok": True, "status": 200, "json": {"permalink": link}, "error": ""}
         if url.startswith(M.GRAPH_API):
             if method == "POST" and data.get("is_carousel_item") == "true":
                 ph["n"] += 1
-                return {"ok": True, "status": 200, "json": {"id": f"ii{ph['n']}"}, "error": ""}
+                return {"ok": True, "status": 200, "json": {"id": f"ii{tag}{ph['n']}"}, "error": ""}
             if method == "POST" and data.get("media_type") == "CAROUSEL":
-                return {"ok": True, "status": 200, "json": {"id": "ip"}, "error": ""}
-            if method == "GET" and url.endswith("/ip"):
+                return {"ok": True, "status": 200, "json": {"id": f"ip{tag}"}, "error": ""}
+            if method == "GET" and re.search(r"/ip(?:finds|seat)$", url):
                 return {"ok": True, "status": 200,
                         "json": {"status_code": "FINISHED", "status": "FINISHED: MEDIA HAS BEEN UPLOADED AND IT IS READY TO BE PUBLISHED."}, "error": ""}
             if method == "POST" and url.endswith("/media_publish"):
-                return {"ok": True, "status": 200, "json": {"id": "im"}, "error": ""}
-            if method == "GET" and url.endswith("/im"):
-                return {"ok": True, "status": 200, "json": {"permalink": "https://www.instagram.com/p/IG1/"}, "error": ""}
+                return {"ok": True, "status": 200, "json": {"id": f"im{tag}"}, "error": ""}
+            if method == "GET" and re.search(r"/im(?:finds|seat)$", url):
+                link = "https://www.instagram.com/p/AZIG1/" if finds else "https://www.instagram.com/p/IG1/"
+                return {"ok": True, "status": 200, "json": {"permalink": link}, "error": ""}
         return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
 
     fh = FakeHTTP(h_ok)
@@ -677,11 +684,40 @@ try:
     final = [p for p in ps if p.get("sns_carousel_status") == "posted"]
     ck(n == 1 and len(final) == 1 and final[0].get("sns_carousel_attempts") == 1, "정상 게시 → posted")
     log_sql = [s for s in db_ok.sqls if "insert into public.sns_logs" in s]
-    ck(len(log_sql) == 1 and "'gakkeum'" in log_sql[0] and "'daily'" in log_sql[0] and "'threads'" in log_sql[0]
-       and "'routine'" in log_sql[0] and "https://www.threads.com/@comma.seat/post/T1" in log_sql[0]
-       and "https://www.instagram.com/p/IG1/" in log_sql[0], "sns_logs daily 1행(threads·instagram URL evidence)")
+    ck(len(log_sql) == 2 and "'gakkeum'" in log_sql[0] and "'commafinds'" in log_sql[1]
+       and "'daily'" in log_sql[0] and "'threads'" in log_sql[0] and "'routine'" in log_sql[0]
+       and "https://www.threads.com/@comma.seat/post/T1" in log_sql[0]
+       and "https://www.instagram.com/p/IG1/" in log_sql[0]
+       and "https://www.threads.com/@alzzajikgu/post/AZ1" in log_sql[1]
+       and "https://www.instagram.com/p/AZIG1/" in log_sql[1],
+       "sns_logs daily 2행 — @comma.seat(gakkeum)·@alzzajikgu(commafinds) 각 1행")
     ck(any(p.get("sns_carousel_threads", {}).get("ok") for p in ps) and any(p.get("sns_carousel_instagram", {}).get("ok") for p in ps),
        "플랫폼 성공 직후 진행 저장")
+    ck(any(p.get("sns_carousel_threads_finds", {}).get("ok") for p in ps)
+       and any(p.get("sns_carousel_instagram_finds", {}).get("ok") for p in ps),
+       "@alzzajikgu 성공 직후 진행 저장(threads_finds·instagram_finds)")
+    # 2026-12-25 AZ — @alzzajikgu 도 같은 7장 · 그 계정 ID·토큰으로 호출
+    az_threads = [c for c in fh.calls if c["url"].startswith(M.THREADS_API)
+                  and ("29353970524301985" in c["url"] or c["url"].endswith("finds"))]
+    az_ig = [c for c in fh.calls if c["url"].startswith(M.GRAPH_API)
+             and ("17841455884859740" in c["url"] or c["url"].endswith("finds"))]
+    _tok = lambda c: c["data"].get("access_token") or c["params"].get("access_token") or ""
+    ck(len([c for c in az_threads if c["data"].get("media_type") == "IMAGE"]) == 7
+       and all(_tok(c) == "tok-finds" for c in az_threads)
+       and any(c["method"] == "POST" and c["url"].endswith("/29353970524301985/threads")
+               and c["data"].get("media_type") == "CAROUSEL"
+               and str(c["data"].get("children", "")).startswith("tifinds") for c in az_threads),
+       "@alzzajikgu Threads 캐러셀 7장 · THREADS_TOKEN_ALZZAJIKGU · 계정 29353970524301985")
+    ck(len([c for c in az_ig if c["data"].get("is_carousel_item") == "true"]) == 7
+       and all(_tok(c) == "ig-finds" for c in az_ig)
+       and any(c["url"].endswith("/17841455884859740/media") and c["data"].get("media_type") == "CAROUSEL" for c in az_ig),
+       "@alzzajikgu Instagram 캐러셀 7장 · INSTAGRAM_TOKEN_ALZZAJIKGU · 계정 17841455884859740")
+    ck(any(p.get("sns_carousel", {}).get("threads_finds", {}).get("url") == "https://www.threads.com/@alzzajikgu/post/AZ1" for p in ps)
+       and any(p.get("sns_carousel", {}).get("instagram_finds", {}).get("ok") for p in ps),
+       "sns_carousel 요약에 @alzzajikgu 포함")
+    ck(M._progress({"sns_carousel_threads_finds": {"ok": True}, "sns_carousel_instagram_finds": {"ok": True}})
+       .get("threads_finds", {}).get("ok") is True and M._progress({}).get("instagram_finds") == {},
+       "_progress @alzzajikgu 성공분 이어받기")
     ck(any(p.get("sns_carousel_caption") for p in ps) and any(p.get("sns_carousel_images") for p in ps), "캡션·이미지 URL 저장")
     # sns_logs 멱등 — 이미 기록이 있으면 다시 넣지 않는다
     db_dup = FakeDB(rows=[mrow], log_exists=True)
@@ -732,6 +768,8 @@ try:
     ck(n == 0 and len(fail1) == 1 and fail1[0].get("sns_carousel_attempts") == 1
        and fail1[0].get("sns_carousel_next_at", "").startswith("2027-02-14T17:10"), "실패 → attempts 1 · 5분 뒤 재시도(next_at)")
     ck(any(p.get("sns_carousel_threads", {}).get("ok") for p in ps), "Threads 성공분을 실패 패치에도 저장")
+    ck(any(p.get("sns_carousel_threads_finds", {}).get("ok") for p in ps),
+       "@alzzajikgu Threads 성공분도 실패 패치에 저장")
     ck(not any("insert into public.sns_logs" in s for s in db_p.sqls), "부분 성공은 sns_logs 기록 안 함")
     mrow2 = json.loads(json.dumps(mrow))
     for p in ps:
@@ -749,6 +787,10 @@ try:
     n = M.tick_cardnews_carousel(db_p2, datetime(2027, 2, 14, 17, 12, tzinfo=KST))
     ck(n == 1 and any(p.get("sns_carousel_status") == "posted" for p in patches(db_p2)), "2회차 Instagram 재시도 성공 → posted")
     ck(not any(c["url"].startswith(M.THREADS_API) for c in fh2.calls), "2회차 Threads 는 다시 만들지 않는다(성공분 재사용)")
+    ck(sum(1 for c in fh2.calls if "17841455884859740" in c["url"] and c["data"].get("is_carousel_item") == "true") == 7
+       and all((c["data"].get("access_token") or c["params"].get("access_token") or "") == "ig-finds"
+               for c in fh2.calls if "17841455884859740" in c["url"]),
+       "2회차 @alzzajikgu Instagram 7장 재시도(계정 토큰)")
 
     # 준비 안 됨(토큰 없음) → 시도 횟수 미소모 · 30분 뒤 · 알림 하루 1회
     reset_state()
@@ -756,6 +798,8 @@ try:
     os.environ["SNS_CAROUSEL_ENABLED"] = "1"
     os.environ.pop("THREADS_TOKEN_COMMA_SEAT", None)
     os.environ.pop("INSTAGRAM_TOKEN_COMMA_SEAT", None)
+    os.environ.pop("THREADS_TOKEN_ALZZAJIKGU", None)
+    os.environ.pop("INSTAGRAM_TOKEN_ALZZAJIKGU", None)
     replied.clear()
     mw_messages.insert_reply = lambda db, who, text, tid=None: (replied.append(text) or "m1")
     fh = FakeHTTP(lambda i, m, u, p_, d: {"ok": False, "status": 500, "json": {}, "error": "should not call"})
@@ -775,6 +819,8 @@ try:
     ck(len(replied) == 1, "같은 날 준비 안 됨 알림 반복 안 함")
     os.environ["THREADS_TOKEN_COMMA_SEAT"] = "tok-comma"
     os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = "ig-comma"
+    os.environ["THREADS_TOKEN_ALZZAJIKGU"] = "tok-finds"
+    os.environ["INSTAGRAM_TOKEN_ALZZAJIKGU"] = "ig-finds"
 
     # 3회 실패 → 알림 · next_at 없음
     reset_state()
@@ -818,6 +864,13 @@ try:
     ck("for child in children:" in src and '_wait_container("threads", child, token)' in src, "Threads 캐러셀 자식 준비 대기 배선")
     ck('body.get("status_code") or body.get("status")' in src and 'raw.split(":", 1)[0]' in src, "컨테이너 상태 status_code 우선")
     ck("isinstance(raw_caption, dict)" in src and 'raw_caption.get("hashtags")' in src, "caption dict 조립 배선")
+    ck('CAROUSEL_FINDS_CHANNEL = "commafinds"' in src
+       and "publish_threads_carousel(CAROUSEL_FINDS_CHANNEL" in src
+       and "publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL" in src, "@alzzajikgu 캐러셀 추가 배선")
+    ck("sns_carousel_threads_finds" in src and "sns_carousel_instagram_finds" in src, "@alzzajikgu 진행 저장 키")
+    ck("_log_cardnews_sns(db, row, res, atom, channel=CAROUSEL_FINDS_CHANNEL)" in src
+       and "def _sns_log_exists(db, review_id: str, channel: str = \"gakkeum\")" in src,
+       "계정별 sns_logs 기록 배선")
 
     import mw_sns_post as P
     psrc = inspect.getsource(P)
