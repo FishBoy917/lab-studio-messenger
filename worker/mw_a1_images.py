@@ -678,7 +678,9 @@ def check_option_consistency(script: dict, images: list, conf: dict | None = Non
     for _scene, p in recs:
         if p not in seen:
             seen.append(p)
-    res = _option_vision_check(seen[:4], str((script or {}).get("title") or ""), key)
+    # 2026-12-25 SHP — _option_vision_check 는 [(장면, 경로)] 쌍을 받는다. 경로 문자열만 넘기면
+    #   for i, (_scene, p) 풀기에서 ValueError(too many values to unpack) → 검사가 매번 조용히 건너뛰어졌다(7cf5992e 실측).
+    res = _option_vision_check([(i, p) for i, p in enumerate(seen[:4], 1)], str((script or {}).get("title") or ""), key)
     if res is None:
         return {"checked": False, "ok": True}
     if log_fn:
