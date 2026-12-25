@@ -7,7 +7,7 @@ import { initLiveBadge, refreshSystemMode } from './data.js?v=66';
 import './office.js?v=1';
 import './chat.js?v=1';
 import './gems.js?v=1';
-import './tabs.js?v=15';
+import './tabs.js?v=16';
 import './dev.js?v=2';
 import './traffic.js?v=2';
 import './iot.js?v=4';
@@ -16,7 +16,7 @@ import './iot-board.js?v=4';
 import './schedule-bridge.js?v=16';
 import { renderOffice } from './office.js?v=1';
 import { $, state, minutesSince, shortWhen } from './core.js';
-import './auth.js?v=1';
+import './auth.js?v=2';
 import './notify.js?v=3';
 
 // 최상단 3상태 배지(운영 중 · 개발 중 · 연결 끊김) 클릭/툴팁 리스너
