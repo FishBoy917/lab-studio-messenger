@@ -322,7 +322,7 @@ def _run_revisions(db) -> int:
 def _run_approved(db) -> int:
     rows = _rows(db, """
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
-      select id::text as id, channel, channel_name, title, file_path, file_hash, slot_key,
+      select id::text as id, channel, coalesce(format,'shorts') as format, channel_name, title, file_path, file_hash, slot_key,
              coalesce(run_date::text,'') as run_date, coalesce(meta,'{}'::jsonb) as meta
       from public.mp4_reviews
       where status = 'approved' and upload_status = ''
