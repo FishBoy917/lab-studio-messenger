@@ -845,39 +845,7 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
              "-t", f"{total:.3f}", str(tmp_v)],
             "영상 프레임 합치기(1-pass)")
 
-    have_audio = any(sc.audio for sc in scenes)
-    tmp_a = work / "audio_only.m4a"
-    if have_audio:
-        run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
-             "-c:a", "aac", "-b:a", "128k", *AUDIO_ARGS, str(tmp_a)], "음성 합치기")
-
-    if bgm and Path(bgm).exists():
-        fade_start = max(0.0, total - 1.2)
-        if have_audio:
-            # 입력: 0=영상, 1=음성, 2=BGM
-            flt = (f"[2:a]volume={bgm_volume:.3f},afade=t=out:st={fade_start:.2f}:d=1.2[bg];"
-                   f"[1:a][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
-            cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
-                   "-stream_loop", "-1", "-i", bgm,
-                   "-filter_complex", flt, "-map", "0:v", "-map", "[a]",
-                   "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", *AUDIO_ARGS,
-                   "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS]
-        else:
-            cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v), "-stream_loop", "-1", "-i", bgm,
-                   "-filter_complex",
-                   f"[1:a]volume={bgm_volume:.3f},afade=t=out:st={fade_start:.2f}:d=1.2[a]",
-                   "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
-                   *AUDIO_ARGS, "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS]
-        run(cmd + [str(out)], "BGM 믹싱")
-    elif have_audio:
-        run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
-             "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
-             *AUDIO_ARGS, "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS, str(out)], "영상+음성 붙이기")
-    else:
-        # 무음 영상도 faststart 로 remux (기존 shutil.move 는 moov 가 뒤에 남았다)
-        run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-c", "copy", *FASTSTART_ARGS, str(out)],
-            "무음 영상 remux")
-        tmp_v.unlink(missing_ok=True)
+    mux_audio_tracks(scenes, work, out, total, bgm, bgm_volume, tmp_v)
 
 
 def write_srt(scenes: list[Scene], out: Path, comma: bool = False) -> None:
@@ -966,9 +934,24 @@ def main(argv: list[str] | None = None) -> int:
     render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
-    build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume,
-                motion=(args.motion and not args.no_motion), motion_zoom=p.motion_zoom,
-                transition=p.transition_sec)
+    _cm_on = bool(isinstance(p.card_motion, dict) and p.style != "comma"
+                  and any(isinstance(sc.card_motion, dict) for sc in p.scenes))
+    if _cm_on:
+        try:
+            build_video_motion(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, font_path,
+                               args.width, args.height)
+        except Exception as _cm_err:      # noqa: BLE001 — v1.1 fail-open: 모션 경로 실패는 로그만 남기고 기존 정적 렌더로 폴백
+            #   (자막 검증 실패는 die → SystemExit 라 여기서 안 잡힌다 — 의도적으로 막아야 하는 실패)
+            print(f"[4/5] WARN 카드 모션 실패 → 기존 정적 렌더로 폴백: {type(_cm_err).__name__}: {str(_cm_err)[:200]}", file=sys.stderr)
+            if out.exists():
+                out.unlink()
+            build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume,
+                        motion=(args.motion and not args.no_motion), motion_zoom=p.motion_zoom,
+                        transition=p.transition_sec)
+    else:
+        build_video(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume,
+                    motion=(args.motion and not args.no_motion), motion_zoom=p.motion_zoom,
+                    transition=p.transition_sec)
 
     if args.lufs is not None:
         ff = need_tool("ffmpeg")
