@@ -55,6 +55,32 @@ NYUN_TRANSITION_SEC = 0.35   # 2026-12-25 CT — 눈깜빡 컷 전환 크로스�
 CARD_FONT_CHANNELS = ("lighthouse", "vector", "gakkeum")   # 2026-12-25 FN — 카드 3채널(카드·하단 자막 글꼴 Pretendard)
 CARD_FONT_PATH = REPO_ROOT / "assets" / "fonts" / "Pretendard-Bold.otf"
 CARD_FONT_PATHS = (str(CARD_FONT_PATH), r"C:\Windows\Fonts\Pretendard-Bold.otf")   # 2026-12-25 FN(v1.1) — 저장소 동봉 → 시스템 Pretendard 순서(카드와 자막이 같은 폰트를 고르게)
+CARD3_MOTION_CHANNELS = ("lighthouse", "vector", "gakkeum")   # 2026-12-25 C3M — 카드 3채널 2D 모션 그래픽 적용 채널
+CARD3_MOTION_TRANSITION = 0.30     # 장면 전환 크로스디졸브(초)
+CARD3_MOTION_SLIDE_PX = 16         # 불릿·제목 슬라이드업 거리(px)
+CARD3_PROGRESS_H = 12              # 상단 진행 바 두께(px)
+CARD3_BACKDROP_DIM = 0.70          # 주제 배경 사진 어두운 오버레이(0.65~0.75)
+CARD3_BACKDROP_DRIFT_PX = 8        # 배경 사진 좌우 미세 이동(±px)
+CARD3_PROGRESS_COLORS = {          # 채널 테마 색 그대로 — 트랙=헤더색 20% 어둡게 · 채움=헤더 대비색
+    "lighthouse": ((120, 58, 40), (255, 255, 255)),
+    "vector": ((20, 24, 34), (255, 202, 46)),
+    "gakkeum": ((120, 189, 106), (31, 36, 48)),
+}
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    v = (os.environ.get(name) or "").strip().lower()
+    return default if not v else (v not in ("0", "false", "off", "no"))
+
+
+def card3_motion_enabled() -> bool:
+    """CARD3_MOTION_ENABLED — 카드 3채널 2D 모션 스위치(기본 켜짐 · 0/false/off 면 기존 정적 카드 렌더로 즉시 원복)."""
+    return _env_flag("CARD3_MOTION_ENABLED", True)
+
+
+def card3_sfx_enabled() -> bool:
+    """CARD3_SFX_ENABLED — 효과음(whoosh·pop·ding) 스위치(기본 켜짐 · 0/false/off 면 효과음 없이 TTS·BGM 만)."""
+    return _env_flag("CARD3_SFX_ENABLED", True)
 
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash", "gemini-flash-latest")
