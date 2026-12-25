@@ -5,9 +5,10 @@
 - 집 서버가 '했다'고 말하는 것으로 끝내지 않고, 단계마다 실제 증거(URL·ID·시각·O/X)를 DB(pipeline_tracking)에 남기고
   노션 추적 DB(NOTION_TRACKING_DB_ID)에 행으로 동기화한다.
 - 1차 대상: 쇼핑 2채널(comma·commafinds) 최근 14일 mp4_reviews.
-- 단계 7종: affiliate_link(제휴 링크) · youtube_upload(유튜브 업로드) · schedule_publish(예약 공개) ·
-           pinned_comment(고정댓글) · hub_register(자체 허브 등록) · inpock(인포크) · sns(SNS 게시)
-- 기록 방식: reconcile(db) 이 mp4_reviews.meta · commerce_products · channel_counts(인포크 일일 집계) · sns_logs 라는
+- 단계 6종: affiliate_link(제휴 링크) · youtube_upload(유튜브 업로드) · schedule_publish(예약 공개) ·
+           pinned_comment(고정댓글) · hub_register(자체 허브 등록) · sns(SNS 게시)
+           (2026-12-25 IP — 인포크 폐기·자체 허브 단일화: 인포크 단계 삭제 · 7단계 → 6단계)
+- 기록 방식: reconcile(db) 이 mp4_reviews.meta · commerce_products · sns_logs 라는
   '실제 결과 행'을 다시 읽어 O/X 를 만든다(서버가 스스로 보고한 값이 아니라 실측 증거).
 - 2026-12-25 PH: 자체 허브가 캐비넷 slug('cab-…')가 아닌 기존 행 slug('comma-crnk-pickleball' 등)로 올라간 상품은
   같은 채널·같은 제휴 추적 링크(정규화 비교)로 허브 등록을 교차 매칭한다(slug 가 있으면 slug 먼저).
@@ -36,12 +37,10 @@ STAGES = (
     ("schedule_publish", "예약 공개"),
     ("pinned_comment", "고정댓글"),
     ("hub_register", "자체 허브 등록"),
-    ("inpock", "인포크"),
     ("sns", "SNS 게시"),
 )
 STAGE_LABEL = dict(STAGES)
 HUB_BASE = "https://fishboy917.github.io/lab-studio-messenger/hub.html"
-INPOCK_PAGE = "https://link.inpock.co.kr/life.market"
 NOTION_ENV = "NOTION_TRACKING_DB_ID"
 TICK_INTERVAL_S = 180      # 2026-12-25 PTR: 180초 유지 — 정상 틱 3~4쿼리(1~1.3쿼리/분 · 한도 120요청/분의 약 1%) · 새 행 백로그 틱 최대 29쿼리 · 다시 429 가 보이면 600 으로 올린다
 SYNC_LIMIT = 25            # 1회 동기화 행 수 — 변경분만 다루므로 초기 적체(≈420행)도 몇 번의 tick 이면 따라잡는다
@@ -103,15 +102,6 @@ def _is_tracking_link_for(channel: str, link: str) -> bool:
     return bool(prefix) and str(link or "").strip().startswith(prefix)
 
 
-def _link_key(link: str) -> str:
-    """인포크 페이지 집계 링크 키('link.coupang.com/a/xxxx' · 's.click.aliexpress.com/e/_xxx') — 스킴·쿼리 없이."""
-    try:
-        u = urllib.parse.urlsplit(str(link or "").strip())
-        return ((u.hostname or "").lower() + (u.path or "").rstrip("/")).strip("/")
-    except Exception:  # noqa: BLE001
-        return ""
-
-
 def _url_key(url: str) -> str:
     """2026-12-25 PH — 제휴 링크 교차 매칭용 정규화 키: 스킴·호스트 대소문자·쿼리·조각·끝 슬래시 차이를 무시한다
     (경로 대소문자는 살린다 — link.coupang.com/a/xxxx 의 코드는 대소문자를 구분한다). 경로가 없으면 ''(비교 안 함).
@@ -153,10 +143,10 @@ def _ev_dict(value) -> dict:
     return {}
 
 
-def stage_records(row: dict, hub_map: dict | None = None, inpock_keys: set | None = None,
-                  inpock_at: str = "", sns_rows: list | None = None, now=None,
+def stage_records(row: dict, hub_map: dict | None = None, sns_rows: list | None = None, now=None,
                   hub_url_map: dict | None = None) -> list:
-    """mp4_reviews 1행 + 실측 자료(commerce_products·channel_counts·sns_logs) → 단계별 기록 7종(dict) 목록."""
+    """mp4_reviews 1행 + 실측 자료(commerce_products·sns_logs) → 단계별 기록 6종(dict) 목록.
+    2026-12-25 IP — 인포크 단계 삭제(inpock_keys·inpock_at 인자 제거)."""
     row = row if isinstance(row, dict) else {}
     meta = _ev_dict(row.get("meta"))
     rid = str(row.get("id") or "")
@@ -251,14 +241,7 @@ def stage_records(row: dict, hub_map: dict | None = None, inpock_keys: set | Non
                  "detail": {"slug": hub_slug, "cabinet_slug": slug, "matched_by": matched_by,
                             "note": "" if ok_hub else ("허브 미등록" if slug else "캐비넷 상품 아님")}})
 
-    # ⑥ 인포크 — 인포크 페이지 일일 집계(channel_counts.detail)에 이 제휴 링크가 실제로 있는가
-    lk = _link_key(link)
-    ok_inp = bool(lk) and lk in (inpock_keys or set())
-    recs.append({"stage": "inpock", "platform": "", "ok": ok_inp, "evidence_url": INPOCK_PAGE if ok_inp else "",
-                 "evidence_id": lk, "evidence_at": _iso_norm(inpock_at) if ok_inp else "",
-                 "detail": {"link_key": lk, "note": "" if ok_inp else "인포크 페이지에 이 링크 없음"}})
-
-    # ⑦ SNS 게시 — sns_logs(플랫폼별 최신 1건). posted + posted_url 이면 O, skipped·failed·blocked 는 사유와 함께 X
+    # ⑥ SNS 게시 — sns_logs(플랫폼별 최신 1건). posted + posted_url 이면 O, skipped·failed·blocked 는 사유와 함께 X
     by_plat = {}
     for s in (sns_rows or []):
         p = str(s.get("platform") or "").strip().lower() or "other"
@@ -396,7 +379,7 @@ def record_stage(db, review_id: str, stage: str, ok: bool, *, channel: str = "",
 
 
 def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
-    """최근 쇼핑 2채널 mp4_reviews + 실측 결과 행(commerce_products·channel_counts·sns_logs) → pipeline_tracking 일괄 upsert.
+    """최근 쇼핑 2채널 mp4_reviews + 실측 결과 행(commerce_products·sns_logs) → pipeline_tracking 일괄 upsert.
     2026-12-25 PTR v1.0(HTTP 429 긴급 소패치): 실측 자료 4종을 1쿼리로 읽고(읽기 1 — json_build_object 1행) →
     기록 전부를 jsonb_to_recordset 일괄 upsert 1쿼리로 저장한다(쓰기 1) = reconcile 2쿼리.
     (기존: 읽기 4 + 건당 upsert 140 = 144쿼리 → 98.6% 감소 · 값이 그대로인 행은 WHERE 가드가 건너뛴다.)
@@ -411,9 +394,6 @@ def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
                   " 'hubs', coalesce((select json_agg(row_to_json(p) order by p.active desc, p.updated_at desc nulls last, p.slug) from ("
                   "  select slug, channel, active, coalesce(affiliate_url,'') as affiliate_url, updated_at::text as updated_at "
                   "  from public.commerce_products where channel in ('comma','commafinds')) p), '[]'::json), "
-                  " 'inpock', coalesce((select json_agg(row_to_json(c)) from ("
-                  "  select detail, updated_at::text as updated_at from public.channel_counts "
-                  "  where platform in ('coupang','aliexpress') and metric = 'products') c), '[]'::json), "
                   " 'sns', coalesce((select json_agg(row_to_json(s)) from ("
                   "  select id::text as id, platform, status, topic, posted_url, created_at::text as created_at, "
                   "   coalesce(evidence,'{}'::jsonb) as evidence from public.sns_logs "
@@ -430,13 +410,6 @@ def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
         ch, uk = str(p.get("channel") or ""), _url_key(p.get("affiliate_url") or "")
         if ch and uk:
             hub_url_map.setdefault(ch, {}).setdefault(uk, p)
-    inpock_keys, inpock_at = set(), ""
-    for c in (ev.get("inpock") or []):
-        d = _ev_dict(c.get("detail"))
-        for k in ("coupang_links", "aliexpress_links"):
-            for x in (d.get(k) or []):
-                inpock_keys.add(str(x).strip())
-        inpock_at = inpock_at or _iso_norm(c.get("updated_at") or "")
     sns_map = {}
     for s in (ev.get("sns") or []):
         evd = _ev_dict(s.get("evidence"))
@@ -448,7 +421,7 @@ def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
         vid = str(row.get("upload_video_id") or "")
         rid = str(row.get("id") or "")
         sns_rows = (sns_map.get(vid) or []) + [x for x in (sns_map.get(rid) or []) if x not in (sns_map.get(vid) or [])]
-        for rec in stage_records(row, hub_map, inpock_keys, inpock_at, sns_rows, now=now, hub_url_map=hub_url_map):
+        for rec in stage_records(row, hub_map, sns_rows, now=now, hub_url_map=hub_url_map):
             records.append(_stage_row(rid, row, rec))
     changed = _upsert_records(db, records)
     return {"rows": len(rows), "records": changed, "attempted": len(records)}
