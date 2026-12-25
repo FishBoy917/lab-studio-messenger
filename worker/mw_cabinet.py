@@ -2,6 +2,7 @@
 2026-12-22 뮤즈 캐비넷 전환 P1 — P1-1a-1(상수·조회·상태 쓰기) → P1-1a-2(파서·row_to_job_fields, 하단 추가) → P1-1b(하단 추가) → P1-1c(하단 추가).
 """
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,16 @@ RESTOCKABLE_REJECT_PREFIXES = (
     "옵션 혼입",
     "수익화 링크 아님",     # 2026-12-25 SHP — 비제휴 판매처(네이버 단독 등) 구매 링크 → 뮤즈가 링크를 고쳐 재입고 가능
     "수익화 링크 없음",
+)
+# 2026-12-26 SH: 표준 탈락 사유 코드(`[CODE] 사유`) 중 재입고(수정 입고)를 막지 않는 입고·출고 단계 코드 7종.
+RESTOCKABLE_REJECT_CODES = (
+    "DUP_IMG_HASH",
+    "DUP_IMG_URL",
+    "IMG_LT4",
+    "PRICE_MISMATCH",
+    "SPEC_MISSING",
+    "MULTI_OPTION_MIX",
+    "NON_AFFILIATE",
 )
 PRICE_TOLERANCE_PCT = 10
 MIN_MARGIN_PCT = 25        # 재확인 가격 기준 마진율이 이 아래면 탈락
@@ -211,7 +222,12 @@ def restockable_reject(row) -> bool:
     if row.get("status") != STATUS_REJECTED:
         return False
     reason = str(row.get("reject_reason") or "").strip()
-    return any(reason.startswith(prefix) for prefix in RESTOCKABLE_REJECT_PREFIXES)
+    if any(reason.startswith(prefix) for prefix in RESTOCKABLE_REJECT_PREFIXES):
+        return True
+    # 2026-12-26 SH: 표준 코드 접두어 `[CODE] 사유` — 입고·출고 단계 코드는 재입고 허용
+    if reason.startswith("[") and "]" in reason[:40]:
+        return reason[1:reason.find("]")].strip().upper() in RESTOCKABLE_REJECT_CODES
+    return False
 
 def recent_duplicates(today=None, days=DUPLICATE_DAYS) -> tuple[set, set]:
     """(title_keys, link_keys) — 최근 30일 사용완료/탈락 행(재입고 가능한 탈락은 제외)"""
@@ -280,8 +296,9 @@ def mark_used(page_id) -> dict:
     return notion_call("PATCH", f"/v1/pages/{page_id}", body)
 
 def mark_rejected(page_id, reason="") -> dict:
-    """PATCH /v1/pages/{page_id} 상태를 탈락으로"""
+    """PATCH /v1/pages/{page_id} 상태를 탈락으로 + 2026-12-26 SH 표준 코드 접두어·자가개선 집계 트리거"""
     reason = (reason or "").strip() or "대표 폐기"
+    reason = _tag_reject_code(reason)
     reason = reason[:2000]
     body = {
         "properties": {
@@ -289,7 +306,15 @@ def mark_rejected(page_id, reason="") -> dict:
             "탈락 사유": {"rich_text": [{"type": "text", "text": {"content": reason}}]}
         }
     }
-    return notion_call("PATCH", f"/v1/pages/{page_id}", body)
+    resp = notion_call("PATCH", f"/v1/pages/{page_id}", body)
+    try:  # 2026-12-26 SH — 탈락 사유 코드가 최근 24시간 2회↑면 자동 경고 구간(1순위 TASK-236 본문 · 보조 고정 지침 행) 갱신
+        code = _reject_code(reason)
+        if code:
+            from mw_sourcing_selfheal import run_after_reject
+            run_after_reject(code=code, page_id=page_id)
+    except Exception as error:  # noqa: BLE001 — 자가개선 실패가 탈락 기록을 막지 않는다
+        print(f"WARN: 소싱 자가개선 갱신 실패 {page_id}: {type(error).__name__}: {str(error)[:120]}")
+    return resp
 def parse_shipping(text) -> dict:
     """Parse shipping info from raw text into structured dict.
     
@@ -627,7 +652,8 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
         "reason": "",
         "permanent_failed": [],
         "transient_failed": [],
-        "error_kinds": []
+        "error_kinds": [],
+        "hashes": []   # 2026-12-26 SH: 저장한 이미지 파일의 SHA-256 목록
     }
     
     if not row.get("image_urls"):
@@ -692,6 +718,7 @@ def download_images(row, limit=MAX_IMAGES, fetch=None) -> dict:
                 f.write(data)
             result["paths"].append(abs_path)
             result["rel"].append(rel_path)
+            result["hashes"].append(hashlib.sha256(data).hexdigest())   # 2026-12-26 SH
         except Exception:
             result["failed"].append(url)
             continue
@@ -1028,6 +1055,52 @@ def recheck_price_stock(row, tool=None, tolerance_pct=PRICE_TOLERANCE_PCT) -> di
 # 2026-12-24 AL(발급 시점 이동): 제휴 링크 발급은 출고(checkout)에서 하지 않는다 — 업로드 직전(mw_upload.ensure_affiliate_link).
 #   출고는 원본 판매처 주소만 fields["link"] 로 넘기고, 발급 실패로 인한 출고 보류(link_deferred)는 생기지 않는다.
 
+# 2026-12-26 SH — 자가개선 루프(mw_sourcing_selfheal) 안전 위임 4종. 모듈이 없거나 실패하면 원래 동작 그대로.
+def _reject_code(reason: str) -> str:
+    """탈락 사유 → 표준 코드(대표 1개). 코드가 없거나 모듈 오류면 ''."""
+    try:
+        from mw_sourcing_selfheal import classify_reason
+        return classify_reason(reason)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _tag_reject_code(reason: str) -> str:
+    """탈락 사유에 표준 코드 접두어 `[CODE] ` — 이미 붙었거나 코드가 없으면 원문 그대로."""
+    try:
+        from mw_sourcing_selfheal import tag_reason
+        return tag_reason(reason)
+    except Exception:  # noqa: BLE001
+        return reason
+
+
+def _image_url_guard(row: dict):
+    """입고 전 URL 선검증(이미지 URL 4개 미만·중복 URL) → (code, reason) 또는 None."""
+    try:
+        from mw_sourcing_selfheal import precheck_image_urls
+        return precheck_image_urls(row)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _image_hash_guard(img_result: dict):
+    """입고 전 바이트 선검증(서로 다른 URL이어도 SHA-256 동일) → (code, reason) 또는 None."""
+    try:
+        from mw_sourcing_selfheal import precheck_image_hashes
+        return precheck_image_hashes((img_result or {}).get("hashes"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _image_count_guard(img_result: dict):
+    """입고 전 장수 선검증(다운로드 성공분 4장 미만) → (code, reason) 또는 None."""
+    try:
+        from mw_sourcing_selfheal import precheck_image_count
+        return precheck_image_count((img_result or {}).get("paths"), (img_result or {}).get("hashes"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 # P1-1c additions start here
 _CHECKOUT_LOCK = threading.RLock()
 
@@ -1114,6 +1187,18 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                 
                 exclude.add(row["page_id"])
                 
+                # 2026-12-26 SH — 입고 전 자동 선검증(예방): 실물 이미지 URL 4개 미만·중복 URL → 즉시 '탈락' + 표준 코드 사유
+                _pre = _image_url_guard(row)
+                if _pre:
+                    _pre_reason = _pre[1]
+                    try:
+                        mark_rejected(row["page_id"], _pre_reason)
+                    except Exception as e:
+                        print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                    rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                     "link": row.get("link") or "", "reason": _pre_reason})
+                    continue
+                
                 # 2026-12-25 SHP — 수익화 전용 소싱: 국내(comma)=쿠팡 · 직구(commafinds)=알리 구매 링크만 출고한다.
                 # 비제휴 판매처(네이버 단독 등) 구매 링크는 탈락 사유를 남기고 다음 후보로 넘긴다.
                 # 사진 교차 출처는 이 가드와 무관하다 — 구매 링크(row["link"])만 본다.
@@ -1174,6 +1259,47 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                         rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
                                          "link": row.get("link") or "", "reason": img_result["reason"]})
                         continue
+                
+                # 2026-12-26 SH — 입고 전 자동 선검증(예방): 서로 다른 URL이어도 파일 바이트(SHA-256)가 같으면 같은 사진 → 즉시 '탈락'
+                _dup = _image_hash_guard(img_result)
+                if _dup:
+                    _dup_reason = _dup[1]
+                    for _saved in img_result.get("paths") or []:
+                        try:
+                            os.remove(_saved)   # 방금 저장한 중복 사진 파일 정리(허브에 남기지 않는다)
+                        except OSError as _rm_error:
+                            print(f"WARN: 중복 사진 파일 정리 실패 {_saved}: {_rm_error}")
+                    try:
+                        mark_rejected(row["page_id"], _dup_reason)
+                    except Exception as e:
+                        print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                    rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                     "link": row.get("link") or "", "reason": _dup_reason})
+                    continue
+                
+                # 2026-12-26 SH v1.1 — URL 4개여도 실제로 받은 사진이 4장 미만이면 출고 금지(IMG_LT4 · 뮤즈 TASK-263 필수 1)
+                #   · 일시 오류로 빠진 컷이 있으면 기존처럼 '대기' 유지 보류(deferred) · 아니면 탈락 + 부분 사진 정리
+                _short = _image_count_guard(img_result)
+                if _short:
+                    _short_reason = _short[1]
+                    if img_result.get("transient_failed"):
+                        deferred.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                         "link": row.get("link") or "", "stage": "images",
+                                         "reason": _short_reason + " · 일시 오류 컷 다음 실행 재시도"})
+                        print(f"WARN: 캐비넷 출고 보류 — {row.get('title') or row['page_id']} · images · {str(_short_reason)[:120]}")
+                        continue
+                    for _saved in img_result.get("paths") or []:
+                        try:
+                            os.remove(_saved)   # 4장 미만으로 탈락한 부분 사진 정리
+                        except OSError as _rm_error:
+                            print(f"WARN: 부족 사진 파일 정리 실패 {_saved}: {_rm_error}")
+                    try:
+                        mark_rejected(row["page_id"], _short_reason)
+                    except Exception as e:
+                        print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                    rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                     "link": row.get("link") or "", "reason": _short_reason})
+                    continue
                 
                 # Convert to job fields
                 fields = row_to_job_fields(row, img_result["paths"])
