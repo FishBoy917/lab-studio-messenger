@@ -174,7 +174,7 @@ def _sub_top(text, max_lines, min_font, max_chars):
 
 
 _lh_top = _sub_top("내 국민연금 운용\n2027년 1월 달라져요", 2, 52, 16)
-_gk_top = _sub_top("다음에도 보려면 저장해 두세요", 3, 48, 0)
+_gk_top = _sub_top("다음에도 보려면 구독해 주세요", 3, 48, 0)
 check("⑤ 등대 자막(2줄)은 출처 판(1270) 아래에서 시작", _lh_top is not None and _lh_top >= 1270, str(_lh_top))
 check("⑤ 오늘의 한 장 자막은 카드 푸터(1246~1280) 아래에서 시작", _gk_top is not None and _gk_top >= 1280, str(_gk_top))
 check("⑤ 1080×1920 패드 상단(0) 배치", "canvas.paste(card, (max(0, (1080 - card.width) // 2), 0))" in inspect.getsource(I._life_card_pad))
