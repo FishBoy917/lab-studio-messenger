@@ -25,6 +25,8 @@ import mw_speaker_broadcast as SB  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 checks = []
+_orig_wifi_state = SB.wifi_presence_state
+SB.wifi_presence_state = lambda *a, **k: None   # 기본 비활성 — 기존 시험은 SmartThings 단독 동작 그대로(서버 .env 와 무관)
 
 
 def check(name, ok, detail=""):
@@ -622,6 +624,227 @@ sql_text = sql_files[0].read_text(encoding="utf-8") if sql_files else ""
 check("SQL — smartthings_api_token 칸 추가(멱등)", bool(sql_files) and "add column if not exists smartthings_api_token" in sql_text,
       [p.name for p in sql_files])
 check("SQL — app_private.settings · 되돌리기 주석", "app_private.settings" in sql_text and "drop column" in sql_text)
+
+# ================================================================ 13) Wi-Fi MAC + SmartThings 이중 재실 판정 (WF-1 · 2026-12-25)
+check("MAC 정규화 — 하이픈 소문자", SB.normalize_mac("bc-93-07-c8-49-68") == "bc9307c84968")
+check("MAC 정규화 — 콜론 대문자·공백", SB.normalize_mac(" BC:93:07:C8:49:68 ") == "bc9307c84968")
+check("MAC 정규화 — 구분자 없음", SB.normalize_mac("bc9307c84968") == "bc9307c84968")
+check("MAC 정규화 — 형식 이상은 빈 값", SB.normalize_mac("bc-93-07-c8-49") == ""
+      and SB.normalize_mac("zz-93-07-c8-49-68") == "" and SB.normalize_mac("") == "")
+
+arp_ko = ("인터페이스: 192.168.0.31 --- 0x5\n  인터넷 주소           물리적 주소           유형\n"
+          "  192.168.0.1           11-22-33-44-55-66     동적\n"
+          "  192.168.0.32          bc-93-07-c8-49-68     동적\n")
+arp_en = ("Interface: 192.168.0.31 --- 0x5\n  Internet Address      Physical Address      Type\n"
+          "  192.168.0.1           11-22-33-44-55-66     dynamic\n"
+          "  192.168.0.32          BC-93-07-C8-49-68     dynamic\n")
+arp_other = ("Interface: 192.168.0.31 --- 0x5\n  Internet Address      Physical Address      Type\n"
+             "  192.168.0.1           11-22-33-44-55-66     dynamic\n"
+             "  192.168.0.33          bc-93-07-c8-49-69     dynamic\n")
+arp_moved = "  192.168.0.77          bc-93-07-c8-49-68     dynamic\n"
+arp_linux = "? (192.168.0.32) at bc:93:07:c8:49:68 [ether] on eth0\n"
+check("ARP 파싱 — 윈도우 한글 출력", SB.parse_arp_for_mac(arp_ko, "bc9307c84968"))
+check("ARP 파싱 — 윈도우 영문·대문자 MAC", SB.parse_arp_for_mac(arp_en, "bc-93-07-c8-49-68"))
+check("ARP 파싱 — 리눅스 콜론 형식", SB.parse_arp_for_mac(arp_linux, "bc9307c84968"))
+check("ARP 파싱 — IP 가 바뀌어도 MAC 으로 추적", SB.parse_arp_for_mac(arp_moved, "bc9307c84968"))
+check("ARP 파싱 — 끝자리 다른 MAC 은 아님", not SB.parse_arp_for_mac(arp_other, "bc9307c84968"))
+check("ARP 파싱 — 빈 출력·빈 MAC 은 아님", not SB.parse_arp_for_mac("", "bc9307c84968")
+      and not SB.parse_arp_for_mac(arp_ko, ""))
+
+_orig_run_cmd = SB._run_cmd
+cmds = []
+
+
+def _fake_cmd(seq):
+    def fn(args, timeout=5):
+        cmds.append(list(args))
+        return seq.pop(0) if seq else (0, "")
+    return fn
+
+
+cmds.clear()
+SB._run_cmd = _fake_cmd([(0, arp_ko)])
+check("wifi_mac_seen — ARP 에 있으면 True · ping 없이 arp 1회",
+      SB.wifi_mac_seen("bc9307c84968", "192.168.0.32") is True and cmds == [["arp", "-a"]], cmds)
+cmds.clear()
+SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_en)])
+check("wifi_mac_seen — 없으면 ping 1회 → 다시 ARP 에서 보임 True",
+      SB.wifi_mac_seen("bc9307c84968", "192.168.0.32") is True and len(cmds) == 3
+      and cmds[0] == ["arp", "-a"] and cmds[1] == SB._ping_cmd("192.168.0.32") and cmds[2] == ["arp", "-a"], cmds)
+cmds.clear()
+SB._run_cmd = _fake_cmd([(0, arp_en)])
+check("wifi_mac_seen — 한 번에 보임(영문·대문자 MAC)은 ping 없이 arp 1회",
+      SB.wifi_mac_seen("bc9307c84968", "192.168.0.32") is True and cmds == [["arp", "-a"]], cmds)
+check("ping 인자 — 윈도우 ping -n 1 -w 500 IP",
+      SB._ping_cmd("192.168.0.32") == (["ping", "-n", "1", "-w", "500", "192.168.0.32"] if os.name == "nt"
+                                       else ["ping", "-c", "1", "-W", "1", "192.168.0.32"]), SB._ping_cmd("192.168.0.32"))
+cmds.clear()
+SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+check("wifi_mac_seen — ping 뒤에도 없으면 False", SB.wifi_mac_seen("bc9307c84968", "192.168.0.32") is False
+      and len(cmds) == 3, cmds)
+SB._run_cmd = _fake_cmd([(1, "")])
+check("wifi_mac_seen — arp 명령 실패는 None(확인 불가)", SB.wifi_mac_seen("bc9307c84968", "192.168.0.32") is None)
+SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (1, "")])
+check("wifi_mac_seen — 두 번째 arp 실패도 None", SB.wifi_mac_seen("bc9307c84968", "192.168.0.32") is None)
+cmds.clear()
+SB._run_cmd = _fake_cmd([(0, arp_other)])
+check("wifi_mac_seen — IP 비면 ping 생략·False", SB.wifi_mac_seen("bc9307c84968", "") is False and len(cmds) == 1)
+cmds.clear()
+SB._run_cmd = _fake_cmd([(0, arp_other)])
+check("wifi_mac_seen — IP 형식 이상이면 ping 생략(인자 주입 차단)",
+      SB.wifi_mac_seen("bc9307c84968", "192.168.0.32 && calc") is False and len(cmds) == 1)
+
+with tempfile.TemporaryDirectory() as td_w:
+    env_w = Path(td_w) / ".env"
+    env_w.write_text("WIFI_PRESENCE_MAC=BC-93-07-C8-49-68\nWIFI_PRESENCE_IP=192.168.0.32\n", encoding="utf-8")
+    os.environ["SPEAKER_ENV_PATH"] = str(env_w)
+    check("wifi_config — .env 에서 MAC(정규화)·IP", SB.wifi_config() == ("bc9307c84968", "192.168.0.32"), SB.wifi_config())
+    env_w.write_text("WIFI_PRESENCE_MAC=\nWIFI_PRESENCE_IP=192.168.0.32\n", encoding="utf-8")
+    os.environ["WIFI_PRESENCE_MAC"] = "bc-93-07-c8-49-68"
+    check("wifi_config — 파일에 빈 MAC 줄이면 꺼짐(환경변수 폴백 안 함)", SB.wifi_config()[0] == "", SB.wifi_config())
+    os.environ.pop("WIFI_PRESENCE_MAC", None)
+    env_w.write_text("WIFI_PRESENCE_MAC=bc-93-07-c8-49-68\nWIFI_PRESENCE_MAC=\n", encoding="utf-8")
+    check("wifi_config — 중복 키는 마지막 줄 우선(뒷줄 빈 값 → 꺼짐)", SB.wifi_config()[0] == "", SB.wifi_config())
+    env_w.write_text("WIFI_PRESENCE_MAC=\nWIFI_PRESENCE_MAC=bc-93-07-c8-49-68\n", encoding="utf-8")
+    check("wifi_config — 중복 키 마지막 줄 값 우선(켜짐)", SB.wifi_config()[0] == "bc9307c84968", SB.wifi_config())
+    env_w.write_bytes(b"\xff\xfe\xfaWIFI_PRESENCE_MAC=bc-93-07-c8-49-68\n")
+    check("wifi_config — .env 인코딩이 깨져도 예외 없이 꺼짐", SB.wifi_config() == ("", ""), SB.wifi_config())
+    os.environ["WIFI_PRESENCE_MAC"] = "bc-93-07-c8-49-68"
+    check("wifi_config — 환경변수에 옛 MAC 이 있어도 인코딩 깨짐 → 꺼짐(되켜지지 않음)",
+          SB.wifi_config()[0] == "", SB.wifi_config())
+    os.environ.pop("WIFI_PRESENCE_MAC", None)
+    env_w.unlink()
+    os.environ["WIFI_PRESENCE_MAC"] = "bc:93:07:c8:49:68"
+    check("wifi_config — .env 파일 없으면 환경변수 폴백", SB.wifi_config() == ("bc9307c84968", ""), SB.wifi_config())
+    os.environ.pop("WIFI_PRESENCE_MAC", None)
+    os.environ.pop("SPEAKER_ENV_PATH", None)
+
+SB.wifi_presence_state = _orig_wifi_state
+with tempfile.TemporaryDirectory() as td_d:
+    env_d = Path(td_d) / ".env"
+    env_d.write_text("WIFI_PRESENCE_MAC=bc-93-07-c8-49-68\nWIFI_PRESENCE_IP=192.168.0.32\n", encoding="utf-8")
+    os.environ["SPEAKER_ENV_PATH"] = str(env_d)
+    sd = {}
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    check("wifi_presence — 한 번도 못 본 상태로 없으면 곧바로 False(유예 없음)",
+          SB.wifi_presence_state(sd, 1000.0) is False and sd["wifi_presence"]["state"] == "away", sd.get("wifi_presence"))
+    cmds.clear()
+    SB._run_cmd = _fake_cmd([(0, arp_ko)])
+    check("wifi_presence — ARP 에 보이면 True · last_seen 기록", SB.wifi_presence_state(sd, 1020.0) is True
+          and sd["wifi_presence"]["last_seen"] == 1020.0 and len(cmds) == 1, sd.get("wifi_presence"))
+    check("wifi_presence — TTL 15초 안에는 명령을 다시 부르지 않음(캐시)",
+          SB.wifi_presence_state(sd, 1030.0) is True and len(cmds) == 1)
+    cmds.clear()
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    check("wifi_presence — 잠깐 안 보임(80초)은 유예로 True", SB.wifi_presence_state(sd, 1100.0) is True
+          and sd["wifi_presence"]["state"] == "grace", sd.get("wifi_presence"))
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    check("wifi_presence — 180초 연속 미확인이면 False(away)", SB.wifi_presence_state(sd, 1200.0) is False
+          and sd["wifi_presence"]["state"] == "away", sd.get("wifi_presence"))
+    SB._run_cmd = _fake_cmd([(0, arp_ko)])
+    check("wifi_presence — 다시 보이면 즉시 True · last_seen 갱신", SB.wifi_presence_state(sd, 1300.0) is True
+          and sd["wifi_presence"]["last_seen"] == 1300.0)
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    check("wifi_presence — 유예 끝 경계 179초는 True", SB.wifi_presence_state(sd, 1479.0) is True
+          and sd["wifi_presence"]["state"] == "grace", sd.get("wifi_presence"))
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    check("wifi_presence — 180초 넘는 순간(194초) False", SB.wifi_presence_state(sd, 1494.0) is False)
+    SB._run_cmd = _fake_cmd([(0, arp_ko)])
+    check("wifi_presence — 다시 보이면 즉시 True", SB.wifi_presence_state(sd, 1600.0) is True)
+    SB._run_cmd = _fake_cmd([(1, "")])
+    check("wifi_presence — 명령 실패는 None(unknown)", SB.wifi_presence_state(sd, 1700.0) is None
+          and sd["wifi_presence"]["state"] == "unknown")
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    sd_bad = {"wifi_presence": {"state": "present", "value": True, "last_seen": "어제", "checked_at": "x"}}
+    check("wifi_presence — state 시각 값이 깨졌으면 예외 없이 다시 판정(away)",
+          SB.wifi_presence_state(sd_bad, 2000.0) is False and sd_bad["wifi_presence"]["state"] == "away", sd_bad)
+    SB._run_cmd = _fake_cmd([(0, arp_other), (0, ""), (0, arp_other)])
+    sd_future = {"wifi_presence": {"state": "present", "value": True, "last_seen": 5000.0, "checked_at": 0}}
+    check("wifi_presence — 미래 last_seen(시계 역행)은 유예 없이 away",
+          SB.wifi_presence_state(sd_future, 2100.0) is False and sd_future["wifi_presence"]["state"] == "away", sd_future)
+    env_d.write_text("", encoding="utf-8")
+    cmds.clear()
+    SB._run_cmd = _fake_cmd([])
+    check("wifi_presence — .env 비면 None(비활성)·명령 호출 0", SB.wifi_presence_state(sd, 1800.0) is None and len(cmds) == 0)
+    os.environ.pop("SPEAKER_ENV_PATH", None)
+
+SB.wifi_presence_state = lambda state, now_ts=None: True
+SB.st_presence = lambda *a, **k: "away"
+sp = {}
+check("presence_now — Wi-Fi True 는 ST away 여도 present", SB.presence_now(sp, now) == "present"
+      and sp["presence"]["wifi"] is True and sp["presence"]["st"] == "away", sp.get("presence"))
+SB.wifi_presence_state = lambda state, now_ts=None: False
+SB.st_presence = lambda *a, **k: "present"
+check("presence_now — Wi-Fi False(180초)는 ST present 여도 away", SB.presence_now({}, now) == "away")
+SB.wifi_presence_state = lambda state, now_ts=None: None
+SB.st_presence = lambda *a, **k: "present"
+check("presence_now — Wi-Fi 확인 불가면 기존 SmartThings 그대로(present)", SB.presence_now({}, now) == "present")
+SB.st_presence = lambda *a, **k: "away"
+check("presence_now — Wi-Fi 확인 불가 + ST away → away", SB.presence_now({}, now) == "away")
+SB.st_presence = lambda *a, **k: "unknown"
+check("presence_now — 둘 다 불명이면 unknown", SB.presence_now({}, now) == "unknown")
+
+
+def _wifi_boom(*a, **k):
+    raise RuntimeError("state 깨짐")
+
+
+SB.wifi_presence_state = _wifi_boom
+SB.st_presence = lambda *a, **k: "present"
+check("presence_now — Wi-Fi 판정이 예외를 던져도 SmartThings 폴백(present)", SB.presence_now({}, now) == "present")
+SB.st_presence = lambda *a, **k: "away"
+check("presence_now — Wi-Fi 예외 + ST away → away", SB.presence_now({}, now) == "away")
+
+SB.wifi_presence_state = _orig_wifi_state
+with tempfile.TemporaryDirectory() as td_z:
+    env_z = Path(td_z) / ".env"
+    env_z.write_text("SPEAKER_BROADCAST=1\n", encoding="utf-8")
+    os.environ["SPEAKER_ENV_PATH"] = str(env_z)
+    cmds.clear()
+    SB._run_cmd = _fake_cmd([])
+    SB.st_presence = lambda *a, **k: "present"
+    check("비활성(.env 에 WIFI_PRESENCE_MAC 없음) → SmartThings 단독 100% 동일(명령 0)",
+          SB.presence_now({}, now) == "present" and len(cmds) == 0)
+    SB.st_presence = lambda *a, **k: "away"
+    check("비활성 — SmartThings away 그대로 away", SB.presence_now({}, now) == "away")
+    os.environ.pop("SPEAKER_ENV_PATH", None)
+SB._run_cmd = _orig_run_cmd
+
+speak_calls.clear()
+SB.st_speak = lambda text, volume, *a, **k: (speak_calls.append((text, volume)) or True, "ACCEPTED")
+SB.eye_check = lambda mp4, dur: {"verdict": "pass", "defect_type": "none", "summary": "깨끗"}
+SB.fetch_weather = lambda *a, **k: {"temp_c": 3, "precip_mm": 0, "wind_kmh": 8, "weather_code": 0,
+                                    "precip_prob": 10, "prev_precip_mm": 0}
+SB.wifi_presence_state = lambda state, now_ts=None: False
+SB.st_presence = lambda *a, **k: "present"
+sw_f1 = {"weather": {"is_wet": True, "is_danger": False, "ride_ok": False}, "nag_slots": []}
+n_f1 = SB.weather_step(FakeDB(settings={}), sw_f1, _now(9, 30))
+check("배선 — Wi-Fi away 면 ST present 여도 날씨 방송 0", n_f1 == 0 and not speak_calls, speak_calls)
+SB.wifi_presence_state = lambda state, now_ts=None: True
+SB.st_presence = lambda *a, **k: "away"
+sw_f2 = {"weather": {"is_wet": True, "is_danger": False, "ride_ok": False}, "nag_slots": []}
+n_f2 = SB.weather_step(FakeDB(settings={}), sw_f2, _now(9, 30))
+check("배선 — Wi-Fi present 면 ST away 여도 날씨 방송", n_f2 == 1 and speak_calls and speak_calls[-1][1] == 75, speak_calls)
+speak_calls.clear()
+n_f3 = SB.commute_step(FakeDB(settings={}), {}, _now(11, 26))
+check("배선 — Wi-Fi present 면 ST away 여도 출근 준비 음성", n_f3 == 1 and speak_calls
+      and "출근 준비" in speak_calls[-1][0], speak_calls)
+speak_calls.clear()
+SB.wifi_presence_state = lambda state, now_ts=None: False
+SB.st_presence = lambda *a, **k: "present"
+n_f4 = SB.approval_step(FakeDB(pending=[_item()], settings={SB.NOTIFIED_KEY: []}), {}, now)
+check("배선 — Wi-Fi away 면 ST present 여도 승인건 단계 건너뜀", n_f4 == 0 and not speak_calls, n_f4)
+
+sb_src = (HERE / "mw_speaker_broadcast.py").read_text(encoding="utf-8")
+check("배선(소스) — 3단계가 presence_now(state, now) · 기존 st_presence 직접 호출 0곳",
+      sb_src.count("presence_now(state, now)") == 3 and sb_src.count("presence = st_presence()") == 0
+      and sb_src.count('if st_presence() != "present":') == 0,
+      (sb_src.count("presence_now(state, now)"), sb_src.count("st_presence()")))
+check("CLI — --wifi-check(wifi_state 출력) · WIFI_PRESENCE_MAC/IP 상수", "--wifi-check" in sb_src
+      and "wifi_state" in sb_src and SB.WIFI_MAC_KEY == "WIFI_PRESENCE_MAC"
+      and SB.WIFI_IP_KEY == "WIFI_PRESENCE_IP" and SB.WIFI_GRACE_SEC == 180)
+SB.wifi_presence_state = _orig_wifi_state
+SB.st_presence, SB.st_speak, SB.eye_check, SB.fetch_weather = orig_presence, orig_speak, orig_eye, orig_weather
 
 # ================================================================ 출력
 bad = [c for c in checks if not c[1]]
