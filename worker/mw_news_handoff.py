@@ -130,7 +130,7 @@ def _validate_cardnews(payload, h):
     """오늘의 한 장(gakkeum) 결과 JSON — 7장 카드뉴스 계약(CN-6 _cardnews_validate 와 같은 기준).
 
     필수: cover(제목 ≤18자·부제 ≤26자) · cards 4(제목 ≤16자·줄 정확히 2줄·줄당 ≤20자) · summary 3(≤20자)
-          · cta_sns.line('저장' 정확히 1개·≤20자) · tts 7줄(공백 제외 92~124자, 마지막 줄 질문+구독)
+          · cta_sns.line('구독' 정확히 1개·'저장' 0개·≤20자) · tts 7줄(공백 제외 92~124자, 마지막 줄 질문+구독)
           · sources 1개 이상(name·date 둘 다 필수)
           · 금지어(무료·0원) 없음. 통과하면 version 을 TEMPLATE_VERSION 으로 맞춘다.
     """
@@ -158,8 +158,8 @@ def _validate_cardnews(payload, h):
         if not str(x or "").strip() or len(str(x).strip()) > GAKKEUM_LINE_MAX:
             return ("skip", f"invalid_result: 카드뉴스 요약 {i + 1}번(≤{GAKKEUM_LINE_MAX}자)")
     cta_line = str(cta.get("line") or "").strip()
-    if cta_line.count("저장") != 1:
-        return ("skip", "invalid_result: 카드뉴스 마무리(cta_sns.line)에 '저장' 정확히 1개 아님")
+    if cta_line.count("구독") != 1 or "저장" in cta_line:
+        return ("skip", "invalid_result: 카드뉴스 마무리(cta_sns.line)는 '구독' 정확히 1개·'저장' 0개여야 합니다")
     if len(cta_line) > GAKKEUM_CTA_MAX:
         return ("skip", f"invalid_result: 카드뉴스 마무리(cta_sns.line) {GAKKEUM_CTA_MAX}자 초과")
     if not all(str(x or "").strip() for x in tts):
