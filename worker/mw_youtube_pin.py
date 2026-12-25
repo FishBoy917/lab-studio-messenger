@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -47,6 +48,8 @@ PIN_TIMEOUT_S = int(os.environ.get("LAB_YT_PIN_TIMEOUT_S", "120") or 120)
 _PINNED_MARKS = ("Pinned by", "고정함")
 _PIN_MENU_LABELS = ("Pin", "고정")
 _PIN_CONFIRM_LABELS = ("Pin", "고정")
+# 2026-12-26 PIN: 이모지·기호를 뺀 댓글 비교용 단어 정규식(영문·한글·숫자만)
+_MATCH_WORD_RE = re.compile(r"[0-9A-Za-z\uac00-\ud7a3\u3131-\u318e]+")
 
 
 def _headless() -> bool:
@@ -72,6 +75,23 @@ def _launch(p):
     )
 
 
+def _flat_match_key(text: str) -> str:
+    """댓글 비교용 문자열 — 이모지·기호를 빼고 영문·한글·숫자만 남겨 소문자 · 공백 1칸으로 잇는다.
+    2026-12-26 PIN: 유튜브는 이모지(👀·📌)를 이미지로 그려 innerText 에서 빠지므로
+    고정댓글 원문(text_head)과 페이지 본문을 같은 규칙으로 정리해야 부분문자열이 맞는다."""
+    return " ".join(_MATCH_WORD_RE.findall(str(text or ""))).lower()
+
+
+def _comment_match_key(text_head: str, limit: int = 60) -> str:
+    """text_head(고정댓글 원문) → _flat_match_key 와 같은 규칙의 비교 키. 첫 유의미 줄(6자 이상) 우선."""
+    text = str(text_head or "")
+    for line in text.splitlines():
+        key = _flat_match_key(line)[:limit].strip()
+        if len(key) >= 6:
+            return key
+    return _flat_match_key(text)[:limit].strip()
+
+
 def _thread_locator(page, comment_id: str, text_head: str = ""):
     """우리 최상위 댓글 thread 요소 — comment_id 앵커 우선, 없으면 본문 앞부분(text_head) 포함 요소."""
     loc = page.locator("ytd-comment-thread-renderer")
@@ -88,12 +108,22 @@ def _thread_locator(page, comment_id: str, text_head: str = ""):
                 return by_id.first
         except Exception:  # noqa: BLE001
             pass
-    head = str(text_head or "").strip().splitlines()[0][:40] if str(text_head or "").strip() else ""
-    if head:
+    key = _comment_match_key(text_head)     # 2026-12-26 PIN: 이모지 제거·소문자 정규화 키(6자 이상일 때만)
+    if len(key) >= 6:
         try:
-            hit = loc.filter(has_text=head)
+            hit = loc.filter(has_text=key)
             if hit.count() > 0:
                 return hit.first
+        except Exception:  # noqa: BLE001
+            pass
+        try:   # 페이지 innerText 에서도 이모지가 빠져 있으므로 같은 규칙으로 정리한 본문에서 부분문자열 비교
+            for i in range(min(loc.count(), 60)):
+                thread = loc.nth(i)
+                try:
+                    if key in _flat_match_key(thread.inner_text(timeout=3000)):
+                        return thread
+                except Exception:  # noqa: BLE001
+                    continue
         except Exception:  # noqa: BLE001
             pass
     return None
@@ -150,7 +180,7 @@ def pin_comment_in_studio(channel: str, video_id: str, comment_id: str = "", tex
                 page.goto(url, timeout=60000, wait_until="domcontentloaded")
                 page.wait_for_timeout(3000)
                 try:
-                    page.locator("h1, ytd-watch-metadata").first.wait(timeout=15000)
+                    page.locator("h1, ytd-watch-metadata").first.wait_for(timeout=15000)   # 2026-12-26 PIN: Locator.wait 없음 → wait_for
                 except Exception:  # noqa: BLE001
                     pass
                 if "accounts.google.com" in (page.url or "") or "Sign in" in (page.title() or ""):
