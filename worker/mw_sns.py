@@ -48,6 +48,23 @@ GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.
 AD_RATIO_WINDOW = 10          # 최근 10건 기준
 AD_RATIO_MAX = 3              # 광고 최대 3건
 MIN_GAP_HOURS = 2             # 게시 최소 간격 안내 기준
+# 2026-12-25 SHP — 채널-몰 짝(국내=쿠팡 · 직구=알리). mw_hub_register.HUB_PLATFORM 과 같은 짝.
+CHANNEL_AFFILIATE_PLATFORM = {"comma": "coupang", "commafinds": "aliexpress"}
+
+
+def channel_affiliate_platform(channel: str) -> str:
+    """채널 → 제휴 플랫폼 키(coupang | aliexpress | other) — 대가성 문구를 채널-몰 짝으로 고른다."""
+    return CHANNEL_AFFILIATE_PLATFORM.get(str(channel or "").strip(), "other")
+
+
+def ad_disclosure(platform: str) -> str:
+    """광고 초안 대가성 문구 — 판매처(쿠팡/알리)별로 고른다(알리 상품에 '쿠팡 파트너스' 문구 금지)."""
+    pf = str(platform or "").strip().lower()
+    if pf == "aliexpress":
+        return "※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다."
+    if pf == "coupang":
+        return "※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다."
+    return "※ 이 게시물에는 제휴 링크가 포함되어 있으며, 구매 시 일정액의 수수료를 받습니다."
 
 def sns_account_channels() -> tuple[str, ...]:
     """Threads 계정이 매핑된 채널 — Meta 계정 매핑(mw_meta_api.CHANNEL_ACCOUNT)이 있는 채널만 SNS 글이 게시된다."""
@@ -130,7 +147,7 @@ AD_PERSONA = (
     "1) 상품 정보에 주어진 사실만 쓴다(가격·구성·스펙을 지어내지 않는다). "
     "2) 허위 1인칭 체험담 금지 — '제가 써봤는데' 같은 말을 쓰지 않는다. "
     "3) 과장·최상급·효과 보장 금지. "
-    "4) 마지막에 대가성 문구를 한 줄 넣는다: '※ 쿠팡 파트너스 활동으로 일정액의 수수료를 받습니다.'(알리는 '알리익스프레스 어필리에이트'로 표기). "
+    "4) 마지막에 지시에 준 대가성 문구를 글자 그대로 한 줄 넣는다(다른 플랫폼 문구로 바꾸지 않는다 — 쿠팡 파트너스 / 알리익스프레스 어필리에이트). "
     "5) 링크는 아래에 준 주소 하나만 쓴다. "
     "6) 4~6문장, 해시태그 최대 3개. 결과는 글 본문 하나만 출력한다."
 )
@@ -399,7 +416,8 @@ def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | N
     ch = channel or product.get("channel") or DEFAULT_CHANNEL
     link = link_for(db, ch)
     points = product.get("selling_points") or []
-    platform = "알리익스프레스 어필리에이트" if product.get("affiliate_platform") == "aliexpress" else "쿠팡 파트너스"
+    # 2026-12-25 SHP — 대가성 문구는 상품의 판매처(affiliate_platform: coupang/aliexpress)로 고른다(알리 상품에 쿠팡 파트너스 금지)
+    disclosure = ad_disclosure(str(product.get("affiliate_platform") or "other"))
     price = product.get("price")
     prompt = f"채널: {CHANNEL_NAMES.get(ch, ch)} ({ch})\n상품명: {product.get('title')}\n"
     if isinstance(price, int):
@@ -408,7 +426,7 @@ def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | N
     if product.get("cautions"):
         prompt += "주의사항: " + " / ".join(product.get("cautions") or [])[:1] + "\n"
     prompt += (f"링크(그대로 사용): {link}\n"
-               f"대가성 문구: ※ {platform} 활동의 일환으로 일정액의 수수료를 받습니다.\n"
+               f"대가성 문구(글자 그대로 한 줄): {disclosure}\n"
                "위 상품을 소개하는 4~6문장 초안을 써라.")
     try:
         body, model = _generate(AD_PERSONA, prompt)
@@ -418,7 +436,7 @@ def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | N
         if link not in body:      # 모델이 링크를 빼먹으면 끝에 붙인다
             body = body.rstrip() + "\n" + link
         if "수수료" not in body:
-            body = body.rstrip() + f"\n※ {platform} 활동의 일환으로 일정액의 수수료를 받습니다."
+            body = body.rstrip() + "\n" + disclosure
         return {"topic": product.get("title") or "", "body": body[:900], "model": model,
                 "platform": "threads", "link": link}
     except Exception as error:  # noqa: BLE001
@@ -598,7 +616,8 @@ def process_promo_followups(db, limit: int = 3) -> int:
         elif ch in SHOPPING_CHANNELS:
             hub = link_for(db, ch)
             check = check_links([hub])[0]
-            platform_note = " ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다."
+            # 2026-12-25 SHP — 채널-몰 짝(국내=쿠팡 · 직구=알리)으로 대가성 문구를 고른다(알리 상품에 쿠팡 파트너스 금지)
+            platform_note = " " + ad_disclosure(channel_affiliate_platform(ch))
             body = (f"{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.\n"
                     f"👉 {hub}\n{platform_note}").strip()
         else:
@@ -610,7 +629,8 @@ def process_promo_followups(db, limit: int = 3) -> int:
         try:
             draft = generate_ad_draft(db, {"title": title_core, "channel": ch, "price": None,
                                             "selling_points": [], "cautions": [],
-                                            "affiliate_platform": "coupang"}, ch) if ch in SHOPPING_CHANNELS else None
+                                            "affiliate_platform": channel_affiliate_platform(ch)},
+                                      ch) if ch in SHOPPING_CHANNELS else None
             if draft and draft.get("body"):
                 body = draft["body"]
                 model = draft.get("model", "")
