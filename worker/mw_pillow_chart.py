@@ -1101,13 +1101,12 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         if sub:
             lo2, hi2 = LIFE_CARD_LIMITS["cover_sub"]
             ssize, slines = _life_fit(d, sub, F, usable, hi2, lo2, 1, 26)
-        block_h = tstep * len(tlines) + 74 + (ssize if slines else 0)
+        block_h = tstep * len(tlines) + 50 + (ssize if slines else 0)   # 2026-12-25 C3V — 가로 강조선 제거(여백 50)
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
         for ln in tlines:
             _center(ln, y, F(tsize), ink)
             y += tstep
-        d.rectangle([W // 2 - 75, y + 14, W // 2 + 75, y + 28], fill=acc)
-        y += 74
+        y += 50   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
         if slines:
             _center(slines[0], y, F(ssize), muted)
         answer = title
@@ -1134,13 +1133,12 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
                 raise ValueError(f"card_overflow — 불릿 4줄 초과({blo}px): {lines[0][:20]!r}")
             bsize -= 4
         hstep, bstep = int(hsize * 1.22), int(bsize * 1.42)
-        block_h = hstep * len(hlines) + 84 + sum(len(w) * bstep + 30 for w in wrapped) - 30
+        block_h = hstep * len(hlines) + 56 + sum(len(w) * bstep + 30 for w in wrapped) - 30   # 2026-12-25 C3V — 가로 강조선 제거(여백 56)
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
         for ln in hlines:
             _center(ln, y, F(hsize), ink)
             y += hstep
-        d.rectangle([W // 2 - 75, y + 12, W // 2 + 75, y + 26], fill=acc)
-        y += 84
+        y += 56   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
         f = F(bsize)
         for wi in wrapped:
             tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 불릿 줄 가운데 정렬 · 점은 왼쪽에
@@ -1175,11 +1173,10 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
                 raise ValueError(f"card_overflow — 요약 6줄 초과({lo}px): {items[0][:20]!r}")
             size -= 4
         hstep, istep = int(hsize * 1.22), int(size * 1.42)
-        block_h = hstep + 96 + sum(len(w) * istep + 34 for w in wrapped) - 34
+        block_h = hstep + 56 + sum(len(w) * istep + 34 for w in wrapped) - 34   # 2026-12-25 C3V — 가로 강조선 제거(여백 56)
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
         _center(head, y, F(hsize), ink)
-        d.rectangle([W // 2 - 75, y + hstep + 12, W // 2 + 75, y + hstep + 26], fill=acc)
-        y += hstep + 96
+        y += hstep + 56   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
         f = F(size)
         for n, wi in enumerate(wrapped, 1):
             tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 가운데 정렬 · 번호 원은 왼쪽에
@@ -1209,10 +1206,8 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         src = "출처: " + src_name + (" (" + src_date + ")" if src_date else "")
         # 2026-12-24 CN(v1.3) — 출처를 2줄에서 조용히 자르지 않는다(뮤즈 TASK-161): 줄 수만큼 다 그리고, 푸터 자리를 넘으면 반려
         _src_lines = wrap_words(src, F(36), usable, d)
-        block_h = 40 + len(clines) * int(csize * 1.3) + 80 + len(_src_lines) * 46
+        block_h = len(clines) * int(csize * 1.3) + 80 + len(_src_lines) * 46   # 2026-12-25 C3V — 가로 강조선 제거
         y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
-        d.rectangle([W // 2 - 55, y, W // 2 + 55, y + 16], fill=acc)
-        y += 40
         for ln in clines:
             _center(ln, y, F(csize), ink)
             y += int(csize * 1.3)
