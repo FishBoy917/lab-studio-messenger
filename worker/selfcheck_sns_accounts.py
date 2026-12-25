@@ -1,0 +1,227 @@
+# -*- coding: utf-8 -*-
+"""selfcheck_sns_accounts.py — @alzzajikgu 7:3 SNS 자동 연동(AZ) 자체점검 (2026-12-25)
+
+DB·네트워크·외부패키지 없음: mw_sns 의 DB 호출과 모델·링크 점검을 가짜로 바꿔 계정별 7:3(최근 10건)·14일 중복 창·
+[홍보 후속] 초안 제한(Threads 계정 있는 채널만, gakkeum daily 링크 없음)을 확인한다.
+통과 → SELFCHECK OK · exit 0, 실패 → 목록 출력 · exit 1
+"""
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+os.chdir(HERE)
+
+import mw_sns as S  # noqa: E402
+
+fails = []
+total = [0]
+
+
+def check(name, ok, detail=""):
+    total[0] += 1
+    if not ok:
+        fails.append(str(name) + (f" — {detail}" if detail else ""))
+
+
+class FakeQ:
+    """q(sql) 호출을 기록하고 정해 둔 응답을 돌려준다."""
+    def __init__(self, rows=None, claim=None):
+        self.rows = rows or []
+        self.claim = claim if claim is not None else [{"id": "t1"}]
+        self.sqls = []
+
+    def q(self, sql):
+        self.sqls.append(sql)
+        if "from public.sns_logs" in sql or "from public.tasks where title" in sql:
+            return [{"rows": self.rows}]
+        if "returning id::text as id" in sql:
+            return self.claim
+        return []
+
+
+def _validate_ok(w):
+    try:
+        import mw_sns_post as P
+        ok, _reason = P.validate_draft({"kind": w.get("kind"), "body": w.get("body") or "",
+                                        "link_url": w.get("link_url") or ""})
+        return bool(ok)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+try:
+    # ------------------------------------------------ 1) 계정 묶음(같은 Meta 계정 → 같은 7:3 창)
+    check("account_channels commafinds → 자기만", S.account_channels("commafinds") == ("commafinds",))
+    check("account_channels comma → comma·gakkeum", S.account_channels("comma") == ("comma", "gakkeum"))
+    check("account_channels gakkeum → comma·gakkeum", S.account_channels("gakkeum") == ("comma", "gakkeum"))
+    check("account_channels 계정 없는 채널은 자기만", S.account_channels("lighthouse") == ("lighthouse",))
+    check("account_channels 빈 값 → 기본 계정(comma·gakkeum)", S.account_channels("") == ("comma", "gakkeum"))
+    check("sns_account_channels = comma·commafinds·gakkeum",
+          tuple(sorted(S.sns_account_channels())) == ("comma", "commafinds", "gakkeum"))
+
+    # ------------------------------------------------ 2) recent_kind_counts — 계정 단위 7:3
+    db = FakeQ(rows=[{"kind": "daily"}, {"kind": "daily"}, {"kind": "ad"}, {"kind": "daily"}])
+    c = S.recent_kind_counts(db, "commafinds")
+    check("recent_kind_counts commafinds SQL 계정 필터",
+          len(db.sqls) == 1 and "channel in ('commafinds')" in db.sqls[0]
+          and "status in ('draft','posted')" in db.sqls[0] and "limit 10" in db.sqls[0])
+    check("recent_kind_counts 반환", c == {"daily": 3, "ad": 1, "total": 4}, str(c))
+    db = FakeQ(rows=[])
+    S.recent_kind_counts(db, "comma")
+    check("recent_kind_counts comma 는 comma·gakkeum 합산", "channel in ('comma', 'gakkeum')" in db.sqls[0])
+    db = FakeQ(rows=[])
+    S.recent_kind_counts(db)
+    check("recent_kind_counts 채널 없으면 기존 전체(호환)", "channel in" not in db.sqls[0])
+
+    # ------------------------------------------------ 3) run_promo — 채널(계정) 기준 7:3 판정
+    calls = {}
+    orig = (S.recent_kind_counts, S.check_links, S.generate_daily_drafts, S.pick_ad_product,
+            S.generate_ad_draft, S.write_log, S.log)
+    try:
+        S.check_links = lambda urls: [{"url": urls[0], "status": 200, "ok": True, "note": "ok"}]
+        S.recent_kind_counts = lambda db_, channel=None: (calls.setdefault("ratio", []).append(channel)
+                                                          or {"daily": 7, "ad": 2, "total": 9})
+        S.generate_daily_drafts = lambda db_, n=2, channel="comma": [
+            {"topic": "주제1", "body": "본문", "model": "m", "platform": "threads"}]
+        S.pick_ad_product = lambda db_, channel="comma": (calls.setdefault("product", []).append(channel) or None)
+        S.write_log = lambda db_, **kw: (calls.setdefault("logs", []).append(kw) or "id-1")
+        S.log = lambda *a, **k: None
+        res = S.run_promo(FakeQ(), "promo-bg-1600", "2026-12-25", channel="commafinds")
+        check("run_promo 7:3 판정은 계정(채널) 기준", calls.get("ratio") == ["commafinds"], str(calls.get("ratio")))
+        check("run_promo 광고 허용(광고 2 < 3) · 상품 조회 commafinds",
+              res.get("evidence", {}).get("ad_allowed") is True and calls.get("product") == ["commafinds"])
+        check("run_promo 일상 초안 channel=commafinds 기록",
+              len(calls.get("logs", [])) == 1 and calls["logs"][0].get("channel") == "commafinds")
+        calls.clear()
+        S.recent_kind_counts = lambda db_, channel=None: (calls.setdefault("ratio", []).append(channel)
+                                                          or {"daily": 6, "ad": 3, "total": 9})
+        res = S.run_promo(FakeQ(), "promo-bg-1000", "2026-12-25", channel="comma")
+        check("run_promo 광고 3건이면 광고 초안 없음(7:3 한도)",
+              res.get("evidence", {}).get("ad_allowed") is False and calls.get("product") is None)
+    finally:
+        (S.recent_kind_counts, S.check_links, S.generate_daily_drafts, S.pick_ad_product,
+         S.generate_ad_draft, S.write_log, S.log) = orig
+
+    # ------------------------------------------------ 4) _recent_topics — 계정별 · 14일 창
+    db = FakeQ(rows=[{"topic": "주제1"}])
+    topics = S._recent_topics(db, "commafinds")
+    check("_recent_topics 계정·14일 창 SQL",
+          topics == ["주제1"] and "channel in ('commafinds')" in db.sqls[0]
+          and "interval '14 days'" in db.sqls[0] and "status in ('posted','draft','pending','approved')" in db.sqls[0])
+    db = FakeQ(rows=[])
+    S._recent_topics(db)
+    check("_recent_topics 채널 없으면 필터 없음", "channel in" not in db.sqls[0])
+
+    check("TOPIC_POOL 36개(중복 없음 · 14일 창 2건/일 = 28건 이상)",
+          len(S.TOPIC_POOL) == 36 and len(set(S.TOPIC_POOL)) == 36,
+          f"{len(S.TOPIC_POOL)}/{len(set(S.TOPIC_POOL))}")
+
+    seen = {}
+    orig_rt, orig_gen = S._recent_topics, S._generate
+    try:
+        S._recent_topics = lambda db_, channel=None: (seen.setdefault("rt", []).append(channel) or [])
+        S._generate = lambda persona, prompt: ("일상 본문입니다. 오늘은 원룸 창문 결로 이야기를 해볼까요? 어떻게 생각하시나요?",
+                                               "groq:test")
+        out = S.generate_daily_drafts(FakeQ(), 2, "commafinds")
+        check("generate_daily_drafts 는 계정 최근 주제로 거른다",
+              seen.get("rt") == ["commafinds"] and len(out) == 2
+              and len({d["topic"] for d in out}) == 2)
+    finally:
+        S._recent_topics, S._generate = orig_rt, orig_gen
+
+    # ------------------------------------------------ 5) process_promo_followups — 계정 있는 채널만 · gakkeum 링크 없는 daily
+    orig_cl, orig_wl, orig_gad = S.check_links, S.write_log, S.generate_ad_draft
+    written = []
+    link_calls = []
+    try:
+        S.check_links = lambda urls: (link_calls.append(urls)
+                                      or [{"url": urls[0], "status": 200, "ok": True, "note": "ok"}])
+        S.write_log = lambda db_, **kw: (written.append(kw) or "log-1234")
+        S.generate_ad_draft = lambda db_, product, ch=None: {
+            "body": "상품 소개 본문입니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n👉 https://example.com/hub",
+            "model": "groq:test", "topic": product.get("title"), "link": "https://example.com/hub"}
+
+        # (a) 계정 없는 채널 — 초안을 만들지 않고 task 에 표시만 남긴다(다음 tick 에 다시 조회되지 않게)
+        task_lh = {"id": "11111111-1111-1111-1111-111111111111",
+                   "title": "[홍보 후속] 등대지기 · 2027년 국민연금 달라져요",
+                   "description": "- 채널: 등대지기 (lighthouse)\n- 업로드 영상 ID: Wi1RNIH8tX8", "status": "pending"}
+        db_lh = FakeQ(rows=[task_lh])
+        n = S.process_promo_followups(db_lh)
+        check("followup 계정 없는 채널(lighthouse) 초안 0", n == 0 and not written)
+        check("followup 계정 없는 채널 task 표시(재조회 제외)",
+              any("update public.tasks" in s and "Threads 계정이 없는 채널(lighthouse)" in s and "[mw_sns]" in s
+                  for s in db_lh.sqls)
+              and not any("insert into public.sns_logs" in s for s in db_lh.sqls))
+
+        # (b) gakkeum — daily 후속 글에 URL 을 넣지 않는다(skipped_url 방지)
+        written.clear()
+        link_calls.clear()
+        task_gk = {"id": "22222222-2222-2222-2222-222222222222",
+                   "title": "[홍보 후속] 오늘의 한 장 · 2027년 복권제도, 이렇게 바뀐다",
+                   "description": "- 채널: 오늘의 한 장 (gakkeum)\n- 업로드 영상 ID: 8izDzhOuWlM", "status": "pending"}
+        db_gk = FakeQ(rows=[task_gk])
+        n = S.process_promo_followups(db_gk)
+        check("followup gakkeum 초안 1건", n == 1 and len(written) == 1)
+        w = written[0] if written else {}
+        body = str(w.get("body") or "")
+        check("followup gakkeum daily 본문 URL 없음(validate_draft 'url' 회피)",
+              w.get("kind") == "daily" and "http" not in body and "👉" not in body and "전문몰" not in body)
+        check("followup gakkeum 링크 없음 — link_url '' · link_ok None · link_status None",
+              w.get("link_url") == "" and w.get("link_ok") is None and w.get("link_status") is None
+              and (w.get("evidence") or {}).get("link_check", {}).get("note") == "no_link_daily")
+        check("followup gakkeum 링크 점검 호출 없음", len(link_calls) == 0)
+        check("followup gakkeum validate_draft 통과", _validate_ok(w))
+        check("followup gakkeum [mw_sns] 블록에 '링크 없음'",
+              any("update public.tasks" in s and "링크 없음" in s and "[mw_sns]" in s for s in db_gk.sqls))
+
+        # (c) 쇼핑 채널(comma) — 기존 그대로 링크 있는 광고 초안
+        written.clear()
+        link_calls.clear()
+        task_cm = {"id": "33333333-3333-3333-3333-333333333333",
+                   "title": "[홍보 후속] 쉼표의자리 · 브리타 필터 3개",
+                   "description": "- 채널: 쉼표의자리 (comma)\n- 업로드 영상 ID: B6jBVO6RQOw", "status": "pending"}
+        db_cm = FakeQ(rows=[task_cm])
+        n = S.process_promo_followups(db_cm)
+        w = written[0] if written else {}
+        check("followup 쇼핑 comma 기존대로 ad 초안 + 링크",
+              n == 1 and w.get("kind") == "ad" and bool(w.get("link_url")) and w.get("link_ok") is True
+              and "👉" in str(w.get("body") or ""))
+    finally:
+        S.check_links, S.write_log, S.generate_ad_draft = orig_cl, orig_wl, orig_gad
+
+    # ------------------------------------------------ 6) write_log — 링크 없음(None) 이 실제 INSERT SQL 에서 null 로 나간다
+    wsqls = []
+
+    class WriteDB:
+        def q(self, sql):
+            wsqls.append(sql)
+            return [{"id": "log-9"}]
+
+    row_id = S.write_log(WriteDB(), source="followup", slot_key="", channel="gakkeum", platform="threads",
+                         kind="daily", topic="오늘의 한 장 · 제목", body="영상에서 자세히 다뤘습니다.",
+                         link_url="", link_status=None, link_ok=None, status="draft",
+                         evidence={"link_check": {"note": "no_link_daily"}})
+    check("write_log 링크 없음 → link_status·link_ok null 리터럴(sns_logs 두 컬럼 nullable)",
+          row_id == "log-9" and len(wsqls) == 1 and ", '', null, null, 'draft', ''" in wsqls[0]
+          and "'gakkeum'" in wsqls[0] and "'followup'" in wsqls[0],
+          (wsqls[0][:260] if wsqls else "no sql"))
+    wsqls.clear()
+    S.write_log(WriteDB(), source="followup", slot_key="", channel="comma", platform="threads",
+                kind="ad", topic="상품", body="본문", link_url="https://example.com/hub",
+                link_status=200, link_ok=True, status="draft", evidence={})
+    check("write_log 링크 있음 → link_status·link_ok 그대로(200·true)",
+          len(wsqls) == 1 and "'https://example.com/hub', 200, true, 'draft'" in wsqls[0],
+          (wsqls[0][:260] if wsqls else "no sql"))
+
+except Exception as e:  # noqa: BLE001
+    check("run", False, f"{type(e).__name__}: {e}")
+
+if fails:
+    print("SELFCHECK FAIL")
+    for f in fails:
+        print(" -", f)
+    sys.exit(1)
+print(f"SELFCHECK OK {total[0] - len(fails)}/{total[0]}")
+sys.exit(0)
