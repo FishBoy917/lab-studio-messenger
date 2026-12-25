@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -207,10 +208,145 @@ def test_followup_hook():
           f"n={n} hub={len(hub_sqls)} fin={bool(fin)}")
 
 
+def test_storage_images():
+    """2026-12-25 SHP — 허브 사진 404: hub-img/ 상대경로 대신 Supabase Storage commerce/ 절대 URL."""
+    check("hub_image_key: 파일명 → commerce/<파일명> · 경로 구분자·이상문자는 '_' 로 (경로 탈출 차단)",
+          H.hub_image_key("cab-440670c13c7581e8b831c82adf47107c-1.jpg") == "commerce/cab-440670c13c7581e8b831c82adf47107c-1.jpg"
+          and H.hub_image_key("..\\..\\x y.png") == "commerce/x_y.png"
+          and H.hub_image_key("") == "" and H.hub_image_key("..") == "",
+          H.hub_image_key("..\\..\\x y.png"))
+
+    class _Resp:
+        def read(self): return b""
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    seen = {}
+
+    def fake_open(req, timeout=60):
+        seen["url"], seen["method"] = req.full_url, req.method
+        seen["ctype"], seen["upsert"] = req.headers.get("Content-type"), req.headers.get("X-upsert")
+        seen["auth"] = req.headers.get("Authorization")
+        return _Resp()
+
+    with tempfile.TemporaryDirectory() as td:
+        img = Path(td) / "hub-img"
+        img.mkdir()
+        for i in range(1, 5):
+            (img / ("cab-43f670c13c75819aae70d4ea53fe754c-%d.jpg" % i)).write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 40)
+
+        with patch.object(H.urllib.request, "urlopen", fake_open):
+            url = H.upload_hub_image(img / "cab-43f670c13c75819aae70d4ea53fe754c-1.jpg",
+                                     "commerce/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg")
+        check("upload_hub_image: POST …/storage/v1/object/mp4-reviews/commerce/… · x-upsert true · image/jpeg · 공개 절대 URL 반환",
+              url == "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/commerce/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg"
+              and seen.get("method") == "POST" and seen.get("upsert") == "true" and seen.get("ctype") == "image/jpeg"
+              and "/storage/v1/object/mp4-reviews/commerce/" in seen.get("url", "") and "Bearer sb_publishable_" in seen.get("auth", ""),
+              str(seen)[:160])
+
+        calls = []
+        orig_root, orig_up = H.REPO_ROOT, H.upload_hub_image
+        H.REPO_ROOT = Path(td)
+        H.upload_hub_image = lambda path, key: (calls.append(key) or
+            "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/" + key)
+        try:
+            p = H.build_hub_product(_row(), UP)
+            out = H.publish_hub_images(p["images"], _row()["meta"]["cabinet"]["detail"])
+            call_keys = list(calls)     # register_hub_product 가 한 번 더 올리므로 그 전 값으로 확인
+
+            class FakeDB2:
+                def __init__(self): self.sqls = []
+
+                def q(self, sql):
+                    self.sqls.append(sql)
+                    if sql.strip().startswith("select"):
+                        return []
+                    return [{"id": "x", "slug": p["slug"]}]
+
+            db2 = FakeDB2()
+            res2 = H.register_hub_product(db2, _row(), UP)
+            ups2 = [s for s in db2.sqls if "insert into public.commerce_products" in s]
+            check("publish_hub_images: 로컬 4장 → Storage commerce/<파일명> 4회 업로드 · 절대 URL 4개로 교체",
+                  len(out) == 4 and all(x.startswith("https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/commerce/") for x in out)
+                  and len(call_keys) == 4 and call_keys[0].endswith("-1.jpg"), str(out)[:120])
+            check("register_hub_product: upsert SQL 의 images 에 Storage 절대 URL (hub-img/ 없음)",
+                  res2.get("ok") is True and len(ups2) == 1 and "storage/v1/object/public/mp4-reviews/commerce/" in ups2[0]
+                  and "'hub-img/" not in ups2[0], "")
+
+            # 2026-12-25 SHP v1.1(마크 1차 검토) — 버킷 allowed_mime_types 에 webp 가 없다: webp 는 JPEG 로 바꿔 올리고 키도 .jpg
+            from PIL import Image as _PILImage
+            _PILImage.new("RGB", (8, 8), (10, 20, 30)).save(img / "cab-webp-1.webp", "WEBP")
+            seen2 = {}
+
+            def fake_open2(req, timeout=60):
+                seen2["url"], seen2["ctype"] = req.full_url, req.headers.get("Content-type")
+                seen2["head"], seen2["key_tail"] = bytes(req.data[:3]), req.full_url.rsplit("/", 1)[-1]
+                return _Resp()
+
+            with patch.object(H.urllib.request, "urlopen", fake_open2):
+                url2 = orig_up(img / "cab-webp-1.webp", "commerce/cab-webp-1.webp")   # 원본 함수(위에서 람다로 바꾸기 전)
+            check("upload_hub_image: webp 사진은 JPEG 로 변환해 올린다(키 .jpg · image/jpeg · JPEG 매직) — 버킷 MIME(jpeg/png/mp4) 밖 형식 400 방지",
+                  url2.endswith("/public/mp4-reviews/commerce/cab-webp-1.jpg") and seen2.get("ctype") == "image/jpeg"
+                  and seen2.get("key_tail") == "cab-webp-1.jpg" and seen2.get("head") == b"\xff\xd8\xff",
+                  str(seen2)[:160])
+
+            H.upload_hub_image = lambda path, key: (_ for _ in ()).throw(RuntimeError("storage 429"))
+            out2 = H.publish_hub_images(p["images"], _row()["meta"]["cabinet"]["detail"])
+            check("publish_hub_images: 업로드 실패 → 기존 상대경로 유지(fail-open · 예외 없음)",
+                  out2 == p["images"], str(out2)[:120])
+            check("publish_hub_images: 로컬 파일이 없으면 상대경로 그대로(업로드 시도 없음)",
+                  H.publish_hub_images(["hub-img/nope-1.jpg"]) == ["hub-img/nope-1.jpg"])
+
+            class RDB:
+                def __init__(self): self.sqls = []
+
+                def q(self, sql):
+                    self.sqls.append(sql)
+                    if sql.strip().startswith("select"):
+                        return [{"slug": "cab-old", "images": ["hub-img/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg",
+                                                               "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/commerce/old.jpg"]}]
+                    return []
+
+            H.upload_hub_image = lambda path, key: "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/" + key
+            rdb = RDB()
+            rep = H.repair_hub_images(rdb)
+            upd = [s for s in rdb.sqls if "update public.commerce_products" in s]
+            check("repair_hub_images: hub-img/ 상대경로만 Storage URL 로 치환 · update 1회 · 남은 상대경로 0",
+                  rep.get("images") == 1 and rep.get("left") == 0 and len(upd) == 1
+                  and "storage/v1/object/public/mp4-reviews/commerce/" in upd[0] and "'cab-old'" in upd[0], str(rep))
+            # 2026-12-25 SHP v1.2(뮤즈 TASK-226 필수 보완) — left 집계 · 절대 URL 통과
+            class RDB_ghost:
+                def __init__(self): self.sqls = []
+
+                def q(self, sql):
+                    self.sqls.append(sql)
+                    if sql.strip().startswith("select"):
+                        return [{"slug": "cab-ghost", "images": ["hub-img/ghost-1.jpg", "hub-img/ghost-2.jpg"]}]
+                    return []
+
+            gdb = RDB_ghost()
+            rep_g = H.repair_hub_images(gdb)
+            check("repair_hub_images v1.2: 로컬 파일이 없어 한 장도 못 바꾼 행도 left 에 남은 hub-img/ 장수를 센다(rows 1 · images 0 · left 2 · update 0)",
+                  rep_g == {"rows": 1, "images": 0, "left": 2}
+                  and not any("update public.commerce_products" in s for s in gdb.sqls), str(rep_g))
+            hit = []
+            H.upload_hub_image = lambda path, key: (hit.append(key) or
+                "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/" + key)
+            abs_url = "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/commerce/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg"
+            out_abs = H.publish_hub_images([abs_url, "hub-img/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg"],
+                                           _row()["meta"]["cabinet"]["detail"])
+            check("publish_hub_images v1.2: 이미 절대 URL 인 항목은 로컬에 같은 파일명 사진이 있어도 그대로 통과(재업로드 1장만 · 배열 순서 유지)",
+                  out_abs[0] == abs_url and out_abs[1].startswith("https://") and out_abs[1].endswith("/commerce/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg")
+                  and hit == ["commerce/cab-43f670c13c75819aae70d4ea53fe754c-1.jpg"], str(out_abs)[:160])
+        finally:
+            H.REPO_ROOT, H.upload_hub_image = orig_root, orig_up
+
+
 test_slug()
 test_build()
 test_sql_and_register()
 test_followup_hook()
+test_storage_images()
 
 if fails:
     print("FAIL (%d건 / %d)" % (len(fails), total))
