@@ -112,6 +112,23 @@ try:
     db = FakeDB()
     check("is_duplicate_topic false", S.is_duplicate_topic(db, "중복", datetime.now()) is False)
 
+    # 2026-12-25 AZ — 계정 단위 14일 중복: channel 을 주면 같은 Meta 계정 채널 묶음만 본다
+    db = FakeDB([{"rows": [1]}])
+    S.is_duplicate_topic(db, "중복", datetime.now(), "commafinds")
+    check("is_duplicate_topic commafinds 계정 범위",
+          len(db.sqls) == 1 and "channel in ('commafinds')" in db.sqls[0] and "status = 'posted'" in db.sqls[0])
+    db = FakeDB()
+    S.is_duplicate_topic(db, "중복", datetime.now(), "comma")
+    check("is_duplicate_topic comma 계정 범위(comma·gakkeum)",
+          len(db.sqls) == 1 and "channel in ('comma', 'gakkeum')" in db.sqls[0])
+    db = FakeDB()
+    S.is_duplicate_topic(db, "중복", datetime.now())
+    check("is_duplicate_topic 채널 없으면 기존 전체 범위", len(db.sqls) == 1 and "channel in" not in db.sqls[0])
+    check("post_pending_sns 중복 검사에 channel 전달",
+          S.__dict__["is_duplicate_topic"].__code__.co_varnames[:4] == ("db", "topic", "now", "channel")
+          and __import__("inspect").getsource(S.post_pending_sns).count(
+              'is_duplicate_topic(db, row.get("topic"), now, row.get("channel"))') == 2)
+
     # 상수 검증
     check("threads_handle comma", S._threads_handle("comma") == "comma.seat")
     check("MIN_GAP_MIN", S.MIN_GAP_MIN == 5)
