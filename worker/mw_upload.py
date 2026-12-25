@@ -5,7 +5,7 @@
 채널 설정은 mw_channel_config.py 를 참조한다.
   · 대표님 승인(mp4_reviews pending → approved) 게이트 그대로 → 승인 뒤 업로드 시
     publishAt = 매일 23:00 KST 의 가장 이른 빈 슬롯(하루 1편 · 이미 예약된 23:00 은 건너뜀, mw_publish.next_shop23_publish_at)
-  · 대가성 고지: 설명란 첫 줄 문구 + 고정댓글(프로필 life.market ○○ 구역) — 12-17 3채널 맞춤 상품 쇼츠 기획
+  · 대가성 고지: 설명란 첫 줄 문구 + 고정댓글(프로필 허브 ○○ 구역) — 12-17 3채널 맞춤 상품 쇼츠 기획
   · 홍보 후속 task 는 SNS 게재 제외 규칙, W1 체크인 슬롯은 publish-2300-shop
 
 흐름
@@ -226,7 +226,7 @@ def _cabinet_mode_of(row: dict) -> str:
 
 
 def is_resale_row(row: dict) -> bool:
-    """사입(캐비넷 국내 · comma · 사입 모드) 상품 — 제휴(인포크·대가성 고지) 문구를 쓰지 않는다.
+    """사입(캐비넷 국내 · comma · 사입 모드) 상품 — 제휴(대가성 고지) 문구를 쓰지 않는다.
 
     2026-12-24 CF: COMMERCE_MODE=affiliate 면 캐비넷 국내도 제휴다(스냅샷이 있으면 그 값 우선).
     """
@@ -531,7 +531,7 @@ def build_pinned_comment(row: dict) -> str:
     title = str(row.get("title") or "").strip()
     link = str(((row.get("meta") or {}) or {}).get("link") or "").strip()
     if is_shop23(row):
-        # 12-17 기획 대가성 고지 3중 중 '고정댓글' — 프로필 link(life.market) ○○ 구역 안내
+        # 12-17 기획 대가성 고지 3중 중 '고정댓글' — 프로필 허브 ○○ 구역 안내
         tail = meta["pinned"]["shop23_tail"].format(zone=meta["name"])
     elif meta["shopping"]:
         tail = meta["pinned"]["resale_tail"] if is_resale_row(row) else meta["pinned"]["shopping_tail"]
@@ -936,13 +936,13 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
         rules = (
             "■ 채널: 등대·벡터 상품 쇼츠(23:00 공개) 규칙\n"
             "- SNS 게재 제외(인스타·스레드·커뮤니티 게시 없음 · 트래픽 탭 별도 분리 없음)\n"
-            "- 유튜브 고정댓글(대가성 문구 포함) + 프로필 링크(life.market)만\n"
+            "- 유튜브 고정댓글(대가성 문구 포함) + 프로필 링크(허브)만\n"
             "- 대가성 고지 3중: 설명란 첫 줄·고정댓글(자동) · 화면 '광고' 배지(영상)\n"
         )
     elif meta["shopping"]:
         rules = (
             "■ 채널: 쇼핑 2곳 규칙\n"
-            "- 인포크(life.market) 상품 등록·동기화 (scripts/sync_partner_counts.py)\n"
+            "- 자체 허브 등록은 업로드 시 자동 (mw_hub_register · commerce_products)\n"
             "- @comma.seat 인스타 릴스·스레드 게시 (상품 실물 노출 필수)\n"
             "- 유튜브 고정댓글: 제휴 링크 + 출처\n"
         )
