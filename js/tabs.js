@@ -7,6 +7,7 @@ import { selectThread } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { renderTraffic } from './traffic.js?v=2';
+import { renderProgress } from './progress.js?v=1';
 import { renderDev } from './dev.js?v=2';
 import { renderMp4Review } from './mp4-review.js?v=16';
 
@@ -18,7 +19,7 @@ const TAB_FLAGS = { dev: false, gems: false };
 const TAB_ORDER_ALL = ["office", "traffic", "iot", "week", "mp4", "dev", "gems"];  // 재활성화 시 원래 순서 복원용
 
 // 활성 탭만. 비활성(flag false) dev·gems 는 제외하고, iot 는 맨 마지막에 오도록
-const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "settings", "iot"];const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
+const TABS = ["office", "traffic", "week", "mp4", "progress", ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "settings", "iot"];const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
   const rows = kpiRows(k);
   const wrap = document.createElement("div");
   wrap.style.cssText = "position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.55);padding:24px 12px;overflow:auto";
@@ -68,6 +69,7 @@ export function setTab(name, { updateHash = true } = {}) {
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
   $("tab-week")?.classList.toggle("hidden", state.tab !== "week");
   $("tab-mp4")?.classList.toggle("hidden", state.tab !== "mp4");
+  $("tab-progress")?.classList.toggle("hidden", state.tab !== "progress");
   $("tab-dev")?.classList.toggle("hidden", state.tab !== "dev");
   $("tab-gems")?.classList.toggle("hidden", state.tab !== "gems");
   $("tab-settings")?.classList.toggle("hidden", state.tab !== "settings");
@@ -91,6 +93,7 @@ export function setTab(name, { updateHash = true } = {}) {
     }
   }
   if (state.tab === "mp4") renderMp4Review();
+  if (state.tab === "progress") renderProgress();
   if (state.tab === "dev") renderDev();
   if (state.tab === "settings") renderSettings();
 }
