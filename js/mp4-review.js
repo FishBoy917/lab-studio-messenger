@@ -204,10 +204,10 @@ function paintSwitches() {
       ? (on ? '켜짐 — 승인한 SNS 글이 게시돼요' : '꺼짐 — 승인한 SNS 글 게시를 멈춰요' + (n ? ' · 대기 ' + n + '건' : ''))
       : (on ? '켜짐 — 승인한 영상을 올려 공개해요' : '꺼짐 — 새 업로드·예약 공개·고정댓글을 멈춰요' + (n ? ' · 업로드 대기 ' + n + '건' : ''));
     return '<button type="button" class="mp4-sw' + (on ? ' on' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"'
-      + ' data-mp4-sw="' + d.key + '"' + (lock ? ' disabled' : '') + '>'
+      + ' data-mp4-sw="' + d.key + '" title="' + esc(d.label + ' — ' + hint) + '" aria-label="' + esc(d.label + ' — ' + hint) + '"' + (lock ? ' disabled' : '') + '>'
       + '<span class="mp4-sw-k">' + d.label + '</span>'
       + '<span class="mp4-sw-v">' + (busy ? '저장 중…' : (on ? '켜짐' : '꺼짐')) + '</span>'
-      + '<span class="mp4-sw-h">' + hint + '</span>'
+      + '<span class="mp4-sw-track" aria-hidden="true"><i></i></span>'
       + '</button>';
   }).join('') + (sw.ok ? '' : '<span class="mp4-sw-err" role="status">스위치 상태를 읽지 못해 잠갔어요 — 다시 확인 중</span>');
 }
