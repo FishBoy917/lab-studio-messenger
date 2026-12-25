@@ -1912,6 +1912,16 @@ def handle_cabinet_check(ctx: dict) -> dict:
     except Exception as error:  # noqa: BLE001 — 기록 실패가 점검을 막지 않는다
         log("WARN", f"cabinet.stock 저장 실패: {str(error)[:140]}")
 
+    # 2026-12-26 SH — 매일 09:30 탈락 사유 코드 집계(최근 24시간) → 「0. 최근 반복 탈락 자동 경고」 자동 갱신
+    #   (1순위 TASK-236 상시 소싱 지시서 본문 · 보조 캐비넷 고정 지침 행)
+    selfheal = {"ok": False, "refreshed": False, "reason": "not_run", "counts": {}, "signature": ""}
+    try:
+        from mw_sourcing_selfheal import run_daily
+        selfheal = run_daily(db=db, now=now) or selfheal
+    except Exception as error:  # noqa: BLE001 - 자가개선 실패가 캐비넷 점검을 막지 않는다
+        log("WARN", f"소싱 자가개선 루프 실패: {type(error).__name__}: {str(error)[:140]}")
+        selfheal = {"ok": False, "refreshed": False, "reason": "error", "counts": {}, "signature": ""}
+
     evidence = {"date": run_date, "checked_at": checked_at,
                 "stock": {"comma": chs["comma"]["usable"], "commafinds": chs["commafinds"]["usable"]},
                 "ready": {"comma": chs["comma"]["ready"], "commafinds": chs["commafinds"]["ready"]},
@@ -1920,7 +1930,11 @@ def handle_cabinet_check(ctx: dict) -> dict:
                                "comma": chs["comma"].get("queried", 0),
                                "commafinds": chs["commafinds"].get("queried", 0)},
                 "expired": sweep["expired"], "expired_count": sweep["expired_count"],
-                "sweep_errors": sweep["errors"], "shortage": shortage, "alerted": alerted}
+                "sweep_errors": sweep["errors"], "shortage": shortage, "alerted": alerted,
+                "selfheal": {"ok": bool(selfheal.get("ok")), "refreshed": bool(selfheal.get("refreshed")),
+                             "reason": str(selfheal.get("reason") or "")[:80],
+                             "signature": str(selfheal.get("signature") or "")[:120],
+                             "counts": selfheal.get("counts") or {}}}
     partial_note = ""
     fail_cause = ""
     if sweep["errors"]:
