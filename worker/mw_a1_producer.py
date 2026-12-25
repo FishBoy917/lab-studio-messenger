@@ -776,7 +776,7 @@ def comma_cta(job: dict, conf: dict) -> dict:
     fmt = (conf or {}).get("comma_format") or {}
     key = "cta_resale" if comma_is_resale(job, conf) else "cta_affiliate"
     base = ({"label": "구매 링크", "sub": "고정댓글", "chip": "구매 링크는 고정댓글"} if key == "cta_resale"
-            else {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"})
+            else {"label": "프로필 링크", "sub": "허브", "chip": "프로필 링크 허브"})
     return {**base, **(fmt.get(key) or {})}
 
 
