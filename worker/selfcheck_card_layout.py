@@ -78,14 +78,14 @@ for t in lines:
     if row is None:
         centers.append(None)
         continue
-    sz = 78 if t == "기초연금 제도 안내" else (52 if t.startswith("출처") else (40 if t.startswith("자체") else 60))
+    sz = 78 if t == "기초연금 제도 안내" else (52 if t.startswith("출처") else (40 if t.startswith("자체") else 68))   # 2026-12-25 C3V — 불릿 68px
     centers.append(row[1] + _draw.textlength(t, font=ImageFont.truetype(FONTP, sz)) / 2)
 check("① 뉴스 카드 6줄 모두 가운데 정렬(x 중심 540)", all(c is not None and abs(c - 540) < 1 for c in centers), str(centers))
 _title_y = next((r[2] for r in dr if r[0] == "기초연금 제도 안내"), 0)
 _last = next((r for r in dr if r[0] == "대상: 만 65세 이상"), (0, 0, 0))
 check("① 뉴스 카드 본문 세로 중앙 배치(헤더 190~출처 판 1030 안 · 제목 y 300~360)",
       300 <= _title_y <= 360 and _last[2] + 84 <= 1010, f"title_y={_title_y} last={_last[2]}")
-check("① 뉴스 템플릿 v4 · 가운데 정렬 코드", ev.get("template_version") == "2026-12-25.v4"
+check("① 뉴스 템플릿 v5 · 가운데 정렬 코드", ev.get("template_version") == "2026-12-25.v5"
       and "d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink)" in inspect.getsource(PC.generate_news_infographic))
 
 # ---------------------------------------------------------------- ② 오늘의 한 장 색·대비·헤더
