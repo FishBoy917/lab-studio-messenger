@@ -6,8 +6,9 @@
    → 원본 followup_state='revised'. 실패면 원본 followup_state='failed'.
 ② status='approved' · upload_status='' → ensure_affiliate_link(업로드 직전 제휴 링크 발급·meta.link 저장 — live 모드에서만) → upload_precheck → mw_upload.upload_review(dry-run 기본)
    → upload_status/upload_video_id/upload_url 기록 → promo_followup(홍보팀 task + W1 promo 슬롯 done 체크인)
-   → followup_state='promo_done'.
+   → followup_state='promo_done'. 2026-12-26 CS: 게시 스위치 post.switches.video 가 OFF(또는 못 읽음)면 업로드하지 않는다.
 ③ hold · pending → 자동 동작 없음(대표 재결재 대기).
+⑤ 2026-12-26 CS: 게시 스위치가 off 면 아직 공개 전인 예약 공개(publishAt)를 지워 보류하고, on 이면 다시 건다(unknown 이면 그대로 둠) · 고정댓글은 게시 스위치 on 일 때만 단다.
 
 동시성: `update … where id=… and followup_state=''` (또는 upload_status='') 조건부 update 로 한 번만 집는다.
 """
@@ -320,6 +321,13 @@ def _run_revisions(db) -> int:
 
 # ---------------------------------------------------------------- ② 승인 → 업로드 → 홍보
 def _run_approved(db) -> int:
+    try:  # 2026-12-26 CS — 영상 게시 스위치 ON 일 때만 새 업로드를 한다(OFF·못 읽음 = 보류 · fail-closed)
+        from mw_settings import post_switch
+        if not post_switch(db, "video"):
+            return 0
+    except Exception as error:  # noqa: BLE001 - 스위치 확인이 실패하면 못 읽음과 같게 본다
+        log("WARN", f"P2 승인 업로드 보류 — 게시 스위치 확인 실패: {str(error)[:120]}")
+        return 0
     rows = _rows(db, """
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
       select id::text as id, channel, coalesce(format,'shorts') as format, channel_name, title, file_path, file_hash, slot_key,
@@ -651,6 +659,214 @@ def _recover_stale_uploads(db) -> int:
     return done
 
 
+# ---------------------------------------------------------------- ⑤ 게시 스위치 — 예약 공개 보류·재개 (2026-12-26 CS)
+_YT_SW_API = "https://www.googleapis.com/youtube/v3/videos"
+_YT_SW_KEEP = ("embeddable", "license", "publicStatsViewable")            # 없으면 초기화되므로 반드시 재전송 · 응답에 없으면 쓰지 않는다
+_YT_SW_BOOL = ("selfDeclaredMadeForKids", "containsSyntheticMedia")      # YouTube 문서: 빼면 기존 값 보존 → 본문에 싣지 않는다
+
+
+def _now_kst_iso() -> str:
+    """지금 KST 시각 ISO 문자열(초까지)."""
+    from datetime import datetime
+    from mw_core import KST
+    return datetime.now(KST).isoformat(timespec="seconds")
+
+
+def _yt_sw_token(channel: str) -> str:
+    """채널의 YouTube OAuth 액세스 토큰."""
+    from mw_youtube_oauth import account_for_channel, get_access_token
+    return get_access_token(account_for_channel(channel), channel)
+
+
+def _yt_sw_get(video_id: str, token: str) -> dict:
+    """YouTube videos.list(part=status) — 영상 1건의 status. 실패는 예외."""
+    import urllib.parse
+    import urllib.request
+    url = _YT_SW_API + "?part=status&id=" + urllib.parse.quote(str(video_id))
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token,
+                                                "User-Agent": "lab-studio-post-switch/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    items = data.get("items") or []
+    return (items[0].get("status") or {}) if items else {}
+
+
+def _yt_sw_set(video_id: str, token: str, status: dict, publish_at: str = "") -> dict:
+    """YouTube videos.update(part=status) — private 유지 + publish_at 이 있으면 예약 공개.
+
+    · status 는 방금 읽은 값. videos.update 는 보낸 part 의 빠진 필드를 초기화하므로
+      embeddable·license·publicStatsViewable 3필드를 그대로 다시 싣는다.
+    · selfDeclaredMadeForKids·containsSyntheticMedia 는 YouTube 문서상 빼면 기존 값이 보존되므로 본문에 싣지 않는다
+      (boolean 이 응답에서 빠졌다고 false 로 덮어쓰지 않는다 — AI 고지 등 기존 선언을 건드리지 않기 위해).
+    · publish_at 이 빈 값이면 publishAt 을 빼서 예약 공개를 취소한다(비공개 유지 → 자동 공개 안 됨).
+    """
+    import urllib.request
+    body_status = {k: status[k] for k in _YT_SW_KEEP if k in status}
+    body_status["privacyStatus"] = "private"
+    if publish_at:
+        body_status["publishAt"] = publish_at
+    body = {"id": str(video_id), "status": body_status}
+    req = urllib.request.Request(_YT_SW_API + "?part=status", data=json.dumps(body).encode("utf-8"), method="PUT",
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                                          "User-Agent": "lab-studio-post-switch/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _hold_due_publish(db) -> int:
+    """게시 스위치 'off' — 아직 공개 전인 예약 공개(uploaded · meta.publish_at 이 미래)의 publishAt 을 지워
+    YouTube 자동 공개를 멈춘다. meta.publish_hold='held' 로 표시한다.
+    이미 공개된 영상은 되돌리지 않고 'missed' 만 남긴다. 1 tick 최대 2건 · 실패는 다음 tick 재시도.
+    · meta.publish_at 은 SQL 에서 캐스트하지 않고 (형식 가드 + 파이썬 fromisoformat) 형식이 깨진 행 하나가
+      쿼리 전체를 실패시키지 않게 한다.
+    · comment_id 가 있는 행(댓글이 달렸으면 공개된 뒤)은 대상에서 뺀다."""
+    from datetime import datetime
+    from mw_core import KST
+    now = datetime.now(KST)
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, channel, title, upload_video_id, coalesce(meta,'{}'::jsonb) as meta
+      from public.mp4_reviews
+      where status = 'approved' and upload_status = 'uploaded'
+        and coalesce(upload_video_id,'') <> ''
+        and coalesce(meta->>'publish_hold','') = ''
+        and coalesce(meta->>'comment_id','') = ''
+        and (meta->>'publish_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+      order by updated_at desc
+      limit 20) r
+    """)
+    picked = []
+    for row in rows or []:
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        try:
+            pa = datetime.fromisoformat(str(meta.get("publish_at") or ""))
+        except ValueError:
+            continue                      # 형식이 깨진 publish_at — 건드리지 않는다
+        if pa.tzinfo is None:
+            pa = pa.replace(tzinfo=KST)
+        if pa > now:
+            picked.append((pa, row))
+    picked.sort(key=lambda x: x[0])
+    done = 0
+    for _pa, row in picked[:2]:
+        rid = str(row.get("id") or "")
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        vid = str(row.get("upload_video_id") or "")
+        try:
+            token = _yt_sw_token(str(row.get("channel") or ""))
+            st = _yt_sw_get(vid, token)
+            privacy = str(st.get("privacyStatus") or "")
+            if privacy == "public":
+                db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                     + _jsonb({"publish_hold": "missed"}) + " where id = " + lit(rid) + "::uuid")
+                log("WARN", f"게시 스위치 OFF — 이미 공개된 영상은 보류하지 못함 {vid}")
+                continue
+            if privacy != "private":
+                log("WARN", f"게시 스위치 OFF — 예약 공개 보류 건너뜀(비공개 아님: {privacy or '?'}) {vid}")
+                continue
+            if str(st.get("publishAt") or ""):
+                if any(k not in st for k in _YT_SW_KEEP):
+                    log("WARN", f"게시 스위치 OFF — 보류 건너뜀(상태 필드 누락) {vid}: {sorted(st.keys())}")
+                    continue
+                _yt_sw_set(vid, token, st)          # publishAt 빼고 private → 자동 공개 취소
+            upd = {"publish_hold": "held", "publish_hold_at": _now_kst_iso(),
+                   "publish_hold_prev_at": str(meta.get("publish_at") or ""), "publish_hold_video": vid}
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb(upd) + " where id = " + lit(rid) + "::uuid")
+            done += 1
+            log("INFO", f"게시 스위치 OFF — 예약 공개 보류 {vid} (원래 예약 {meta.get('publish_at')})")
+        except Exception as error:  # noqa: BLE001 - 다음 tick 에 다시 시도
+            log("WARN", f"게시 스위치 OFF — 예약 공개 보류 실패 {vid}: {type(error).__name__}: {str(error)[:140]}")
+    return done
+
+
+def _resume_held_publish(db) -> int:
+    """게시 스위치 'on' — 보류해 둔 영상(meta.publish_hold='held')에 예약 공개를 다시 건다.
+
+    원래 예약 시각이 아직 30분 이상 남았으면 그 시각 그대로, 지났으면 지금 기준 다음 공개 시각
+    (mw_upload.publish_target_at)으로 잡는다. 고정댓글 예약 시각(pinned_due_at)도 새 공개 시각 +1분으로 맞춘다.
+    """
+    from datetime import datetime, timedelta, timezone
+    from mw_core import KST
+    from mw_publish import to_publish_at_utc
+    from mw_upload import publish_target_at
+    now = datetime.now(KST)
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, channel, title, slot_key, upload_video_id, coalesce(meta,'{}'::jsonb) as meta
+      from public.mp4_reviews
+      where status = 'approved' and upload_status = 'uploaded'
+        and coalesce(upload_video_id,'') <> ''
+        and coalesce(meta->>'publish_hold','') = 'held'
+      order by updated_at
+      limit 2) r
+    """)
+    done = 0
+    for row in rows or []:
+        rid = str(row.get("id") or "")
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        vid = str(row.get("upload_video_id") or "")
+        try:
+            token = _yt_sw_token(str(row.get("channel") or ""))
+            st = _yt_sw_get(vid, token)
+            if str(st.get("privacyStatus") or "") == "public":
+                db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                     + _jsonb({"publish_hold": "", "publish_resumed_at": _now_kst_iso(), "publish_note": "이미 공개"})
+                     + " where id = " + lit(rid) + "::uuid")
+                log("INFO", f"게시 스위치 ON — 이미 공개된 영상 표시만 정리 {vid}")
+                continue
+            prev = str(meta.get("publish_at") or "")
+            try:
+                prev_dt = datetime.fromisoformat(prev)
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=KST)
+            except ValueError:
+                prev_dt = None
+            if prev_dt is not None and prev_dt >= now + timedelta(minutes=30):
+                utc = str(meta.get("publish_at_utc") or to_publish_at_utc(prev_dt))
+                new_pa = prev
+            else:
+                target = publish_target_at(db, dict(row, meta=meta), now=now)
+                if not target:
+                    log("WARN", f"게시 스위치 ON — 재개 시각 없음(건너뜀) {vid}")
+                    continue
+                utc = to_publish_at_utc(target)
+                new_pa = target.isoformat()
+            if any(k not in st for k in _YT_SW_KEEP):
+                log("WARN", f"게시 스위치 ON — 재개 건너뜀(상태 필드 누락) {vid}: {sorted(st.keys())}")
+                continue
+            _yt_sw_set(vid, token, st, publish_at=utc)
+            upd = {"publish_hold": "", "publish_resumed_at": _now_kst_iso(),
+                   "publish_at": new_pa, "publish_at_utc": utc}
+            if str(meta.get("pinned_pending")).lower() == "true" and str(meta.get("comment_id") or "") == "":
+                due = datetime.strptime(utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) + timedelta(seconds=60)
+                upd["pinned_due_at"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
+            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+                 + _jsonb(upd) + " where id = " + lit(rid) + "::uuid")
+            done += 1
+            log("INFO", f"게시 스위치 ON — 예약 공개 재개 {vid} → {new_pa}")
+        except Exception as error:  # noqa: BLE001 - 다음 tick 에 다시 시도
+            log("WARN", f"게시 스위치 ON — 예약 공개 재개 실패 {vid}: {type(error).__name__}: {str(error)[:140]}")
+    return done
+
+
+def _sync_publish_hold(db) -> int:
+    """게시 스위치(post.switches.video) 상태에 맞춰 예약 공개를 보류하거나 다시 건다.
+
+    · 'off'(명시적으로 끔) → 보류(_hold_due_publish)
+    · 'on'                → 보류분 재개(_resume_held_publish)
+    · 'unknown'(못 읽음)  → 아무것도 하지 않는다 — 새 업로드·SNS·고정댓글만 막고(fail-closed),
+                            이미 걸어 둔 예약 공개는 그대로 둔다(일시 장애로 예약 시각이 밀리지 않게).
+    """
+    from mw_settings import post_switch_state
+    st = post_switch_state(db, "video")
+    if st == "off":
+        return _hold_due_publish(db)
+    if st == "on":
+        return _resume_held_publish(db)
+    return 0
+
+
 def tick_followup(db) -> dict:
     """mw_routines.tick 끝에서 매 tick(≈20초) 호출.
 
@@ -678,6 +894,11 @@ def tick_followup(db) -> dict:
         app = _run_approved(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(approved) 오류: {str(error)[:160]}")
+    publish_held = 0
+    try:  # 2026-12-26 CS — 게시 스위치(post.switches.video): off→보류 · on→재개 · unknown→그대로
+        publish_held = _sync_publish_hold(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(게시 스위치 예약 공개) 오류: {str(error)[:160]}")
     try:
         dis = _run_discards(db)
     except Exception as error:  # noqa: BLE001
@@ -685,7 +906,9 @@ def tick_followup(db) -> dict:
     pinned_due = 0
     try:  # 2026-12-19: 고정댓글은 게시 시각(publish_at 또는 업로드)+1분에 홍보팀 카피 작성·등록
         from mw_upload import post_due_pinned_comments
-        pinned_due = post_due_pinned_comments(db)
+        from mw_settings import post_switch
+        if post_switch(db, "video"):   # 2026-12-26 CS — 영상 게시 스위치 ON 일 때만(못 읽음 = 막힘 · fail-closed)
+            pinned_due = post_due_pinned_comments(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(고정댓글 예약) 오류: {str(error)[:160]}")
-    return {"revisions": rev, "approved": app, "discarded": dis, "pinned_comments": pinned_due}
+    return {"revisions": rev, "approved": app, "discarded": dis, "pinned_comments": pinned_due, "publish_hold": publish_held}
