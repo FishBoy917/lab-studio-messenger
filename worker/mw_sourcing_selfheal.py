@@ -355,7 +355,11 @@ def update_guideline_section(blocks, page_id=GUIDELINE_PAGE_ID) -> dict:
     else:
         payload["position"] = {"type": "start"}
     resp = _notion_call("PATCH", f"/blocks/{page_id}/children", payload) or {}
-    inserted = len(resp.get("results") or [])
+    # 2026-12-26 SH-7: 노션 PATCH(position) 응답 results 는 새 블록만이 아니라 삽입 지점 이후 전체를 돌려줄 수 있다
+    # (실측 삽입 9블록 · results 52개) → 응답 개수 대신 다시 읽어 구간 길이로 삽입을 확인한다.
+    fresh = _block_children(page_id)
+    fr = find_section_range(fresh)
+    inserted = (fr["end"] - fr["start"] + 1) if fr.get("status") == "found" else 0
     ok = inserted == len(blocks)
     return {"ok": ok, "reason": "" if ok else "insert_count_mismatch",
             "deleted": deleted, "inserted": inserted, "anchor": anchor_id or "start"}
