@@ -94,6 +94,14 @@ try:
     check("validate_draft ad no disclosure",
           S.validate_draft(ad_row) == (False, "no_disclosure"))
 
+    # 2026-12-25 SHP — ad 해시태그는 3개까지(4개 이상이면 'hashtags') · daily(2개 이하) 규칙과 분리
+    ad_hash3 = {"kind": "ad", "body": "상품 소개입니다. 겨울철 창문 결로 방지에 도움을 줍니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다. https://example.com #무선마우스 #직구템 #UGREEN",
+                "link_url": "https://example.com"}
+    ad_hash4 = dict(ad_hash3, body=ad_hash3["body"] + " #마우스")
+    check("validate_draft ad: 해시태그 3개 ok · 4개는 hashtags 반려",
+          S.validate_draft(ad_hash3) == (True, "") and S.validate_draft(ad_hash4) == (False, "hashtags"),
+          f"{S.validate_draft(ad_hash3)} / {S.validate_draft(ad_hash4)}")
+
     # candidate_sql / approved_sql 테스트
     sql = S.candidate_sql("2026-12-20")
     check("candidate_sql run_date", "run_date" in sql and "2026-12-20" in sql)
@@ -170,6 +178,19 @@ try:
         check("ai_review_draft pass True",
               bool(r) and r.get("pass") is True and r.get("summary") == "게시 가능"
               and r.get("model") == S.AI_REVIEW_MODEL and "at" in r and "by" in r)
+
+        # 2026-12-25 SHP — 실측 반려(UGREEN eaf791bd): ad 초안에 daily 해시태그 기준(≤2)이 오적용 · 알리 상품에 쿠팡 파트너스 문구
+        texts = []
+        S.call_gemini = lambda model, persona, user: (texts.append(user) or json.dumps(
+            {"pass": True, "summary": "게시 가능", "issues": []}, ensure_ascii=False))
+        S.ai_review_draft(draft_row(kind="ad", body="상품 소개입니다. ※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다. https://example.com #UGREEN #무선마우스 #직구템", link_url="https://example.com"))
+        ask = texts[-1] if texts else ""
+        check("ai_review_draft 프롬프트: 해시태그 기준을 kind 별로 나눔 — daily 2개 · ad 3개 상한 · 'daily 기준을 ad 에 적용하지 않는다' 명시",
+              "(e) 해시태그 개수: 초안 kind 에 맞는 상한(daily 2개 · ad 3개)만 적용한다" in ask
+              and "daily 기준을 ad 에 적용하지 않는다" in ask and "(e) 해시태그 daily ≤2" not in ask,
+              ask[:200])
+        check("ai_review_draft 프롬프트: ad 대가성 문구 판매처 일치 점검(알리=알리익스프레스 어필리에이트 · 쿠팡=쿠팡 파트너스)",
+              "(g) ad 대가성 문구 판매처 일치:" in ask and "알리익스프레스 어필리에이트" in ask and "쿠팡 파트너스" in ask)
 
         S.call_gemini = lambda model, persona, user: (
             "```json\n{\"pass\": false, \"summary\": \"과장\", \"issues\": [\"과장\"]}\n```")
