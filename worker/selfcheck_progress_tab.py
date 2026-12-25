@@ -44,39 +44,46 @@ check("index.html 진행현황 탭 버튼 존재", 'id="tab-btn-progress"' in id
 check("index.html 탭 버튼 라벨 📋 진행현황", '<button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress">📋 진행현황' in idx)
 check("index.html 진행현황 탭 버튼이 MP4 결재 바로 뒤", idx.find('id="tab-btn-mp4"') < idx.find('id="tab-btn-progress"') < idx.find('id="tab-btn-iot"'))
 check("index.html 진행현황 섹션 tab-progress tabpane hidden", '<section id="tab-progress" class="tabpane hidden">' in idx)
-check("index.html 진행현황 화면 요소 6종",
-      all(x in idx for x in ('id="pg-meta"', 'id="pg-live"', 'id="pg-refresh"', 'id="pg-summary"', 'id="pg-legend"', 'id="pg-list"')))
+check("index.html 진행현황 화면 요소 7종(pg-date 포함)",
+      all(x in idx for x in ('id="pg-date"', 'id="pg-meta"', 'id="pg-live"', 'id="pg-refresh"', 'id="pg-summary"', 'id="pg-legend"', 'id="pg-list"')))
+check("index.html 일자 기준 필터 자리(pg-date)가 상태 필터(pg-summary) 위",
+      idx.find('id="pg-date"') > 0 and idx.find('id="pg-date"') < idx.find('id="pg-summary"')
+      and 'id="pg-date" class="pg-date" role="group" aria-label="일자 기준 필터"' in idx)
 check("index.html 배지 탭 카운터 span", 'id="tab-progress-badge"' in idx)
 check("index.html 배지 뜻 5종(완료·진행 중·대기·막힘·수동)",
       all(('</i> ' + x + '<') in idx for x in ('완료', '진행 중', '대기', '막힘', '수동')))
-check("index.html 비쇼핑 6단계 안내 문구", '제휴 링크·자체 허브·인포크를 건너뛰어요' in idx)
-check("index.html styles.css?v=17 (버프)", 'css/styles.css?v=17' in idx)
+check("index.html 쇼핑 2채널 한정 안내 문구", '쇼핑 2채널(쉼표의자리·쉼표 직구템)만 보여 주고 뉴스·기타 4채널은 표시하지 않아요' in idx)
+check("index.html 일자 기준 안내 문구 — 예정 시각 포함", '일자 기준은 기본이 오늘이고' in idx and '오늘(KST 00:00~23:59)' in idx and '「최근 3일」·「최근 24건」으로 넓혀 볼 수 있어요' in idx and '예정 시각' in idx)
+check("index.html 바닥 고지 — 쇼핑 2채널의 최근 24건만 조회", '쇼핑 2채널(쉼표의자리·쉼표 직구템)의 최근 24건(폐기 제외)만 조회합니다' in idx)
+check("index.html styles.css?v=18 (버프)", 'css/styles.css?v=18' in idx)
 check("index.html 9단계 진행 배지 배지 표기", '9단계 진행 배지' in idx)
-check("index.html main.js?v=73 (버프)", './js/main.js?v=73' in idx)
+check("index.html main.js?v=74 (버프)", './js/main.js?v=74' in idx)
 check("index.html 바닥 고지 — 출고 전 캐비넷 대기 상품 미표시", '출고 전 캐비넷 대기 상품은 아직 표시되지 않고' in idx)
 check("index.html 바닥 고지 — 최근 24건 밖으로 밀리면 빠짐", '최근 24건 밖으로 밀리면 빠져요' in idx)
 check("index.html 바닥 고지 — 배지 신선도(탭을 열 때 갱신)", '막힘 배지 ⛔N은 진행현황 탭을 열 때 갱신돼요' in idx)
 
 # ---------------------------------------------------------------- 2) tabs.js
-check("tabs.js progress 모듈 import", "import { renderProgress } from './progress.js?v=1';" in tabs)
+check("tabs.js progress 모듈 import v=2 (progress.js 내용 변경 버프)", "import { renderProgress } from './progress.js?v=2';" in tabs)
 check("tabs.js TABS 에 progress (mp4 뒤)", '"mp4", "progress",' in tabs)
 check("tabs.js tab-progress hidden 토글", '$("tab-progress")?.classList.toggle("hidden", state.tab !== "progress");' in tabs)
 check("tabs.js progress 탭에서 renderProgress() 호출", 'if (state.tab === "progress") renderProgress();' in tabs)
 check("tabs.js 기존 탭 순서 보존(office·traffic·week·mp4)", '"office", "traffic", "week", "mp4"' in tabs)
-check("tabs.js importers 5곳 모두 v=16 (최종 캐시 1:1)",
-      "import { setTab } from './tabs.js?v=16';" in auth and "import { setTab } from './tabs.js?v=16';" in gems_js
-      and "import { setTab } from './tabs.js?v=16';" in week_js and "import './tabs.js?v=16';" in main_js
-      and "from'./tabs.js?v=16'" in notify_js)
-check("main.js auth.js?v=2 (auth.js 내용 변경 버프)", "import './auth.js?v=2';" in main_js)
-check("구버전 잔존 0 (tabs v15 · auth v1 · main v72)",
+check("tabs.js importers 5곳 모두 v=17 (최종 캐시 1:1)",
+      "import { setTab } from './tabs.js?v=17';" in auth and "import { setTab } from './tabs.js?v=17';" in gems_js
+      and "import { setTab } from './tabs.js?v=17';" in week_js and "import './tabs.js?v=17';" in main_js
+      and "from'./tabs.js?v=17'" in notify_js)
+check("main.js auth.js?v=3 (auth.js 내용 변경 버프)", "import './auth.js?v=3';" in main_js)
+check("구버전 잔존 0 (tabs v15/v16 · auth v1/v2 · main v72/v73)",
       "tabs.js?v=15" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
-      and "auth.js?v=1" not in main_js and "main.js?v=72" not in idx)
-check("기존 selfcheck 3종 버프 단언 갱신(16 · 73)",
-      'tabs.js importers 5곳 모두 v=16' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=73' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=73' in read("worker/selfcheck_mp4_wait_slot.py")
-      and './js/main.js?v=73' in read("worker/selfcheck_week_pair_no.py")
-      and 'tabs.js importers 5곳 모두 v=16' in read("worker/selfcheck_egress_light.py"))
+      and "tabs.js?v=16" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
+      and "auth.js?v=1" not in main_js and "auth.js?v=2" not in main_js
+      and "main.js?v=72" not in idx and "main.js?v=73" not in idx)
+check("기존 selfcheck 5종 버프 단언 갱신(17 · 74)",
+      'tabs.js importers 5곳 모두 v=17' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=74' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=74' in read("worker/selfcheck_mp4_wait_slot.py")
+      and './js/main.js?v=74' in read("worker/selfcheck_week_pair_no.py")
+      and 'tabs.js importers 5곳 모두 v=17' in read("worker/selfcheck_egress_light.py"))
 
 # ---------------------------------------------------------------- 3) progress.js
 check("progress.js RPC 이름", "supabase.rpc('get_pipeline_progress'" in js and "p_limit: LIMIT" in js)
@@ -91,6 +98,47 @@ check("progress.js visibilitychange 1회 보충 갱신", "document.addEventListe
 check("progress.js 탭이 보일 때만 조회(paneVisible)", "function paneVisible()" in js and "$('tab-progress')" in js)
 check("progress.js data.js(refreshAll) 무관 — 독립 조회", "data.js" not in js and "refreshAll" not in js)
 
+# 일자 기준 필터 (2026-12-25 PH) — 오늘(기본) · 최근 3일 · 최근 24건
+_dm = re.search(r"const DATE_FILTERS = \[(.*?)\];", js, re.S)
+_dtxt = _dm.group(1) if _dm else ""
+check("일자 기준 필터 3단 — 오늘 · 최근 3일 · 최근 24건 순서",
+      bool(_dm) and re.findall(r"key: '([^']+)'", _dtxt) == ['today', 'd3', 'r24']
+      and re.findall(r"label: '([^']+)'", _dtxt) == ['오늘', '최근 3일', '최근 24건'], _dtxt[:120])
+check("일자 기준 기본값 오늘(dateFilter: 'today') · 로그아웃 시 되돌림", "dateFilter: 'today'" in js and "pg.dateFilter = 'today';" in js)
+check("KST 하루 경계 계산(DAY_MS · KST_OFF_MS +9 · kstDayStartMs)",
+      "const DAY_MS = 24 * 3600 * 1000;" in js and "const KST_OFF_MS = 9 * 3600 * 1000;" in js
+      and "function kstDayStartMs(ms)" in js and "Math.floor((ms + KST_OFF_MS) / DAY_MS) * DAY_MS - KST_OFF_MS" in js)
+check("오늘 활동 시각 소스 — 생성·승인·업로드·공개·고정댓글·캐비넷 출고 + 단계 기록(at·due)",
+      "function activityTimes(it)" in js
+      and all(x in js for x in ("add(it.created_at)", "add(it.reviewed_at)", "add(it.uploaded_at)",
+                                "add(it.publish_at)", "add(it.pinned_at)", "add(it.pinned_due_at)", "add(it.cab_used_at)",
+                                "add(tr.at)", "add(tr.due)")))
+check("기간 판정 — 오늘은 KST 00:00~23:59 · 최근 3일은 오늘·어제·그제 · 최근 24건은 거르지 않음",
+      "export function passesDate(it, key, nowMs)" in js and "if (key === 'r24') return true;" in js
+      and "const from = key === 'today' ? day0 : day0 - 2 * DAY_MS;" in js and "const to = day0 + DAY_MS;" in js
+      and "times.some((t) => t >= from && t < to)" in js)
+check("progress.js passesDate·activityTimes 내보내기", "export function passesDate(" in js and "export function activityTimes(" in js)
+check("일자 기준 단추 3D 칩(pg-date-btn · aria-pressed) + 클릭 시 다시 그림(data-pg-date)",
+      "function paintDate(all, nowMs)" in js and 'class="pg-chip pg-date-btn' in js and "data-pg-date=" in js
+      and "aria-pressed=" in js and "e.target.closest('[data-pg-date]')" in js and "pg.dateFilter = k;" in js)
+check("일자 필터 적용 — 날짜로 거른 부분집합으로 상태 칩·목록을 그리고 일자 단추 숫자는 전체 기준",
+      "const inDate = all.filter((row) => passesDate(row.it, pg.dateFilter, nowMs));" in js
+      and "paintDate(all, nowMs);" in js and "paintSummary(inDate);" in js and "paintList(inDate, all.length);" in js
+      and "function dateCount(all, key, nowMs)" in js)
+check("빈 목록 안내 — 오늘/최근 3일 필터에 걸린 것이 없을 때 더 넓혀 보라는 문구",
+      "오늘 활동한 쇼핑 콘텐츠가 없어요. 「최근 3일」이나 「최근 24건」을 눌러 더 볼 수 있어요." in js
+      and "최근 3일 동안 활동한 쇼핑 콘텐츠가 없어요. 「최근 24건」을 눌러 더 볼 수 있어요." in js)
+
+# 쇼핑 2채널 한정 (2026-12-25 PH) — 비쇼핑 4채널은 조회·표시하지 않는다
+check("쇼핑 2채널 한정 — RPC 응답도 paint 도 SHOP_CHANNELS(comma·commafinds)만 남긴다",
+      "payload.items.filter((it) => it && SHOP_CHANNELS.has(it.channel))" in js
+      and "(pg.items || []).filter((it) => it && SHOP_CHANNELS.has(it.channel))" in js)
+check("상태 필터 4종(전체·진행 중·막힘·완료) — 쇼핑만 보여 주므로 채널 칩('쇼핑 2채널'·'뉴스·기타 4채널') 없음",
+      "key: 'all'" in js and "key: 'doing'" in js and "key: 'blocked'" in js and "key: 'done'" in js
+      and "key: 'shop'" not in js and "key: 'news'" not in js and "뉴스·기타 4채널" not in js)
+check("탭 배지 ⛔N 은 일자 필터와 무관하게 쇼핑 전체 기준",
+      "const b = all.filter((x) => x.sum.blocked > 0).length;" in js and "일자 필터와 무관하게 쇼핑 전체 기준" in js)
+
 # 9단계 순서 — DEFS 를 순서대로
 m = re.search(r"const STEP_DEFS = \[(.*?)\];", js, re.S)
 defs_txt = m.group(1) if m else ""
@@ -101,6 +149,17 @@ check("9단계 키 9종", keys == ['sourcing', 'inout', 'mp4', 'affiliate', 'upl
 shoponly = re.findall(r"shopOnly: (true|false)", defs_txt)
 check("비쇼핑 4채널은 4·8·9(제휴 링크·자체 허브·인포크) 생략", shoponly == ['false', 'false', 'false', 'true', 'false', 'false', 'false', 'true', 'true'], shoponly)
 check("단계 필터 — shopOnly 는 쇼핑 2채널에만", "STEP_DEFS.filter((d) => !d.shopOnly || shop)" in js and "SHOP_CHANNELS = new Set(['comma', 'commafinds'])" in js)
+_short = re.findall(r"short: '([^']+)'", defs_txt)
+check("막대 짧은 단계명 9개 순서(소싱·입출고·MP4·제휴·업로드·공개·홍보·허브·인포크)",
+      _short == ['소싱', '입출고', 'MP4', '제휴', '업로드', '공개', '홍보', '허브', '인포크'], str(_short))
+check("2단 구조 — 위: 채널·이름·진행률 n/9·상태 / 아래: 가로 1줄 9구간 막대(pg-steps)",
+      "function segHtml(s, openKey)" in js and '<div class="pg-steps" role="group" aria-label="' in js
+      and '<span class="pg-prog"' in js and "row.doneN + '/' + steps.length" in js
+      and "const doneN = steps.filter((s) => s.res.state === 'done').length;" in js)
+check("9구간 막대 — 구간마다 막대(pg-seg-bar)와 짧은 단계명(pg-seg-lb) · 누르면 상세 펼침 유지(data-pg-step · aria-expanded)",
+      'class="pg-seg st-' in js and '<span class="pg-seg-bar" aria-hidden="true">' in js
+      and '<span class="pg-seg-lb" aria-hidden="true">' in js
+      and 'data-pg-step="' in js and 'aria-expanded="' in js and "pg-detail" in js)
 check("배지 상태 라벨 5종", "const STATE_LABEL = { done: '완료', doing: '진행 중', wait: '대기', blocked: '막힘', manual: '수동' };" in js)
 check("배지 5종 아이콘 정의", "const STATE_ICON = { done: '✓', doing: '⏳', wait: '·', blocked: '⛔', manual: '✋' };" in js)
 check("막힘·수동 판정 규칙 — 업로드 실패/건너뜀", "it.upload_status === 'failed'" in js and "it.upload_status === 'skipped'" in js)
@@ -113,8 +172,7 @@ check("SNS 결정 코드를 쉬운 말로(내부 코드 노출 0)", "SNS_DECISIO
 check("인포크 — 지금은 수동", "인포크 등록은 지금 직접 해요" in js and "state: 'manual'" in js)
 check("소싱·입출고 — 쇼핑 캐비넷 / 비쇼핑 대본·소재", "it.cabinet" in js and "it.cab_used_at" in js and "it.has_script" in js)
 check("MP4 생성·검수 — 승인 대기/승인/보류/수정/폐기", all(x in js for x in ("'pending'", "'approved'", "'hold'", "'revision'", "'discarded'")))
-check("필터 칩 6종", "key: 'all'" in js and "key: 'shop'" in js and "key: 'news'" in js and "key: 'doing'" in js
-      and "key: 'blocked'" in js and "key: 'done'" in js)
+
 check("단계 클릭 → 근거·사유 펼침(data-pg-step · aria-expanded)", "data-pg-step=" in js and "aria-expanded=" in js and "pg-detail" in js)
 check("필터 칩 접근성 aria-pressed", "aria-pressed=" in js)
 check("배지 탭 카운터 갱신(tab-progress-badge)", "tab-progress-badge" in js)
@@ -133,10 +191,21 @@ check("progress.js stopProgress — 구독 해제·목록 비움·재구독 가�
 
 # ---------------------------------------------------------------- 4) CSS
 check("styles.css 진행현황 스타일 블록", ".pg-card {" in css and ".pg-steps {" in css and ".pg-detail {" in css)
-check("styles.css 단계 배지 5상태 색", all((".pg-step.st-" + k) in css for k in ('done', 'doing', 'wait', 'blocked', 'manual')))
-check("styles.css 3D 버튼(양각 box-shadow · 누름 :active)", ".pg-step {" in css and ".pg-step:active" in css and ".pg-chip:active:not(:disabled)" in css and "box-shadow: 0 2px 0" in css)
-check("styles.css 다크 모드 변형", '[data-theme="dark"] .pg-step.st-done' in css and '[data-theme="dark"] .pg-chip:not(.on)' in css)
-check("styles.css 선택 눌림(.pg-step.open)", ".pg-step.open" in css)
+check("styles.css 9구간 막대 — 구간 5상태 색(.pg-seg.st-*)", all((".pg-seg.st-" + k) in css for k in ('done', 'doing', 'wait', 'blocked', 'manual')))
+check("styles.css 막대 색 구분 — 완료 초록 · 진행 중 파랑(흐름) · 막힘 빨강 · 수동 노랑 점선 · 대기 회색 빈 막대",
+      '.pg-seg.st-done .pg-seg-bar { background: linear-gradient(180deg, #34c26b 0%, #15803d 100%)' in css
+      and '.pg-seg.st-doing .pg-seg-bar { background: linear-gradient(90deg, #2f5fe0 0%, #6b9bff 50%, #2f5fe0 100%)' in css
+      and 'animation: pg-flow' in css and '@keyframes pg-flow' in css
+      and '.pg-seg.st-blocked .pg-seg-bar { background: linear-gradient(180deg, #e04b57 0%, #b4232f 100%)' in css
+      and '.pg-seg.st-manual .pg-seg-bar { background: repeating-linear-gradient(45deg, #f2c94c 0 4px, #fbe7a1 4px 8px); border: 1px dashed #b88a1e;' in css
+      and '.pg-seg.st-wait .pg-seg-bar { background: linear-gradient(180deg, #eef1f7 0%, #dfe4ee 100%)' in css)
+check("styles.css 3D 눌림(막대 양각 box-shadow · 누름 :active) · 일자 칩 3D(.pg-chip)", '.pg-seg-bar {' in css and '.pg-seg:active .pg-seg-bar' in css
+      and '.pg-chip:active:not(:disabled)' in css and 'box-shadow: 0 2px 0' in css)
+check("styles.css 다크 모드 변형", '[data-theme="dark"] .pg-seg.st-done .pg-seg-bar' in css and '[data-theme="dark"] .pg-chip:not(.on)' in css)
+check("styles.css 선택 눌림(.pg-seg.open) · 진행률 n/9 배지(.pg-prog)", ".pg-seg.open" in css and ".pg-prog {" in css)
+check("styles.css 일자 기준 필터 줄(.pg-date · .pg-date-label · .pg-date-btn)", ".pg-date {" in css and ".pg-date-label {" in css and ".pg-date-btn {" in css)
+check("styles.css 모바일 390px 가로 1줄 유지(짧은 라벨 축소 · 막대 높이 16px)", "@media (max-width: 640px)" in css and ".pg-seg-lb { font-size: 9.5px;" in css and ".pg-seg-bar { height: 16px; }" in css)
+check("styles.css 진행 중 흐름 애니메이션 — 모션 최소화 설정이면 끔", "@media (prefers-reduced-motion: reduce)" in css)
 
 # ---------------------------------------------------------------- 5) SQL
 check("SQL 파일 — get_pipeline_progress 함수", "create or replace function public.get_pipeline_progress(p_limit int default 24)" in sql)
@@ -157,6 +226,23 @@ check("SQL — 실행 뒤 확인 3항목(발행 목록 · authenticated 응답 �
       "실행 뒤 확인(완료 조건 3가지" in sql and "(3) anon 은 거부되는가" in sql and "401/403" in sql)
 check("SQL — p_limit null 이어도 coalesce(…, 24) 뒤 1~60 · created_at desc 정렬 주석",
       "coalesce(p_limit, 24)" in sql and "order by r.created_at desc" in sql and "정렬은 created_at desc" in sql)
+
+# ---------------------------------------------------------------- 6) SQL — 쇼핑 2채널 한정 (PH-1)
+sql_shop = read("sql/2026-12-25_1145_pipeline_progress_shop_only.sql")
+check("SQL PH — get_pipeline_progress 재정의(쇼핑 2채널 한정) · security invoker · search_path",
+      "create or replace function public.get_pipeline_progress(p_limit int default 24)" in sql_shop
+      and "security invoker" in sql_shop and "set search_path = public" in sql_shop)
+check("SQL PH — 쇼핑 2채널만 조회: r.channel in ('comma', 'commafinds') + 폐기 제외 유지",
+      "r.status <> 'discarded'" in sql_shop and "and r.channel in ('comma', 'commafinds')" in sql_shop)
+check("SQL PH — tracking 은 base(쇼핑 2채널) 행만 · meta 전체 안 내림 · p_limit 1~60 유지",
+      "where t.mp4_review_id in (select id from base)" in sql_shop and "limit greatest(1, least(coalesce(p_limit, 24), 60))" in sql_shop
+      and "'meta', b." not in sql_shop)
+check("SQL PH — authenticated 만 실행 권한 · anon/public 회수 유지",
+      "grant execute on function public.get_pipeline_progress(int) to authenticated;" in sql_shop
+      and "revoke all on function public.get_pipeline_progress(int) from public, anon;" in sql_shop)
+check("SQL PH — 적용 순서(0930 뒤 1회) · 되돌리기 · 실행 뒤 확인 2항목",
+      "0930_pipeline_progress.sql" in sql_shop and "되돌리기:" in sql_shop
+      and "실행 뒤 확인(완료 조건 2가지" in sql_shop and "anon 은 그대로 거부" in sql_shop)
 
 # ---------------------------------------------------------------- 출력
 bad = [c for c in checks if not c[1]]
