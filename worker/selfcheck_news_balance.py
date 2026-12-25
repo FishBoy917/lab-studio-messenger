@@ -2,6 +2,7 @@
 """selfcheck_news_balance.py — 뉴스 판독 채널별 균형 리미트(등대 5 · 벡터 5) + news_seen 보완 + last_run_at 시간 컷 + 회차별 고정 시간 창 자체 점검 (DB·네트워크 없음).
 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 """
+import inspect
 import json
 import os
 import re
@@ -468,6 +469,33 @@ rh = H.handle_news(_ctx(NOW))
 check("H: 필터 뒤 0건 → status skipped", rh.get("status") == "skipped", str(rh.get("status")))
 check("H: note 필터 뒤 0건 문구", "필터 뒤 0건" in rh.get("note", ""), str(rh.get("note"))[:80])
 check("H: dropped 2건", len(rh.get("evidence", {}).get("dropped", [])) == 2, str(rh.get("evidence", {}).get("dropped")))
+
+# ================================================================ 11) 시나리오 I — 2026-12-25 NEWS-CH: 판독 세 채널(오늘의 한 장) + gakkeum 지침 주입
+TMP_I = Path(tempfile.mkdtemp(prefix="news_balance_i_"))
+_use_dir(TMP_I)
+_install_mocks(_build_query_map([_ent("기초연금 인상 논의 I1 복지 정책 변경 안내", _kt(11, 30), 701)], []))
+import mw_channel_guidance as CG  # noqa: E402
+
+
+def _hint_i(db, channel, scopes=("topic",)):
+    return {"lighthouse": "등대 지침", "vector": "벡터 지침", "gakkeum": "한 장 지침"}.get(channel, "")
+
+
+_CG_HINT_ORIG = CG.hint
+CG.hint = _hint_i
+try:
+    ri = H.handle_news(_ctx(_kt(12, 30), "news-1300"))
+finally:
+    CG.hint = _CG_HINT_ORIG
+_psrc_i = inspect.getsource(H.handle_news)
+_prompt_i = PROMPTS[-1]
+check("I: 판독 페르소나 세 채널(두 유튜브 채널 문구 없음)",
+      "세 유튜브 채널" in _psrc_i and "두 유튜브 채널" not in _psrc_i)
+check("I: 판독 프롬프트 — 채널 목록·출력 스키마에 오늘의 한 장(gakkeum)",
+      "③ 오늘의 한 장(gakkeum)" in _prompt_i and '"channel":"lighthouse|vector|gakkeum"' in _prompt_i)
+check("I: 오늘의 한 장 채널 지침 주입", "· 오늘의 한 장 채널 지침: 한 장 지침" in _prompt_i, _prompt_i[-160:])
+check("I: 기존 긴급 기준·빈 결과 문구 그대로",
+      "긴급한 순" in _prompt_i and '쓸 만한 것이 없으면 {"picks":[]} 만 출력' in _prompt_i)
 
 if fails:
     print("FAIL")
