@@ -136,6 +136,8 @@ try:
     db = FakeDB()
     S.is_duplicate_topic(db, "중복", datetime.now())
     check("is_duplicate_topic 채널 없으면 기존 전체 범위", len(db.sqls) == 1 and "channel in" not in db.sqls[0])
+    check("is_duplicate_topic platform='threads' 만 — Instagram 릴스 기록은 중복 검사에서 제외 (2026-12-26 IR)",
+          len(db.sqls) == 1 and "platform = 'threads'" in db.sqls[0])
     check("post_pending_sns 중복 검사에 channel 전달",
           S.__dict__["is_duplicate_topic"].__code__.co_varnames[:4] == ("db", "topic", "now", "channel")
           and __import__("inspect").getsource(S.post_pending_sns).count(
