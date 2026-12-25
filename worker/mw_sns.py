@@ -49,6 +49,29 @@ AD_RATIO_WINDOW = 10          # 최근 10건 기준
 AD_RATIO_MAX = 3              # 광고 최대 3건
 MIN_GAP_HOURS = 2             # 게시 최소 간격 안내 기준
 
+def sns_account_channels() -> tuple[str, ...]:
+    """Threads 계정이 매핑된 채널 — Meta 계정 매핑(mw_meta_api.CHANNEL_ACCOUNT)이 있는 채널만 SNS 글이 게시된다."""
+    try:
+        from mw_meta_api import CHANNEL_ACCOUNT
+        return tuple(k for k, v in CHANNEL_ACCOUNT.items() if v)
+    except Exception:  # noqa: BLE001 - 매핑을 못 읽으면 기본 3채널
+        return ("comma", "commafinds", "gakkeum")
+
+
+def account_channels(channel: str) -> tuple[str, ...]:
+    """같은 Meta SNS 계정으로 게시되는 채널 묶음 — 7:3 비율·중복 검사를 계정 단위로 센다 (2026-12-25 AZ).
+    comma·gakkeum → @comma.seat / commafinds → @alzzajikgu."""
+    ch = str(channel or DEFAULT_CHANNEL).strip() or DEFAULT_CHANNEL
+    try:
+        from mw_meta_api import CHANNEL_ACCOUNT
+        key = CHANNEL_ACCOUNT.get(ch) or ""
+        if key:
+            return tuple(k for k, v in CHANNEL_ACCOUNT.items() if v == key)
+    except Exception:  # noqa: BLE001 - 매핑을 못 읽으면 그 채널만 센다
+        pass
+    return (ch,)
+
+
 # 일상 스레드 주제 풀 (원룸·자취 살림 — 특정 상품명·가격 없이 공감·팁)
 TOPIC_POOL = [
     "겨울철 좁은 욕실 물기와 곰팡이",
@@ -75,6 +98,18 @@ TOPIC_POOL = [
     "원룸 인터폰·현관 보안 습관",
     "겨울철 문 손잡이·스위치 소독",
     "싱크대·욕실 타일 곰팡이 예방",
+    "원룸 싱크대 상부장 정리와 유통기한 확인",
+    "욕실 배수구 머리카락 거름망 관리",
+    "겨울철 현관 우산꽂이와 물기 정리",
+    "원룸 벽 콘센트 먼지와 안전 점검",
+    "작은 냉장고 냄새 제거와 제빙기 청소",
+    "침대 옆 협탁 정리와 수면 습관",
+    "원룸 빨래 건조대 자리와 통풍",
+    "주방 싱크대 하부장 곰팡이와 냄새",
+    "작은 화장실 환풍기 먼지 청소",
+    "현관문 소음 줄이는 문풍지 점검",
+    "냉동실 성에 제거와 보관 순서",
+    "원룸 책상 조명과 눈 피로 관리",
 ]
 
 DAILY_PERSONA = (
@@ -305,11 +340,17 @@ def _generate(persona: str, prompt: str) -> tuple[str, str]:
     raise RuntimeError("초안 생성 실패 — " + " | ".join(errors))
 
 
-def _recent_topics(db) -> list[str]:
+def _recent_topics(db, channel: str | None = None) -> list[str]:
+    """최근 14일 안에 이 계정이 쓴 일상 주제 — is_duplicate_topic 과 같은 14일 창(2026-12-25 AZ: 계정별)."""
     try:
+        scope = ""
+        if channel:
+            scope = " and channel in (" + ", ".join(lit(c) for c in account_channels(channel)) + ")"
         rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                          "select topic from public.sns_logs where kind = 'daily' "
-                         "order by created_at desc limit 10) t")
+                         "and status in ('posted','draft','pending','approved') "
+                         "and created_at > now() - interval '14 days'" + scope +
+                         " order by created_at desc limit 60) t")
         return [str(r.get("topic") or "") for r in rows]
     except Exception:  # noqa: BLE001
         return []
@@ -317,7 +358,7 @@ def _recent_topics(db) -> list[str]:
 
 def generate_daily_drafts(db, n: int = 2, channel: str = DEFAULT_CHANNEL) -> list[dict]:
     """일상·공감 스레드 초안 n건 — 최근 사용한 주제를 피해 고른다."""
-    used = set(_recent_topics(db))
+    used = set(_recent_topics(db, channel))
     pool = [t for t in TOPIC_POOL if t not in used] or list(TOPIC_POOL)
     # 날짜 기준 회전 오프셋(같은 날 반복 실행 방지)
     offset = (datetime.now(KST).date().toordinal() * 5 + datetime.now(KST).hour) % max(1, len(pool))
@@ -404,11 +445,15 @@ def write_log(db, *, source="routine", slot_key="", channel="", platform="thread
     return str(rows[0]["id"]) if isinstance(rows, list) and rows else ""
 
 
-def recent_kind_counts(db) -> dict:
+def recent_kind_counts(db, channel: str | None = None) -> dict:
+    """최근 10건(draft·posted)의 daily/ad 수 — channel 을 주면 같은 Meta 계정 채널 묶음만 센다(계정별 7:3)."""
     try:
+        scope = ""
+        if channel:
+            scope = " and channel in (" + ", ".join(lit(c) for c in account_channels(channel)) + ")"
         rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                          "select kind from public.sns_logs where status in ('draft','posted') "
-                         "and kind in ('daily','ad') order by created_at desc limit 10) t")
+                         "and kind in ('daily','ad')" + scope + " order by created_at desc limit 10) t")
         daily = sum(1 for r in rows if r.get("kind") == "daily")
         ad = sum(1 for r in rows if r.get("kind") == "ad")
         return {"daily": daily, "ad": ad, "total": len(rows)}
@@ -440,7 +485,7 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
     hub_check = check_links([hub])[0]
     hub_ok = bool(hub_check.get("ok")) and int(hub_check.get("status") or 0) == 200
 
-    counts = recent_kind_counts(db)
+    counts = recent_kind_counts(db, ch)
     allow_ad = counts["ad"] < AD_RATIO_MAX and hub_ok
     product = pick_ad_product(db, ch) if allow_ad else None
 
@@ -528,6 +573,16 @@ def process_promo_followups(db, limit: int = 3) -> int:
         ch = _channel_from_task(title, desc)
         vid = _video_id_from_task(desc)
         title_core = title.replace("[홍보 후속]", "").strip()
+        if ch not in sns_account_channels():   # 2026-12-25 AZ — Threads 계정 없는 채널은 SNS 후속 초안을 만들지 않는다
+            note = (f"\n\n{FOLLOWUP_MARKER} 건너뜀 {datetime.now(KST):%Y-%m-%d %H:%M} — "
+                    f"Threads 계정이 없는 채널({ch})이라 SNS 초안을 만들지 않습니다.\n")
+            try:
+                db.q("update public.tasks set description = coalesce(description,'') || " + lit(note) +
+                     ", updated_at = now() where id = " + lit(tid) + "::uuid and coalesce(description,'') not like '%"
+                     + FOLLOWUP_MARKER + "%'")
+            except Exception as error:  # noqa: BLE001 - 표시 실패가 다른 채널 처리까지 막지 않는다
+                log("WARN", f"[홍보 후속] 채널 제외 표시 실패 {tid[:8]}: {str(error)[:120]}")
+            continue
         # 설명에 이미 들어 있는 고정댓글 초안을 그대로 안내에 쓴다
         pin = ""
         m = re.search(r"■ 고정댓글 초안\s*\n(.+?)(?:\n\n|\Z)", desc, re.S)
@@ -540,12 +595,18 @@ def process_promo_followups(db, limit: int = 3) -> int:
             hub = followup_url  # 2026-12-23: [홍보 후속] hub UnboundLocalError 수정 — if 분기에서도 link_url 로 쓸 hub 정의
             check = check_links([followup_url])[0]
             body = followup_body.format(title_core=title_core)
-        else:
+        elif ch in SHOPPING_CHANNELS:
             hub = link_for(db, ch)
             check = check_links([hub])[0]
-            platform_note = " ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다." if ch in SHOPPING_CHANNELS else ""
+            platform_note = " ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다."
             body = (f"{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.\n"
                     f"👉 {hub}\n{platform_note}").strip()
+        else:
+            # 2026-12-25 AZ — 비쇼핑(정보) 채널의 일상 후속 글은 daily 규칙상 본문 URL 금지(validate_draft 'url' → skipped_url)
+            #   링크 없이 제목과 한 줄 안내만 남긴다
+            hub = ""
+            check = {"url": "", "status": None, "ok": None, "note": "no_link_daily"}
+            body = f"{title_core}\n\n영상에서 자세히 다뤘습니다. 궁금한 점은 댓글로 남겨 주세요."
         try:
             draft = generate_ad_draft(db, {"title": title_core, "channel": ch, "price": None,
                                             "selling_points": [], "cautions": [],
@@ -560,11 +621,12 @@ def process_promo_followups(db, limit: int = 3) -> int:
             log("WARN", f"홍보 후속 초안 생성 실패 {tid[:8]}: {str(error)[:120]}")
         log_id = write_log(db, source="followup", slot_key="", channel=ch, platform="threads",
                            kind="ad" if ch in SHOPPING_CHANNELS else "daily", topic=title_core[:200],
-                           body=body, link_url=hub, link_status=check.get("status"), link_ok=bool(check.get("ok")),
+                           body=body, link_url=hub, link_status=check.get("status"), link_ok=check.get("ok"),
                            status="draft", evidence={"task_id": tid, "video_id": vid, "model": model,
                                                       "link_check": check})
+        link_note = f"허브 링크 HTTP {check.get('status')}" if hub else "링크 없음"
         block = (f"\n\n{FOLLOWUP_MARKER} 자동초안 {datetime.now(KST):%Y-%m-%d %H:%M} · "
-                 f"허브 링크 HTTP {check.get('status')} · sns_logs #{log_id[:8]}\n{body}\n")
+                 f"{link_note} · sns_logs #{log_id[:8]}\n{body}\n")
         if pin:
             block += f"[고정댓글 초안(참고)]\n{pin[:500]}\n"
         claimed = db.q(
