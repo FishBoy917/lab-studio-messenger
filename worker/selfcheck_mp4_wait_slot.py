@@ -164,7 +164,47 @@ try:
     # v1.2 (뮤즈 TASK-209 필수 보완 1·2): 순서·시각 고정·PLAN_SQL 밖
     _i_run = next((i for i, s in enumerate(db7.executed) if "insert into public.schedule_runs" in s and "'mp4-wait-abcdef12'" in s), -1)
     _i_plan = next((i for i, s in enumerate(db7.executed) if "insert into public.schedule_plan" in s and "'mp4-wait-abcdef12'" in s), -1)
-    check("실행기록 done 먼저 → 슬롯 upsert", 0 <= _i_run < _i_plan, f"{_i_run} vs {_i_plan}")
+    # 2026-12-25 UP-1/UP-2: schedule_runs.slot_key → schedule_plan(slot_key) FK — 부모 슬롯 upsert 가 먼저여야 한다
+    check("슬롯 upsert 먼저 → 실행기록 done (FK 부모 schedule_plan 선행)", 0 <= _i_plan < _i_run, f"plan {_i_plan} vs run {_i_run}")
+
+    class _FKDB(FakeDB):
+        def __init__(self, fail_run=False):
+            super().__init__()
+            self.plan_ok = False
+            self.fail_run = fail_run
+            self.order = []
+
+        def q(self, sql):
+            if "insert into public.schedule_plan" in sql and "'mp4-wait-abcdef12'" in sql:
+                self.plan_ok = True
+                self.order.append("plan")
+            if "insert into public.schedule_runs" in sql and "'mp4-wait-abcdef12'" in sql:
+                self.order.append("run")
+                if self.fail_run:
+                    raise RuntimeError("HTTP Error 400: Bad Request")
+                if not self.plan_ok:
+                    raise RuntimeError("HTTP Error 400: Bad Request (schedule_runs_slot_key_fkey)")
+            return super().q(sql)
+
+    _fkdb = _FKDB()
+    _fk_exc = ""
+    try:
+        U.keep_upload_slot_done(_fkdb, "abcdef12-3456-7890-abcd-ef1234567890", row, upload)
+    except Exception as exc:  # noqa: BLE001
+        _fk_exc = type(exc).__name__ + ": " + str(exc)
+    check("FK 순서 — 부모 슬롯이 없어도 keep_upload_slot_done 예외 0 · plan→run 순서",
+          _fk_exc == "" and _fkdb.order == ["plan", "run"], _fk_exc + " " + str(_fkdb.order))
+
+    _fkf = _FKDB(fail_run=True)
+    _fkf_exc = ""
+    try:
+        U.keep_upload_slot_done(_fkf, "abcdef12-3456-7890-abcd-ef1234567890", row, upload)
+    except Exception as exc:  # noqa: BLE001
+        _fkf_exc = type(exc).__name__
+    check("실행기록 insert 실패 → 슬롯 enabled=false 되돌림(안전장치 유지)",
+          _fkf_exc == "RuntimeError" and any("update public.schedule_plan set enabled = false" in s
+                                              and "'mp4-wait-abcdef12'" in s for s in _fkf.executed),
+          _fkf_exc + " " + str(_fkf.executed[-2:])[:200])
     _ksrc = inspect.getsource(U.keep_upload_slot_done)
     check("시각 기준 uploaded_at(KST) 고정", "uploaded_at at time zone 'Asia/Seoul'" in _ksrc and "replace(tzinfo=KST)" in _ksrc)
     _djson = wait_up.split("|| ", 1)[1] if "|| " in wait_up else ""
