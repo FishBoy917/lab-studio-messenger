@@ -668,6 +668,126 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
         sc.frame = frame
 
 
+# ============================================================ 카드 3채널 2D 모션 (2026-12-25 C3M)
+def _card_motion_subtitle_layer(sc: Scene, width: int, height: int, font_path: str, accent: tuple[int, int, int],
+                                max_lines: int, min_font: int, max_chars: int):
+    """모션 카드 장면의 하단 낭독 자막만 투명 캔버스에 따로 그린다 → (rgb, mask, x, y).
+    자막이 줄 수·글자 크기·글자 수 상한을 못 맞추면 False(호출부가 기존처럼 die)."""
+    if sc.no_subtitle or not (sc.text or "").strip():
+        return None
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    if not draw_text_block(layer, sc.text, font_path, accent, max_lines, min_font, max_chars):
+        return False
+    bbox = layer.getchannel("A").getbbox()
+    if not bbox:
+        return None
+    crop = layer.crop(bbox)
+    return (crop.convert("RGB"), crop.getchannel("A"), bbox[0], bbox[1])
+
+
+def mux_audio_tracks(scenes: list[Scene], work: Path, out: Path, total: float, bgm: str | None,
+                     bgm_volume: float, tmp_v: Path, sfx_wav: str | None = None) -> None:
+    """영상(tmp_v)에 음성·BGM·(카드 3채널이면)효과음 트랙을 합쳐 최종 MP4 로 — build_video 와 모션 경로가 함께 쓴다."""
+    ff = need_tool("ffmpeg")
+    alist = work / "audio_list.txt"
+    alist.write_text("".join(f"file '{sc.audio.as_posix()}'\n" for sc in scenes if sc.audio), encoding="utf-8")
+    have_audio = any(sc.audio for sc in scenes)
+    tmp_a = work / "audio_only.m4a"
+    if have_audio:
+        run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(alist),
+             "-c:a", "aac", "-b:a", "128k", *AUDIO_ARGS, str(tmp_a)], "음성 합치기")
+    have_bgm = bool(bgm and Path(bgm).exists())
+    have_sfx = bool(sfx_wav and Path(sfx_wav).exists())
+    fade_start = max(0.0, total - 1.2)
+    if have_bgm or have_sfx:
+        # 입력: 0=영상, 1=음성(있으면), 그다음 BGM·효과음 — 모두 amix 로 섞는다(normalize=0: 음량 그대로)
+        cmd = [ff, "-y", "-v", "error", "-i", str(tmp_v)]
+        parts, mix_in, idx = [], [], 1
+        if have_audio:
+            cmd += ["-i", str(tmp_a)]
+            parts.append(f"[{idx}:a]anull[a{idx}]")
+            mix_in.append(f"[a{idx}]")
+            idx += 1
+        if have_bgm:
+            cmd += ["-stream_loop", "-1", "-i", bgm]
+            parts.append(f"[{idx}:a]volume={bgm_volume:.3f},afade=t=out:st={fade_start:.2f}:d=1.2[a{idx}]")
+            mix_in.append(f"[a{idx}]")
+            idx += 1
+        if have_sfx:
+            cmd += ["-i", str(sfx_wav)]
+            parts.append(f"[{idx}:a]aresample=44100,aformat=channel_layouts=stereo[a{idx}]")
+            mix_in.append(f"[a{idx}]")
+            idx += 1
+        parts.append("".join(mix_in) + f"amix=inputs={len(mix_in)}:duration=first:dropout_transition=0:normalize=0[a]")
+        cmd += ["-filter_complex", ";".join(parts), "-map", "0:v", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", *AUDIO_ARGS,
+                "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS, str(out)]
+        run(cmd, "BGM·효과음 믹싱" if have_bgm else "효과음 믹싱")
+        return
+    if have_audio:
+        run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-i", str(tmp_a),
+             "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+             *AUDIO_ARGS, "-shortest", "-t", f"{total:.3f}", *FASTSTART_ARGS, str(out)], "영상+음성 붙이기")
+        return
+    # 무음 영상도 faststart 로 remux (기존 shutil.move 는 moov 가 뒤에 남았다)
+    run([ff, "-y", "-v", "error", "-i", str(tmp_v), "-c", "copy", *FASTSTART_ARGS, str(out)],
+        "무음 영상 remux")
+    tmp_v.unlink(missing_ok=True)
+
+
+def build_video_motion(p: Project, scenes: list[Scene], work: Path, out: Path, fps: int,
+                       bgm: str | None, bgm_volume: float, font_path: str,
+                       width: int, height: int) -> None:
+    """카드 3채널 2D 모션 경로 — 프레임 1장씩 Pillow → ffmpeg rawvideo 파이프(메모리 상한 고정) → 음성·BGM·효과음 믹싱.
+    2026-12-25 C3M: 장면 전환 크로스디졸브 · 순차 등장 · 상단 진행 바 · 배경 드리프트 · SFX.
+    """
+    import card_motion as CM
+    ff = need_tool("ffmpeg")
+    accent = hex_rgb(p.accent)
+    cm = p.card_motion if isinstance(p.card_motion, dict) else {}
+    total = sum(sc.length for sc in scenes)
+    sub_cache: dict = {}
+
+    def _sub(sc: Scene):
+        key = id(sc)
+        if key not in sub_cache:
+            lay = _card_motion_subtitle_layer(sc, width, height, font_path, accent,
+                                              p.sub_max_lines, p.sub_min_font, p.sub_max_chars)
+            if lay is False:
+                die(f"자막 검증 실패(모션 카드) — 장면 자막이 {p.sub_max_lines}줄·{p.sub_min_font}px·한 줄 {p.sub_max_chars}자 안에 안 들어갑니다: {sc.text[:40]!r}")
+            sub_cache[key] = lay
+        return sub_cache[key]
+
+    renderer = CM.CardMotionRenderer(scenes, fps=fps, width=width, height=height, config=cm,
+                                     cover_fn=cover, gradient_fn=gradient_bg, accent=accent,
+                                     subtitle_fn=_sub)
+    tmp_v = work / "video_only.mp4"
+    cmd = [ff, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+           "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
+           "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           *VIDEO_PROFILE_ARGS, "-t", f"{total:.3f}", str(tmp_v)]
+    err_log = work / "ffmpeg_motion_err.log"
+    with open(err_log, "wb") as _ef:      # stderr 는 파이프 대신 파일 — 긴 출력에도 stdin 쓰기가 막히지 않는다(Windows·8GB 안전)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=_ef)
+        try:
+            for buf in renderer.frames():
+                proc.stdin.write(buf)        # 한 프레임씩 바로 흘려보낸다 — 쌓지 않는다
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = proc.wait()
+    err = err_log.read_text(encoding="utf-8", errors="replace") if err_log.exists() else ""
+    if rc != 0 or not tmp_v.exists():
+        raise RuntimeError(f"모션 영상 프레임 합치기(rawvideo 파이프) 실패\n{err.strip()[-1500:]}")   # v1.1 — Exception → main() 이 정적 경로로 폴백
+    sfx_cfg = cm.get("sfx") if isinstance(cm.get("sfx"), dict) else {}
+    sfx_wav = None
+    if sfx_cfg.get("enabled"):
+        sfx_wav = CM.build_sfx_track(renderer.sfx_events(), total, work / "sfx_track.wav")
+    if sfx_wav and bgm:
+        bgm_volume = min(float(bgm_volume or 0.0), 0.06)   # 효과음이 있으면 BGM 은 -24dB 이하(TTS 가독성 우선)
+    mux_audio_tracks(scenes, work, out, total, bgm, bgm_volume, tmp_v, sfx_wav=sfx_wav)
+
+
 # ---------------------------------------------------------------- mux
 def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
                 fps: int, bgm: str | None, bgm_volume: float, motion: bool = False,
