@@ -881,8 +881,10 @@ def validate_evidence(ev: dict, path: str = "") -> list:
 
 
 # ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
-NEWS_FONT_PATHS = (r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-25.v5"   # 2026-12-25 C3V — 헤더 '뉴스' 제거·벡터 영문 태그·가로 강조선 제거·불릿 68px(CT 가운데 정렬·세로 중앙 유지)
+# 2026-12-25 FN — 카드 3채널 글꼴 교체(맑은 고딕 → Pretendard): 저장소 동봉 Pretendard 최우선 · 없으면 시스템 Pretendard → 맑은 고딕 폴백
+CARD_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+NEWS_FONT_PATHS = (str(CARD_FONT_DIR / "Pretendard-Bold.otf"), r"C:\Windows\Fonts\Pretendard-Bold.otf", r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
+NEWS_TEMPLATE_VERSION = "2026-12-25.v6"   # 2026-12-25 FN — 폰트 Pretendard 교체(C3V 레이아웃 유지)
 # 채널별 뉴스 카드 테마 — lighthouse 는 v2 와 같은 색(출력 바이트 동일) · vector 는 채널 강조색 #FFCA2E
 NEWS_CARD_THEMES = {
     "lighthouse": {"tag": "등대지기", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
@@ -961,7 +963,7 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
         _sw = d.textlength(ln, font=F(52))
         d.text(((W - _sw) / 2, 1046 + k * 64), ln, font=F(52), fill=ink)
     _ft = f"자체 인포그래픽 · {th['label']} {index}/{total}"
-    d.text(((W - d.textlength(_ft, font=F(40))) / 2, 1198), _ft, font=F(40), fill=(110, 104, 96))
+    d.text(((W - d.textlength(_ft, font=F(40))) / 2, 1198), _ft, font=F(40), fill=(100, 94, 86))   # 2026-12-25 FN — 푸터 대비 4.41(벡터)·4.52(등대) → 5.13·5.25(≥4.5)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, "JPEG", quality=95)
@@ -977,7 +979,7 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
 # ============================================================ 오늘의 한 장 — 생활 카드뉴스 1080×1350 (2026-12-24 CN)
 LIFE_CARD_W, LIFE_CARD_H = 1080, 1350
 LIFE_CARD_TOTAL = 7
-LIFE_CARD_TEMPLATE_VERSION = "2026-12-25.v3"   # 2026-12-25 C3V — 공통 가로 강조선 제거
+LIFE_CARD_TEMPLATE_VERSION = "2026-12-25.v4"   # 2026-12-25 FN — 폰트 Pretendard 교체(C3V 레이아웃 유지)
 LIFE_CARD_HEADER_H = 150                  # 2026-12-25 CT(v2) — 상단 채널 고유 그린 헤더 바 높이
 LIFE_CARD_BG = (247, 246, 241)        # #F7F6F1 (글자 대비 14.34:1)
 LIFE_CARD_INK = (31, 36, 48)          # #1F2430
