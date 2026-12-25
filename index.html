@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0c1424">
   <title>Lab Studio · 통합 관제실</title>
   <link rel="stylesheet" href="css/base.css?v=2">
-  <link rel="stylesheet" href="css/styles.css?v=16">
+  <link rel="stylesheet" href="css/styles.css?v=17">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -48,6 +48,7 @@
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
       <button id="tab-btn-week" class="tab" type="button" role="tab" aria-selected="false" data-tab="week">🗓️ 주간 시간표</button>
       <button id="tab-btn-mp4" class="tab" type="button" role="tab" aria-selected="false" data-tab="mp4">🎬 MP4 결재<span class="n" id="tab-mp4-badge"></span></button>
+      <button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress">📋 진행현황<span class="n" id="tab-progress-badge"></span></button>
       <button id="tab-btn-iot" class="tab" type="button" role="tab" aria-selected="false" data-tab="iot">🏠 IoT 현황<span class="n" id="tab-iot-badge"></span></button>
       <button id="tab-btn-dev" class="tab" type="button" role="tab" aria-selected="false" data-tab="dev" hidden data-feature="dev">💻 개발현황<span class="n" id="tab-dev-badge"></span></button>
       <button id="tab-btn-gems" class="tab" type="button" role="tab" aria-selected="false" data-tab="gems" hidden data-feature="gems">💎 Gems</button>
@@ -312,6 +313,30 @@
         </div>
       </div>
     </section>
+    <!-- 📋 진행현황 탭 (2026-12-25) — 소싱→인포크 9단계 진행 배지 · 실시간 갱신 -->
+    <section id="tab-progress" class="tabpane hidden">
+      <div class="page">
+        <div class="page-bar pg-bar">
+          <h2>📋 진행현황</h2>
+          <span class="badge">9단계 진행 배지</span>
+          <span class="meta" id="pg-meta">불러오는 중…</span>
+          <div class="spacer" style="flex:1"></div>
+          <span class="pg-live" id="pg-live" role="status" aria-live="polite">연결 중…</span>
+          <button id="pg-refresh" class="btn ghost small" type="button">새로고침</button>
+        </div>
+        <div id="pg-summary" class="pg-summary" role="group" aria-label="진행 상태 요약·필터"></div>
+        <div class="pg-legend" id="pg-legend" aria-label="배지 뜻">
+          <span class="pg-lg"><i class="pg-dot st-done">✓</i> 완료</span>
+          <span class="pg-lg"><i class="pg-dot st-doing">⏳</i> 진행 중</span>
+          <span class="pg-lg"><i class="pg-dot st-wait">·</i> 대기</span>
+          <span class="pg-lg"><i class="pg-dot st-blocked">⛔</i> 막힘</span>
+          <span class="pg-lg"><i class="pg-dot st-manual">✋</i> 수동</span>
+          <span class="pg-lg-note">단계를 누르면 근거·사유를 봅니다 · 뉴스·기타 4채널은 제휴 링크·자체 허브·인포크를 건너뛰어요(6단계)</span>
+        </div>
+        <div id="pg-list" class="pg-list"></div>
+        <p class="meta pg-foot" id="pg-foot">최근 24건(폐기 제외)을 보여 줍니다. 단계가 바뀌면 실시간으로, 바뀌지 않아도 30초마다 다시 확인하고, 다른 탭을 보는 동안에는 조회하지 않아요. 출고 전 캐비넷 대기 상품은 아직 표시되지 않고, 오래된 건은 최근 24건 밖으로 밀리면 빠져요. 막힘 배지 ⛔N은 진행현황 탭을 열 때 갱신돼요.</p>
+      </div>
+    </section>
     <!-- 탭 5: 💻 개발현황 (임시) — 로기 작업·개발 이력 대장 -->
     <section id="tab-dev" class="tabpane hidden">
       <div class="page">
@@ -398,7 +423,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=72"></script>
+  <script type="module" src="./js/main.js?v=73"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
