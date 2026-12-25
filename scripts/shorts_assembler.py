@@ -197,6 +197,7 @@ class Scene:
     no_subtitle: bool = False    # 카드·공식 장면 자막 끄기(카드 출처와 겹침 방지)
     hide_channel: bool = False   # 2026-12-24 FT — 자체 뉴스 카드 장면은 상단 채널명 글자를 그리지 않는다(카드 제목과 겹침 방지)
     no_veil: bool = False        # 2026-12-24 CN — 생활 카드뉴스 카드 장면은 자막용 하단 베일을 덮지 않는다(카드 글자 가림 방지)
+    card_motion: dict | None = None   # 2026-12-25 C3M — 카드 3채널 2D 모션 메타(elements·panel_h·bg) · 없으면 정적 카드
     # 채워지는 값
     audio: Path | None = None
     audio_len: float = 0.0
@@ -229,6 +230,7 @@ class Project:
     sub_min_font: int = 48       # 이 크기 밑으로는 자동 축소하지 않고 검증 실패로 반환
     sub_max_chars: int = 0       # 한 줄 최대 글자 수(0 = 제한 없음 · 등대 16 · 벡터 18)
     transition_sec: float = 0.0  # 2026-12-25 CT — 정지 컷 전환 크로스디졸브 길이(초) · 0이면 기존 하드컷
+    card_motion: dict | None = None   # 2026-12-25 C3M — 카드 3채널 모션 설정(전환·진행 바·배경 사진·효과음)
     scenes: list[Scene] = field(default_factory=list)
 
 
@@ -265,6 +267,7 @@ def load_project(args: argparse.Namespace) -> Project:
         sub_min_font=int(raw.get("sub_min_font") or 48),
         sub_max_chars=int(raw.get("sub_max_chars") or 0),
         transition_sec=float(raw.get("transition_sec") or 0.0),
+        card_motion=(raw.get("card_motion") if isinstance(raw.get("card_motion"), dict) else None),
     )
     base = Path(args.script).resolve().parent
     for i, s in enumerate(raw.get("scenes") or []):
@@ -292,6 +295,7 @@ def load_project(args: argparse.Namespace) -> Project:
             no_subtitle=bool(s.get("no_subtitle")),
             hide_channel=bool(s.get("hide_channel")),
             no_veil=bool(s.get("no_veil")),
+            card_motion=(s.get("card_motion") if isinstance(s.get("card_motion"), dict) else None),
         ))
     if not p.scenes:
         die("scenes 가 비어 있습니다.")
