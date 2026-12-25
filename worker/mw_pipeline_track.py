@@ -342,12 +342,16 @@ def _upsert_records(db, records: list) -> int:
         by_key[(rid, stage, str(r.get("platform") or ""))] = r
     if not by_key:
         return 0
+    # 2026-12-25 SHP — 같은 문장(CTE)에서 스테일 'SNS 빈 플랫폼' 안내 행(platform='')도 정리한다:
+    #   sns_logs 가 생기기 전에 만든 안내 행은 키(platform='')가 달라 플랫폼 행(threads) upsert 로 덮이지 않아
+    #   영원히 남았다(7cf5992e 실측 1행 · 쿼리 수 증가 0). x 에 플랫폼 있는 sns 레코드가 있으면 그 리뷰의 빈 플랫폼 행을 지운다.
     sql = (
-        "insert into public.pipeline_tracking (mp4_review_id, channel, title, video_id, video_url, stage, platform, ok, "
+        "with x as (select * from jsonb_to_recordset(" + _jsonb(list(by_key.values())) + ") as j(" + UPSERT_COLUMNS + ")), "
+        "ups as (insert into public.pipeline_tracking (mp4_review_id, channel, title, video_id, video_url, stage, platform, ok, "
         "evidence_url, evidence_id, evidence_at, detail) "
         "select x.mp4_review_id::uuid, x.channel, x.title, x.video_id, x.video_url, x.stage, x.platform, x.ok, "
         "x.evidence_url, x.evidence_id, x.evidence_at, coalesce(x.detail, '{}'::jsonb) "
-        f"from jsonb_to_recordset({_jsonb(list(by_key.values()))}) as x({UPSERT_COLUMNS}) "
+        "from x "
         "on conflict (mp4_review_id, stage, platform) do update set channel = excluded.channel, title = excluded.title, "
         "video_id = excluded.video_id, video_url = excluded.video_url, ok = excluded.ok, "
         "evidence_url = excluded.evidence_url, evidence_id = excluded.evidence_id, evidence_at = excluded.evidence_at, "
@@ -363,7 +367,10 @@ def _upsert_records(db, records: list) -> int:
         "or public.pipeline_tracking.evidence_id is distinct from excluded.evidence_id "
         "or public.pipeline_tracking.evidence_at is distinct from excluded.evidence_at "
         "or public.pipeline_tracking.detail is distinct from excluded.detail "
-        "returning id::text as id"
+        "returning id::text as id), "
+        "del as (delete from public.pipeline_tracking t where t.stage = 'sns' and coalesce(t.platform, '') = '' "
+        "and exists (select 1 from x where x.stage = 'sns' and coalesce(x.platform, '') <> '' and x.mp4_review_id::uuid = t.mp4_review_id)) "
+        "select id::text as id from ups"
     )
     return len(db.q(sql) or [])
 
