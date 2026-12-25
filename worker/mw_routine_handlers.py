@@ -1445,7 +1445,7 @@ def handle_news(ctx: dict) -> dict:
     listing = "\n".join(_cand_line(i, it) for i, it in enumerate(items))
     recent_titles = [str(t.get("title") or "") for t in (topic_state.get("topics") or [])][-15:]
     blacklist = [str(x) for x in (topic_state.get("blacklist") or [])][-30:]
-    persona = ("너는 Lab Studio '마크' — 뉴스 데스크 판독가다. 두 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고르고 "
+    persona = ("너는 Lab Studio '마크' — 뉴스 데스크 판독가다. 세 유튜브 채널의 소재로 쓸 만큼 '긴급·핵심'인 이슈만 고르고 "
                "핵심 키워드·확인된 사실·출처를 정리해 JSON 으로만 답한다. 기사에 없는 수치·추측은 절대 쓰지 않는다.")
     prompt = (
         "채널: ① 등대지기(lighthouse)(40~70대 시니어 — ① 건강(당뇨·치매 등) ② 경제(연금·상속 등) ③ 감성(인생 이야기) ④ 국뽕(한국 성과·자긍심: K-방산·누리호 등) ⑤ 전국 공통 복지·제도) "
@@ -1468,14 +1468,18 @@ def handle_news(ctx: dict) -> dict:
         "· source.url 은 원문 기사 URL, source.official_url 은 공식 기관·정부·협회 페이지 링크, official_image_url 은 판독으로 확인될 때만.\n"
     )
     # 2026-12-23: 채널별 최신 활성 지침(topic)을 판독 프롬프트 끝에 덧붙임 — 없으면 프롬프트 원문 그대로
+    # 2026-12-25 NEWS-CH: 오늘의 한 장(gakkeum) 채널 지침도 주입(세 채널)
     try:
         from mw_channel_guidance import hint as _cg_hint
         _lh_hint = _cg_hint(db, "lighthouse", ("topic",))
         _vt_hint = _cg_hint(db, "vector", ("topic",))
+        _gk_hint = _cg_hint(db, "gakkeum", ("topic",))
         if _lh_hint:
             prompt += "\n· 등대지기 채널 지침: " + _lh_hint
         if _vt_hint:
             prompt += "\n· 벡터 채널 지침: " + _vt_hint
+        if _gk_hint:
+            prompt += "\n· 오늘의 한 장 채널 지침: " + _gk_hint
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 판독 지침 주입 실패: {str(error)[:120]}")
     mark_text, model, mark_key = "", "", gemini_key("mark")
