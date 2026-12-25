@@ -14,6 +14,8 @@
   * SmartThings 토큰: app_private.settings.smartthings_api_token → worker/.env.SMARTTHINGS_API_TOKEN 자동 반영
     (매일 07:45 피클이 갱신한 토큰을 5분 안에 따라잡는다 — 값은 로그·메신저에 남기지 않고 앞 8자만).
   * 휴무일: public.lab_settings key='rider.off_dates' (["2026-12-26", ...]) · 없으면 운행일로 본다.
+  * 재실 판정(WF-1 · 2026-12-25): worker/.env WIFI_PRESENCE_MAC(폴드6 MAC) · WIFI_PRESENCE_IP 가 있으면
+    집 공유기 ARP 에서 그 MAC 을 먼저 본다(연속 180초 미확인은 유예 · 확인 불가/미설정이면 기존 SmartThings presence 그대로).
   * 동작 스위치: worker/.env SPEAKER_BROADCAST=1 일 때만 실제 송출(기본 꺼짐 — 커트오버 전 안전).
     tick 마다 .env 를 다시 읽는다 — 한 줄 바꿔 커트오버·즉시 정지(재기동 불필요).
     --dry(판정만) · --test-voice(스피커 1회 시험) · --sync-token 은 스위치와 무관.
@@ -22,6 +24,7 @@
   python worker\\mw_speaker_broadcast.py --once --dry      # 판정만(말·기록 없음)
   python worker\\mw_speaker_broadcast.py --test-voice "병호 님, 방송 연결 확인이에요."   # 스피커 1회 시험
   python worker\\mw_speaker_broadcast.py --sync-token      # 토큰 동기화 1회(앞 8자만 출력)
+  python worker\\mw_speaker_broadcast.py --wifi-check      # Wi-Fi 재실 확인 1회(설정·ARP·판정 JSON)
   python worker\\mw_speaker_broadcast.py --once            # 한 바퀴(스위치 ON 일 때만 송출)
   python worker\\mw_speaker_broadcast.py                   # 상시(20초 주기)
 
@@ -58,6 +61,11 @@ WEATHER_URL = (
 
 ENV_KEY = "SMARTTHINGS_API_TOKEN"        # worker/.env
 SWITCH_KEY = "SPEAKER_BROADCAST"         # worker/.env — '1' 일 때만 실제 송출
+WIFI_MAC_KEY = "WIFI_PRESENCE_MAC"       # worker/.env — 집 공유기 ARP 에서 볼 폴드6 MAC(비면 기존 SmartThings 단독)
+WIFI_IP_KEY = "WIFI_PRESENCE_IP"         # worker/.env — ARP 갱신용 폴드6 IP(비어도 MAC 만으로 확인)
+WIFI_GRACE_SEC = 180                     # 연속 미확인 유예(초) — 절전·채널 전환 잠깐 끊김 방지
+WIFI_CHECK_TTL_SEC = 15                  # 같은 tick 안 중복 확인 방지(캐시)
+WIFI_MAC_RE = re.compile(r"(?<![0-9a-f])([0-9a-f]{2}(?:[-:][0-9a-f]{2}){5})(?![0-9a-f])", re.I)
 NOTIFIED_KEY = "speaker.notified_ids"    # public.lab_settings — 피클 외출 전화와 공유
 RIDER_OFF_KEY = "rider.off_dates"        # public.lab_settings — 휴무일 목록 ["YYYY-MM-DD", ...]
 NOTIFIED_KEEP = 200
@@ -240,6 +248,158 @@ def st_speak(text: str, volume: int, token: str | None = None) -> tuple[bool, st
         str(r.get("status") or "").upper() in ("ACCEPTED", "SUCCESS", "COMPLETED") for r in results)
     detail = "; ".join(str(r.get("status") or r.get("error") or "") for r in results)[:200]
     return ok, detail
+
+
+# ---------------------------------------------------------------- Wi-Fi 재실 보조 판정 (MAC + ARP · 2026-12-25 WF-1)
+def normalize_mac(value: str) -> str:
+    """'BC-93-07-C8-49-68' · 'bc:93:07:c8:49:68' → 'bc9307c84968' (형식이 아니면 '')."""
+    raw = str(value or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{2}(?:[-:.][0-9a-f]{2}){5}|[0-9a-f]{12}", raw):
+        return ""
+    return re.sub(r"[^0-9a-f]", "", raw)
+
+
+def _env_lookup(key: str) -> str:
+    """worker/.env 에서 key 의 마지막 줄 값(빈 값 포함) — 그 키 줄이 없거나 파일이 없을 때만 환경변수 폴백.
+
+    재기동 없이 켜고 끈다 · 파일 끝에 `KEY=`(빈 값) 줄을 덧붙여도 꺼진다(뒤 줄이 이김 · 일반 .env 관례).
+    파일은 있는데 못 읽으면(인코딩 깨짐 UnicodeDecodeError · OSError) 예외 없이 빈 값 → 꺼짐
+    (환경변수에 시작 때 load_env 가 남긴 옛 값이 있어도 되켜지지 않는다).
+    """
+    p = env_path()
+    if not p.exists():
+        return (os.environ.get(key) or "").strip()
+    try:
+        lines = p.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, ValueError):
+        return ""
+    value = None
+    for raw in lines:
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line and line.split("=", 1)[0].strip() == key:
+            value = line.split("=", 1)[1].strip().strip('"').strip("'")
+    if value is not None:
+        return value
+    return (os.environ.get(key) or "").strip()
+
+
+def wifi_config() -> tuple[str, str]:
+    """worker/.env 의 WIFI_PRESENCE_MAC(정규화) · WIFI_PRESENCE_IP — MAC 이 비면 Wi-Fi 판정을 쓰지 않는다."""
+    return normalize_mac(_env_lookup(WIFI_MAC_KEY)), _env_lookup(WIFI_IP_KEY)
+
+
+def parse_arp_for_mac(text: str, mac: str) -> bool:
+    """arp -a 출력(윈도우 한글·영문, 리눅스)에서 MAC 이 한 줄에 보이는지 — IP 가 바뀌어도 MAC 으로 찾는다."""
+    want = normalize_mac(mac)
+    if not want:
+        return False
+    for line in str(text or "").splitlines():
+        for match in WIFI_MAC_RE.finditer(line):
+            if normalize_mac(match.group(1)) == want:
+                return True
+    return False
+
+
+def _ping_cmd(ip: str) -> list[str]:
+    if os.name == "nt":
+        return ["ping", "-n", "1", "-w", "500", ip]
+    return ["ping", "-c", "1", "-W", "1", ip]
+
+
+def _run_cmd(args: list[str], timeout: int = 5) -> tuple[int, str]:
+    """명령 1회 실행 → (returncode, 출력). 실패·시간 초과는 (1, '') — 예외를 올리지 않는다."""
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=timeout, **proc_flags())
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+    raw = proc.stdout or b""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    return proc.returncode, text
+
+
+def wifi_mac_seen(mac: str, ip: str) -> bool | None:
+    """지금 ARP 표에 mac 이 보이는가. 없으면 ping 1회로 ARP 캐시를 깨운 뒤 다시 본다.
+
+    True=보임 · False=안 보임 · None=확인 불가(arp 명령 실패 → SmartThings 폴백).
+    """
+    want = normalize_mac(mac)
+    if not want:
+        return None
+    rc, out = _run_cmd(["arp", "-a"])
+    if rc != 0:
+        return None
+    if parse_arp_for_mac(out, want):
+        return True
+    ip = str(ip or "").strip()
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):  # IP 가 없거나 형식이 이상하면 ping 생략(인자 주입 방지)
+        return False
+    _run_cmd(_ping_cmd(ip))
+    rc2, out2 = _run_cmd(["arp", "-a"])
+    if rc2 != 0:
+        return None
+    return parse_arp_for_mac(out2, want)
+
+
+def _wifi_ts(value) -> float:
+    """state 에 저장된 시각 값 → float (형식이 깨졌으면 0.0 — 유예 없음 쪽으로 안전하게)."""
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def wifi_presence_state(state: dict, now_ts: float | None = None) -> bool | None:
+    """Wi-Fi 재실 판정 — True(보임/유예) · False(연속 180초 넘게 안 보임) · None(미설정·확인 불가).
+
+    유예는 `0 <= 지금 - last_seen < 180` — 시계가 뒤로 가거나 last_seen 이 미래 값이면 유예하지 않는다.
+    """
+    now_ts = time.time() if now_ts is None else float(now_ts)
+    mac, ip = wifi_config()
+    if not mac:
+        return None
+    w = state.get("wifi_presence") if isinstance(state.get("wifi_presence"), dict) else {}
+    prev = str(w.get("state") or "")
+    checked = _wifi_ts(w.get("checked_at"))
+    if checked and 0 <= (now_ts - checked) < WIFI_CHECK_TTL_SEC and "value" in w:
+        val = w.get("value")
+        return None if val is None else bool(val)
+    seen = wifi_mac_seen(mac, ip)
+    last_seen = _wifi_ts(w.get("last_seen"))
+    if seen is True:
+        last_seen = now_ts
+        value, wstate = True, "present"
+    elif seen is False:
+        if last_seen and 0 <= (now_ts - last_seen) < WIFI_GRACE_SEC:
+            value, wstate = True, "grace"
+        else:
+            value, wstate = False, "away"
+    else:
+        value, wstate = None, "unknown"
+    state["wifi_presence"] = {"state": wstate, "value": value, "last_seen": last_seen,
+                              "checked_at": now_ts,
+                              "at": datetime.fromtimestamp(now_ts, KST).strftime("%Y-%m-%d %H:%M:%S")}
+    if wstate != prev:
+        log("INFO", f"Wi-Fi 재실 판정 {prev or '시작'} → {wstate} (MAC 끝 4자 {mac[-4:]})")
+    return value
+
+
+def presence_now(state: dict, now: datetime | None = None) -> str:
+    """재실 통합 판정 — Wi-Fi 우선 · 확인 불가/미설정/오류면 기존 SmartThings 그대로.
+
+    Wi-Fi True → present · Wi-Fi False(180초 넘게 안 보임) → away(지연되는 SmartThings present 오탐 차단)
+    · Wi-Fi None(미설정·명령 오류·예외) → st_presence() 값. 두 값 모두 state['presence'] 에 남긴다.
+    """
+    now = now or datetime.now(KST)
+    try:
+        wifi = wifi_presence_state(state, now.timestamp())
+    except Exception as error:  # noqa: BLE001 — Wi-Fi 판정이 어떤 이유로 실패해도 단계를 죽이지 않고 SmartThings 폴백
+        log("WARN", f"Wi-Fi 재실 판정 오류 — SmartThings 폴백: {str(error)[:120]}")
+        wifi = None
+    st = st_presence()
+    value = "present" if wifi is True else ("away" if wifi is False else st)
+    state["presence"] = {"value": value, "wifi": wifi, "st": st,
+                         "at": now.strftime("%Y-%m-%d %H:%M:%S")}
+    return value
 
 
 # ---------------------------------------------------------------- 토큰 자동 반영 (DB → worker/.env)
@@ -494,7 +654,7 @@ def approval_step(db, state: dict, now: datetime, dry: bool = False) -> int:
     """① 운영 승인건 재실 방송 — 재실 + 30분 경과 pending → 1차 자동 눈 검수 → 스피커 70 + 사내 메신저."""
     if not (QUIET_START_HOUR <= now.hour < QUIET_END_HOUR):
         return 0
-    presence = st_presence()
+    presence = presence_now(state, now)
     if presence != "present":
         return 0  # 외출 중은 피클(전화) 담당
     items = _rows(db, APPROVAL_SQL)
@@ -714,7 +874,7 @@ def weather_step(db, state: dict, now: datetime, dry: bool = False) -> int:
     """
     if not (WEATHER_START_HOUR <= now.hour < WEATHER_END_HOUR):
         return 0
-    if st_presence() != "present":
+    if presence_now(state, now) != "present":
         return 0
     w = fetch_weather(now)
     cur = classify_weather(w)
@@ -816,7 +976,7 @@ def commute_step(db, state: dict, now: datetime, dry: bool = False) -> int:
     except Exception as error:  # noqa: BLE001 — 확인 못 하면 '출근' 없는 중립 문구(off=None)
         log("WARN", f"휴무일 조회 실패 — '출근' 없는 중립 문구로 보냄: {str(error)[:120]}")
         off = None
-    presence = st_presence()
+    presence = presence_now(state, now)
     done = list((state.get("commute_done") or {}).get(today) or [])
     sent = 0
     for _hour, _minute, key, label in due:
@@ -910,9 +1070,25 @@ def main() -> None:
     parser.add_argument("--dry", action="store_true", help="판정만(말·기록 없음)")
     parser.add_argument("--test-voice", default="", help="스피커 1회 시험 문구")
     parser.add_argument("--sync-token", action="store_true", help="DB→worker/.env 토큰 동기화만(앞 8자만 출력)")
+    parser.add_argument("--wifi-check", action="store_true", help="Wi-Fi 재실 확인 1회(설정·ARP·판정만 출력)")
     parser.add_argument("--interval", type=float, default=POLL_SECONDS)
     args = parser.parse_args()
     load_env()
+    if args.wifi_check:
+        mac, ip = wifi_config()
+        state = load_state()
+        wstate, val = ("disabled", None) if not mac else ("", None)
+        if mac:
+            try:
+                val = wifi_presence_state(state, time.time())
+                w = state.get("wifi_presence") if isinstance(state.get("wifi_presence"), dict) else {}
+                wstate = str(w.get("state") or "")
+            except Exception as error:  # noqa: BLE001 — 진단 도구가 traceback 대신 JSON 1줄로 끝나게
+                log("WARN", f"Wi-Fi 재실 확인 오류: {str(error)[:120]}")
+                wstate, val = "error", None
+        print(json.dumps({"mac": mac, "ip": ip, "wifi_state": wstate,
+                          "wifi_present": val, "st_presence": st_presence()}, ensure_ascii=False))
+        return
     token = os.environ.get("SUPABASE_PAT", "").strip()
     if not token:
         raise SystemExit("SUPABASE_PAT 가 없습니다 (.env 를 확인하세요)")
