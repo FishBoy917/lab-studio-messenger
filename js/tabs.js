@@ -9,7 +9,7 @@ import { loadIotCommands } from './iot-controls.js?v=4';
 import { renderTraffic } from './traffic.js?v=3';
 import { renderProgress } from './progress.js?v=3';
 import { renderDev } from './dev.js?v=2';
-import { renderMp4Review } from './mp4-review.js?v=17';
+import { renderMp4Review } from './mp4-review.js?v=18';
 
 /* ---------- 탭 ---------- */
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
