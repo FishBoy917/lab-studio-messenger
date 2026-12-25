@@ -701,6 +701,79 @@ def upload_review(db, row: dict) -> dict:
             "publish_at": scheduled_at}
 
 
+UPLOAD_DONE_NOTE = "업로드 완료"
+
+
+def keep_upload_slot_done(db, review_id: str, row: dict, upload: dict, now=None, promo_slot: str = "") -> str:
+    """2026-12-25 MP: 업로드 완료 → mp4-wait-<rid8> 을 그날 하루 '제작 완료(🟢)' 슬롯으로 유지한다.
+
+    · 전에는 업로드 완료 때 mp4-wait-<rid8> 를 enabled=false 로 꺼서 #week 에 홍보 슬롯 1개만 남았다
+      (영상제작·홍보 2종 짝 → 1종). 이제 같은 행을 category='제작' · detail.role='mp4_done' 으로 바꿔
+      업로드한 날 날짜 · 업로드 시각으로 옮기고 schedule_runs done(attempt=1) 을 남긴다 → 화면 상태 🟢 완료.
+    · 짝 번호(#N)는 detail.mp4_review_id 가 같아 week.js buildPairNoMap 이 홍보 슬롯과 같은 번호로 묶는다.
+    · 같은 리뷰의 대기 행이 없으면(원천 1회성 슬롯이 자리였던 경우) 새로 만든다 — slot_key 기준 멱등 upsert.
+    · 시각 기준은 mp4_reviews.uploaded_at(KST) — 재호출·지연 처리에도 같은 once_date·start_min(멱등).
+      (uploaded_at 을 못 읽으면 호출 시각 now 로 계속.)
+    · 순서: 실행기록 done 먼저 → 슬롯 upsert. 반쯤 실패해도 '완료 기록 없는 켜진 제작 슬롯'이 생기지 않는다.
+    · detail 에 runner·handler 가 없다(register_pending_slot 과 같은 키) → mw_routines.PLAN_SQL
+      (detail->>'runner'='server') 밖이라 tick·_deadline_sweep 대상이 아니다(다음 주 같은 요일에도).
+      upsert 병합 때 runner·handler·emergency·reschedule 키는 지워(있다면) 그 보장을 실행 시점에도 닫는다.
+    · once_date=오늘 · weekdays=오늘 뿐이라 다음 날 #week(get_schedule_week 의 once_date 조인)에도 안 나온다.
+    """
+    rid = str(review_id or "")
+    rid8 = rid[:8]
+    if not rid8:
+        return ""
+    now = now or datetime.now(KST)
+    try:  # 2026-12-25 MP v1.2: 업로드 시각(uploaded_at KST)으로 고정 — 재호출에도 같은 날짜·시각
+        _got = db.q("select to_char(uploaded_at at time zone 'Asia/Seoul', 'YYYY-MM-DD\"T\"HH24:MI:SS') as up_k "
+                    "from public.mp4_reviews where id = " + lit(rid) + "::uuid")
+        _upk = str((_got[0] or {}).get("up_k") or "") if isinstance(_got, list) and _got and isinstance(_got[0], dict) else ""
+        if _upk:
+            now = datetime.fromisoformat(_upk).replace(tzinfo=KST)
+    except Exception:  # noqa: BLE001 — uploaded_at 조회 실패 시 호출 시각(now)으로 계속
+        pass
+    key = "mp4-wait-" + rid8
+    day = now.date().isoformat()
+    mins = now.hour * 60 + now.minute
+    ch_key = str(row.get("channel") or "")
+    title = short_name(ch_key or "vector")
+    video_id = str(upload.get("video_id") or "")
+    url = str(upload.get("url") or "")
+    link_url = url or (f"https://www.youtube.com/shorts/{video_id}" if video_id else "")
+    ev = {"mp4_review_id": rid, "upload_video_id": video_id, "youtube_id": video_id, "upload_url": link_url,
+          "publish_at": str(upload.get("publish_at") or ""), "dyn_promo_slot": str(promo_slot or "")}
+    db.q(  # ① 실행기록 done 먼저 (schedule_runs)
+        "insert into public.schedule_runs "
+        "(slot_key, run_date, attempt, status, started_at, finished_at, note, link_url, "
+        "evidence, source, tries, next_retry_at, updated_at) values ("
+        + lit(key) + ", " + lit(day) + "::date, 1, 'done', now(), now(), "
+        + lit(UPLOAD_DONE_NOTE) + ", " + lit(link_url[:500]) + ", "
+        + _jsonb(ev) + ", 'cron', 1, null, now()) "
+        "on conflict (slot_key, run_date, attempt) do update set "
+        "status = 'done', finished_at = now(), note = excluded.note, link_url = excluded.link_url, "
+        "evidence = coalesce(public.schedule_runs.evidence, '{}'::jsonb) || excluded.evidence, "
+        "updated_at = now(), next_retry_at = null"
+    )
+    done_detail = {"role": "mp4_done", "mp4_review_id": rid, "channel": ch_key,
+                   "upload_video_id": video_id, "youtube_id": video_id, "upload_url": url,
+                   "publish_at": str(upload.get("publish_at") or ""), "dyn_promo_slot": str(promo_slot or ""),
+                   "uploaded_at": now.isoformat(timespec="seconds"), "note": "업로드 완료 — 제작 완료"}
+    db.q(  # ② 완료 슬롯 upsert (schedule_plan)
+        "insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
+        "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
+        + lit(key) + ", 'slot', 'work', '{" + str(now.isoweekday()) + "}', " + str(mins) + ", " + str(mins) + ", "
+        + lit(title[:150]) + ", " + _jsonb(done_detail) + ", '제작', '—', '', 0, false, 53, true, "
+        + lit(day) + "::date, '{}') "
+        "on conflict (slot_key) do update set weekdays = excluded.weekdays, start_min = excluded.start_min, "
+        "end_min = excluded.end_min, title = excluded.title, category = '제작', "
+        "detail = (coalesce(public.schedule_plan.detail, '{}'::jsonb) - 'runner' - 'handler' - 'emergency' - 'reschedule') || "
+        + _jsonb(done_detail) + ", "
+        "enabled = true, once_date = " + lit(day) + "::date, updated_at = now()"
+    )
+    return key
+
+
 # ---------------------------------------------------------------- 홍보팀 후속 + W1 체크인
 def promo_followup(db, row: dict, upload: dict) -> dict:
     """업로드 완료 → 홍보팀(모아) 후속 task + 오늘의 promo 슬롯 schedule_runs done 체크인."""
@@ -776,9 +849,6 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
     rid8 = review_id[:8]
     ch_short = short_name(ch_key or meta.get("key") or "vector")   # 2026-12-22 대표님 지시: 짧은 채널명(등대/벡터/…)
     try:
-        # 2026-12-22: 검수 통과(pending) 때 만든 대기 슬롯(mp4-wait-<rid8>) 정리 — 승인·업로드 뒤 dyn-promo 로 이어진다
-        db.q("update public.schedule_plan set enabled = false, updated_at = now() "
-             "where slot_key = " + lit("mp4-wait-" + rid8) + " and enabled")
         if pub_dt:
             def _dyn_row(key, dt, cat, row_title, extra):
                 mins = dt.hour * 60 + dt.minute
@@ -813,6 +883,14 @@ def promo_followup(db, row: dict, upload: dict) -> dict:
                     + ", updated_at = now() where slot_key = " + lit(src_slot) + " and run_date = " + lit(src_date)
                     + "::date and attempt = 1"
                 )
+        # 2026-12-25 MP: 업로드 완료 → 대기 슬롯(mp4-wait-<rid8>)을 그날 하루 '제작 완료(🟢)'로 유지 — 홍보와 2종 짝
+        #   mode 전수: upload_review 가 ok=True 로 돌려주는 mode 는 'uploaded'(LIVE) · 'dry_run'(검증) 둘뿐이고
+        #   실패·스킵(ok=False)은 _run_approved 가 promo_followup 을 부르지 않는다 → 여기서 != uploaded 는 곧 dry_run.
+        if str(upload.get("mode") or "") == "uploaded":
+            keep_upload_slot_done(db, review_id, row, upload, now, promo_slot=("dyn-promo-" + rid8) if promo_dt else "")
+        else:  # dry_run 검증 업로드 — 실제 업로드가 아니므로 전처럼 끈다
+            db.q("update public.schedule_plan set enabled = false, updated_at = now() "
+                 "where slot_key = " + lit("mp4-wait-" + rid8) + " and enabled")
     except Exception as error:  # noqa: BLE001
         log("WARN", f"동적 공개·홍보 슬롯 배정 실패: {str(error)[:140]}")
     log("INFO", f"홍보 후속 task #{task_id[:8] if task_id else '?'} — 동적 슬롯 {slot_key or '-'} ({run_date})")
