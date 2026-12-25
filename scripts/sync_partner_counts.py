@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
-"""인포크 링크 페이지의 제휴 상품 수를 세어 Supabase(channel_counts)에 올린다.
+"""SNS 누적 게시 수(인스타·스레드·유튜브 커뮤니티)를 Supabase(channel_counts)에 올린다.
 
-관제실 📊 채널 트래픽 탭의 인포크·쿠팡·알리 카드 보조 숫자(등록 상품 수)와
-SNS 카드(인스타·스레드·유튜브 커뮤니티 누적 게시 수)를 채우는 하루 1회 배치.
+2026-12-25 IP: 인포크(life.market) 페이지 스크랩 폐기 — 제휴 상품 수는 이 스크립트가 아니라
+자체 허브(public.commerce_products 활성 상품) 기준으로 get_channel_counts() 가 자동 집계한다.
 
-  python3 scripts/sync_partner_counts.py                    # 세어서 저장
-  python3 scripts/sync_partner_counts.py --dry-run           # 저장 없이 결과만 출력
   python3 scripts/sync_partner_counts.py --instagram 3 --threads 3 --youtube-community 0
-                                                            # SNS 게시 수도 같은 쓰기로 갱신
+  python3 scripts/sync_partner_counts.py --dry-run --instagram 3
 
 동작
-  1) https://link.inpock.co.kr/life.market HTML을 받아
-     · link.coupang.com/...  → 쿠팡 파트너스 상품
-     · s.click.aliexpress.com/e/... → 알리 제휴 상품
-     을 '고유 링크' 기준으로 센다(같은 링크가 여러 번 나와도 1개).
-  2) page 안의 모든 상품 카드(앵커) 수와 고유 링크 수를 함께 기록한다.
-  3) Supabase public.channel_counts 에 upsert (인포크 합계 = 쿠팡 + 알리).
-  4) SNS 인자를 주면 그 값도 같은 호출로 갱신한다. 안 주면 기존 값을 그대로 둔다.
+  1) --instagram / --threads / --youtube-community 로 준 SNS 게시 수만 public.channel_counts 에 upsert.
+  2) 인자를 하나도 안 주면 아무것도 바꾸지 않고 종료한다(0 · 변화 없음).
+  3) 저장 뒤 get_channel_counts() 를 다시 읽어 SNS 합계를 출력한다.
 
 환경변수
   SUPABASE_PAT                    (권장) Management API SQL 실행 — lab-messenger/scripts/sql_exec.py 와 같은 토큰
@@ -24,75 +18,26 @@ SNS 카드(인스타·스레드·유튜브 커뮤니티 누적 게시 수)를 �
   LAB_MESSENGER_SUPABASE_URL      (선택) 기본 https://odqxvjmllpmpbqgrdeyv.supabase.co
   LAB_MESSENGER_SUPABASE_KEY      (선택) 공개 키(읽기 전용 비교용)
 
-종료 코드: 0 저장 성공(변화 없음 포함) · 1 페이지 파싱/저장 실패(기존 값 유지)
+종료 코드: 0 저장 성공(변화 없음 포함) · 1 저장 실패(기존 값 유지)
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import re
 import sys
-import ssl
 import urllib.error
-import urllib.parse
 import urllib.request
-
-try:  # Windows(집 서버)에서 시스템 인증서 저장소에 중간 CA가 없어 SSL 검증이 실패하는 호스트 대응
-    import certifi
-    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
-except Exception:  # noqa: BLE001 - certifi 없으면 기본 검증 그대로
-    SSL_CONTEXT = None
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
-PAGE_URL = "https://link.inpock.co.kr/life.market"
 PROJECT_REF = "odqxvjmllpmpbqgrdeyv"
 SUPABASE_URL = os.getenv("LAB_MESSENGER_SUPABASE_URL", f"https://{PROJECT_REF}.supabase.co")
 SUPABASE_KEY = os.getenv("LAB_MESSENGER_SUPABASE_KEY", "sb_publishable_C-tvYUG7dEcsb9mD3qygqA_0g58WkJk")
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-
-COUPANG_RE = re.compile(r"link\.coupang\.com/(?:a|re/A)/[A-Za-z0-9]+")
-ALI_RE = re.compile(r"s\.click\.aliexpress\.com/e/[A-Za-z0-9_]+")
-ANCHOR_RE = re.compile(
-    r'<a\b[^>]*href="(https://(?:link\.coupang\.com|s\.click\.aliexpress\.com)[^"]*)"', re.I)
-MIN_EXPECTED_PRODUCTS = 5      # 이보다 적게 나오면 페이지 구조 변경으로 보고 저장하지 않는다
+SNS_LABELS = {"instagram": "인스타그램", "threads": "스레드", "youtube_community": "유튜브 커뮤니티"}
 
 
-# ---------- 1) 페이지 파싱 ----------
-def fetch_page(url: str = PAGE_URL) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"})
-    try:
-        with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
-            if resp.status != 200:
-                raise SystemExit(f"인포크 페이지 응답 HTTP {resp.status}")
-            raw = resp.read()
-    except urllib.error.HTTPError as exc:
-        raise SystemExit(f"인포크 페이지 요청 실패 HTTP {exc.code}")
-    except urllib.error.URLError as exc:
-        raise SystemExit(f"인포크 페이지 연결 실패: {exc.reason}")
-    return raw.decode("utf-8", "replace")
-
-
-def count_products(html: str) -> dict:
-    coupang = sorted(set(COUPANG_RE.findall(html)))
-    aliexpress = sorted(set(ALI_RE.findall(html)))
-    anchors = ANCHOR_RE.findall(html)
-    uniq_anchors = sorted({COUPANG_RE.search(h).group(0) if COUPANG_RE.search(h) else ALI_RE.search(h).group(0)
-                           for h in anchors if COUPANG_RE.search(h) or ALI_RE.search(h)})
-    return {
-        "coupang": len(coupang),
-        "aliexpress": len(aliexpress),
-        "total": len(coupang) + len(aliexpress),
-        "anchors": len(anchors),
-        "unique_anchors": len(uniq_anchors),
-        "links": {"coupang": coupang, "aliexpress": aliexpress, "duplicated": len(anchors) - len(uniq_anchors)},
-        "page_bytes": len(html),
-    }
-
-
-# ---------- 2) 저장 ----------
+# ---------- 저장 ----------
 def exec_sql(sql: str) -> object:
     token = os.environ.get("SUPABASE_PAT", "")
     if not token:
@@ -117,7 +62,7 @@ def sql_literal(value: str) -> str:
 def upsert_rows(rows: list[dict], source: str) -> None:
     """rows: [{platform, metric, label, count, source?, detail}] — 한 번의 SQL로 upsert.
 
-    detail 이 비어 있으면 기존 detail 을 그대로 둔다(SNS 의 채널별 내역을 인자 실행이 지우지 않게).
+    detail 이 비어 있으면 기존 detail 을 그대로 둔다.
     """
     values = []
     for r in rows:
@@ -165,7 +110,7 @@ def read_counts() -> dict:
         return {}
 
 
-# ---------- 3) main ----------
+# ---------- main ----------
 def arg_int(argv: list[str], name: str) -> int | None:
     if name not in argv:
         return None
@@ -185,57 +130,23 @@ def main() -> int:
     argv = sys.argv[1:]
     dry = "--dry-run" in argv
     now = datetime.now(KST)
-    source = f"{now.strftime('%Y-%m-%d %H:%M')} 인포크 페이지 자동 집계"
+    source = f"{now.strftime('%Y-%m-%d %H:%M')} 수동 실측(플랫폼 화면 확인)"
 
-    html = fetch_page()
-    found = count_products(html)
-    if found["total"] < MIN_EXPECTED_PRODUCTS:
-        print(f"[abort] 상품 링크가 {found['total']}개만 잡혔습니다 — 페이지 구조 변경 의심, 저장하지 않음",
-              file=sys.stderr)
-        return 1
-
-    before = read_counts()
-    prev_products = (before.get("products") or {}).get("inpock")
-
-    detail = {
-        "anchors": found["anchors"],
-        "unique_anchors": found["unique_anchors"],
-        "duplicated": found["links"]["duplicated"],
-        "page_bytes": found["page_bytes"],
-        "coupang_links": found["links"]["coupang"],
-        "aliexpress_links": found["links"]["aliexpress"],
-    }
-    rows = [
-        {"platform": "coupang", "metric": "products", "label": "쿠팡 파트너스",
-         "count": found["coupang"], "detail": detail},
-        {"platform": "aliexpress", "metric": "products", "label": "알리 제휴",
-         "count": found["aliexpress"], "detail": detail},
-    ]
-    sns_args = {
-        "instagram": arg_int(argv, "--instagram"),
-        "threads": arg_int(argv, "--threads"),
-        "youtube_community": arg_int(argv, "--youtube-community"),
-    }
-    labels = {"instagram": "인스타그램", "threads": "스레드", "youtube_community": "유튜브 커뮤니티"}
-    for platform, value in sns_args.items():
+    rows = []
+    for platform, label in SNS_LABELS.items():
+        value = arg_int(argv, "--" + platform.replace("_", "-"))
         if value is not None:
-            rows.append({"platform": platform, "metric": "posts", "label": labels[platform],
-                         "count": value, "source": f"{now.strftime('%Y-%m-%d %H:%M')} 수동 실측(플랫폼 화면 확인)",
-                         "detail": {}})
+            rows.append({"platform": platform, "metric": "posts", "label": label,
+                         "count": value, "source": source, "detail": {}})
 
     summary = {
         "captured_at": now.isoformat(timespec="seconds"),
-        "coupang": found["coupang"],
-        "aliexpress": found["aliexpress"],
-        "inpock_total": found["total"],
-        "anchors": found["anchors"],
-        "duplicated": found["links"]["duplicated"],
-        "previous_inpock_total": prev_products,
-        "delta": None if prev_products is None else found["total"] - int(prev_products),
-        "sns_updated": {k: v for k, v in sns_args.items() if v is not None},
+        "sns_updated": {r["platform"]: r["count"] for r in rows},
     }
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-
+    if not rows:
+        print("SNS 게시 수 인자 없음 — 변경 없음 (등록 상품 수는 자체 허브 commerce_products 기준 자동 집계)")
+        return 0
     if dry:
         print("[dry-run] 저장하지 않았습니다")
         return 0
@@ -247,11 +158,8 @@ def main() -> int:
         push_via_rpc(counts)
 
     after = read_counts()
-    products = after.get("products") or {}
     sns = after.get("sns") or {}
-    print(f"saved · 인포크 상품 {products.get('inpock', '-')}개 "
-          f"(쿠팡 {products.get('coupang', '-')} / 알리 {products.get('aliexpress', '-')}) · "
-          f"SNS 누적 {sns.get('total', '-')}건 "
+    print(f"saved · SNS 누적 {sns.get('total', '-')}건 "
           f"(인스타 {sns.get('instagram', '-')} · 스레드 {sns.get('threads', '-')} · "
           f"유튜브 커뮤니티 {sns.get('youtube_community', '-')})")
     return 0
