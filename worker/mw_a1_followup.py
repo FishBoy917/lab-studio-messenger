@@ -155,6 +155,84 @@ def accumulate_revision_note(prev_note: str, comment: str) -> str:
     return cur or prev
 
 
+# ---------------------------------------------------------------- ①-a 카드 3채널 수정 재제작 준비물 (2026-12-25 C3V)
+def _revive_cardnews_prepared(cn):
+    """오늘의 한 장 구 대본의 마무리 CTA를 현행 계약('구독' 정확히 1개·'저장' 0개)으로 정규화한다 — 수정 재제작 전용."""
+    if not isinstance(cn, dict) or not cn:
+        return {}
+    cta = cn.get("cta_sns") if isinstance(cn.get("cta_sns"), dict) else {}
+    line = str(cta.get("line") or "").strip()
+    if not line or "저장" not in line:
+        return cn
+    new = line.replace("저장해 두세요", "구독해 주세요").replace("저장해두세요", "구독해 주세요").replace("저장", "구독")
+    if new.count("구독") > 1:            # '구독'이 이미 있던 구 대본 — 마지막 구독 문구 하나만 남긴다
+        new = new[new.rfind("구독"):].strip()
+    return {**cn, "cta_sns": {**cta, "line": new}}
+
+
+def _slot_matches(det: dict, channel: str, topic: str, run_date: str) -> bool:
+    """슬롯 detail 이 이 수정 요청의 회차와 같은지 — 있는 값만 대조한다(하나라도 어긋나면 False)."""
+    det = det if isinstance(det, dict) else {}
+    dch = str(det.get("channel") or "").strip()
+    if channel and dch and dch != str(channel).strip():
+        return False
+    dt = " ".join(str(det.get("topic") or "").split())
+    if topic and dt and dt != " ".join(str(topic).split()):
+        return False
+    dd = str(det.get("date") or det.get("run_date") or "").strip()[:10]
+    if run_date and dd and dd != str(run_date).strip()[:10]:
+        return False
+    return True
+
+
+def _revision_prepared(db, meta: dict, slot_key: str, channel: str = "", topic: str = "", run_date: str = "") -> dict:
+    """수정 재제작 job 에 넘길 뮤즈 대본 준비물 — meta(신규 행) 우선 · 부족분만 원 슬롯 detail(구 행)에서 보충.
+
+    뉴스 2채널(등대지기·벡터): muse_prepared + news_issue·news_source / 오늘의 한 장: cardnews_prepared.
+    슬롯 폴백은 channel·topic·date 가 있는 값끼리 모두 맞을 때만 쓴다(같은 slot_key 가 다른 회차로 갱신된 뒤
+    수정 요청이 오면 다른 대본을 되살리지 않도록 — 불일치면 WARN 후 폴백 포기).
+    """
+    meta = meta if isinstance(meta, dict) else {}
+    out: dict = {}
+    if meta.get("news_issue"):
+        out["news_issue"] = True
+    ns = meta.get("news_source") if isinstance(meta.get("news_source"), dict) else {}
+    if str(ns.get("name") or "").strip():
+        out["news_source_name"] = str(ns.get("name") or "")
+        out["news_source_date"] = str(ns.get("date") or "")
+        out["article_url"] = str(ns.get("url") or "")
+    muse = meta.get("muse_prepared") if isinstance(meta.get("muse_prepared"), dict) else {}
+    cn = meta.get("cardnews_prepared") if isinstance(meta.get("cardnews_prepared"), dict) else {}
+    if slot_key and (not muse or not cn or not out.get("news_source_name")):
+        try:
+            rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                             "select detail from public.schedule_plan where slot_key = " + lit(slot_key)
+                             + " order by updated_at desc limit 1) t")
+            det = (rows[0].get("detail") or {}) if rows else {}
+            if det and not _slot_matches(det, channel, topic, run_date):
+                log("WARN", f"수정 재제작 슬롯 대본 불일치 — 폴백 건너뜀 {str(slot_key)[:40]} "
+                            f"(channel={channel!r} topic={str(topic)[:30]!r} run_date={run_date!r})")
+                det = {}
+            if det:
+                if not muse:
+                    muse = det.get("muse_prepared") if isinstance(det.get("muse_prepared"), dict) else {}
+                if not cn:
+                    cn = det.get("cardnews_prepared") if isinstance(det.get("cardnews_prepared"), dict) else {}
+                if det.get("news_issue") and not out.get("news_issue"):
+                    out["news_issue"] = True
+                if not out.get("news_source_name") and str(det.get("news_source_name") or "").strip():
+                    out["news_source_name"] = str(det.get("news_source_name") or "")
+                    out["news_source_date"] = str(det.get("news_source_date") or "")
+                    out["article_url"] = str(det.get("article_url") or "")
+        except Exception as error:  # noqa: BLE001 - 슬롯 조회 실패는 meta 만으로 계속
+            log("WARN", f"수정 재제작 준비물 슬롯 조회 실패 {str(slot_key)[:40]}: {type(error).__name__}: {str(error)[:120]}")
+    if cn:
+        out["cardnews_prepared"] = _revive_cardnews_prepared(cn)
+    if muse:
+        out["muse_prepared"] = muse
+    return out
+
+
 # ---------------------------------------------------------------- ① 수정 요청 → 재제작
 def _run_revisions(db) -> int:
     rows = _rows(db, """
@@ -199,6 +277,10 @@ def _run_revisions(db) -> int:
                 "run_date": row.get("run_date") or "", "source": "revision",
                 **{k: v for k, v in _cab_detail.items() if k not in ("topic", "memo", "link")},
             }
+            # 2026-12-25 C3V — 카드 3채널(등대·벡터·오늘의 한 장) 수정 재제작: 뮤즈 대본(prepared)을 meta→원 슬롯 순으로 되살린다
+            job.update(_revision_prepared(db, meta, str(job.get("slot_key") or ""),
+                                          channel=str(job.get("channel") or ""), topic=str(job.get("topic") or ""),
+                                          run_date=str(job.get("run_date") or "")))
             log("INFO", f"P2 수정 요청 {rid[:8]} → 재제작 시작 · 코멘트: {comment[:60]!r}")
             # 2026-12-24 RV: 결재 UI 는 쇼핑 2채널에 '편집 문제: ...' · 그 외에 '사유: ...' 로 저장한다(둘 다 파싱).
             #   이전 대본 원문(meta.script_text)을 넘기고, 2차 이상이면 직전 수정 요청도 누적해 전달한다(라벨·힌트는 새 코멘트 기준).
