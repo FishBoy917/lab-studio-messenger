@@ -6,15 +6,17 @@
    → 원본 followup_state='revised'. 실패면 원본 followup_state='failed'.
 ② status='approved' · upload_status='' → ensure_affiliate_link(업로드 직전 제휴 링크 발급·meta.link 저장 — live 모드에서만) → upload_precheck → mw_upload.upload_review(dry-run 기본)
    → upload_status/upload_video_id/upload_url 기록 → promo_followup(홍보팀 task + W1 promo 슬롯 done 체크인)
-   → followup_state='promo_done'. 2026-12-26 CS: 게시 스위치 post.switches.video 가 OFF(또는 못 읽음)면 업로드하지 않는다.
+   → followup_state='promo_done'.
 ③ hold · pending → 자동 동작 없음(대표 재결재 대기).
-⑤ 2026-12-26 CS: 게시 스위치가 off 면 아직 공개 전인 예약 공개(publishAt)를 지워 보류하고, on 이면 다시 건다(unknown 이면 그대로 둠) · 고정댓글은 게시 스위치 on 일 때만 단다.
+⑤ 2026-12-26 P2: 영상 자동 게시 스위치 ON(자동)일 때만 검수 PASS·게이트 통과 pending 을 대표 승인 없이 자동 승인한다(수동 OFF·못 읽음이면 대표 승인 건만 올라간다).
+⑥ 2026-12-26 P2: 1단계(CS)가 남긴 예약 공개 보류(meta.publish_hold='held') 행은 다시 건다(보류 행이 없으면 조회 1회로 끝).
 
 동시성: `update … where id=… and followup_state=''` (또는 upload_status='') 조건부 update 로 한 번만 집는다.
 """
 from __future__ import annotations
 
 import json
+import re
 
 from mw_core import lit, log
 
@@ -321,13 +323,6 @@ def _run_revisions(db) -> int:
 
 # ---------------------------------------------------------------- ② 승인 → 업로드 → 홍보
 def _run_approved(db) -> int:
-    try:  # 2026-12-26 CS — 영상 게시 스위치 ON 일 때만 새 업로드를 한다(OFF·못 읽음 = 보류 · fail-closed)
-        from mw_settings import post_switch
-        if not post_switch(db, "video"):
-            return 0
-    except Exception as error:  # noqa: BLE001 - 스위치 확인이 실패하면 못 읽음과 같게 본다
-        log("WARN", f"P2 승인 업로드 보류 — 게시 스위치 확인 실패: {str(error)[:120]}")
-        return 0
     rows = _rows(db, """
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
       select id::text as id, channel, coalesce(format,'shorts') as format, channel_name, title, file_path, file_hash, slot_key,
@@ -713,73 +708,6 @@ def _yt_sw_set(video_id: str, token: str, status: dict, publish_at: str = "") ->
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _hold_due_publish(db) -> int:
-    """게시 스위치 'off' — 아직 공개 전인 예약 공개(uploaded · meta.publish_at 이 미래)의 publishAt 을 지워
-    YouTube 자동 공개를 멈춘다. meta.publish_hold='held' 로 표시한다.
-    이미 공개된 영상은 되돌리지 않고 'missed' 만 남긴다. 1 tick 최대 2건 · 실패는 다음 tick 재시도.
-    · meta.publish_at 은 SQL 에서 캐스트하지 않고 (형식 가드 + 파이썬 fromisoformat) 형식이 깨진 행 하나가
-      쿼리 전체를 실패시키지 않게 한다.
-    · comment_id 가 있는 행(댓글이 달렸으면 공개된 뒤)은 대상에서 뺀다."""
-    from datetime import datetime
-    from mw_core import KST
-    now = datetime.now(KST)
-    rows = _rows(db, """
-    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
-      select id::text as id, channel, title, upload_video_id, coalesce(meta,'{}'::jsonb) as meta
-      from public.mp4_reviews
-      where status = 'approved' and upload_status = 'uploaded'
-        and coalesce(upload_video_id,'') <> ''
-        and coalesce(meta->>'publish_hold','') = ''
-        and coalesce(meta->>'comment_id','') = ''
-        and (meta->>'publish_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
-      order by updated_at desc
-      limit 20) r
-    """)
-    picked = []
-    for row in rows or []:
-        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-        try:
-            pa = datetime.fromisoformat(str(meta.get("publish_at") or ""))
-        except ValueError:
-            continue                      # 형식이 깨진 publish_at — 건드리지 않는다
-        if pa.tzinfo is None:
-            pa = pa.replace(tzinfo=KST)
-        if pa > now:
-            picked.append((pa, row))
-    picked.sort(key=lambda x: x[0])
-    done = 0
-    for _pa, row in picked[:2]:
-        rid = str(row.get("id") or "")
-        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-        vid = str(row.get("upload_video_id") or "")
-        try:
-            token = _yt_sw_token(str(row.get("channel") or ""))
-            st = _yt_sw_get(vid, token)
-            privacy = str(st.get("privacyStatus") or "")
-            if privacy == "public":
-                db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
-                     + _jsonb({"publish_hold": "missed"}) + " where id = " + lit(rid) + "::uuid")
-                log("WARN", f"게시 스위치 OFF — 이미 공개된 영상은 보류하지 못함 {vid}")
-                continue
-            if privacy != "private":
-                log("WARN", f"게시 스위치 OFF — 예약 공개 보류 건너뜀(비공개 아님: {privacy or '?'}) {vid}")
-                continue
-            if str(st.get("publishAt") or ""):
-                if any(k not in st for k in _YT_SW_KEEP):
-                    log("WARN", f"게시 스위치 OFF — 보류 건너뜀(상태 필드 누락) {vid}: {sorted(st.keys())}")
-                    continue
-                _yt_sw_set(vid, token, st)          # publishAt 빼고 private → 자동 공개 취소
-            upd = {"publish_hold": "held", "publish_hold_at": _now_kst_iso(),
-                   "publish_hold_prev_at": str(meta.get("publish_at") or ""), "publish_hold_video": vid}
-            db.q("update public.mp4_reviews set updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
-                 + _jsonb(upd) + " where id = " + lit(rid) + "::uuid")
-            done += 1
-            log("INFO", f"게시 스위치 OFF — 예약 공개 보류 {vid} (원래 예약 {meta.get('publish_at')})")
-        except Exception as error:  # noqa: BLE001 - 다음 tick 에 다시 시도
-            log("WARN", f"게시 스위치 OFF — 예약 공개 보류 실패 {vid}: {type(error).__name__}: {str(error)[:140]}")
-    return done
-
-
 def _resume_held_publish(db) -> int:
     """게시 스위치 'on' — 보류해 둔 영상(meta.publish_hold='held')에 예약 공개를 다시 건다.
 
@@ -851,20 +779,341 @@ def _resume_held_publish(db) -> int:
 
 
 def _sync_publish_hold(db) -> int:
-    """게시 스위치(post.switches.video) 상태에 맞춰 예약 공개를 보류하거나 다시 건다.
+    """1단계(CS)에서 게시 스위치를 껐을 때 보류된 예약 공개(meta.publish_hold='held') 행을 다시 건다.
 
-    · 'off'(명시적으로 끔) → 보류(_hold_due_publish)
-    · 'on'                → 보류분 재개(_resume_held_publish)
-    · 'unknown'(못 읽음)  → 아무것도 하지 않는다 — 새 업로드·SNS·고정댓글만 막고(fail-closed),
-                            이미 걸어 둔 예약 공개는 그대로 둔다(일시 장애로 예약 시각이 밀리지 않게).
+    2026-12-26 P2 — 스위치의 뜻이 '멈춤'에서 '수동↔자동' 전환으로 바뀌어 새 보류는 없다.
+    대표 승인·업로드된 영상의 예약 공개는 수동 모드(off)에서도 그대로 진행해야 하므로 'unknown'(못 읽음)만 빼고
+    매 tick 남은 보류 행을 재개한다(_resume_held_publish — 보류 행이 없으면 조회 1회로 끝).
     """
     from mw_settings import post_switch_state
+    if post_switch_state(db, "video") == "unknown":
+        return 0
+    return _resume_held_publish(db)
+
+
+# ---------------------------------------------------------------- ⑥ 영상 자동 승인 (2026-12-26 P2 — 스위치 ON=자동)
+AUTO_APPROVE_PER_TICK = 2          # 한 tick(≈20초) 자동 승인 상한 — _run_approved 업로드 상한(2건)과 같은 페이스
+AUTO_CHANNEL_DAILY_MAX = 2         # 채널당 하루 리밋(2026-12-25 실측 2편) — 오늘 업로드분 + 업로드 대기 승인분
+AUTO_DUP_DAYS = 30                 # 같은 링크·제목·슬롯의 승인·업로드 이력을 되짚는 기간
+AUTO_SHOP_CHANNELS = ("comma", "commafinds")   # + mw_publish.is_shop23(row) 인 등대·벡터 쇼핑 쇼츠도 쇼핑 행으로 본다
+AUTO_SHOP_MIN_IMAGES = 4           # 입고 기준(제휴용 사진 4장 일치) — 게이트는 mw_cabinet.PREFERRED_IMAGES 와 이 값 중 큰 쪽
+AUTO_SHOP_MIN_SPECS = 3            # 예비값 — 게이트는 mw_channel_config.SHORTS_COMMON_REQ['min_specs'] 를 그대로 읽는다
+AUTO_FRESH_HOURS = 24              # 후보 신선도 — 24시간 넘은 pending 은 자동 승인하지 않고 사유만 남긴다(대표 수동 몫)
+AUTO_TOPIC_OVERLAP = 0.6           # 같은 이슈(제목 다른 중복) — meta.topic 토큰 겹침 비율이 이 이상이면 중복
+AUTO_APPROVER = "자동 스위치"
+
+
+def _norm_title(text) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def _topic_tokens(text) -> set:
+    """주제 겹침 비교용 토큰 — 한글·영문·숫자 2자 이상(제목이 달라도 같은 이슈인지 보는 힌트)."""
+    stop = ("그리고", "하지만", "위해", "대한", "이번", "오늘", "내일", "어제", "관련", "기자")
+    return {tok for tok in re.findall(r"[가-힣A-Za-z0-9]{2,}", str(text or "").lower()) if tok not in stop}
+
+
+def _link_keys(row: dict) -> set:
+    """중복 비교용 링크 키 — 도메인 끝 2라벨 + 경로(쿼리·프래그먼트 제외 · 소문자). 빈 링크는 무시."""
+    import urllib.parse
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    cab = meta.get("cabinet") if isinstance(meta.get("cabinet"), dict) else {}
+    det = cab.get("detail") if isinstance(cab.get("detail"), dict) else {}
+    out = set()
+    for raw in (meta.get("link"), det.get("link"), row.get("link"), row.get("cab_link")):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        try:
+            u = urllib.parse.urlsplit(s if "://" in s else "https://" + s)
+        except ValueError:
+            continue
+        host = (u.hostname or "").strip(".").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        parts = host.split(".")
+        host = ".".join(parts[-2:]) if len(parts) >= 2 else host
+        path = (u.path or "").rstrip("/").lower()
+        if host:
+            out.add(host + path)
+    return out
+
+
+def _row_keys(row: dict) -> dict:
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    topic = meta.get("topic") or row.get("topic") or ""
+    return {"links": _link_keys(row),
+            "titles": {_norm_title(row.get("title"))} - {""},
+            "slots": {str(row.get("slot_key") or meta.get("slot_key") or "").strip()} - {""},
+            "topics": [_topic_tokens(topic)] if _topic_tokens(topic) else []}
+
+
+def _merge_keys(bag: dict, row: dict) -> None:
+    keys = _row_keys(row)
+    for name in ("links", "titles", "slots"):
+        bag[name] |= keys[name]
+    bag.setdefault("topics", []).extend(keys.get("topics") or [])
+
+
+def _auto_used(db, channel: str, day: str) -> dict:
+    """그 채널의 오늘 업로드 수 + 업로드 대기 승인 수 + 최근 30일 승인·업로드 중복 키."""
+    used = {"count": 0, "links": set(), "titles": set(), "slots": set(), "topics": []}
+    n_up = _rows(db, "select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from ("
+                      " select count(*)::int as n from public.mp4_reviews"
+                      " where channel = " + lit(channel) + " and upload_status = 'uploaded' and uploaded_at is not null"
+                      "   and (uploaded_at at time zone 'Asia/Seoul')::date = " + lit(day) + "::date) r")
+    n_wait = _rows(db, "select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from ("
+                        " select count(*)::int as n from public.mp4_reviews"
+                        " where channel = " + lit(channel) + " and status = 'approved' and upload_status = ''"
+                        "   and followup_state in ('', 'approved_ready', 'uploading')"
+                        "   and coalesce(meta->>'manual_check_required','') <> 'true'"
+                        "   and coalesce(reviewed_at, updated_at) > now() - interval '24 hours') r")
+    used["count"] = (int((n_up[0].get("n") if n_up else 0) or 0)
+                     + int((n_wait[0].get("n") if n_wait else 0) or 0))
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, coalesce(slot_key,'') as slot_key, coalesce(title,'') as title,
+             coalesce(meta->>'link','') as link, coalesce(meta->'cabinet'->'detail'->>'link','') as cab_link,
+             coalesce(meta->>'topic','') as topic
+      from public.mp4_reviews
+      where channel = """ + lit(channel) + """
+        and (upload_status = 'uploaded' or status = 'approved')
+        and created_at > now() - interval '""" + str(AUTO_DUP_DAYS) + """ days'
+      order by created_at desc limit 200) r
+    """)
+    for row in rows or []:
+        _merge_keys(used, row if isinstance(row, dict) else {})
+    return used
+
+
+def _auto_dup_reason(used: dict, taken: dict, row: dict) -> str:
+    """이미 승인·업로드된 다른 행과 겹치면 사유(짧은 한국어) · 없으면 ''."""
+    keys = _row_keys(row)
+    for bag in (used, taken):
+        if keys["slots"] & bag["slots"]:
+            return "중복 — 같은 슬롯에 이미 승인·업로드된 영상"
+        if keys["links"] & bag["links"]:
+            return "중복 — 같은 링크로 이미 승인·업로드된 영상"
+        if keys["titles"] & bag["titles"]:
+            return "중복 — 같은 제목으로 이미 승인·업로드된 영상"
+    for mine in keys.get("topics") or []:
+        for bag in (used, taken):
+            for other in bag.get("topics") or []:
+                if not other:
+                    continue
+                inter = len(mine & other)
+                if inter >= 2 and inter / min(len(mine), len(other)) >= AUTO_TOPIC_OVERLAP:
+                    return "중복 — 같은 이슈로 이미 승인·업로드된 영상(주제 겹침)"
+    return ""
+
+
+def _shop_link_ok(link: str) -> bool:
+    """쇼핑 채널 매핑(comma 쿠팡 · commafinds 알리) 밖의 쇼핑 행(shop23 등) 판매처 링크 —
+    쿠팡·알리 수익화 가능 링크(제휴 추적 링크 link.coupang.com·s.click.aliexpress.com/e/ 포함)만 통과.
+    판정할 수 없으면 False(fail-closed — 미달로 잡는다)."""
+    raw = str(link or "").strip()
+    if not raw:
+        return False
+    try:
+        from mw_upload import _link_host, _host_on
+        host = _link_host(raw)
+        if not host:
+            return False
+        try:
+            from mw_affiliate_link import is_affiliate_link
+            if is_affiliate_link(raw):
+                return True
+        except Exception:  # noqa: BLE001 - 제휴 링크 판정 모듈을 못 읽으면 호스트 규칙만 본다
+            pass
+        return _host_on(host, "coupang.com") or _host_on(host, "aliexpress.com") or _host_on(host, "aliexpress.us")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _auto_shop_gate(row: dict, day: str) -> list:
+    """쇼핑 6항목 재검증(저장된 스냅샷 기준 · notes/muse-inbound-verification-gate-20261225.md).
+    통과 → [] · 미달 → 실패 항목 이름 목록. 옵션 일치·화질(눈 검증)은 마크 1차 검수(QM ⑳) PASS 로 갈음한다."""
+    fails = []
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    cab = meta.get("cabinet") if isinstance(meta.get("cabinet"), dict) else {}
+    det = cab.get("detail") if isinstance(cab.get("detail"), dict) else {}
+    ch = str(row.get("channel") or "")
+    link = str(meta.get("link") or det.get("link") or "").strip()
+    try:
+        if ch in AUTO_SHOP_CHANNELS:
+            from mw_upload import monetizable_link_reason
+            why = monetizable_link_reason(ch, link)
+        else:  # shop23(등대·벡터 쇼핑) 등 채널 매핑 밖 쇼핑 행 — 쿠팡·알리 수익화 링크만(판정 불가면 미달)
+            why = "" if _shop_link_ok(link) else "수익화 링크 아님(쇼핑 채널 규칙 밖)"
+    except Exception:  # noqa: BLE001 - 가드 확인 실패면 통과시키지 않는다
+        why = "수익화 링크 확인 실패"
+    if why:
+        fails.append("판매처 링크")
+    try:  # 입고 기준 — 제휴용 사진 4장 일치(mw_cabinet.PREFERRED_IMAGES). 수동 입고보다 느슨하면 안 된다
+        from mw_cabinet import PREFERRED_IMAGES as _pref_imgs
+    except Exception:  # noqa: BLE001
+        _pref_imgs = AUTO_SHOP_MIN_IMAGES
+    _min_imgs = max(int(_pref_imgs), int(AUTO_SHOP_MIN_IMAGES))
+    imgs = det.get("images") if isinstance(det.get("images"), list) else []
+    if len([x for x in imgs if x]) < _min_imgs:
+        fails.append("실물 사진")
+    raw_price = cab.get("price")
+    if raw_price in (None, ""):
+        raw_price = det.get("price")
+    try:
+        if float(raw_price) <= 0:
+            fails.append("판매가")
+    except (TypeError, ValueError):
+        fails.append("판매가")
+    try:
+        from mw_upload import product_origin
+        origin = product_origin(row)
+    except Exception:  # noqa: BLE001
+        origin = ""
+    if not origin:
+        fails.append("원산지")
+    pinfo = det.get("product_info") if isinstance(det.get("product_info"), dict) else {}
+    raw_specs = pinfo.get("specs") if isinstance(pinfo.get("specs"), list) else []
+    mins = AUTO_SHOP_MIN_SPECS
+    specs = []
+    try:  # 제작 게이트와 같은 기준(SHORTS_COMMON_REQ['min_specs'] = 3) · 플레이스홀더·라벨성 문구 제외
+        from mw_channel_config import SHORTS_COMMON_REQ, SHORTS_PLACEHOLDER_MARKERS, SHORTS_SPEC_COPY_RE
+        mins = int(SHORTS_COMMON_REQ.get("min_specs") or mins)
+        for s in raw_specs:
+            x = str(s).strip()
+            if not x or any(m in x for m in SHORTS_PLACEHOLDER_MARKERS) or SHORTS_SPEC_COPY_RE.match(x):
+                continue
+            specs.append(x)
+    except Exception:  # noqa: BLE001 - 기준 상수를 못 읽으면 제작 기준 기본값(3개)으로 센다
+        specs = [str(s).strip() for s in raw_specs if str(s).strip()]
+    if len(specs) < mins:
+        fails.append("실측 스펙")
+    vu = str(det.get("valid_until") or "").strip()[:10]
+    try:
+        from datetime import date as _date
+        ok_vu = bool(vu) and _date.fromisoformat(vu) >= _date.fromisoformat(day)
+    except ValueError:
+        ok_vu = False
+    if not ok_vu:
+        fails.append("판매 기간")
+    return fails
+
+
+def _is_shop_row(row: dict) -> bool:
+    """쇼핑 쇼츠 행인가 — comma·commafinds 또는 등대·벡터 shop23 쇼핑 트랙(mw_publish.is_shop23).
+    판정을 못 하면 쇼핑 행으로 본다(게이트를 건너뛰는 쪽이 아니라 적용하는 쪽으로 안전)."""
+    try:
+        from mw_publish import is_shop23
+        return bool(is_shop23(row))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _mark_stale_auto_hold(db, now_iso: str) -> None:
+    """오래된 pending(24시간 초과)은 자동 승인하지 않고 사유만 남긴다 — 스위치를 켜는 순간 옛 backlog 가 한꺼번에 나가지 않게.
+    같은 사유면 다시 쓰지 않는다."""
+    reason = "오래된 대기(24시간 경과) — 대표 승인 몫"
+    db.q("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || "
+         + _jsonb({"auto_hold": {"at": now_iso, "reasons": ["오래된 대기"], "reason": reason}})
+         + " where status = 'pending' and mark_overall = 'pass' and upload_status = ''"
+         + " and created_at <= now() - interval '" + str(AUTO_FRESH_HOURS) + " hours'"
+         + " and coalesce(meta->>'manual_check_required','') <> 'true'"
+         + " and (reviewed_at is null or coalesce(reviewed_by,'') in ('', '" + AUTO_APPROVER + "'))"
+         + " and coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason))
+
+
+def _mark_auto_hold(db, rid: str, fails: list, now_iso: str) -> None:
+    """자동 승인 보류 사유를 meta.auto_hold 에 남긴다 — 같은 사유면 다시 쓰지 않는다(20초 tick 쓰기 최소화)."""
+    reason = " · ".join(str(x) for x in fails)[:200]
+    db.q("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || "
+         + _jsonb({"auto_hold": {"at": now_iso, "reasons": [str(x) for x in fails][:10], "reason": reason}})
+         + " where id = " + lit(rid) + "::uuid and status = 'pending'"
+         + " and coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason))
+
+
+def _revert_auto_approved(db, now_iso: str = "") -> int:
+    """자동 게시 스위치를 다시 껐을 때(off · 수동) — 자동 승인으로 approved 가 됐지만 아직 업로드 전인 행을
+    pending 으로 되돌린다(대표 재결재 대기). 업로드 중(uploading)·업로드 끝난 행은 건드리지 않는다."""
+    res = db.q("update public.mp4_reviews set status = 'pending', followup_state = '', reviewed_by = '', "
+               "reviewed_at = null, comment = '', updated_at = now(), meta = coalesce(meta, '{}'::jsonb) || "
+               + _jsonb({"auto_approved": False, "auto_reverted_at": now_iso or _now_kst_iso()})
+               + " where status = 'approved' and upload_status = '' "
+               "and coalesce(meta->>'auto_approved','') = 'true' "
+               "and followup_state in ('', 'approved_ready') returning id::text as id")
+    n = len(res) if isinstance(res, list) else 0
+    if n:
+        log("INFO", f"P2 자동 승인 되돌림 {n}건 — 스위치 수동(off) 복귀 · 대표 재결재 대기")
+    return n
+
+
+def _auto_approve_pending(db) -> int:
+    """영상 자동 게시 스위치 ON(자동)일 때만: 24시간 안에 들어온 검수 PASS + 중복 없음(슬롯·링크·제목·주제) +
+    (쇼핑) 6항목 재검증 PASS + 채널당 하루 리밋(2편) 이내 인 pending 을 대표 승인 없이 approved 로 올린다
+    (뒤따르는 _run_approved 가 업로드·공개·홍보). 24시간 넘은 pending 은 자동 승인하지 않고 auto_hold 사유만 남긴다.
+
+    OFF(수동) → 자동 승인 중이던 미업로드 행을 pending 으로 되돌리고 0.
+    unknown(못 읽음) → 아무것도 안 한다(자동 승인 0 · 되돌림 0). 미달 후보는 pending 그대로 + meta.auto_hold 사유."""
+    from mw_settings import post_switch_state
+    from datetime import datetime
+    from mw_core import KST
+    now = datetime.now(KST)
+    now_iso = now.isoformat(timespec="seconds")
     st = post_switch_state(db, "video")
     if st == "off":
-        return _hold_due_publish(db)
-    if st == "on":
-        return _resume_held_publish(db)
-    return 0
+        return _revert_auto_approved(db, now_iso)
+    if st != "on":
+        return 0
+    day = now.date().isoformat()
+    rows = _rows(db, """
+    select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
+      select id::text as id, channel, title, coalesce(slot_key,'') as slot_key, coalesce(meta,'{}'::jsonb) as meta
+      from public.mp4_reviews
+      where status = 'pending' and mark_overall = 'pass' and upload_status = ''
+        and coalesce(meta->>'manual_check_required','') <> 'true'
+        and (reviewed_at is null or coalesce(reviewed_by,'') in ('', '""" + AUTO_APPROVER + """'))
+        and created_at > now() - interval '""" + str(AUTO_FRESH_HOURS) + """ hours'
+      order by created_at asc limit 20) r
+    """)
+    try:
+        _mark_stale_auto_hold(db, now_iso)
+    except Exception as error:  # noqa: BLE001 - 사유 기록 실패가 자동 승인을 막지 않는다
+        log("WARN", f"P2 자동 승인 오래된 대기 기록 실패: {str(error)[:120]}")
+    done = 0
+    used_by_ch = {}
+    taken_by_ch = {}
+    for row in rows or []:
+        if done >= AUTO_APPROVE_PER_TICK:
+            break
+        ch = str(row.get("channel") or "")
+        if ch not in used_by_ch:
+            used_by_ch[ch] = _auto_used(db, ch, day)
+            taken_by_ch[ch] = {"n": 0, "links": set(), "titles": set(), "slots": set(), "topics": []}
+        used = used_by_ch[ch]
+        taken = taken_by_ch[ch]
+        fails = []
+        if used["count"] + taken["n"] >= AUTO_CHANNEL_DAILY_MAX:
+            fails.append("일일 리밋(2편)")
+        dup = _auto_dup_reason(used, taken, row)
+        if dup:
+            fails.append(dup)
+        if ch in AUTO_SHOP_CHANNELS or _is_shop_row(row):
+            fails += _auto_shop_gate(row, day)
+        if fails:
+            _mark_auto_hold(db, str(row.get("id") or ""), fails, now_iso)
+            continue
+        rid = str(row.get("id") or "")
+        claimed = db.q("update public.mp4_reviews set status = 'approved', reviewed_by = "
+                       + lit(AUTO_APPROVER) + ", reviewed_at = now(), updated_at = now(), followup_state = '', "
+                       "comment = '자동 승인 — 검수 PASS·게이트 통과', meta = coalesce(meta, '{}'::jsonb) || "
+                       + _jsonb({"auto_approved": True, "auto_approved_at": now_iso, "auto_hold": None})
+                       + " where id = " + lit(rid) + "::uuid and status = 'pending' and mark_overall = 'pass' "
+                       "and upload_status = '' returning id::text as id")
+        if isinstance(claimed, list) and claimed and str((claimed[0] or {}).get("id") or "") == rid:
+            done += 1
+            taken["n"] += 1
+            _merge_keys(taken, row)
+            log("INFO", f"P2 자동 승인 {rid[:8]} — {ch} · {str(row.get('title') or '')[:40]}")
+    return done
 
 
 def tick_followup(db) -> dict:
@@ -890,12 +1139,17 @@ def tick_followup(db) -> dict:
         _recover_stale_uploads(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(승인 업로드 회수) 오류: {str(error)[:160]}")
+    auto_app = 0
+    try:  # 2026-12-26 P2 — 영상 자동 게시 스위치 ON(자동): 검수 PASS·게이트 통과 pending 자동 승인(수동이면 자동 승인분 되돌림)
+        auto_app = _auto_approve_pending(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(자동 승인) 오류: {str(error)[:160]}")
     try:
         app = _run_approved(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(approved) 오류: {str(error)[:160]}")
     publish_held = 0
-    try:  # 2026-12-26 CS — 게시 스위치(post.switches.video): off→보류 · on→재개 · unknown→그대로
+    try:  # 2026-12-26 P2 — 1단계에서 보류된 예약 공개(publish_hold=held) 행 재개(보류 행이 없으면 0)
         publish_held = _sync_publish_hold(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(게시 스위치 예약 공개) 오류: {str(error)[:160]}")
@@ -904,11 +1158,9 @@ def tick_followup(db) -> dict:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(discarded) 오류: {str(error)[:160]}")
     pinned_due = 0
-    try:  # 2026-12-19: 고정댓글은 게시 시각(publish_at 또는 업로드)+1분에 홍보팀 카피 작성·등록
+    try:  # 2026-12-19: 고정댓글은 게시 시각(publish_at 또는 업로드)+1분에 홍보팀 카피 작성·등록 — 2026-12-26 P2: 승인된 영상이면 스위치와 무관하게 단다
         from mw_upload import post_due_pinned_comments
-        from mw_settings import post_switch
-        if post_switch(db, "video"):   # 2026-12-26 CS — 영상 게시 스위치 ON 일 때만(못 읽음 = 막힘 · fail-closed)
-            pinned_due = post_due_pinned_comments(db)
+        pinned_due = post_due_pinned_comments(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(고정댓글 예약) 오류: {str(error)[:160]}")
-    return {"revisions": rev, "approved": app, "discarded": dis, "pinned_comments": pinned_due, "publish_hold": publish_held}
+    return {"revisions": rev, "approved": app, "auto_approved": auto_app, "discarded": dis, "pinned_comments": pinned_due, "publish_hold": publish_held}
