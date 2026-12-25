@@ -71,10 +71,10 @@ check("b1 footer_channel 2종",
       and C.comma_format("commafinds").get("footer_channel") == "쉼표 직구템 · 중국 직구 살림템",
       f"{C.comma_format('comma').get('footer_channel')} / {C.comma_format('commafinds').get('footer_channel')}")
 check("b1 cta 2종 (제휴/사입)",
-      (_cf.get("cta_affiliate") or {}).get("chip") == "프로필 링크 life.market"
+      (_cf.get("cta_affiliate") or {}).get("chip") == "프로필 링크 허브"
       and (_cf.get("cta_resale") or {}).get("chip") == "구매 링크는 고정댓글"
       and (_cf.get("cta_affiliate") or {}).get("label") == "프로필 링크"
-      and (_cf.get("cta_affiliate") or {}).get("sub") == "life.market"
+      and (_cf.get("cta_affiliate") or {}).get("sub") == "허브"
       and (_cf.get("cta_resale") or {}).get("label") == "구매 링크"
       and (_cf.get("cta_resale") or {}).get("sub") == "고정댓글",
       str(_cf.get("cta_affiliate")) + " | " + str(_cf.get("cta_resale")))
@@ -140,8 +140,8 @@ check("b2 comma_is_resale 판별",
       and P.comma_is_resale({}, conf) is False)
 check("b2 comma_cta 2종",
       P.comma_cta({"cabinet_page_id": "p"}, conf)["chip"] == "구매 링크는 고정댓글"
-      and P.comma_cta({"cabinet_page_id": "p"}, conf_f)["chip"] == "프로필 링크 life.market"
-      and P.comma_cta({}, conf)["chip"] == "프로필 링크 life.market")
+      and P.comma_cta({"cabinet_page_id": "p"}, conf_f)["chip"] == "프로필 링크 허브"
+      and P.comma_cta({}, conf)["chip"] == "프로필 링크 허브")
 check("b2 comma_footer 판매처 5종",
       P.comma_footer({"link": "https://www.domeggook.com/6576597", "run_date": "2026-12-23"}, conf)["source"] == "정보: 도매꾹 상품 페이지 [2026.12.23 확인]"
       and P.comma_footer({"link": "https://www.coupang.com/x", "run_date": "2026-12-23"}, conf)["source"].startswith("정보: 쿠팡 ")
@@ -175,8 +175,8 @@ check("b2 비쉼표에서 표시 필드 미보존", "badge" not in _vec["scenes"
 # ====================================================================== B3 compose_script 쉼표 프롬프트·폴백
 _rules = P.comma_script_rules_text({"topic": "무선 청소기 2개", "price": 19900, "link": "https://www.coupang.com/x"}, conf)
 check("b3 comma_script_rules_text 토큰",
-      all(x in _rules for x in ("4구간", "딱 하나", "구독과 좋아요", "프로필 링크 life.market", "~아꼈어요", "원가(도매가)", "9자", "deal")),
-      str([x for x in ("4구간", "딱 하나", "구독과 좋아요", "프로필 링크 life.market", "~아꼈어요", "원가(도매가)", "9자", "deal") if x not in _rules]))
+      all(x in _rules for x in ("4구간", "딱 하나", "구독과 좋아요", "프로필 링크 허브", "~아꼈어요", "원가(도매가)", "9자", "deal")),
+      str([x for x in ("4구간", "딱 하나", "구독과 좋아요", "프로필 링크 허브", "~아꼈어요", "원가(도매가)", "9자", "deal") if x not in _rules]))
 _rules_resale = P.comma_script_rules_text({"topic": "고무패킹 2개", "price": 19900, "cabinet_page_id": "p"}, conf)
 check("b3 CTA 칩 문구 사입용 분기", "구매 링크는 고정댓글" in _rules_resale)
 _fjob = {"topic": "무선 청소기 2개", "price": 19900, "link": "https://www.coupang.com/x",
@@ -251,7 +251,7 @@ if _font:
         Image.new("RGB", (1080, 1920), (180, 184, 190)).save(str(_p))
         _fr = L.comma_frame(str(_p), 2, {"text": "딱 하나 아쉬움\n젖은 옷은 금지", "tts": "", "head": "젖은 옷 금지", "sub": "통풍 없음"},
                             {"source": "정보: 쿠팡 상품 페이지 [2026.12.23 확인]", "channel": "쉼표의자리 · 원룸 살림꿀템"},
-                            {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"}, _font)
+                            {"label": "프로필 링크", "sub": "허브", "chip": "프로필 링크 허브"}, _font)
         _fp = Path(_td) / "frame.png"
         _fr.save(str(_fp), "PNG")
         check("b6 comma_frame 1080×1920 PNG", _fr.size == (1080, 1920) and _fr.mode == "RGB" and _fp.stat().st_size > 4000)
@@ -273,7 +273,7 @@ with tempfile.TemporaryDirectory() as _td:
     _js = {"title": "t", "voice": "ko-KR-SunHiNeural", "rate": "+12%", "style": "comma", "pitch": "+3Hz",
            "pad": 0.16, "tail": 0.30, "motion_zoom": 1.045,
            "footer": {"source": "s", "channel": "c"},
-           "cta": {"label": "프로필 링크", "sub": "life.market", "chip": "프로필 링크 life.market"},
+           "cta": {"label": "프로필 링크", "sub": "허브", "chip": "프로필 링크 허브"},
            "scenes": [{"text": "2개 12,370원\n옷장 위 정리 끝", "tts": "t1", "image": str(_im), "badge": "옷장 정리", "sub": "4단", "head": "이불 더미 끝", "deal": "13,530원 절약 (52%)"},
                       {"text": "a\nb", "tts": "t2", "image": str(_im)},
                       {"text": "c\nd", "tts": "t3", "image": str(_im)},
@@ -286,7 +286,7 @@ with tempfile.TemporaryDirectory() as _td:
     check("b7 load_project comma 로드",
           _pr.style == "comma" and _pr.pitch == "+3Hz" and _pr.pad == 0.16 and _pr.tail == 0.30
           and _pr.motion_zoom == 1.045 and (_pr.footer or {}).get("source") == "s"
-          and (_pr.cta or {}).get("chip") == "프로필 링크 life.market"
+          and (_pr.cta or {}).get("chip") == "프로필 링크 허브"
           and _pr.scenes[0].badge == "옷장 정리" and _pr.scenes[0].head == "이불 더미 끝" and _pr.scenes[0].deal == "13,530원 절약 (52%)")
     for _i, _sc in enumerate(_pr.scenes):
         _sc.start = _i * 4.0
@@ -331,8 +331,9 @@ check("회귀 vector QM ⑩·⑪ 그대로", "item10_framing" in _vt and "item11
 
 # ====================================================================== B13~B15 사입 문구·분기
 check("b13 resale 문구 2키", "resale_tail" in C.KO_PINNED and "resale_note" in C.KO_UPLOAD
-      and "인포크" not in C.KO_PINNED["resale_tail"] and "인포크" not in C.KO_UPLOAD["resale_note"]
-      and C.KO_UPLOAD["shopping_note"] == "상품 링크는 프로필(인포크 life.market)에 있어요.")
+      and "인포크" not in C.KO_PINNED["resale_tail"] and "life.market" not in C.KO_PINNED["resale_tail"] and "허브" not in C.KO_PINNED["resale_tail"]
+      and "인포크" not in C.KO_UPLOAD["resale_note"] and "life.market" not in C.KO_UPLOAD["resale_note"] and "허브" not in C.KO_UPLOAD["resale_note"]
+      and C.KO_UPLOAD["shopping_note"] == "상품 링크는 프로필(허브)에 있어요.")
 _row_resale = {"channel": "comma", "title": "현관문 고무패킹 6.3M 2개", "meta": {"cabinet": {"price": 19900}, "link": "https://www.domeggook.com/6576597"}}
 _row_aff = {"channel": "comma", "title": "이불 정리함 2개", "meta": {"link": "https://www.coupang.com/x"}}
 _row_jikgu = {"channel": "commafinds", "title": "직구 텀블러", "meta": {"cabinet": {"price": 9900}, "link": "https://s.click.aliexpress.com/x"}}
@@ -340,15 +341,16 @@ check("b14 is_resale_row 판별",
       U.is_resale_row(_row_resale) is True and U.is_resale_row(_row_aff) is False and U.is_resale_row(_row_jikgu) is False)
 _pin_resale = U.build_pinned_comment(_row_resale)
 check("b14 사입 고정댓글(resale_tail)",
-      "판매처" in _pin_resale and "인포크" not in _pin_resale and "쿠팡 파트너스" not in _pin_resale
+      "판매처" in _pin_resale and "인포크" not in _pin_resale and "life.market" not in _pin_resale and "허브" not in _pin_resale and "쿠팡 파트너스" not in _pin_resale
       and "https://www.domeggook.com/6576597" in _pin_resale, _pin_resale[:160])
 check("b14 제휴 고정댓글(shopping_tail) 유지",
-      "인포크" in U.build_pinned_comment(_row_aff) and "인포크" in U.build_pinned_comment(_row_jikgu))
+      "허브" in U.build_pinned_comment(_row_aff) and "허브" in U.build_pinned_comment(_row_jikgu))
 _desc_resale = U.build_upload_payload(_row_resale)["snippet"]["description"]
 _desc_aff = U.build_upload_payload(_row_aff)["snippet"]["description"]
 check("b14 설명란 사입/제휴 분기",
-      "구매 정보는 고정댓글의 판매처 링크에서 확인할 수 있어요." in _desc_resale and "인포크" not in _desc_resale
-      and "인포크" in _desc_aff)
+      "구매 정보는 고정댓글의 판매처 링크에서 확인할 수 있어요." in _desc_resale
+      and "인포크" not in _desc_resale and "life.market" not in _desc_resale and "허브" not in _desc_resale
+      and "허브" in _desc_aff and "인포크" not in _desc_aff and "life.market" not in _desc_aff)
 check("b15 pinned_channel_kind resale 분기",
       S.pinned_channel_kind("comma", resale=True) == "resale" and S.pinned_channel_kind("comma") == "shopping"
       and S.pinned_channel_kind("vector", shop23=True) == "shop23" and S.pinned_channel_kind("commafinds", resale=True) == "resale")
