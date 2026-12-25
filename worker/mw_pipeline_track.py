@@ -9,7 +9,7 @@
            pinned_comment(고정댓글) · hub_register(자체 허브 등록) · inpock(인포크) · sns(SNS 게시)
 - 기록 방식: reconcile(db) 이 mp4_reviews.meta · commerce_products · channel_counts(인포크 일일 집계) · sns_logs 라는
   '실제 결과 행'을 다시 읽어 O/X 를 만든다(서버가 스스로 보고한 값이 아니라 실측 증거).
-- 실행: mw_routines.tick 이 180초에 한 번 tick(db) 을 부른다(느린 조회 1쌍 · 실패는 WARN 만 — 본 루틴을 막지 않는다).
+- 실행: mw_routines.tick 이 180초에 한 번 tick(db) 을 부른다(틱당 3~4쿼리: 실측 읽기 1 + 일괄 upsert 1 + 노션 대상 1 + 변경분 있으면 표시 1 · 새 행 동기화는 만든 직후 표시 1쿼리씩 · 실패는 WARN 만 — 본 루틴을 막지 않는다).
 
 연결: worker/mw_routines.py (tick) · worker/mw_hub_register.py (자체 허브 등록) · sql/2026-12-25_0730_pipeline_tracking.sql
 """
@@ -41,7 +41,7 @@ STAGE_LABEL = dict(STAGES)
 HUB_BASE = "https://fishboy917.github.io/lab-studio-messenger/hub.html"
 INPOCK_PAGE = "https://link.inpock.co.kr/life.market"
 NOTION_ENV = "NOTION_TRACKING_DB_ID"
-TICK_INTERVAL_S = 180
+TICK_INTERVAL_S = 180      # 2026-12-25 PTR: 180초 유지 — 정상 틱 3~4쿼리(1~1.3쿼리/분 · 한도 120요청/분의 약 1%) · 새 행 백로그 틱 최대 29쿼리 · 다시 429 가 보이면 600 으로 올린다
 SYNC_LIMIT = 25            # 1회 동기화 행 수 — 변경분만 다루므로 초기 적체(≈420행)도 몇 번의 tick 이면 따라잡는다
 TRACK_PREFIX = {"comma": "https://link.coupang.com/", "commafinds": "https://s.click.aliexpress.com/"}   # 채널-몰 짝
 _LAST_TICK = {"at": 0.0}
@@ -58,6 +58,20 @@ def _rows(db, sql: str) -> list:
                 value = []
         return value or []
     return []
+
+
+def _obj(db, sql: str) -> dict:
+    """1행 1열 JSON 객체 조회 — select <json> as rows → dict(없으면 {}). 2026-12-25 PTR: 실측 4종 1쿼리 읽기용."""
+    data = db.q(sql)
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        value = data[0].get("rows")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = {}
+        return value if isinstance(value, dict) else {}
+    return {}
 
 
 def _jsonb(value) -> str:
@@ -233,28 +247,71 @@ def stage_records(row: dict, hub_map: dict | None = None, inpock_keys: set | Non
     return out
 
 
-def record_stage(db, review_id: str, stage: str, ok: bool, *, channel: str = "", title: str = "", video_id: str = "",
-                 video_url: str = "", platform: str = "", evidence_url: str = "", evidence_id: str = "",
-                 evidence_at: str = "", detail: dict | None = None) -> bool:
-    """pipeline_tracking 1행 upsert — (mp4_review_id, stage, platform) 키. 실패는 WARN 만(본 작업을 막지 않는다)."""
-    rid = str(review_id or "").strip()
-    if not rid or stage not in STAGE_LABEL:
-        return False
-    ev_at = _iso_norm(evidence_at)
+def _ts_or_none(value) -> str | None:
+    """timestamptz 로 읽을 수 있는 시각 문자열만 남긴다 — 잘못된 시각 1건이 일괄 upsert 1쿼리 전체를 실패시키지 않게."""
+    s = _iso_norm(value)
+    if not s:
+        return None
+    try:
+        datetime.fromisoformat(s)
+        return s
+    except ValueError:
+        return None
+
+
+UPSERT_COLUMNS = (
+    "mp4_review_id text, channel text, title text, video_id text, video_url text, stage text, platform text, "
+    "ok boolean, evidence_url text, evidence_id text, evidence_at timestamptz, detail jsonb"
+)
+
+
+def _stage_row(rid: str, row: dict, rec: dict) -> dict:
+    """stage_records 기록 1건 + mp4_reviews 행 → pipeline_tracking 1행(dict · jsonb_to_recordset 입력)."""
+    return {
+        "mp4_review_id": str(rid or "").strip(),
+        "channel": str(row.get("channel") or ""),
+        "title": str(row.get("title") or "")[:200],
+        "video_id": str(row.get("upload_video_id") or ""),
+        "video_url": str(row.get("upload_url") or "")[:500],
+        "stage": str(rec.get("stage") or ""),
+        "platform": str(rec.get("platform") or ""),
+        "ok": bool(rec.get("ok")),
+        "evidence_url": str(rec.get("evidence_url") or "")[:500],
+        "evidence_id": str(rec.get("evidence_id") or "")[:200],
+        "evidence_at": _ts_or_none(rec.get("evidence_at") or ""),
+        "detail": rec.get("detail") if isinstance(rec.get("detail"), dict) else {},
+    }
+
+
+def _upsert_records(db, records: list) -> int:
+    """pipeline_tracking 일괄 upsert — 기록 N건을 jsonb_to_recordset 1쿼리로.
+    2026-12-25 PTR v1.0(HTTP 429 긴급 소패치): 건당 1쿼리 upsert(140건 = 140요청 → Supabase Management API
+    120요청/분 초과)를 1쿼리로 모은다. (mp4_review_id, stage, platform) 이 겹치면 값이 실제로 바뀐 행만 갱신한다
+    (값이 같으면 updated_at 유지). 돌려주는 값 = 실제로 insert·update 된 행 수(값이 그대로면 0).
+    같은 키가 두 번 오면 마지막 것만 남긴다(예전에는 두 번째 upsert 가 첫 행을 덮어쓴 것과 같다)."""
+    by_key = {}
+    for r in (records or []):
+        if not isinstance(r, dict):
+            continue
+        rid = str(r.get("mp4_review_id") or "").strip()
+        stage = str(r.get("stage") or "")
+        if not rid or stage not in STAGE_LABEL:
+            continue
+        by_key[(rid, stage, str(r.get("platform") or ""))] = r
+    if not by_key:
+        return 0
     sql = (
         "insert into public.pipeline_tracking (mp4_review_id, channel, title, video_id, video_url, stage, platform, ok, "
-        "evidence_url, evidence_id, evidence_at, detail) values ("
-        + lit(rid) + "::uuid, " + lit(str(channel or "")) + ", " + lit(str(title or "")[:200]) + ", "
-        + lit(str(video_id or "")) + ", " + lit(str(video_url or "")[:500]) + ", " + lit(stage) + ", "
-        + lit(str(platform or "")) + ", " + ("true" if ok else "false") + ", " + lit(str(evidence_url or "")[:500]) + ", "
-        + lit(str(evidence_id or "")[:200]) + ", " + ((lit(ev_at) + "::timestamptz") if ev_at else "null") + ", "
-        + _jsonb(detail or {}) + ") "
+        "evidence_url, evidence_id, evidence_at, detail) "
+        "select x.mp4_review_id::uuid, x.channel, x.title, x.video_id, x.video_url, x.stage, x.platform, x.ok, "
+        "x.evidence_url, x.evidence_id, x.evidence_at, coalesce(x.detail, '{}'::jsonb) "
+        f"from jsonb_to_recordset({_jsonb(list(by_key.values()))}) as x({UPSERT_COLUMNS}) "
         "on conflict (mp4_review_id, stage, platform) do update set channel = excluded.channel, title = excluded.title, "
         "video_id = excluded.video_id, video_url = excluded.video_url, ok = excluded.ok, "
         "evidence_url = excluded.evidence_url, evidence_id = excluded.evidence_id, evidence_at = excluded.evidence_at, "
         "detail = excluded.detail, updated_at = now() "
         # 2026-12-25 SHP v1.1(뮤즈 TASK-189 필수 보완 1): 값이 실제로 바뀐 행만 갱신한다 —
-        # 180초마다 전 행을 덮어써 updated_at 을 밀면 '노션에 반영할 변경'을 가려낼 수 없다.
+        # 매 tick 전 행을 덮어써 updated_at 을 밀면 '노션에 반영할 변경'을 가려낼 수 없다.
         "where public.pipeline_tracking.ok is distinct from excluded.ok "
         "or public.pipeline_tracking.channel is distinct from excluded.channel "
         "or public.pipeline_tracking.title is distinct from excluded.title "
@@ -266,57 +323,77 @@ def record_stage(db, review_id: str, stage: str, ok: bool, *, channel: str = "",
         "or public.pipeline_tracking.detail is distinct from excluded.detail "
         "returning id::text as id"
     )
+    return len(db.q(sql) or [])
+
+
+def record_stage(db, review_id: str, stage: str, ok: bool, *, channel: str = "", title: str = "", video_id: str = "",
+                 video_url: str = "", platform: str = "", evidence_url: str = "", evidence_id: str = "",
+                 evidence_at: str = "", detail: dict | None = None) -> bool:
+    """pipeline_tracking 1행 upsert — (mp4_review_id, stage, platform) 키. _upsert_records 1건 호출(같은 일괄 SQL).
+    실패는 WARN 만(본 작업을 막지 않는다). 값이 그대로면 False."""
+    rid = str(review_id or "").strip()
+    if not rid or stage not in STAGE_LABEL:
+        return False
+    rec = {"mp4_review_id": rid, "channel": str(channel or ""), "title": str(title or "")[:200],
+           "video_id": str(video_id or ""), "video_url": str(video_url or "")[:500], "stage": stage,
+           "platform": str(platform or ""), "ok": bool(ok), "evidence_url": str(evidence_url or "")[:500],
+           "evidence_id": str(evidence_id or "")[:200], "evidence_at": _ts_or_none(evidence_at),
+           "detail": detail if isinstance(detail, dict) else {}}
     try:
-        return bool(db.q(sql))
+        return _upsert_records(db, [rec]) > 0
     except Exception as error:  # noqa: BLE001
         log("WARN", f"완료 기록 저장 실패 {stage} {rid[:8]}: {type(error).__name__}: {str(error)[:140]}")
         return False
 
 
 def reconcile(db, days: int = 14, limit: int = 60, now=None) -> dict:
-    """최근 쇼핑 2채널 mp4_reviews + 실측 결과 행(commerce_products·channel_counts·sns_logs) → pipeline_tracking upsert."""
-    rows = _rows(db, "select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from ("
-                     " select id::text as id, channel, title, coalesce(upload_status,'') as upload_status, "
-                     "  coalesce(upload_video_id,'') as upload_video_id, coalesce(upload_url,'') as upload_url, "
-                     "  uploaded_at::text as uploaded_at, coalesce(meta,'{}'::jsonb) as meta "
-                     " from public.mp4_reviews where channel in ('comma','commafinds') "
-                     f" and created_at > now() - interval '{int(days)} days' order by created_at desc limit {int(limit)}) r")
-    hub_map = {}
-    for p in _rows(db, "select coalesce(json_agg(row_to_json(p)), '[]'::json) as rows from ("
-                       " select slug, channel, active, updated_at::text as updated_at from public.commerce_products "
-                       " where channel in ('comma','commafinds')) p"):
-        hub_map[str(p.get("slug") or "")] = p
+    """최근 쇼핑 2채널 mp4_reviews + 실측 결과 행(commerce_products·channel_counts·sns_logs) → pipeline_tracking 일괄 upsert.
+    2026-12-25 PTR v1.0(HTTP 429 긴급 소패치): 실측 자료 4종을 1쿼리로 읽고(읽기 1 — json_build_object 1행) →
+    기록 전부를 jsonb_to_recordset 일괄 upsert 1쿼리로 저장한다(쓰기 1) = reconcile 2쿼리.
+    (기존: 읽기 4 + 건당 upsert 140 = 144쿼리 → 98.6% 감소 · 값이 그대로인 행은 WHERE 가드가 건너뛴다.)
+    반환: rows = 읽은 mp4_reviews 행 수 · records = 실제로 insert·update 된 행 수(기존과 같은 뜻) · attempted = 시도한 기록 수."""
+    ev = _obj(db, "select json_build_object("
+                  " 'reviews', coalesce((select json_agg(row_to_json(r)) from ("
+                  "  select id::text as id, channel, title, coalesce(upload_status,'') as upload_status, "
+                  "   coalesce(upload_video_id,'') as upload_video_id, coalesce(upload_url,'') as upload_url, "
+                  "   uploaded_at::text as uploaded_at, coalesce(meta,'{}'::jsonb) as meta "
+                  "  from public.mp4_reviews where channel in ('comma','commafinds') "
+                  f"  and created_at > now() - interval '{int(days)} days' order by created_at desc limit {int(limit)}) r), '[]'::json), "
+                  " 'hubs', coalesce((select json_agg(row_to_json(p)) from ("
+                  "  select slug, channel, active, updated_at::text as updated_at from public.commerce_products "
+                  "  where channel in ('comma','commafinds')) p), '[]'::json), "
+                  " 'inpock', coalesce((select json_agg(row_to_json(c)) from ("
+                  "  select detail, updated_at::text as updated_at from public.channel_counts "
+                  "  where platform in ('coupang','aliexpress') and metric = 'products') c), '[]'::json), "
+                  " 'sns', coalesce((select json_agg(row_to_json(s)) from ("
+                  "  select id::text as id, platform, status, topic, posted_url, created_at::text as created_at, "
+                  "   coalesce(evidence,'{}'::jsonb) as evidence from public.sns_logs "
+                  f"  where created_at > now() - interval '{int(days)} days' order by created_at desc limit 300) s), '[]'::json)"
+                  ") as rows")
+    rows = ev.get("reviews") or []
+    hub_map = {str(p.get("slug") or ""): p for p in (ev.get("hubs") or []) if isinstance(p, dict)}
     inpock_keys, inpock_at = set(), ""
-    for c in _rows(db, "select coalesce(json_agg(row_to_json(c)), '[]'::json) as rows from ("
-                       " select detail, updated_at::text as updated_at from public.channel_counts "
-                       " where platform in ('coupang','aliexpress') and metric = 'products') c"):
+    for c in (ev.get("inpock") or []):
         d = _ev_dict(c.get("detail"))
         for k in ("coupang_links", "aliexpress_links"):
             for x in (d.get(k) or []):
                 inpock_keys.add(str(x).strip())
         inpock_at = inpock_at or _iso_norm(c.get("updated_at") or "")
     sns_map = {}
-    for s in _rows(db, "select coalesce(json_agg(row_to_json(s)), '[]'::json) as rows from ("
-                       " select id::text as id, platform, status, topic, posted_url, created_at::text as created_at, "
-                       "  coalesce(evidence,'{}'::jsonb) as evidence from public.sns_logs "
-                       f" where created_at > now() - interval '{int(days)} days' order by created_at desc limit 300) s"):
-        ev = _ev_dict(s.get("evidence"))
-        for key in (str(ev.get("video_id") or ""), str(ev.get("mp4_review_id") or "")):
+    for s in (ev.get("sns") or []):
+        evd = _ev_dict(s.get("evidence"))
+        for key in (str(evd.get("video_id") or ""), str(evd.get("mp4_review_id") or "")):
             if key:
                 sns_map.setdefault(key, []).append(s)
-    n = 0
+    records = []
     for row in rows:
         vid = str(row.get("upload_video_id") or "")
         rid = str(row.get("id") or "")
         sns_rows = (sns_map.get(vid) or []) + [x for x in (sns_map.get(rid) or []) if x not in (sns_map.get(vid) or [])]
         for rec in stage_records(row, hub_map, inpock_keys, inpock_at, sns_rows, now=now):
-            if record_stage(db, rid, rec["stage"], bool(rec["ok"]), channel=row.get("channel") or "",
-                            title=row.get("title") or "", video_id=vid, video_url=row.get("upload_url") or "",
-                            platform=rec.get("platform") or "", evidence_url=rec.get("evidence_url") or "",
-                            evidence_id=rec.get("evidence_id") or "", evidence_at=rec.get("evidence_at") or "",
-                            detail=rec.get("detail") or {}):
-                n += 1
-    return {"rows": len(rows), "records": n}
+            records.append(_stage_row(rid, row, rec))
+    changed = _upsert_records(db, records)
+    return {"rows": len(rows), "records": changed, "attempted": len(records)}
 
 
 def _notion_props(rec: dict, ch_label: str, stage_label: str, ok: bool) -> dict:
@@ -347,12 +424,39 @@ def _notion_props(rec: dict, ch_label: str, stage_label: str, ok: bool) -> dict:
     return props
 
 
+def _mark_synced(db, marks: list) -> int:
+    """노션 동기화가 성공한 행의 notion_page_id(새로 만든 행만)·notion_synced_at 을 1쿼리로 기록.
+    2026-12-25 PTR v1.0: 건당 update(최대 25쿼리) → jsonb_to_recordset 일괄 update 1쿼리.
+    2026-12-25 PTR v1.1(뮤즈 TASK-202 필수 보완 1): 새 행은 sync_notion 이 만든 직후 이 함수를 1건으로 불러 바로 표시한다
+    (일괄로 미루면 표시 실패 시 다음 틱에 다시 POST 되어 노션 추적 표에 중복 행이 생긴다).
+    page_id 가 빈 문자열(PATCH 로 갱신한 기존 행)이면 기존 notion_page_id 를 그대로 둔다."""
+    valid = [{"id": str(m.get("id") or ""), "page_id": str(m.get("page_id") or "")} for m in (marks or [])
+             if str(m.get("id") or "").strip()]
+    if not valid:
+        return 0
+    sql = (
+        "update public.pipeline_tracking t set "
+        "notion_page_id = coalesce(nullif(x.page_id, ''), t.notion_page_id), notion_synced_at = now() "
+        f"from jsonb_to_recordset({_jsonb(valid)}) as x(id text, page_id text) "
+        "where t.id = x.id::uuid returning t.id::text as id"
+    )
+    return len(db.q(sql) or [])
+
+
 def sync_notion(db, limit: int = SYNC_LIMIT) -> dict:
     """pipeline_tracking 변경분 → 노션 추적 DB(NOTION_TRACKING_DB_ID) 동기화.
     2026-12-25 SHP v1.1(뮤즈 TASK-189 필수 보완 1):
      · 대상 = 아직 노션 행이 없는 행 + 노션 동기화 뒤에 값이 바뀐 행(notion_synced_at < updated_at)
      · 새 행은 POST /pages(생성) → notion_page_id 저장 · 이미 만든 행은 PATCH /pages/{id}(X→O 같은 상태 변경 반영)
-     · 오래된 것부터(updated_at asc) 최대 limit 행 · 동기화 때 updated_at 은 건드리지 않는다."""
+     · 오래된 것부터(updated_at asc) 최대 limit 행 · 동기화 때 updated_at 은 건드리지 않는다.
+    2026-12-25 PTR v1.0(HTTP 429 긴급 소패치): 성공 행 표시(notion_page_id·notion_synced_at)를 건당 1쿼리 update 에서
+    _mark_synced 일괄 update 1쿼리로 모은다.
+    2026-12-25 PTR v1.1(뮤즈 TASK-202 필수 보완 1): 새 행(POST)만은 만든 직후 그 자리에서 표시한다 — 일괄로 미루면
+    표시 쿼리가 실패하거나 워커가 루프 도중 죽었을 때 notion_page_id 가 빈 새 행이 다음 틱에 다시 POST 되어
+    노션 추적 표에 중복 행이 생긴다(최대 25행). 새 행 표시가 1차에 실패하면 모아 두었다가 루프 끝 일괄 표시에서
+    한 번 더 시도한다. 이미 노션 행이 있는 PATCH 행은 표시가 실패해도 다음 틱에 같은 페이지를 다시 PATCH 하므로
+    멱등 — 루프 끝 _mark_synced 1쿼리로 모아 표시한다.
+    DB 쿼리: 대상 조회 1 + 새 행 표시(새 행 수만큼 1쿼리) + 루프 끝 일괄 표시 1(필요할 때만) · 정상(변경 0)은 조회 1뿐."""
     db_id = str(os.environ.get(NOTION_ENV) or "").strip()
     if not db_id:
         return {"ok": False, "skipped": True, "reason": "NOTION_TRACKING_DB_ID 없음"}
@@ -362,7 +466,7 @@ def sync_notion(db, limit: int = SYNC_LIMIT) -> dict:
                      " from public.pipeline_tracking "
                      " where coalesce(notion_page_id,'') = '' or notion_synced_at is null or notion_synced_at < updated_at "
                      f" order by updated_at asc limit {int(limit)}) t")
-    done = 0
+    done, marked, marks = 0, 0, []
     for r in rows:
         try:
             stage = str(r.get("stage") or "")
@@ -370,20 +474,31 @@ def sync_notion(db, limit: int = SYNC_LIMIT) -> dict:
             ch = str(r.get("channel") or "")
             props = _notion_props(r, CHANNEL_LABEL.get(ch, ch), STAGE_LABEL.get(stage, stage), ok)
             pid = str(r.get("notion_page_id") or "")
-            if pid:      # 이미 만든 노션 행 → 상태 변경(X→O · 증거 갱신)을 PATCH 로 반영
+            if pid:      # 이미 만든 노션 행 → 상태 변경(X→O · 증거 갱신)을 PATCH 로 반영(표시는 루프 끝 1쿼리 — 다시 PATCH 해도 멱등)
                 _notion_call("PATCH", "/pages/" + pid, {"properties": props})
-                db.q("update public.pipeline_tracking set notion_synced_at = now() where id = " + lit(str(r["id"])) + "::uuid")
+                marks.append({"id": str(r["id"]), "page_id": ""})
                 done += 1
-            else:        # 새 행 → 노션 추적 표에 행 생성
+            else:        # 새 행 → 노션 추적 표에 행 생성 → 만든 직후 그 자리에서 표시(중복 POST 방지)
                 res = _notion_call("POST", "/pages", {"parent": {"database_id": db_id}, "properties": props})
                 new_id = str((res or {}).get("id") or "")
                 if new_id:
-                    db.q("update public.pipeline_tracking set notion_page_id = " + lit(new_id)
-                         + ", notion_synced_at = now() where id = " + lit(str(r["id"])) + "::uuid")
                     done += 1
+                    try:
+                        marked += _mark_synced(db, [{"id": str(r["id"]), "page_id": new_id}])
+                    except Exception as error:  # noqa: BLE001 - 루프 끝 일괄 표시에서 한 번 더 시도한다
+                        log("WARN", f"완료 기록 노션 새 행 표시 실패 {str(r.get('id') or '')[:8]} — 일괄 표시에서 재시도: {type(error).__name__}: {str(error)[:140]}")
+                        marks.append({"id": str(r["id"]), "page_id": new_id})
         except Exception as error:  # noqa: BLE001 - 한 행 실패가 나머지 동기화를 막지 않는다
             log("WARN", f"완료 기록 노션 동기화 실패 {str(r.get('id') or '')[:8]}: {type(error).__name__}: {str(error)[:160]}")
-    return {"ok": True, "synced": done, "pending": len(rows)}
+    if marks:      # PATCH 행(멱등) + 1차 표시가 실패한 새 행 재시도 — 1쿼리 일괄 표시
+        try:
+            marked += _mark_synced(db, marks)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"완료 기록 노션 동기화 표시 실패 {len(marks)}행: {type(error).__name__}: {str(error)[:160]}")
+    unmarked = max(0, done - marked)
+    if unmarked:   # 노션 호출 성공과 표시가 어긋나면 조용히 넘기지 않는다 — 그 행은 다음 틱에 다시 대상이 된다
+        log("WARN", f"완료 기록 노션 동기화 — 노션 성공 {done}행 · 표시 {marked}행 · 미표시 {unmarked}행(다음 틱 재시도)")
+    return {"ok": True, "synced": done, "pending": len(rows), "marked": marked, "unmarked": unmarked}
 
 
 def _notion_call(method: str, path: str, body=None):
@@ -392,7 +507,7 @@ def _notion_call(method: str, path: str, body=None):
 
 
 def tick(db, now: float | None = None) -> dict:
-    """mw_routines.tick 에서 호출 — 180초에 한 번만 돈다(느린 조회 1쌍 · 실패는 WARN 만)."""
+    """mw_routines.tick 에서 호출 — 180초에 한 번만 돈다(틱당 3~4쿼리: reconcile 2 + sync_notion 1~2 · 새 행 동기화 틱은 최대 29 · 실패는 WARN 만)."""
     t = float(now if now is not None else time.time())
     if t - float(_LAST_TICK.get("at") or 0.0) < TICK_INTERVAL_S:
         return {"skipped": True}
