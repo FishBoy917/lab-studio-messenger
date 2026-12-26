@@ -252,11 +252,12 @@ export function renderTrafficEval(snap, payload, channels, base, baseViews) {
   box.classList.remove("hidden");
 }
 
-// 제휴 상품 수 · SNS 게시 수 — 화면이 읽는 값이 비어 있으면 마지막 실측 기본값으로 깨지지 않게 채운다.
-// (상품 수는 자체 허브 commerce_products 활성 상품 기준으로 get_channel_counts() 가 자동 집계 · SNS 는 channel_counts)
+// 제휴 상품 수 · SNS 게시 수 — 화면이 읽는 값이 비어 있으면 깨지지 않게 0 으로 채운다.
+// (상품 수는 자체 허브 commerce_products 활성 상품 기준으로 get_channel_counts() 가 자동 집계 ·
+//  2026-12-26 TOP4 부터 SNS 는 sns_logs 게시 성공 기록을 get_channel_counts() 가 바로 집계한다 — 옛 수동 channel_counts 아님)
 export const COUNT_FALLBACK = {
   products: { coupang: 23, aliexpress: 10, updated_at: null },
-  sns: { total: 15, instagram: 2, threads: 2, youtube_community: 11, updated_at: null }
+  sns: { total: 0, instagram: 0, threads: 0, youtube_community: 0, updated_at: null }
 };
 
 export function channelCounts() {
@@ -268,7 +269,7 @@ export function channelCounts() {
     ? { coupang: Number(p.coupang || 0), aliexpress: Number(p.aliexpress || 0), updated_at: p.updated_at || null }
     : COUNT_FALLBACK.products;
   const sns = Number.isFinite(Number(s.total))
-    ? { total: Number(s.total), instagram: Number(s.instagram || 0), threads: Number(s.threads || 0), youtube_community: Number(s.youtube_community || 0), updated_at: s.updated_at || null }
+    ? { total: Number(s.total), instagram: Number(s.instagram || 0), threads: Number(s.threads || 0), youtube_community: Number(s.youtube_community ?? s.youtube ?? 0), updated_at: s.updated_at || null }
     : COUNT_FALLBACK.sns;
   return { products, sns };
 }
@@ -285,8 +286,10 @@ export function renderChannelCounts() {
   };
   set("tr-coupang-count", `등록 ${n(products.coupang)}개`, `자체 허브 등록 상품 (쿠팡) ${when(products.updated_at)}`);
   set("tr-ali-count", `등록 ${n(products.aliexpress)}개`, `자체 허브 등록 상품 (알리) ${when(products.updated_at)}`);
-  set("tr-sns", `${n(sns.total)}건`, `SNS 누적 게시 ${when(sns.updated_at)}`);
-  set("tr-sns-sub", `인스타 ${n(sns.instagram)} · 스레드 ${n(sns.threads)} · 유튜브 커뮤니티 ${n(sns.youtube_community)}`,
-    `@comma.seat 게시물 누적 ${when(sns.updated_at)}`);
+  // 2026-12-26 TOP4 — ④ SNS 활동: 자동 게시 성공 기록(sns_logs posted)을 그대로 센다(옛 수동 누적 48건 아님).
+  // 유튜브 기록은 커뮤니티 글이 아니라 영상 고정댓글이라 라벨을 '유튜브 고정댓글' 로 맞춘다.
+  set("tr-sns", `자동 게시 ${n(sns.total)}건`, `자동 게시 성공 기록 자동 집계 ${when(sns.updated_at)} · 인스타·스레드·유튜브 고정댓글`);
+  set("tr-sns-sub", `인스타 ${n(sns.instagram)} · 스레드 ${n(sns.threads)} · 유튜브 고정댓글 ${n(sns.youtube_community)}`,
+    `자동 게시 성공 기록 자동 집계 ${when(sns.updated_at)}`);
 }
 
