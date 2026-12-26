@@ -84,6 +84,10 @@ CORE_SUMMARY_LINES = (
 )
 
 _URL_RE = re.compile(r"""https?://[^\s<>"')\]]+""")
+# 2026-12-26 SH-9: 노션 캐비넷 '실물 이미지' 가 마크다운 링크 `[https://…](https://…)` 형식이면
+#  같은 URL 을 라벨 안·괄호 안 2번 세어 정상 4장을 '8개 중 4개'로 오탐([DUP_IMG_URL] 탈락)했던 버그.
+#  URL 을 세기 전에 링크 `[label](url)`(닫는 괄호가 잘린 오염 입력 포함)을 괄호 안 url 1개로 바꾼다.
+_MD_LINK_RE = re.compile(r"\[[^\]\n]*\]\([ \t]*(https?://[^\s)]+)[ \t]*\)?")
 
 
 # ------------------------------------------------------------------ 표준 코드
@@ -131,6 +135,7 @@ def raw_image_urls(row) -> list:
     """실물 이미지 URL 원문 목록(중복 제거 전) — images_raw 에 적힌 순서·개수 그대로.
     mw_cabinet._urls_from_rich(row['image_urls']) 는 중복을 지우므로 '같은 주소 4번 복붙'을 셀 수 없다 → 원문에서 뽑는다."""
     text = str((row or {}).get("images_raw") or "")
+    text = _MD_LINK_RE.sub(r"\1", text)   # SH-9: `[label](url)` → url 1개로 정규화한 뒤 URL 추출
     urls = [u.rstrip(".,;:!?") for u in _URL_RE.findall(text)]
     urls = [u for u in urls if u]
     if urls:
