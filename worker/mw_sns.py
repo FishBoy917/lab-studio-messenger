@@ -36,7 +36,8 @@ from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, lit, log
 from mw_gemini import call_gemini, call_groq
-from mw_channel_config import CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPING_CHANNELS, affiliate_disclosure
+from mw_channel_config import (CHANNEL_CONFIG, CHANNEL_NAMES, CHANNEL_SNS, SHOPPING_CHANNELS,
+                               affiliate_disclosure, affiliate_platform)
 
 # ---------------------------------------------------------------- 상수
 HUB_BASE = (os.environ.get("LAB_HUB_BASE") or
@@ -223,6 +224,53 @@ def build_pinned_prompt(data: dict) -> str:
     return "\n".join(lines)
 
 
+SHOP23_PINNED_DISCLOSURE = "※ 쿠팡 파트너스·알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다."
+
+
+def pinned_disclosure_exact(kind: str, link: str) -> str:
+    """2026-12-26 TY: 고정댓글 대가성 고지 '정확한 원문' — LLM 이 글자를 바꿔 쓰지 못하게 글자 그대로 대조한다.
+    · shopping: 쿠팡·알리 링크일 때만(affiliate_disclosure(link) 원문) · 그 외 플랫폼은 ''(기존 느슨한 검사 유지)
+    · shop23: 고정 문구 1종(프롬프트 216행 원문과 같은 문자열) · 그 외 유형: ''(검사 없음)"""
+    if kind == "shop23":
+        return SHOP23_PINNED_DISCLOSURE
+    if kind == "shopping" and affiliate_platform(link) in ("coupang", "aliexpress"):
+        return affiliate_disclosure(link)
+    return ""
+
+
+def enforce_pinned_disclosure(text: str, expected: str) -> str:
+    """LLM 이 대가성 고지 문구를 오타·바꿔쓰기로 냈으면(2026-12-25 UGREEN v2: '알리익스프레이스')
+    '수수료'가 든 고지 줄 하나를 정확한 원문으로 교체해 돌려준다.
+    · 고지 줄이 아예 없거나 · 정확한 원문과 함께 틀린 고지 줄이 더 있거나 · 바꾼 뒤에도 틀린 고지 줄이 남으면 ''(호출부가 템플릿 폴백)."""
+    if not expected:
+        return text
+    marks = ("※", "제휴", "파트너스", "어필리에이트")
+
+    def _disclosure_line(line: str) -> bool:
+        return "수수료" in line and any(m in line for m in marks)
+
+    lines = str(text or "").splitlines()
+    bad = [i for i, ln in enumerate(lines) if _disclosure_line(ln) and expected not in ln]
+    has_good = any(expected in ln for ln in lines)
+    if not bad:
+        return text if has_good else ""
+    if has_good:
+        return ""                        # 정확한 원문과 틀린 고지 줄이 함께 있으면 템플릿 폴백(뮤즈 TASK-272 필수 1)
+    i = bad[0]
+    ln = lines[i]
+    pos = ln.find("※")
+    if pos >= 0:                      # 고지 문구가 다른 문장과 한 줄에 있어도 ※ 부터 끝만 교체(앞 문장 보존)
+        lines[i] = ln[:pos].rstrip() + ((" " if ln[:pos].strip() else "") + expected)
+    else:
+        lines[i] = expected
+    out = "\n".join(lines)
+    if expected not in out:
+        return ""
+    if any(_disclosure_line(x) and expected not in x for x in out.splitlines()):
+        return ""                        # 아직 틀린 고지 줄이 남아 있으면 템플릿 폴백
+    return out
+
+
 def generate_pinned_comment(data: dict, template: str) -> dict:
     """홍보팀 카피라이터(무료: Groq → Gemini 폴백, _generate 재사용)가 고정댓글을 1건 작성.
     부적합(영어 채널 한글·쇼핑 대가성 고지 누락·빈 응답)이거나 모델 실패 시 기본 템플릿(template) 폴백."""
@@ -246,6 +294,13 @@ def generate_pinned_comment(data: dict, template: str) -> dict:
         return _fallback("빈 응답")
     if kind == "english" and PINNED_HANGUL_RE.search(text):
         return _fallback("영어 채널에 한글 포함")
+    if kind in ("shopping", "shop23"):
+        expected = pinned_disclosure_exact(kind, str(data.get("link") or "").strip())
+        if expected:
+            fixed = enforce_pinned_disclosure(text, expected)
+            if not fixed:
+                return _fallback("쇼핑 대가성 고지 문구 불일치 — 정확한 원문 없음")
+            text = fixed
     if kind in ("shopping", "shop23") and not ("수수료" in text and any(w in text for w in ("쿠팡", "파트너스", "어필리에이트", "제휴"))):
         return _fallback("쇼핑 대가성 문구 누락")   # 2026-12-24 CF: '수수료' + 제휴 표현이 함께 있어야 통과
     if not str(data.get("origin") or "").strip() and any(p in text for p in ORIGIN_MISSING_PHRASES):
