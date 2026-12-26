@@ -1101,6 +1101,21 @@ def _image_count_guard(img_result: dict):
         return None
 
 
+def _affiliate_precheck_guard(row: dict):
+    """2026-12-26 AP — 출고 전 제휴 가능 여부 사전 체크(알리 API 1회 · api 모드만) → (verdict, reason) 또는 None.
+    · non_affiliate → 탈락([NON_AFFILIATE]) · transient → 대기 보류 · ok/off/모듈 오류 → None(현행 진행)."""
+    try:
+        from mw_affiliate_link import precheck_link
+        res = precheck_link(str((row or {}).get("link") or ""), channel=str((row or {}).get("channel") or ""))
+    except Exception as error:  # noqa: BLE001 - 가드 모듈 오류로 출고를 멈추지 않는다
+        print(f"WARN: 제휴 사전 체크 확인 실패 {str((row or {}).get('page_id') or '')[:8]}: "
+              f"{type(error).__name__}: {str(error)[:120]}")
+        return None
+    if not isinstance(res, dict) or res.get("ok"):
+        return None
+    return (str(res.get("verdict") or "transient"), str(res.get("reason") or "unknown")[:140])
+
+
 # P1-1c additions start here
 _CHECKOUT_LOCK = threading.RLock()
 
@@ -1216,6 +1231,25 @@ def checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, 
                         print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
                     rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
                                      "link": row.get("link") or "", "reason": _mon})
+                    continue
+                
+                # 2026-12-26 AP — 출고 전 제휴 가능 여부 사전 체크(알리 제휴 API 1회 · MP4 제작 전):
+                #   promotion_link 없음(resp_code 200) → 제작하지 않고 즉시 탈락 [NON_AFFILIATE] · 일시 오류는 대기 보류
+                _ap = _affiliate_precheck_guard(row)
+                if _ap and _ap[0] == "non_affiliate":
+                    _ap_reason = f"[NON_AFFILIATE] 알리 제휴 링크 없음(제휴 대상 아님) — {_ap[1]} · 자동 선검증"
+                    try:
+                        mark_rejected(row["page_id"], _ap_reason)
+                    except Exception as e:
+                        print(f"WARN: Failed to mark rejected {row['page_id']}: {e}")
+                    rejected.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                     "link": row.get("link") or "", "reason": _ap_reason})
+                    continue
+                if _ap and _ap[0] == "transient":
+                    _ap_reason = f"제휴 링크 발급 확인 일시 오류 — {_ap[1]}"
+                    deferred.append({"page_id": row["page_id"], "title": row.get("title") or "",
+                                     "link": row.get("link") or "", "stage": "affiliate", "reason": _ap_reason})
+                    print(f"WARN: 캐비넷 출고 보류 — {row.get('title') or row['page_id']} · affiliate · {_ap_reason[:120]}")
                     continue
                 
                 # Recheck price and stock
