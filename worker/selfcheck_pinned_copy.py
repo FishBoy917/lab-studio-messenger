@@ -147,6 +147,64 @@ try:
     check("post_due uses copy", "build_pinned_for_upload" in src_pd and "pinned_model" in src_pd)
     # 템플릿 함수 불변(골든 selfcheck 가 계속 검사)
     check("template fn intact", U.build_pinned_comment(row) == "📌 제목\n출처·자료는 영상 설명과 본문을 확인해 주세요. 도움이 되셨다면 구독해 주세요.\nhttps://l.example")
+
+    # ---- 2026-12-26 TY: 대가성 고지 정확 일치 가드 (2026-12-25 UGREEN v2 '알리익스프레이스' 오타 재발 방지)
+    import mw_channel_config as C
+    orig_gen3 = S._generate
+    try:
+        typo = ("📌 UGREEN 카드리더기 보관 케이스\n블루투스 5.4 듀얼 연결을 지원합니다.\n"
+                "※ 알리익스프레이스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.")
+        S._generate = lambda persona, prompt: (typo, "groq:test")
+        r_typo = S.generate_pinned_comment({"channel": "commafinds", "title": "UGREEN 카드리더기",
+                                            "link": "https://s.click.aliexpress.com/e/_c37zEXPc"}, "TEMPLATE")
+        S._generate = lambda persona, prompt: ("📌 제목\n요약입니다.\n※ 쿠팡파트너스 활동에 따라 수수료를 받습니다.", "groq:test")
+        r_cp_typo = S.generate_pinned_comment({"channel": "comma", "title": "T",
+                                                "link": "https://link.coupang.com/a/jtY3vsKlFY"}, "TEMPLATE")
+        S._generate = lambda persona, prompt: ("📌 제목\n요약입니다.\n※ 이 영상에는 제휴 링크가 포함되어 있으며, 구매 시 일정액의 수수료를 받습니다.", "groq:test")
+        r_other_ok = S.generate_pinned_comment({"channel": "comma", "title": "T", "link": "https://www.naver.com/x"}, "TEMPLATE")
+        S._generate = lambda persona, prompt: ("📌 제목\n원산지: 중국 ※ 알리익스프레이스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.", "groq:test")
+        r_inline = S.generate_pinned_comment({"channel": "commafinds", "title": "T", "origin": "중국",
+                                              "link": "https://s.click.aliexpress.com/e/_c37zEXPc"}, "TEMPLATE")
+        both = ("📌 제목\n요약입니다.\n" + C.KO_COMMENT["disclosure_aliexpress"]
+                + "\n※ 알리익스프레이스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.")
+        S._generate = lambda persona, prompt: (both, "groq:test")
+        r_both = S.generate_pinned_comment({"channel": "commafinds", "title": "T",
+                                            "link": "https://s.click.aliexpress.com/e/_c37zEXPc"}, "TEMPLATE")
+        shop_prompt = S.build_pinned_prompt({"channel": "vector", "title": "T", "shop23": True})
+        S._generate = lambda persona, prompt: ("📌 제목\n요약입니다.\n※ 쿠팡 파트너스·알리익스프레이스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.", "groq:test")
+        r_shop23 = S.generate_pinned_comment({"channel": "vector", "title": "T", "shop23": True,
+                                              "link": "https://www.coupang.com/vp/products/1"}, "TEMPLATE")
+    finally:
+        S._generate = orig_gen3
+    check("TY 고정댓글: '알리익스프레이스' 오타 → 정확한 고지 원문으로 교체(재발 방지)",
+          r_typo.get("ok") is True and C.KO_COMMENT["disclosure_aliexpress"] in (r_typo.get("text") or "")
+          and "알리익스프레이스" not in (r_typo.get("text") or "")
+          and "블루투스 5.4 듀얼 연결" in (r_typo.get("text") or ""), str(r_typo)[:200])
+    check("TY 고정댓글: 쿠팡 문구 바꿔쓰기도 정확한 원문으로 교체",
+          r_cp_typo.get("ok") is True and C.KO_COMMENT["disclosure"] in (r_cp_typo.get("text") or ""), str(r_cp_typo)[:200])
+    check("TY 고정댓글: 그 외 링크(플랫폼 불명)는 기존 느슨한 검사 유지",
+          r_other_ok.get("ok") is True and C.AFFILIATE_DISCLOSURE["other"] in (r_other_ok.get("text") or ""), str(r_other_ok)[:160])
+    check("TY 고정댓글: 한 줄 안에 다른 문장과 붙은 고지도 ※ 앞 문장은 보존하고 고지만 교체",
+          r_inline.get("ok") is True and "원산지: 중국" in (r_inline.get("text") or "")
+          and C.KO_COMMENT["disclosure_aliexpress"] in (r_inline.get("text") or "")
+          and "알리익스프레이스" not in (r_inline.get("text") or ""), str(r_inline)[:200])
+    check("TY 고정댓글: 정확한 원문 + 틀린 고지 줄 동시 존재 → 템플릿 폴백(뮤즈 TASK-272 필수 1)",
+          r_both.get("ok") is False and r_both.get("text") == "TEMPLATE"
+          and "대가성" in (r_both.get("reason") or ""), str(r_both)[:200])
+    check("TY 고정댓글: shop23 — 상수 == 프롬프트 원문 · 오타 교체(뮤즈 TASK-272 필수 2)",
+          S.SHOP23_PINNED_DISCLOSURE in shop_prompt
+          and r_shop23.get("ok") is True and S.SHOP23_PINNED_DISCLOSURE in (r_shop23.get("text") or "")
+          and "알리익스프레이스" not in (r_shop23.get("text") or ""), str(r_shop23)[:200])
+    orig_gen4 = S._generate
+    try:
+        S._generate = lambda persona, prompt: ("📌 제목\n요약만 있습니다. 구독해 주세요.", "groq:test")
+        r_no_disc = S.generate_pinned_comment({"channel": "commafinds", "title": "T",
+                                               "link": "https://s.click.aliexpress.com/e/_c37zEXPc"}, "TEMPLATE")
+    finally:
+        S._generate = orig_gen4
+    check("TY 고정댓글: 고지 줄 없음 → 템플릿 폴백(원문·링크 포함)",
+          r_no_disc.get("ok") is False and r_no_disc.get("text") == "TEMPLATE"
+          and "대가성" in (r_no_disc.get("reason") or ""), str(r_no_disc)[:160])
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
 
