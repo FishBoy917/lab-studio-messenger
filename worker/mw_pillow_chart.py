@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import random
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -880,122 +881,366 @@ def validate_evidence(ev: dict, path: str = "") -> list:
     return problems
 
 
-# ============================================================ 등대지기 뉴스 인포그래픽 (2026-12-21)
+# ============================================================ 등대지기·벡터 뉴스 인포그래픽 (2026-12-21 · 2026-12-26 UD 통일 디자인)
 # 2026-12-25 FN — 카드 3채널 글꼴 교체(맑은 고딕 → Pretendard): 저장소 동봉 Pretendard 최우선 · 없으면 시스템 Pretendard → 맑은 고딕 폴백
+# 2026-12-26 UD — 등대·벡터 카드 디자인 통일: 공통 뼈대(맨 위 채널 표시 → 근거 표 → 큰 핵심 숫자 → 짧은 사실 2줄 → 테두리 요약 박스 → 출처·푸터)
+#   · 벡터 = 딥네이비 배경 + 노란 핵심 숫자 + 골드 테두리(3번째 스타일) · 등대 = 따뜻한 크림 배경 + 갈색 + 흰 코어 카드(4번째 구조 · 1·2 색·글꼴 통합)
 CARD_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 NEWS_FONT_PATHS = (str(CARD_FONT_DIR / "Pretendard-Bold.otf"), r"C:\Windows\Fonts\Pretendard-Bold.otf", r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-25.v6"   # 2026-12-25 FN — 폰트 Pretendard 교체(C3V 레이아웃 유지)
-# 채널별 뉴스 카드 테마 — lighthouse 는 v2 와 같은 색(출력 바이트 동일) · vector 는 채널 강조색 #FFCA2E
+NEWS_TEMPLATE_VERSION = "2026-12-26.v7"   # 2026-12-26 UD — 등대·벡터 카드 디자인 통일(공통 뼈대 · 등대 따뜻한 배경 · 벡터 딥네이비)
 NEWS_CARD_THEMES = {
     "lighthouse": {"tag": "등대지기", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
-                   "num_txt": (255, 255, 255), "bg": (250, 246, 238), "plate": (238, 232, 220)},
-    "vector": {"tag": "Vector Rider Lab", "label": "벡터 라이더 랩", "acc": (26, 30, 42), "header_txt": (255, 202, 46),
-               "num_txt": (26, 30, 42), "bg": (246, 246, 244), "plate": (232, 230, 224)},
+                   "bg": (250, 246, 238), "plate": (238, 232, 220), "card": (255, 253, 248),
+                   "ink": (33, 37, 45), "muted": (104, 94, 84), "metric": (150, 72, 50), "line": (214, 198, 178),
+                   "tbl_head": (238, 232, 220), "tbl_head_txt": (110, 58, 40), "tbl_row": (255, 252, 246), "tbl_txt": (33, 37, 45),
+                   "box_bg": (255, 253, 248), "box_txt": (33, 37, 45), "box_hi": (150, 72, 50),
+                   "source": (52, 48, 44), "footer": (100, 94, 86)},
+    "vector": {"tag": "Vector Rider Lab", "label": "벡터 라이더 랩", "acc": (255, 202, 46), "header_txt": (255, 202, 46),
+               "bg": (10, 20, 30), "plate": (22, 34, 50), "card": (17, 27, 40),
+               "ink": (240, 244, 250), "muted": (156, 170, 188), "metric": (255, 202, 46), "line": (46, 62, 82),
+               "tbl_head": (36, 50, 68), "tbl_head_txt": (216, 226, 238), "tbl_row": (28, 40, 56), "tbl_txt": (246, 249, 252),
+               "box_bg": (16, 26, 40), "box_txt": (246, 249, 252), "box_hi": (255, 202, 46),
+               "source": (163, 176, 192), "footer": (128, 142, 160)},
 }
+NEWS_METRIC_UNITS = (
+    ("조\\s*원", 10 ** 12, "amount"), ("억\\s*원", 10 ** 8, "amount"), ("만\\s*원", 10 ** 4, "amount"), ("천\\s*원", 10 ** 3, "amount"),
+    ("만\\s*명", 10 ** 4, "count"), ("만\\s*건", 10 ** 4, "count"), ("만\\s*개", 10 ** 4, "count"), ("만\\s*곳", 10 ** 4, "count"), ("만\\s*회", 10 ** 4, "count"),
+    ("개국", 1, "count"), ("곳", 1, "count"), ("명", 1, "count"), ("건", 1, "count"), ("개(?!월)", 1, "count"), ("배", 1, "count"), ("회", 1, "count"),
+    ("층", 1, "count"), ("위(?!해|원|한)", 1, "count"), ("등", 1, "count"), ("세(?!대|계|트)", 1, "count"),
+    ("시간", 3600, "measure"), ("분(?!야|기|석)", 60, "measure"), ("초(?!등|고|기)", 1, "measure"), ("km", 1000, "measure"),
+    ("m(?![A-Za-z])", 1, "measure"), ("℃", 1, "measure"), ("원", 1, "amount"), ("달러", 1, "amount"),
+    ("%p", 1, "percent"), ("%\\s*포인트", 1, "percent"), ("%", 1, "percent"), ("조(?!각|류|정|치|사|합)", 10 ** 12, "amount"), ("억(?!지|압|울)", 10 ** 8, "amount"),
+)
+NEWS_DATE_TOKEN_RE = re.compile(r"^(?:\d{4}년|\d{1,2}월|\d{1,2}일|\d{4}-\d{1,2}-\d{1,2})$")
+NEWS_UNIT_ALT = "|".join(pat for pat, _m, _f in NEWS_METRIC_UNITS)
+NEWS_UNIT_INFO = {pat.split("(?")[0].replace("\\s*", "").replace("\\", ""): (mul, fam) for pat, mul, fam in NEWS_METRIC_UNITS}
+NEWS_NUM_PAT = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+NEWS_METRIC_RE = re.compile(r"(?<![\d,])([-−]?)(" + NEWS_NUM_PAT + r")\s*(" + NEWS_UNIT_ALT + ")")
+NEWS_NUM_GRP = "(?:" + NEWS_NUM_PAT + ")"
+NEWS_RANGE_RE = re.compile(r"(?<![\d,])([-−]?" + NEWS_NUM_GRP + r")\s*(?:만|천|억|조)?\s*[~∼～–]\s*([-−]?" + NEWS_NUM_GRP + r")\s*(" + NEWS_UNIT_ALT + ")")
+NEWS_RANGE2_RE = re.compile(r"(?<![\d,])([-−]?" + NEWS_NUM_GRP + r")\s*(" + NEWS_UNIT_ALT + r")\s*[~∼～–]\s*([-−]?" + NEWS_NUM_GRP + r")\s*(" + NEWS_UNIT_ALT + r")")
+NEWS_COMBO_JO_RE = re.compile(r"(?<![\d,])(\d+(?:\.\d+)?)\s*조\s*(\d[\d,]*(?:\.\d+)?)\s*억\s*원?")
+NEWS_COMBO_HOUR_RE = re.compile(r"(?<![\d,])(\d+)\s*시간\s*(\d+)\s*분")
+NEWS_COMBO_MAN_RE = re.compile(r"(?<![\d,])(\d+)\s*만\s*(\d[\d,]*)\s*원")
+NEWS_FAMILY_RANK = {"amount": 0, "percent": 1, "count": 2, "measure": 3}
+NEWS_LABEL_STOP = {"약", "최대", "최소", "이상", "이하", "정도", "가량", "내외", "꼴", "월", "일", "년", "매", "당", "연", "총", "기준", "부터", "까지", "오전", "오후", "단", "한", "만"}
+
+
+def _news_norm_span(s: str) -> str:
+    return " ".join(str(s or "").replace("−", "-").split()).replace("% 포인트", "%포인트")
+
+
+def _news_unit_info(unit: str) -> tuple:
+    key = re.sub(r"\s+", "", str(unit or ""))
+    return NEWS_UNIT_INFO.get(key, (1, "count"))
+
+
+def _news_scan_metrics(text: str, src: str) -> list:
+    """한 텍스트(제목 또는 사실 한 줄)에서 핵심 숫자 후보를 모두 뽑는다.
+    합성 표현(1조 2,000억원 · 1시간 30분 · 1만 2000원)과 범위(10~20만 원 · 10만 원~20만 원)를 먼저 잡고,
+    그 안에 겹치는 낱개 숫자는 건너뛴다. 음수 부호(-)는 그대로 표시·비교에 쓴다."""
+    t = str(text or "")
+    out, spans = [], []
+
+    def _used(pos, end):
+        return any(a < end and pos < b for a, b in spans)
+
+    for m in NEWS_COMBO_JO_RE.finditer(t):
+        val = float(m.group(1)) * 10 ** 12 + float(m.group(2).replace(",", "")) * 10 ** 8
+        out.append({"text": _news_norm_span(m.group(0)), "value": val, "family": "amount", "src": src, "pos": m.start()})
+        spans.append((m.start(), m.end()))
+    for m in NEWS_COMBO_HOUR_RE.finditer(t):
+        if _used(m.start(), m.end()):
+            continue
+        val = int(m.group(1)) * 3600 + int(m.group(2)) * 60
+        out.append({"text": _news_norm_span(m.group(0)), "value": val, "family": "measure", "src": src, "pos": m.start()})
+        spans.append((m.start(), m.end()))
+    for m in NEWS_COMBO_MAN_RE.finditer(t):
+        if _used(m.start(), m.end()):
+            continue
+        val = int(m.group(1)) * 10 ** 4 + int(m.group(2).replace(",", ""))
+        out.append({"text": _news_norm_span(m.group(0)), "value": val, "family": "amount", "src": src, "pos": m.start()})
+        spans.append((m.start(), m.end()))
+    for rx, gi_unit, gi_hi in ((NEWS_RANGE_RE, 3, 2), (NEWS_RANGE2_RE, 4, 3)):
+        for m in rx.finditer(t):
+            if _used(m.start(), m.end()):
+                continue
+            mul, fam = _news_unit_info(m.group(gi_unit))
+            val = float(m.group(gi_hi).replace(",", "").replace("−", "-")) * mul
+            out.append({"text": _news_norm_span(m.group(0)), "value": val, "family": fam, "src": src, "pos": m.start()})
+            spans.append((m.start(), m.end()))
+    for m in NEWS_METRIC_RE.finditer(t):
+        if _used(m.start(), m.end()):
+            continue
+        sign = m.group(1)
+        raw = sign + m.group(2)
+        num = float(raw.replace(",", "").replace("−", "-"))
+        mul, fam = _news_unit_info(m.group(3))
+        out.append({"text": _news_norm_span(m.group(0)), "value": num * mul, "family": fam, "src": src, "pos": m.start()})
+    return out
+
+
+def _news_label(pre_text: str) -> str:
+    """숫자 앞말(라벨) — 마지막 낱말 하나. '약·최대·이상·월' 같은 수식어·시간 단위는 건너뛴다."""
+    toks = [t for t in re.split(r"[\s,·()\[\]]+", str(pre_text or "").strip()) if t]
+    while toks:
+        w = re.sub(r"[^\w가-힣]", "", toks[-1])
+        if not w or w in NEWS_LABEL_STOP or any(ch.isdigit() for ch in w):
+            toks.pop()
+            continue
+        return w[:10]
+    return ""
+
+
+def _news_metric_pick(title: str, facts: list) -> tuple:
+    """뉴스 카드 한가운데 큰 '핵심 숫자·키워드' 1개 → (표시 글자, 앞말, 출처 'title'|'facts'|'keyword', 사실 줄 번호).
+    제목과 사실 줄 **전체**에서 숫자 후보를 모아 ⑴ 단위 패밀리 우선순위(금액 → % → 수량 → 시간·길이) ⑵ 같은 패밀리 안 값 환산 최댓값
+    ⑶ 같으면 제목 우선 ⑷ 먼저 나온 자리 순으로 하나를 고른다. 숫자가 어디에도 없으면 제목 키워드(— 앞부분 · 날짜 토큰 제외)."""
+    cands = _news_scan_metrics(title, "title")
+    for i, f in enumerate(facts or []):
+        cands += _news_scan_metrics(f, f"facts:{i}")
+    if cands:
+        best = sorted(cands, key=lambda c: (NEWS_FAMILY_RANK.get(c["family"], 9), -c["value"],
+                                             0 if c["src"] == "title" else 1, c["pos"]))[0]
+        if best["src"] == "title":
+            label = _news_label(title[:best["pos"]])
+            return best["text"], label, "title", -1
+        idx = int(best["src"].split(":")[1])
+        label = _news_label(str(facts[idx])[:best["pos"]])
+        return best["text"], label, "facts", idx
+    kw = re.split(r"\s*[—–\-:]\s*", str(title or ""))[0].strip() or " ".join(str(title or "").split())
+    kw = " ".join(t for t in kw.split() if not NEWS_DATE_TOKEN_RE.match(t)).strip() or kw
+    return kw[:14], "", "keyword", -1
 
 
 def generate_news_infographic(title: str, facts: list, source_name: str, source_date: str, out_path,
                               index: int = 1, total: int = 1, tag: str = "",
                               channel: str = "lighthouse") -> dict:
-    """기사 사실 기반 1080×1920 인포그래픽 카드 — 하단에 출처(언론사명·기사일자) 필수 표기.
-    2026-12-24 A안: channel 별 테마(lighthouse=기존 갈색 그대로 · vector=다크헤더+노랑 강조).
-    2026-12-25 CT: 본문(제목·불릿) 가운데 정렬 + 세로 중앙 배치 · 출처·푸터도 가운데 정렬.
+    """기사 사실 기반 1080×1920 뉴스 인포그래픽 카드 — 2026-12-26 UD 등대·벡터 통일 디자인.
+    공통 뼈대: 맨 위 채널 표시 → 근거 표(출처·기사일자·핵심 수치) → 큰 핵심 숫자 → 짧은 사실 2줄 → 테두리 요약 박스 → 출처·푸터.
+    벡터=딥네이비+노란 핵심 숫자+골드 테두리(3번째 스타일) · 등대=따뜻한 크림+갈색+흰 코어 카드(4번째 구조 · 1·2 색·글꼴 통합 · 요약 박스 1줄).
     """
     from PIL import Image, ImageDraw, ImageFont
     import sys as _sys
     _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
     if _scripts not in _sys.path:
         _sys.path.insert(0, _scripts)
-    from shorts_assembler import clean_text, dedupe_lines, wrap_words   # 2026-12-24 FT — 공통 글자 틀 헬퍼
+    from shorts_assembler import clean_text, dedupe_lines, wrap_words
     font_path = next((fp for fp in NEWS_FONT_PATHS if Path(fp).is_file()), "")
     F = lambda sz: ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
-    th = NEWS_CARD_THEMES.get(str(channel or "lighthouse"), NEWS_CARD_THEMES["lighthouse"])
+    ch = str(channel or "lighthouse")
+    th = NEWS_CARD_THEMES.get(ch, NEWS_CARD_THEMES["lighthouse"])
+    is_vec = ch == "vector"
     tag = clean_text(str(tag or "").strip() or th["tag"])
     title = clean_text(str(title or ""))
-
-    def wrap(d, text, f, max_w, max_chars: int = 0):
-        # 2026-12-24 FT — 글자 단위 → 어절(단어) 단위 줄바꿈(자/식·시/대 강제 개행 제거)
-        return wrap_words(text, f, max_w, d, max_chars)
+    src_name = clean_text(str(source_name or "").strip() or "언론사 미상")
+    src_date = clean_text(str(source_date or "").strip() or "기사일자 미상")
+    items = dedupe_lines([clean_text(x) for x in (facts or [])], 3)
+    if not title:
+        title = items[0] if items else "카드 요약"
+    if not items:
+        items = [title]
+    metric, label, metric_src, metric_idx = _news_metric_pick(title, items)
+    if not str(metric or "").strip():
+        metric, label, metric_src, metric_idx = (title or "요약")[:10], "", "keyword", -1
+    if metric_src == "facts" and 0 <= metric_idx < len(items):
+        items = [x for j, x in enumerate(items) if j != metric_idx] or items
+    bullets = [x for x in items if x and x != title and x != metric][:2]
+    summary_hi = (label + " " + metric).strip() if (label and metric_src != "keyword") else (
+        (bullets[0] if bullets else metric) if metric_src == "keyword" else (bullets[0] if bullets else metric))
 
     img = Image.new("RGB", (W, H), th["bg"])
     d = ImageDraw.Draw(img)
-    acc, ink = th["acc"], (33, 37, 45)
-    mel = []      # 2026-12-25 C3M — 2D 모션 요소(그리기 순서 = z-order · rect 는 최종 그림의 글자·판 좌표 그대로 · 그림 자체는 변경 없음)
+    acc, bg, card = th["acc"], th["bg"], th["card"]
+    mel = []
 
-    def _mb(x, y_, t_, f_, pad: int = 6):
-        b = d.textbbox((x, y_), str(t_), font=f_)
-        return [int(b[0]) - pad, int(b[1]) - pad, int(b[2]) + pad, int(b[3]) + pad]
+    def _fit(text, hi, lo, max_w, step=4):
+        s = int(hi)
+        while s - step >= lo and d.textlength(text, font=F(s)) > max_w:
+            s -= step
+        return s
 
-    d.rectangle([0, 0, W, 190], fill=acc)
-    d.text((70, 62), str(tag), font=F(58), fill=th["header_txt"])
-    mel.append({"role": "header", "rect": [0, 0, W, 190], "fill": list(th["bg"]), "anim": "wipe"})
-    mel.append({"role": "tag", "rect": _mb(70, 62, tag, F(58)), "fill": list(acc), "anim": "fade_up"})
-    # 2026-12-25 CT — 본문(제목·강조선·불릿) 가운데 정렬 + 세로 중앙 배치(헤더 190 ~ 출처 판 1030 사이)
-    tsize = 78
-    tlines = wrap(d, title, F(tsize), W - 140)
-    while len(tlines) > 4 and tsize > 54:
-        tsize -= 6
-        tlines = wrap(d, title, F(tsize), W - 140)
-    tlines = tlines[:4]
-    items = dedupe_lines([clean_text(x) for x in (facts or [])], 3) or [str(title or "")]
-    blocks = []
-    for fact in items:
-        fsz = 68   # 2026-12-25 C3V — 작은 화면(휴대폰 폭 0.36배) 판독성: 불릿 60→68px ('헤' 같은 ㅔ·ㅐ 획 맞닿음 글자 대응)
-        _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
-        while len(_lns) > 2 and fsz > 48:
-            fsz -= 4
-            _lns = wrap(d, str(fact), F(fsz), W - 220, 28)
-        blocks.append((fsz, _lns[:2]))
-    block_h = 100 * len(tlines) + 46 + sum(int(fsz * 1.4) * len(_lns) + 40 for fsz, _lns in blocks)   # 2026-12-25 C3V — 가로 강조선 제거(여백 46)
-    y = 190 + max(24, (1010 - 190 - block_h) // 2)
+    def _ct(y, text, size, fill):
+        tw = d.textlength(text, font=F(size))
+        d.text(((W - tw) / 2, y), text, font=F(size), fill=fill)
+        return y
+
+    def _ell(text, size, max_w):
+        """한 줄에 안 들어가면 글자 끝을 줄여 '…' 를 붙인다(무음 잘림 금지)."""
+        t = str(text or "")
+        while t and d.textlength(t + "…", font=F(size)) > max_w:
+            t = t[:-1].rstrip()
+        return (t + "…") if t else "…"
+
+    def _one_line(text, hi, lo, max_w, step=4):
+        s = _fit(text, hi, lo, max_w, step)
+        return (text if d.textlength(text, font=F(s)) <= max_w else _ell(text, s, max_w)), s
+
+    # ---- 1) 바깥 장식(노치) + 맨 위 채널 표시 (header)
+    d.rounded_rectangle([486, 12, 594, 46], radius=16, outline=(th["line"] if is_vec else acc), width=3, fill=bg)
+    d.rounded_rectangle([510, 24, 570, 31], radius=4, fill=acc)
+    if is_vec:
+        d.rounded_rectangle([40, 18, 1040, 1244], radius=44, outline=th["line"], width=3)
+    _eyebrow = f"{tag} · {index}/{total}"
+    _ct(54, _eyebrow, _fit(_eyebrow, 34, 24, 820), acc)
+    mel.append({"role": "header", "rect": [0, 0, W, 112], "fill": list(bg), "anim": "wipe", "text": _eyebrow})
+
+    # ---- 2) 가운데 핵심 카드 — 내용을 먼저 재고 세로 가운데에 놓는다
+    card_top, card_bot = (118, 906) if is_vec else (126, 874)
+    inner_top, inner_bot = card_top + 26, card_bot - 22
+    cx0, cx1 = 120, 960
+    cw = cx1 - cx0
+    t_sz = 46
+    t_lines = wrap_words(title, F(t_sz), cw, d)
+    while len(t_lines) > 2 and t_sz > 30:
+        t_sz -= 4
+        t_lines = wrap_words(title, F(t_sz), cw, d)
+    if len(t_lines) > 2:
+        t_lines = [t_lines[0], _ell(" ".join(t_lines[1:]), t_sz, cw)]
+    t_step = int(t_sz * 1.28)
+    title_h = t_step * len(t_lines)
+    tbl_h = 44 + 52 + 4 + 64
+    bl_plan = []
+    for btxt in bullets:
+        bsz = _fit(btxt, 42, 28, cw, 2)
+        bln = wrap_words(btxt, F(bsz), cw, d)
+        if len(bln) > 2:
+            bln = [bln[0], _ell(" ".join(bln[1:]), bsz, cw)]
+        bl_plan.append((btxt, bsz, bln))
+    bul_h = sum(int(bsz * 1.24) * len(bln) + 8 for _t, bsz, bln in bl_plan)
+    gaps = 14 + 26 + 26                                # 제목→표 · 표→숫자 · 숫자→사실
+    avail_m = (inner_bot - inner_top) - (title_h + tbl_h + bul_h + gaps)
+    if metric_src == "keyword" or len(metric) > 6:
+        m_hi = 132 if len(metric) <= 8 else 110
+    else:
+        m_hi = 200 if len(metric) <= 4 else 164
+    m_sz = _fit(metric, min(m_hi, max(72, int(avail_m / 1.16))), 64, cw, 8)
+    while m_sz > 64 and int(m_sz * 1.16) > avail_m:
+        m_sz -= 6
+    while m_sz > 56 and d.textlength(metric, font=F(m_sz)) > cw:
+        m_sz -= 4
+    m_lines = [metric] if d.textlength(metric, font=F(m_sz)) <= cw else wrap_words(metric, F(m_sz), cw, d)[:2]
+    m_step = int(m_sz * 1.16)
+    metric_h = m_step * len(m_lines)
+    total_h = title_h + tbl_h + bul_h + gaps + metric_h
+    y = inner_top + max(0, (inner_bot - inner_top - total_h) // 2)
+
+    d.rounded_rectangle([72, card_top, 1008, card_bot], radius=34, fill=card, outline=th["line"], width=2)
+
+    # 2-a) 제목 (title) — 카드 맨 위 머리말
     _tb = None
-    for ln in tlines:
-        _tw = d.textlength(ln, font=F(tsize))
-        _lb = d.textbbox(((W - _tw) / 2, y), ln, font=F(tsize))
-        _tb = [min(_tb[0], _lb[0]), min(_tb[1], _lb[1]), max(_tb[2], _lb[2]), max(_tb[3], _lb[3])] if _tb else list(_lb)
-        d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink); y += 100
-    if _tb:
-        mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
-                    "fill": list(th["bg"]), "anim": "fade_up", "text": " ".join(tlines)})
-    y += 46   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
-    for i, (fsz, _lns) in enumerate(blocks, 1):
-        _step = int(fsz * 1.4)
-        if y + _step * len(_lns) > 1010:      # 2026-12-24 FT — 불릿 끝 좌표 기준(출처 판 1030 침범 방지)
-            break
-        _w = max(d.textlength(ln, font=F(fsz)) for ln in _lns)
-        _tx = int((W - _w) / 2)                # 2026-12-25 CT — 불릿 줄 가운데 정렬 · 번호 원은 왼쪽에
-        _b_top = y
-        d.ellipse([_tx - 70, y + 16, _tx - 22, y + 64], fill=acc)
-        _nw = d.textlength(str(i), font=F(40))
-        d.text((_tx - 46 - _nw / 2, y + 19), str(i), font=F(40), fill=th["num_txt"])
+    for ln in t_lines:
+        tw = d.textlength(ln, font=F(t_sz))
+        lb = d.textbbox(((W - tw) / 2, y), ln, font=F(t_sz))
+        _tb = [min(_tb[0], lb[0]), min(_tb[1], lb[1]), max(_tb[2], lb[2]), max(_tb[3], lb[3])] if _tb else list(lb)
+        d.text(((W - tw) / 2, y), ln, font=F(t_sz), fill=th["ink"])
+        y += t_step
+    title_el = {"role": "title", "rect": [int(_tb[0]) - 8, int(_tb[1]) - 8, int(_tb[2]) + 8, int(_tb[3]) + 8],
+                "fill": list(card), "anim": "fade_up", "text": " ".join(t_lines)} if _tb else None
+    y += 14
+
+    # 2-b) 근거 표 (tag) — 출처·기사일자·핵심 수치 3열
+    tbl_top = y
+    cap = "근거 자료"
+    d.text(((W - d.textlength(cap, font=F(28))) / 2, y), cap, font=F(28), fill=th["muted"])
+    y += 44
+    cols = [cx0, cx0 + 300, cx0 + 540, cx1]
+    heads = ["출처", "기사일자", "핵심 수치·키워드"]
+    vals = [src_name[:12], src_date[:12], metric]
+    d.rectangle([cx0, y, cx1, y + 52], fill=th["tbl_head"])
+    for i, htxt in enumerate(heads):
+        hsz = _fit(htxt, 32, 22, cols[i + 1] - cols[i] - 20)
+        tw = d.textlength(htxt, font=F(hsz))
+        d.text(((cols[i] + cols[i + 1] - tw) / 2, y + (52 - hsz) // 2 - 2), htxt, font=F(hsz), fill=th["tbl_head_txt"])
+    y += 56
+    d.rounded_rectangle([cx0, y, cx1, y + 64], radius=12, fill=th["tbl_row"], outline=acc, width=3)
+    for i, vtxt in enumerate(vals):
+        vsz = _fit(vtxt, 38, 22, cols[i + 1] - cols[i] - 24)
+        tw = d.textlength(vtxt, font=F(vsz))
+        d.text(((cols[i] + cols[i + 1] - tw) / 2, y + (64 - vsz) // 2 - 3), vtxt, font=F(vsz), fill=th["tbl_txt"])
+    tbl_bot = y + 64
+    tag_el = {"role": "tag", "rect": [cx0 - 10, tbl_top - 4, cx1 + 10, tbl_bot + 8],
+              "fill": list(card), "anim": "fade_up", "text": cap + " " + " ".join(vals)}
+    if tag_el:
+        mel.append(tag_el)
+    if title_el:
+        mel.append(title_el)
+    y = tbl_bot + 30
+
+    # 2-c) 큰 핵심 숫자 (emphasis) — 벡터 노랑 · 등대 갈색
+    _mb = None
+    for ln in m_lines:
+        tw = d.textlength(ln, font=F(m_sz))
+        lb = d.textbbox(((W - tw) / 2, y), ln, font=F(m_sz))
+        _mb = [min(_mb[0], lb[0]), min(_mb[1], lb[1]), max(_mb[2], lb[2]), max(_mb[3], lb[3])] if _mb else list(lb)
+        d.text(((W - tw) / 2, y), ln, font=F(m_sz), fill=th["metric"])
+        y += m_step
+    mel.append({"role": "emphasis", "rect": [max(80, int(_mb[0]) - 10), int(_mb[1]) - 10, min(1000, int(_mb[2]) + 10), min(card_bot, int(_mb[3]) + 10)],
+                "fill": list(card), "anim": "fade_up", "text": metric})
+    y += 26
+
+    # 2-d) 짧은 사실 2줄 (bullet) — 예전 불릿 3줄 제거
+    for btxt, bsz, bln in bl_plan:
         _bb = None
-        for ln in _lns:
-            _lb = d.textbbox((_tx, y), ln, font=F(fsz))
-            _bb = [min(_bb[0], _lb[0]), min(_bb[1], _lb[1]), max(_bb[2], _lb[2]), max(_bb[3], _lb[3])] if _bb else list(_lb)
-            d.text((_tx, y), ln, font=F(fsz), fill=ink); y += _step
+        for ln in bln:
+            tw = d.textlength(ln, font=F(bsz))
+            lb = d.textbbox(((W - tw) / 2, y), ln, font=F(bsz))
+            _bb = [min(_bb[0], lb[0]), min(_bb[1], lb[1]), max(_bb[2], lb[2]), max(_bb[3], lb[3])] if _bb else list(lb)
+            d.text(((W - tw) / 2, y), ln, font=F(bsz), fill=(th["ink"] if is_vec else (70, 74, 82)))
+            y += int(bsz * 1.24)
         if _bb:
-            mel.append({"role": "bullet", "rect": [_tx - 76, _b_top + 8, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 64) + 6],
-                        "fill": list(th["bg"]), "anim": "fade_up", "text": " ".join(_lns)})
-        y += 40
-    # 출처 플레이트는 편집기 하단 베일(화면 35% 아래)·자막 구역(SAFE_BOTTOM 1560) 위 — 1030~1270
-    d.rectangle([0, 1030, W, 1270], fill=th["plate"])
-    mel.append({"role": "box", "rect": [0, 1030, W, 1270], "fill": list(th["bg"]), "anim": "wipe"})
-    src = clean_text("출처: " + (str(source_name or "").strip() or "언론사 미상") + " · " + (str(source_date or "").strip() or "기사일자 미상"))
-    _sbb = None
-    for k, ln in enumerate(wrap(d, src, F(52), W - 140)[:2]):
-        _sw = d.textlength(ln, font=F(52))
-        _lb = d.textbbox(((W - _sw) / 2, 1046 + k * 64), ln, font=F(52))
-        _sbb = [min(_sbb[0], _lb[0]), min(_sbb[1], _lb[1]), max(_sbb[2], _lb[2]), max(_sbb[3], _lb[3])] if _sbb else list(_lb)
-        d.text(((W - _sw) / 2, 1046 + k * 64), ln, font=F(52), fill=ink)
-    _ft = f"자체 인포그래픽 · {th['label']} {index}/{total}"
-    _ftx = (W - d.textlength(_ft, font=F(40))) / 2
-    _ftb = d.textbbox((_ftx, 1198), _ft, font=F(40))
-    d.text((_ftx, 1198), _ft, font=F(40), fill=(100, 94, 86))   # 2026-12-25 FN — 푸터 대비 4.41(벡터)·4.52(등대) → 5.13·5.25(≥4.5)
-    if _sbb:
-        mel.append({"role": "source", "rect": [int(_sbb[0]) - 6, int(_sbb[1]) - 6, int(_sbb[2]) + 6, min(1270, int(_sbb[3]) + 6)],
-                    "fill": list(th["plate"]), "anim": "fade_up", "text": src})
-    mel.append({"role": "footer", "rect": [int(_ftb[0]) - 6, int(_ftb[1]) - 6, int(_ftb[2]) + 6, min(1270, int(_ftb[3]) + 6)],
-                "fill": list(th["plate"]), "anim": "fade"})
+            mel.append({"role": "bullet", "rect": [max(76, int(_bb[0]) - 8), int(_bb[1]) - 6, min(1004, int(_bb[2]) + 8), min(card_bot, int(_bb[3]) + 6)],
+                        "fill": list(card), "anim": "fade_up", "text": btxt})
+        y += 8
+
+    # ---- 3) 하단 테두리 요약 박스 (box) — 벡터 2줄(제목+핵심 숫자) · 등대 1줄(제목)
+    box_x0, box_x1 = 92, 988
+    box_y0, box_y1 = (934, 1112) if is_vec else (900, 1034)
+    d.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)
+    b_in_w = box_x1 - box_x0 - 56
+    s1_ln, s1 = _one_line(title, 52, 30, b_in_w)
+    tw = d.textlength(s1_ln, font=F(s1))
+    if is_vec:
+        d.text(((W - tw) / 2, box_y0 + 20), s1_ln, font=F(s1), fill=th["box_txt"])
+        s2_ln, s2 = _one_line(summary_hi, 52, 30, b_in_w)
+        tw2 = d.textlength(s2_ln, font=F(s2))
+        d.text(((W - tw2) / 2, box_y0 + 88), s2_ln, font=F(s2), fill=th["box_hi"])
+        box_txt = s1_ln + " " + s2_ln
+    else:
+        d.text(((W - tw) / 2, box_y0 + (box_y1 - box_y0 - s1) // 2 - 6), s1_ln, font=F(s1), fill=th["box_txt"])
+        box_txt = s1_ln
+    mel.append({"role": "box", "rect": [box_x0 - 8, box_y0 - 8, box_x1 + 8, box_y1 + 8], "fill": list(bg),
+                "anim": "wipe", "text": box_txt})
+
+    # ---- 4) 출처·푸터
+    src_line = clean_text("출처: " + src_name + " · " + src_date)
+    ft_line = f"자체 인포그래픽 · {th['label']} {index}/{total}"
+    if is_vec:
+        ssz = _fit(src_line, 34, 24, 880)
+        tw = d.textlength(src_line, font=F(ssz))
+        sb = d.textbbox(((W - tw) / 2, 1136), src_line, font=F(ssz))
+        d.text(((W - tw) / 2, 1136), src_line, font=F(ssz), fill=th["source"])
+        fsz = _fit(ft_line, 30, 22, 880)
+        tw = d.textlength(ft_line, font=F(fsz))
+        fb = d.textbbox(((W - tw) / 2, 1182), ft_line, font=F(fsz))
+        d.text(((W - tw) / 2, 1182), ft_line, font=F(fsz), fill=th["footer"])
+        mel.append({"role": "source", "rect": [int(sb[0]) - 8, int(sb[1]) - 8, int(sb[2]) + 8, int(sb[3]) + 8],
+                    "fill": list(bg), "anim": "fade_up", "text": src_line})
+        mel.append({"role": "footer", "rect": [int(fb[0]) - 8, int(fb[1]) - 8, int(fb[2]) + 8, int(fb[3]) + 8],
+                    "fill": list(bg), "anim": "fade", "text": ft_line})
+    else:
+        d.rectangle([0, 1056, W, 1270], fill=th["plate"])       # 따뜻한 출처 판(1·2 색)
+        ssz = _fit(src_line, 36, 24, 880)
+        tw = d.textlength(src_line, font=F(ssz))
+        d.text(((W - tw) / 2, 1092), src_line, font=F(ssz), fill=th["source"])
+        fsz = _fit(ft_line, 32, 22, 880)
+        tw = d.textlength(ft_line, font=F(fsz))
+        fb = d.textbbox(((W - tw) / 2, 1160), ft_line, font=F(fsz))
+        d.text(((W - tw) / 2, 1160), ft_line, font=F(fsz), fill=th["footer"])
+        mel.append({"role": "source", "rect": [0, 1056, W, 1270], "fill": list(bg), "anim": "fade_up", "text": src_line})
+        mel.append({"role": "footer", "rect": [int(fb[0]) - 8, int(fb[1]) - 8, int(fb[2]) + 8, int(fb[3]) + 8],
+                    "fill": list(th["plate"]), "anim": "fade", "text": ft_line})
+
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, "JPEG", quality=95)
