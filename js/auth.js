@@ -3,8 +3,8 @@
    연결: core.js(supabase) · data.js(subscribe/refreshAll) · tabs.js(setTab) · iot-controls.js(loadIotCommands)
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
-import { setLive, subscribe, refreshAll } from './data.js?v=67';
-import { setTab } from './tabs.js?v=20';
+import { setLive, subscribe, refreshAll } from './data.js?v=68';
+import { setTab } from './tabs.js?v=21';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { startNotify, stopNotify } from './notify.js?v=3';
 
@@ -86,8 +86,8 @@ function setSignedIn(session) {
   $("account").textContent = session.user.email;
   if (!state.channel) subscribe();
   if (window.IotSpeakerLocal) window.IotSpeakerLocal.init({ supabase });
-  // 탭 밖의 해시(옛 #affiliate 링크 등)는 사무실로 열고 주소도 #office 로 정리한다.
-  setTab(initialHash.replace(/^#/, "") || "office");
+  // 탭 밖의 해시(옛 #affiliate·#office 링크 등)는 기본 탭(트래픽)으로 열고 주소도 바꾼다(2026-12-26 TOP4 — 사무실 탭 숨김).
+  setTab(initialHash.replace(/^#/, "") || "traffic");
   refreshAll();
   loadIotCommands();
   startNotify();
