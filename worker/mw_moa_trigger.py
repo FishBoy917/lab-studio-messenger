@@ -1685,6 +1685,7 @@ _NEWS_CHANNEL_LABELS = {"lighthouse": "등대지기", "vector": "벡터 라이�
 
 _NEWS_RULES_LIGHTHOUSE = (
     "· 4장면 고정: ① person(인물 실사) → ② card(자체 요약 카드 — 공식 이미지 주소가 있을 때만 official) → ③ person → ④ person\n"
+    "· 화법은 시청자 자신(1인칭 기준)의 정보 전달성 — '내가 받을 수 있는지 / 내 연금·지원금이 어떻게 바뀌는지 / 내가 뭘 챙겨야 하는지' 시점으로 쓰고, 제3자 기사 전달체·뉴스 요약체('정부가 ~를 발표했습니다')로 끝내지 않는다\n"
     "· 첫·마지막 장면은 50~70대 시니어 인물 실사 사진. ③·④ 는 ①(1번 장면)을 reuse_of 로 재사용 — 고유 인물 이미지는 최대 2장\n"
     "· 낭독(tts) 공백 제외 142~200자(30~45초), 장면당 30~60자 가이드. 해요체·짧은 단문\n"
     "· ① 첫 3초 손익 훅: 시청자 상황·손익을 찌르는 1문장(통계·제목형 금지) + 첫 장면에 핵심 숫자 1개\n"
@@ -1696,6 +1697,7 @@ _NEWS_RULES_LIGHTHOUSE = (
 )
 _NEWS_RULES_VECTOR = (
     "· 3~4장면. 첫 장면은 반드시 person(검은 헬멧 라이더·한국 도시 거리·9:16 실사, 그림체 금지)\n"
+    "· 화법은 1인칭 시점 직접 전달 — 제3자 뉴스 요약이 아니라 현장 라이더 본인이 직접 말하고 전하는 느낌('내 콜·내 단가·우리가 현장에서 겪는 일')으로 쓴다\n"
     "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
     "· 낭독(tts) 공백 제외 108~124자(20~25초). 동료 말투(짧고 직설, 공감 먼저)\n"
     "· ① 현장 불편·문제 1문장 → ② 달라진 점 → ③ 실전 대응·꿀팁 1줄(자막 text 에 보이게 — 3장면이면 ③ 첫 줄 · 4장면이면 ③) → ④ 질문·구독\n"
@@ -1710,6 +1712,7 @@ _NEWS_RULES_VECTOR = (
 # 2026-12-24 N3 — card_only 모드(기본) 규칙: 인물 실사 없이 전 장면 자체 뉴스 카드·인포그래픽 (모바일 액션 1줄·3초 훅·숫자 ≤2)
 _NEWS_RULES_LIGHTHOUSE_CARD = (
     "· 4장면 고정. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
+    "· 화법은 시청자 자신(1인칭 기준)의 정보 전달성 — '내가 받을 수 있는지 / 내 연금·지원금이 어떻게 바뀌는지 / 내가 뭘 챙겨야 하는지' 시점으로 쓰고, 제3자 기사 전달체·뉴스 요약체('정부가 ~를 발표했습니다')로 끝내지 않는다\n"
     "· 공식 이미지 주소(official_image_url)가 인계에 있을 때만 그 장면(②)을 shot=\"official\" 허용 — 없으면 card. 장면 image_url 은 서버가 채우니 복사하지 마세요\n"
     "· card_facts 필수: 장면 수와 같은 4줄·각 28자 이하 · 서로 다른 사실 1줄(그 장면 주제와 꼭 같지 않아도 됨 · 의견·행동 문구 금지). 카드 불릿은 장면 text 줄 + card_facts[i] 이고 카드 간 교차 중복은 0\n"
     "· 쉬운 말: 어려운 금융·경제·행정 용어는 시니어가 바로 알아듣는 생활 단어로 바꿔 쓴다(예: 환헤지 → 환율 방어). 제목·자막(text)·card_facts 에 꼭 써야 하면 괄호로 짧게 풀어 쓰고(예: 환헤지(환율 변동 대비)), 낭독(tts)은 괄호를 읽지 않으니 쉬운 말로 바꾸거나 말로 풀어 쓴다(예: 환헤지, 즉 환율 변동에 대비하는 조치). 제목·자막·card_facts·낭독 어디에도 풀지 않은 전문용어를 그대로 두지 않는다. 국민연금·기초연금 같은 제도·기관 이름은 그대로 쓴다\n"
@@ -1720,6 +1723,7 @@ _NEWS_RULES_LIGHTHOUSE_CARD = (
 )
 _NEWS_RULES_VECTOR_CARD = (
     "· 3~4장면. 모든 장면은 shot=\"card\"(자체 뉴스 카드·인포그래픽) — 인물 실사(person) 금지\n"
+    "· 화법은 1인칭 시점 직접 전달 — 제3자 뉴스 요약이 아니라 현장 라이더 본인이 직접 말하고 전하는 느낌('내 콜·내 단가·우리가 현장에서 겪는 일')으로 쓴다\n"
     "· track 은 A(수익·생존) / B(뉴스·이슈) / C(공감·썰) 중 하나\n"
     "· card_facts 필수: 장면 수와 같은 3~4줄·각 28자 이하 · 서로 다른 사실 1줄(의견·행동 문구 금지). 카드 불릿은 장면 text 줄 + card_facts[i] 이고 카드 간 교차 중복은 0\n"
     "· 쉬운 말: 수수료·정산·배달료 같은 현장 용어는 그대로 쓰고, 현장에서 안 쓰는 어려운 금융·법률 용어는 쉬운 말로 바꾸거나 풀어 쓴다(예: 환헤지 → 환율 방어 · 제목·자막·카드 불릿은 괄호 풀이 허용 · 낭독(tts)은 말로 풀어 쓰기)\n"
@@ -1746,10 +1750,10 @@ _NEWS_EXAMPLE_LIGHTHOUSE_CARD = r'''{
   "title": "65세라면 꼭 챙길 기초연금 34만 원",
   "card_facts": ["만 65세 이상이면 대상", "부부 합산도 받아요", "국민연금공단서도 신청", "소득인정액이 낮아야 대상"],
   "scenes": [
-    {"text": "65세 되셨다면\n받을 돈이 있어요", "tts": "올해 65세가 되셨다면, 꼭 챙겨야 할 돈이 있어요. 신청하지 않으면 한 푼도 못 받으니 지금 바로 확인해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "첫 3초 손익 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "월 최대 34만 원\n기초연금 대상", "tts": "기초연금은 만 65세 이상이면 소득 수준에 따라 월 최대 34만 원까지 받으실 수 있어요. 부부가 함께 받으면 더 받을 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "핵심 숫자·대상", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "주민센터 가서\n오늘 신청하세요", "tts": "오늘 하루만 시간 내서 주소지 주민센터나 국민연금공단에 가서 신청하시면 돼요. 어렵지 않으니까 꼭 챙겨 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실익·행동 1줄", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "부모님도 받고 계신가요?\n구독도 눌러 주세요", "tts": "부모님은 지금 받고 계신가요? 주변에도 알려 주시고, 도움이 되셨다면 구독과 좋아요도 꼭 부탁드려요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+    {"text": "내가 65세라면\n받을 돈이 있어요", "tts": "내가 올해 65세가 됐다면, 꼭 챙겨야 할 돈이 있어요. 신청하지 않으면 한 푼도 못 받으니 지금 바로 확인해 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "첫 3초 손익 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "내 기초연금\n월 최대 34만 원", "tts": "내 기초연금은 만 65세 이상이면 소득 수준에 따라 월 최대 34만 원까지 받으실 수 있어요. 부부가 함께 받으면 더 받을 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "핵심 숫자·대상", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "오늘 내가 신청할 곳\n주민센터예요", "tts": "오늘 하루만 시간 내서 주소지 주민센터나 국민연금공단에 가서 신청하면 돼요. 어렵지 않으니까 꼭 챙겨 보세요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실익·행동 1줄", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "내 부모님도 받고 계신가요?\n구독도 눌러 주세요", "tts": "우리 부모님도 지금 받고 계신가요? 주변에도 알려 주시고, 도움이 되셨다면 구독과 좋아요도 꼭 부탁드려요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "질문·구독", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
@@ -1769,12 +1773,12 @@ _NEWS_EXAMPLE_VECTOR_CARD = r'''{
   "title": "배달 수수료 인상 — 라이더 정산 달라진다",
   "card_facts": ["건당 100원 인상", "주 단위에서 격주로 변경", "배민·쿠팡이츠도 같은 기준"],
   "scenes": [
-    {"text": "수수료 또 올랐대\n남는 돈 줄까 걱정", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원이 더 빠진다는데, 남는 돈 줄까 걱정이야. 이거 모르고 일하면 손해 봐.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "현장 우려·문제 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "정산 주기가\n격주로 바뀐대", "tts": "주 단위이던 정산도 격주로 바뀐대. 배민도 쿠팡이츠도 같대.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "달라진 점", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "정산표에서 빠진 금액부터 확인하고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실전 대응·질문", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
+    {"text": "수수료 또 올랐대\n내 단가 줄까 걱정", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원이 더 빠진다는데, 내 단가가 줄까 걱정이야. 이거 모르고 일하면 손해 봐.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "현장 우려·문제 훅", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "내 정산 주기가\n격주로 바뀐대", "tts": "내 정산 주기가 주 단위에서 격주로 바뀐대. 배민도 쿠팡이츠도 같대.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "달라진 점", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "내 정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "내 정산표에서 빠진 금액부터 확인하고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "실전 대응·질문", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""}
   ],
-  "rider_concern": "수수료 오르면 남는 돈 줄까 걱정",
-  "action_point": "정산표에서 빠진 금액부터 확인",
+  "rider_concern": "수수료 오르면 내 단가 줄까 걱정",
+  "action_point": "내 정산표에서 빠진 금액부터 확인",
   "notes": ""
 }'''
 _NEWS_EXAMPLE_LIGHTHOUSE = r'''{
@@ -1793,10 +1797,10 @@ _NEWS_EXAMPLE_LIGHTHOUSE = r'''{
   "title": "65세라면 꼭 챙길 기초연금 34만 원",
   "card_facts": ["만 65세 이상이면 대상", "부부 합산도 받아요", "국민연금공단서도 신청", "소득인정액이 낮아야 대상"],
   "scenes": [
-    {"text": "65세 되셨다면\n받을 돈이 있어요", "tts": "올해 65세가 되셨다면, 꼭 챙겨야 할 돈이 있어요. 신청하지 않으면 한 푼도 못 받으니 지금 바로 확인해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "70대 한국 여성, 밝은 집 거실", "must_not_show": "글자·간판·로고·번호판", "image_query": "senior Korean woman smiling at home", "image_prompt": "realistic photo of a Korean woman in her 70s sitting in a bright living room, no text"},
-    {"text": "월 최대 34만 원\n기초연금 대상", "tts": "기초연금은 만 65세 이상이면 소득 수준에 따라 월 최대 34만 원까지 받으실 수 있어요. 부부가 함께 받으면 더 받을 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
-    {"text": "주민센터 가서\n오늘 신청하세요", "tts": "오늘 하루만 시간 내서 주소지 주민센터나 국민연금공단에 가서 신청하시면 돼요. 어렵지 않으니까 꼭 챙겨 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""},
-    {"text": "부모님도 받고 계신가요?\n구독도 눌러 주세요", "tts": "부모님은 지금 받고 계신가요? 주변에도 알려 주시고, 도움이 되셨다면 구독과 좋아요도 꼭 부탁드려요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
+    {"text": "내가 65세라면\n받을 돈이 있어요", "tts": "내가 올해 65세가 됐다면, 꼭 챙겨야 할 돈이 있어요. 신청하지 않으면 한 푼도 못 받으니 지금 바로 확인해 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "70대 한국 여성, 밝은 집 거실", "must_not_show": "글자·간판·로고·번호판", "image_query": "senior Korean woman smiling at home", "image_prompt": "realistic photo of a Korean woman in her 70s sitting in a bright living room, no text"},
+    {"text": "내 기초연금\n월 최대 34만 원", "tts": "내 기초연금은 만 65세 이상이면 소득 수준에 따라 월 최대 34만 원까지 받으실 수 있어요. 부부가 함께 받으면 더 받을 수 있어요.", "shot": "card", "image_mode": "card", "pool_tag": "", "reuse_of": 0, "must_show": "대상·금액", "must_not_show": "기사에 없는 수치", "image_query": "", "image_prompt": ""},
+    {"text": "오늘 내가 신청할 곳\n주민센터예요", "tts": "오늘 하루만 시간 내서 주소지 주민센터나 국민연금공단에 가서 신청하면 돼요. 어렵지 않으니까 꼭 챙겨 보세요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""},
+    {"text": "내 부모님도 받고 계신가요?\n구독도 눌러 주세요", "tts": "우리 부모님도 지금 받고 계신가요? 주변에도 알려 주시고, 도움이 되셨다면 구독과 좋아요도 꼭 부탁드려요.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 인물·공간", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
   ],
   "notes": ""
 }'''
@@ -1816,12 +1820,12 @@ _NEWS_EXAMPLE_VECTOR = r'''{
   "title": "배달 수수료 인상 — 라이더 정산 달라진다",
   "card_facts": ["건당 100원 인상", "주 단위에서 격주로 변경", "배민·쿠팡이츠도 같은 기준"],
   "scenes": [
-    {"text": "수수료 100원 인상\n남는 돈 줄까 걱정", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 남는 돈 또 줄까 걱정이야.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "Korean delivery rider black helmet city street", "image_prompt": "realistic photo of a delivery rider in a black helmet on a Korean city street, no text"},
-    {"text": "정산은 격주 단위로", "tts": "주 단위이던 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "delivery rider scooter Korean street", "image_prompt": "realistic photo of a delivery scooter on a Korean street, no text"},
-    {"text": "정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "정산표에서 빠진 금액부터 확인하고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 라이더", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
+    {"text": "수수료 100원 인상\n내 단가 줄까 걱정", "tts": "수수료가 또 올랐대. 내년 1월부터 건당 100원 인상이라는데, 내 단가 또 줄까 걱정이야.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "Korean delivery rider black helmet city street", "image_prompt": "realistic photo of a delivery rider in a black helmet on a Korean city street, no text"},
+    {"text": "내 정산 주기도\n격주로 바뀐대", "tts": "주 단위이던 내 정산이 격주 단위로 바뀐대. 배달의민족도 쿠팡이츠도 같은 기준이라니까.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 0, "must_show": "검은 헬멧 라이더, 한국 도시 거리", "must_not_show": "그림체·글자·번호판", "image_query": "delivery rider scooter Korean street", "image_prompt": "realistic photo of a delivery scooter on a Korean street, no text"},
+    {"text": "내 정산표부터 챙겨 봐\n너네 회사는 어때?", "tts": "내 정산표에서 빠진 금액부터 확인하고, 너네 회사는 어때? 댓글로 알려 줘. 구독도 눌러 줘.", "shot": "person", "image_mode": "pool", "pool_tag": "", "reuse_of": 1, "must_show": "1번과 같은 라이더", "must_not_show": "다른 인물", "image_query": "", "image_prompt": ""}
   ],
-  "rider_concern": "수수료 오르면 남는 돈 줄까 걱정",
-  "action_point": "정산표에서 빠진 금액부터 확인",
+  "rider_concern": "수수료 오르면 내 단가 줄까 걱정",
+  "action_point": "내 정산표에서 빠진 금액부터 확인",
   "notes": ""
 }'''
 
@@ -1932,6 +1936,7 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
             "- 선택 필드(keywords·facts·notes·must_show·must_not_show·image_query·image_prompt·image_mode·pool_tag·reuse_of)는 비워도 됩니다 · 결과 JSON source 는 인계 값 복사 권장",
             "- 숫자는 facts ∪ source ∪ topic 에 있는 것만 쓰세요 — 기사 요약에만 있고 facts 에 없는 숫자는 N6a 에서 skip 됩니다(날짜·기간 표현도 같은 원천 안에 있어야 함)",
             "- 벡터 플랫폼 정책 변경 뉴스(배민·배달의민족·쿠팡이츠·요기요·배달앱 또는 배달 라이더의 정책·수수료·배차·약관·단가·정산·등급·보험·의무화 변경 — 소비자 가격·배달 음식값·플랫폼 기업 주가·실적 제외)면 rider_concern(현장 라이더 입장의 현실적 우려 1줄)·action_point(대응·확인 포인트 1줄)를 반드시 채우고 대본(자막·낭독)에도 넣으세요 — 하나라도 비거나 60자를 넘거나 줄바꿈이 있으면 이 회차는 건너뜁니다. 플랫폼 정책 변경 뉴스가 아니면 빈 문자열로 두세요",
+            "- 화법: 등대지기 = 시청자 자신(1인칭 기준)의 정보 전달성 — '내가 받을 수 있는지 / 내 연금·지원금이 어떻게 바뀌는지 / 내가 뭘 챙겨야 하는지' 시점으로 쓰세요. 벡터 라이더 랩 = 1인칭 시점 직접 전달 — 제3자 뉴스 요약이 아니라 현장 라이더 본인이 직접 말하고 전하는 느낌('내 콜·내 단가·우리가 현장에서 겪는 일')으로 쓰세요. 제3자 기사 전달체·뉴스 요약체로만 쓰면 반려됩니다",
         ]
     reject_rule = (
         "[반려(reject) 기준 — 이럴 때만 status=reject + reject_reason]\n"
