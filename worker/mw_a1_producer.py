@@ -3030,6 +3030,20 @@ def purge_failed_rendered(result: dict) -> list:
 def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
     """mw_routine_handlers.handle_produce → W1 슬롯 1건을 영상 1편으로."""
     detail = slot.get("detail") or {}
+    # 2026-12-26 정상 운영 — 일일 목표 가드: 오늘 이미 채운 채널(채널당 2편)은 만들지 않는다(과다 생성·중복 방지)
+    if detail.get("daily_target_guard"):
+        try:
+            from mw_daily_target import CHANNEL_NAMES, reached, target_for
+            _gch = str(detail.get("channel") or "").strip()
+            if not _gch and isinstance(detail.get("targets"), list) and detail["targets"]:
+                _gch = str((detail["targets"][0] or {}).get("channel") or "").strip()
+            if _gch and reached(db, _gch, str(run_date)[:10]):
+                return {"status": "skipped",
+                        "note": f"일일 목표 도달 — {CHANNEL_NAMES.get(_gch, _gch)} 오늘 {target_for(_gch)}편 이미 채움(건너뜀)",
+                        "link": "", "evidence": {"daily_target_reached": True, "channel": _gch,
+                                                 "target": target_for(_gch), "slot_key": slot_key}}
+        except Exception as error:  # noqa: BLE001 — 가드 실패 시 기존대로 제작
+            log("WARN", f"일일 목표 가드 실패 {slot_key}: {type(error).__name__}: {str(error)[:120]}")
     if detail.get("emergency"):
         try:  # 2026-12-19 대표님 지시: memo·link·pre_images 가 비면 제작회의 전에 모아가 자동 1차 소싱(캐비넷 먼저)
             from mw_emergency_source import ensure_sourced, needs_source
