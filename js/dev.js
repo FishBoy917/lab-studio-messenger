@@ -3,7 +3,7 @@
    연결: data.js(refreshAll→renderDev) · tabs.js(setTab('dev')) · dev-refresh → refreshAll
    ===================================================================== */
 import { $, state, statusLabels, onEl, supabase } from './core.js';
-import { refreshAll } from './data.js?v=67';
+import { refreshAll } from './data.js?v=68';
 
 /* ---------- 탭 4 — 💻 개발현황 (임시) ---------- */
 // 상태·제목은 Supabase tasks(담당 로기)에서 실시간으로 읽고, 구분·개발 목적·검수담당·진행율·기간과
