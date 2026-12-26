@@ -51,7 +51,10 @@ try:
     got = U.publish_target_at(db, {"channel": "gakkeum", "slot_key": "", "meta": {}}, now=FIX)
     check("target gakkeum", got == datetime(2026, 12, 19, 18, 25, tzinfo=KST), str(got))
     got = U.publish_target_at(db, {"channel": "comma", "slot_key": "", "meta": {}}, now=FIX)
-    check("target comma", got == datetime(2026, 12, 20, 10, 0, tzinfo=KST), str(got))
+    # 2026-12-26 정상 운영 — 쇼핑 2채널은 공개 시각표(comma 09:30·18:30 / commafinds 11:30·20:00)
+    check("target comma", got == datetime(2026, 12, 19, 18, 30, tzinfo=KST), str(got))
+    got = U.publish_target_at(db, {"channel": "commafinds", "slot_key": "", "meta": {}}, now=FIX)
+    check("target commafinds", got == datetime(2026, 12, 19, 20, 0, tzinfo=KST), str(got))
     got = U.publish_target_at(db, {"channel": "vector", "slot_key": "shop23-produce-1030",
                                     "meta": {"publish_track": "shop23"}}, now=FIX)
     check("target shop23", got == datetime(2026, 12, 19, 23, 0, tzinfo=KST), str(got))
