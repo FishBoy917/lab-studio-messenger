@@ -777,7 +777,8 @@ def kill_pid_tree(pid: int) -> None:
         return
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=30)
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=30,
+                           **proc_flags())  # 2026-12-26 CNW-5: 숨은 콘솔 창 방지
         else:
             os.kill(int(pid), 9)
     except Exception:  # noqa: BLE001
@@ -1772,7 +1773,7 @@ def _run_tree(argv: list[str], cwd: str, timeout: int, env: dict | None = None):
         if os.name == "nt":
             try:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                               capture_output=True, timeout=30)
+                               capture_output=True, timeout=30, **proc_flags())  # 2026-12-26 CNW-5: 숨은 콘솔 창 방지
             except Exception:  # noqa: BLE001
                 pass
         try:
