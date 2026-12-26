@@ -34,8 +34,9 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 from mw_core import KST, lit, log
-from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, is_extra_schedule, is_shop23, next_extra_publish_at,
-                        next_publish_at, next_shop23_publish_at, to_publish_at_utc)
+from mw_publish import (SHOP23_PUBLISH_SLOT, SHOP23_TRACK, SHOP_PUBLISH_SLOTS, is_extra_schedule, is_shop23,
+                        next_extra_publish_at, next_publish_at, next_shop23_publish_at,
+                        next_shop_publish_at, to_publish_at_utc)
 
 # 채널별 업로드 메타 (하위 호환 이름 유지)
 CHANNEL_UPLOAD_META = CHANNEL_CONFIG
@@ -103,11 +104,51 @@ def _shop23_reserved_publish(db, exclude_id: str = "") -> list[str]:
     return out
 
 
+def _shop_reserved_publish(db, channel: str, exclude_id: str = "", now=None) -> list[str]:
+    """이미 예약된 같은 채널 공개 시각(meta.publish_at) — 쇼핑 공개 슬롯 간격(최소 6시간) 배정에 쓴다.
+    목표 계산(made_counts)과 같은 기준: status pending/approved 만 · upload_status not in ('','failed','skipped') ·
+    최근 2일 안의 예약만(지난 날짜 값이 섞여도 무해)."""
+    sql = ("select coalesce(meta->>'publish_at','') as publish_at from public.mp4_reviews "
+           "where channel = " + lit(str(channel or "")) + " "
+           "and status in ('pending','approved') "
+           "and coalesce(upload_status,'') not in ('', 'failed', 'skipped') "
+           "and coalesce(meta->>'publish_at','') <> ''")
+    if exclude_id:
+        sql += " and id::text <> " + lit(str(exclude_id))
+    rows = db.q(sql)
+    cutoff = (now or datetime.now(KST)) - timedelta(days=2)
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=KST)
+    out: list[str] = []
+    if isinstance(rows, list):
+        for r in rows:
+            val = str((r or {}).get("publish_at") or "").strip() if isinstance(r, dict) else ""
+            if not val:
+                continue
+            try:
+                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=KST)
+                if dt.astimezone(KST) < cutoff.astimezone(KST):
+                    continue
+            except ValueError:
+                pass
+            out.append(val)
+    return out
+
+
 def publish_target_at(db, row: dict, now=None):
-    """업로드 시 예약 공개 시각(KST datetime) — shop23 은 매일 23:00 빈 슬롯 순차, 그 외는 채널 정규 시간표.
-    추가·긴급 편성(emg-*·meta.emergency)과 정규 시간표 없는 수시 채널(gakkeum·미지)은 지금부터 30분 뒤."""
+    """업로드 시 예약 공개 시각(KST datetime) — shop23 은 매일 23:00 빈 슬롯 순차,
+    쇼핑 2채널(comma·commafinds)은 채널 공개 시각표(같은 날 2편 최소 6시간 간격 · mw_publish.SHOP_PUBLISH_SLOTS),
+    그 외는 지금부터 30분 뒤(+30분) 예약 공개."""
     if is_shop23(row):
         return next_shop23_publish_at(now=now, reserved=_shop23_reserved_publish(db, str(row.get("id") or "")))
+    ch = str(row.get("channel") or "").strip()
+    if ch in SHOP_PUBLISH_SLOTS:
+        slot = next_shop_publish_at(ch, now=now,
+                                    reserved=_shop_reserved_publish(db, ch, str(row.get("id") or ""), now=now))
+        if slot:
+            return slot
     # 2026-12-22 SC-AB: 전 채널 업로드 완료 시점 기준 +30분 예약공개(shop23 23:00 예외는 위에서 먼저 처리)
     return next_extra_publish_at(now=now)
 
