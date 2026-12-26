@@ -3,8 +3,8 @@
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
-import { refreshAll } from './data.js?v=67';
-import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js';
+import { refreshAll } from './data.js?v=68';
+import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js?v=1';
 
 
 export function renderTraffic() {
@@ -74,17 +74,24 @@ export function renderTraffic() {
   }
 
   const partners = payload.partners || {};
-  const cp = partners.coupang || {};
   const al = partners.aliexpress || {};
-  $("tr-coupang").textContent = `${num(cp.revenue_krw).toLocaleString("ko-KR")}원`;
-  $("tr-coupang-sub").textContent = `클릭 ${num(cp.clicks)}`;
+  // 2026-12-26 TOP4 — ② 쿠팡 파트너스: 실적(수익·클릭)은 승인 전이라 자동 집계하지 않는다(등록 상품 수만 자동 · renderChannelCounts).
+  $("tr-coupang").textContent = "수동 확인";
+  $("tr-coupang-sub").textContent = "파트너스 API 승인 전 · 자동 집계 아님";
+  $("tr-coupang").title = "쿠팡 파트너스 수익과 클릭 수는 승인 전이라 자동으로 받지 않아요. 파트너스 화면에서 직접 확인해 주세요.";
+  // 2026-12-26 TOP4 — ③ 알리 제휴: 알리 주문 조회 자동 집계(주문 건수·예상 수익·정산 상태). 외부 클릭 수는 API에 없어 표시하지 않는다.
+  const aliSynced = Boolean(al.updated_at);
+  const aliSettled = num(al.settled_usd);
   $("tr-ali").textContent = `$${num(al.est_usd).toFixed(2)}`;
-  $("tr-ali-sub").textContent = `외부클릭 ${num(al.external_clicks)}${al.note ? ` · ${al.note}` : ""}`;
+  $("tr-ali-sub").textContent = aliSynced
+    ? `${num(al.orders)}건 · ${aliSettled > 0 ? `정산 완료 $${aliSettled.toFixed(2)}` : "정산 전"}`
+    : "자동 집계 대기";
+  $("tr-ali").title = aliSynced
+    ? `알리 주문 자동 집계 · ${kstLabel(al.updated_at)} 갱신 · 외부 클릭 수는 알리 API에 없어 표시하지 않아요`
+    : "알리 주문 자동 집계는 09·14·20시 대시보드에서 갱신돼요";
 
-  // 제휴 2카드도 위 '채널 조회 합계'와 같은 방법으로 증감을 붙인다.
-  // 기준은 같은 비교 스냅샷(전일 같은 시간대 → 없으면 직전)이고, 보조 지표(클릭·수익)는 실제로 움직였을 때만 덧붙인다.
+  // 제휴 카드 증감 — 기준은 같은 비교 스냅샷(전일 같은 시간대 → 없으면 직전)이고, 알리 자동 집계 스냅샷끼리만 비교한다.
   const prevPartners = base ? (base.row.payload?.partners || null) : null;
-  const signed = (n, unit = "") => `${n > 0 ? "+" : n < 0 ? "-" : ""}${Math.abs(n).toLocaleString("ko-KR")}${unit}`;
   const subNote = (label, nowVal, prevVal, fmt) => {
     const diff = num(nowVal) - num(prevVal);
     if (!diff) return null;
@@ -103,17 +110,17 @@ export function renderTraffic() {
     el.replaceChildren(chip);
   };
 
-  // 쿠팡 파트너스 — 클릭 수 증감 + 수익 변동(0원이 아닐 때만)
-  paintPartner("tr-coupang-delta", cp, prevPartners?.coupang, "clicks", [
-    prevPartners?.coupang && (num(cp.revenue_krw) || num(prevPartners.coupang.revenue_krw))
-      ? subNote("수익", cp.revenue_krw, prevPartners.coupang.revenue_krw, (d) => signed(d, "원"))
-      : null
-  ]);
-  // 알리 제휴 — 외부클릭 수 증감 + 예상 수익 변동
-  paintPartner("tr-ali-delta", al, prevPartners?.aliexpress, "external_clicks", [
-    prevPartners?.aliexpress && subNote("예상수익", al.est_usd, prevPartners.aliexpress.est_usd,
-      (d) => `${d > 0 ? "+" : "-"}$${Math.abs(d).toFixed(2)}`)
-  ]);
+  // 쿠팡 파트너스 — 실적은 자동 집계 전(수동 확인)이라 증감 칩을 붙이지 않는다.
+  $("tr-coupang-delta")?.replaceChildren();
+  // 알리 제휴 — 자동 집계 스냅샷끼리만 주문 건수 증감 + 예상 수익 변동을 붙인다(옛 수동값 스냅샷과는 비교하지 않는다).
+  const prevAli = prevPartners?.aliexpress;
+  if (aliSynced && prevAli && prevAli.updated_at) {
+    paintPartner("tr-ali-delta", al, prevAli, "orders", [
+      subNote("예상수익", al.est_usd, prevAli.est_usd, (d) => `${d > 0 ? "+" : "-"}$${Math.abs(d).toFixed(2)}`)
+    ]);
+  } else {
+    $("tr-ali-delta")?.replaceChildren();
+  }
 
   const captured = payload.captured_at || snap?.captured_at;
   const headEl = $("tr-headmeta");
