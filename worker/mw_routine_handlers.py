@@ -536,7 +536,7 @@ def handle_dashboard(ctx: dict) -> dict:
     else:
         line_warn = "이전 스냅샷이 없어 증감 비교 없음"
 
-    line_next = "09·14·20시 대시보드와 트래픽 [새로고침] 때 갱신 · 상품 수는 자체 허브(활성 상품) 기준 자동 집계"
+    line_next = "09·14·20시 대시보드와 트래픽 [새로고침] 때 갱신 · 알리 제휴 수익은 주문 자동 집계 · 상품 수는 자체 허브(활성 상품) 기준 자동 집계"
 
     eval_lines = [{"kind": "up", "text": line_up},
                   {"kind": "warn", "text": line_warn},
@@ -544,6 +544,15 @@ def handle_dashboard(ctx: dict) -> dict:
     eval_json = json.dumps({"lines": eval_lines}, ensure_ascii=False)
     db.q(f"update public.traffic_snapshots set payload = jsonb_set(payload, '{{eval_summary}}', "
          f"{lit(eval_json)}::jsonb) where id = {lit(snaps[0]['id'])}::uuid")
+
+    # 2026-12-26 TOP4 — ③ 알리 제휴 실적 자동 동기화(주문 조회 → 최신 스냅샷 partners.aliexpress 교체).
+    # 실패해도 예외를 삼키고 기존 값 유지 — 대시보드·스냅샷 수집은 그대로 진행한다.
+    try:
+        from mw_partner_stats import sync_aliexpress
+        ali_sync = sync_aliexpress(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"알리 제휴 동기화 건너뜀 — 기존 값 유지: {str(error)[:160]}")
+        ali_sync = {"ok": False, "reason": type(error).__name__, "kept_previous": True}
 
     iot = db.q("select updated_at::text as updated_at from public.iot_snapshots order by updated_at desc limit 1")
     iot_at = _ts_kst((iot[0].get("updated_at") if isinstance(iot, list) and iot else "") or "")
@@ -558,6 +567,11 @@ def handle_dashboard(ctx: dict) -> dict:
             f"제휴 상품 {cc_products}개({cc_at.strftime('%m-%d %H:%M') if cc_at else '-'} 갱신)")
     if iot_age is not None and iot_age > 15:
         note += " · ⚠ IoT 스냅샷 지연"
+    if ali_sync.get("ok"):
+        _ali = ali_sync.get("aliexpress") or {}
+        note += f" · 알리 자동 ${float(_ali.get('est_usd') or 0):.2f}({int(_ali.get('orders') or 0)}건)"
+    else:
+        note += " · 알리 자동 갱신 실패(기존 값 유지)"
 
     return {
         "status": "done", "note": note, "link": "",
@@ -565,7 +579,11 @@ def handle_dashboard(ctx: dict) -> dict:
                      "tracked_total": total, "subs": subs, "channels": per,
                      "eval_lines": eval_lines, "triggered_collect": triggered,
                      "iot_age_min": iot_age, "channel_counts_products": cc_products,
-                     "channel_counts_at": cc_at.isoformat(timespec="seconds") if cc_at else ""},
+                     "channel_counts_at": cc_at.isoformat(timespec="seconds") if cc_at else "",
+                     "ali_sync": {"ok": bool(ali_sync.get("ok")), "reason": ali_sync.get("reason", ""),
+                                  "aliexpress": ali_sync.get("aliexpress") or {},
+                                  "snapshot_id": ali_sync.get("snapshot_id", ""),
+                                  "pages": ali_sync.get("pages", 0)}},
     }
 
 
