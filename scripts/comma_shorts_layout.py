@@ -2,9 +2,9 @@
 """comma_shorts_layout.py — 쉼표 2채널(쉼표의자리·쉼표 직구템) 원조 포맷 레이아웃 렌더러 (2026-12-23)
 
 역할: scripts/shorts_assembler.py 가 대본 JSON 의 style == "comma" 일 때만 import 해서 장면 프레임(1080×1920)을 그린다.
-구성: 다크네이비 배경(골드 글로우·하단 어둡게) + 상단 앰버 배지 캡슐 + 흰 카드 940×940
-      (카드 안 pad_full 사진 창 904×904 = contain + 흐린 cover 배경 — 상품 전체 보임·확대 크롭 0)
-      + head 스크림 + 구간 오버레이 pill(①deal ②sub ③빨간 ⚠) + ④ CTA 칩 + 노란 테두리 2줄 자막박스 + 고정 푸터 2줄.
+구성: 상품 사진 블러 앰비언트 배경 + 상단 앰버 배지 캡슐 + 흰 카드 940×996
+      (카드 안 pad_full 사진 창 920×976 = contain + 흐린 cover 배경 — 상품 전체 보임·확대 크롭 0)
+      + head 스크림 + 구간 오버레이 pill(①해결 키워드 ②sub ③빨간 ⚠) + ④ CTA 칩 + 밝은 흰 2줄 자막박스 + 고정 푸터 2줄.
 주요 함수: comma_bg · split_cues · draw_badge · draw_card · draw_caption_box · draw_footer · comma_frame ·
           layout_check · comma_cues(SRT 2큐 분할)
 연결: shorts_assembler.render_frames(style=comma) · write_srt(comma=True) · mw_a1_producer.render_video(script_json)
@@ -16,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:
@@ -27,15 +27,16 @@ W, H = 1080, 1920
 
 CARD = 940
 CARD_X = 70
-CARD_Y = 270
+CARD_Y = 262               # 2026-12-26 SF — 사진 확대: 카드 940×940 → 940×996(사진 창 920×976)
+CARD_H = 996
 BADGE_Y = 92
-FOOTER_Y = 1256
-CAP_BOTTOM = 1570
+FOOTER_Y = 1274
+CAP_BOTTOM = 1600
 CAP_L = CARD_X            # 2026-12-24 ALIGN — 자막박스 좌우 = 카드 박스 좌우(같은 폭)
 CAP_R = CARD_X + CARD
 CAP_SIZE = 84
 CAP_MIN = 54
-PHOTO_PAD = 18
+PHOTO_PAD = 10
 
 BG_TOP = (10, 18, 34)
 BG_BOTTOM = (3, 5, 14)
@@ -48,8 +49,30 @@ YELLOW = (255, 219, 62)
 EMOJI_FONTS = ("C:/Windows/Fonts/seguiemj.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
 
 
-def comma_bg(w, h):
-    """세로 그라데이션(10,18,34 → 3,5,14) + 골드 글로우(64,52,24, glow_y 0.34) + 하단 55%부터 어둡게(최대 150)."""
+def comma_bg(w, h, photo_path=None):
+    """배경 — 2026-12-26 SF: 상품 사진을 꽉 채워 흐리게 깐 앰비언트 배경(검은 카드 인상 제거).
+    사진이 없거나 실패하면 기존 다크네이비 그라데이션(10,18,34 → 3,5,14) + 골드 글로우(glow_y 0.34) + 하단 55%부터 어둡게(최대 150)."""
+    if photo_path:
+        try:
+            src = Image.open(str(photo_path)).convert("RGB")
+            sw, sh = src.size
+            if sw > 0 and sh > 0:
+                qw, qh = max(1, w // 4), max(1, h // 4)          # 1/4 크기에서 흐리게 → 가볍고 고른 블러
+                sc = max(qw / sw, qh / sh)
+                bgp = src.resize((max(qw, int(round(sw * sc))), max(qh, int(round(sh * sc)))), Image.LANCZOS)
+                left = max(0, (bgp.size[0] - qw) // 2)
+                top = max(0, (bgp.size[1] - qh) // 2)
+                bgp = bgp.crop((left, top, left + qw, top + qh)).filter(ImageFilter.GaussianBlur(12)).resize((w, h), Image.LANCZOS)
+                bgp = Image.blend(bgp, Image.new("RGB", (w, h), BG_TOP), 0.42)
+                grad = Image.new("L", (1, h))                    # 위(배지)·아래(푸터·자막) 가독 그라데이션
+                for y in range(h):
+                    v = int(120 * max(0.0, 1 - y / (h * 0.22))) if y < h * 0.22 else 0
+                    if y > h * 0.80:
+                        v = max(v, int(90 * min(1.0, (y - h * 0.80) / (h * 0.20))))
+                    grad.putpixel((0, y), min(v, 130))
+                return Image.composite(Image.new("RGB", (w, h), (4, 7, 16)), bgp, grad.resize((w, h)))
+        except Exception:
+            pass
     bg = Image.new("RGB", (w, h), BG_TOP)
     dr = ImageDraw.Draw(bg)
     for y in range(h):
@@ -202,7 +225,8 @@ def draw_badge(img, label, sub, emoji, font_path):
     if sub:
         sub, ssize, sf = fit_to_box(sub, w - 80, font_path, "badge_sub", dr)
         sw = dr.textlength(sub, font=sf)
-        dr.text(((w - sw) / 2, by + bh + 18), sub, font=sf, fill=(198, 210, 232))
+        dr.text(((w - sw) / 2, by + bh + 18), sub, font=sf, fill=(198, 210, 232),
+                stroke_width=2, stroke_fill=(0, 0, 0))
     return by + bh
 
 
@@ -248,12 +272,12 @@ def _draw_pill(img, text, xy, font_path, kind="tag", size=30):
 
 
 def draw_card(img, scene_img, idx, scene, cta, font_path):
-    """흰 카드 940×940 + 사진 창(904×904, radius 24) + head 스크림(52px) + 구간 pill + ④ CTA 칩.
-    구간 판정은 idx(0..3): 0=훅(deal pill) · 1=특징(sub pill) · 2=경고(빨간 ⚠ pill) · 3=CTA(칩)."""
+    """흰 카드 940×996 + 사진 창(920×976, radius 24) + head 스크림 + 구간 pill + ④ CTA 칩.
+    구간 판정은 idx(0..3): 0=훅(해결 키워드 pill) · 1=특징(sub pill) · 2=경고(빨간 ⚠ pill) · 3=CTA(칩)."""
     scene = scene or {}
     cta = cta or {}
     w, h = img.size
-    box = [CARD_X, CARD_Y, CARD_X + CARD, CARD_Y + CARD]
+    box = [CARD_X, CARD_Y, CARD_X + CARD, CARD_Y + CARD_H]
     sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(sh).rounded_rectangle([box[0] - 10, box[1] - 10, box[2] + 10, box[3] + 10], radius=36, fill=(0, 0, 0, 175))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
@@ -262,28 +286,32 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
     img.alpha_composite(layer)
 
     px0, py0 = CARD_X + PHOTO_PAD, CARD_Y + PHOTO_PAD
-    pw = CARD - PHOTO_PAD * 2
+    pw, ph = CARD - PHOTO_PAD * 2, CARD_H - PHOTO_PAD * 2
     window = None
     try:
         if scene_img and Path(str(scene_img)).is_file():
-            window = _photo_window(str(scene_img), pw, pw)
+            window = _photo_window(str(scene_img), pw, ph)
     except Exception:
         window = None
     if window is None:
-        window = Image.new("RGB", (pw, pw), (226, 230, 238))
-    mask = Image.new("L", (pw, pw), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, pw - 1, pw - 1], radius=24, fill=255)
+        window = Image.new("RGB", (pw, ph), (226, 230, 238))
+    mask = Image.new("L", (pw, ph), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, pw - 1, ph - 1], radius=24, fill=255)
     img.paste(window, (px0, py0), mask)
 
     head = clean_text(str(scene.get("head") or "").strip())
     if head:
-        scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        ImageDraw.Draw(scrim).rounded_rectangle([px0, py0, px0 + pw, py0 + 142], radius=24, fill=(6, 12, 28, 185))
-        img.alpha_composite(scrim)
+        # 2026-12-26 SF — 검은 사각 스크림 → 사진 위쪽에서 아래로 사라지는 부드러운 그라데이션(박스 인상 제거)
+        scrim = Image.new("RGBA", (pw, 160), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(scrim)
+        for gy in range(160):
+            sd.line([(0, gy), (pw, gy)], fill=(6, 12, 28, int(190 * max(0.0, 1 - gy / 160.0))))
+        scrim.putalpha(ImageChops.multiply(scrim.getchannel("A"), mask))
+        img.alpha_composite(scrim, (px0, py0))
         dr = ImageDraw.Draw(img)
         head, _hsize, f = fit_to_box(head, pw - 40, font_path, "head", dr)
         dr.text((px0 + pw // 2, py0 + 71), head, font=f, fill=(255, 255, 255), anchor="mm",
-                stroke_width=3, stroke_fill=(0, 0, 0))
+                stroke_width=4, stroke_fill=(0, 0, 0))
 
     pill_text, pill_kind = "", "tag"
     if idx == 0:
@@ -317,8 +345,8 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
 
 
 def draw_caption_box(img, lines, font_path):
-    """노란 테두리 자막박스 — x 70~1010(폭 940 · 카드 박스와 같은 좌우 폭) · bottom 1570 · radius 32 · fill (6,12,28,232) · outline (255,219,62,220) 3px.
-    2줄: 1줄 흰색 / 2줄 노랑 · fit-to-box(FIT_BOX['caption'] 84→54px · 두 줄 공통 크기) · 줄높이 size*1.22 · 안쪽 여백 44 · 검정 3px 외곽선."""
+    """밝은 자막박스 — x 70~1010(폭 940 · 카드 박스와 같은 좌우 폭) · bottom 1600 · radius 32 · fill (253,252,248,244) · outline (255,190,40,255) 4px.
+    2줄: 1줄 짙은 남색 / 2줄 앰버 · fit-to-box(FIT_BOX['caption'] 84→54px · 두 줄 공통 크기) · 줄높이 size*1.22 · 안쪽 여백 44 · 외곽선 없음."""
     lines = [clean_text(str(l).strip()) for l in (lines or []) if str(l).strip()][:2]
     if not lines:
         return 0, 0
@@ -331,34 +359,40 @@ def draw_caption_box(img, lines, font_path):
     box_top = CAP_BOTTOM - inner
     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(layer).rounded_rectangle([CAP_L, box_top, CAP_R, CAP_BOTTOM], radius=32,
-                                            fill=(6, 12, 28, 232), outline=(255, 219, 62, 220), width=3)
+                                            fill=(253, 252, 248, 244), outline=(255, 190, 40, 255), width=4)
     img.alpha_composite(layer)
     dr = ImageDraw.Draw(img)
     y = box_top + 22
     for i, ln in enumerate(lines):
-        col = (255, 255, 255) if i == 0 else YELLOW
+        col = (15, 23, 42) if i == 0 else (176, 84, 6)      # 2026-12-26 SF — 검은 상자 → 밝은 흰 상자(짙은 남색/앰버 글씨)
         tw = dr.textlength(ln, font=f)
         x = (CAP_L + CAP_R) / 2 - tw / 2
-        for dx, dy in ((-3, 0), (3, 0), (0, -3), (0, 3)):
-            dr.text((x + dx, y + dy), ln, font=f, fill=(0, 0, 0))
         dr.text((x, y), ln, font=f, fill=col)
         y += lh
     return box_top, size
 
 
 def draw_footer(img, footer, font_path):
-    """고정 푸터 2줄 — y=1256 · fit-to-box(FIT_BOX['footer'] 24→18px) · 줄간 32: 정보 출처 (150,162,186) / 채널명 (110,124,150)."""
+    """고정 푸터 2줄 — y=1274 · fit-to-box(FIT_BOX['footer'] 24→18px) · 줄간 32 · 2026-12-26 SF: 밝은 반투명 라운드 띠(흰 218·앰버 테두리) 위 정보 출처 (52,64,86) / 채널명 (110,120,140)."""
     w, h = img.size
     dr = ImageDraw.Draw(img)
     footer = footer or {}
-    rows = [(clean_text(str(footer.get("source") or "")), (150, 162, 186)),
-            (clean_text(str(footer.get("channel") or "")), (110, 124, 150))]
+    rows = [(clean_text(str(footer.get("source") or "")), (52, 64, 86)),
+            (clean_text(str(footer.get("channel") or "")), (110, 120, 140))]
     fitted, _fsize, f = fit_to_box([t for t, _c in rows], w - 120, font_path, "footer", dr)
-    for i, ((_t, c), t) in enumerate(zip(rows, fitted)):
-        if not t:
-            continue
+    rows = [(c, t) for (_t, c), t in zip(rows, fitted) if t]
+    if not rows:
+        return
+    bw = int(max(dr.textlength(t, font=f) for _c, t in rows)) + 56
+    bx0, by0 = (w - bw) // 2, FOOTER_Y - 8
+    band = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(band).rounded_rectangle([bx0, by0, bx0 + bw, by0 + 76], radius=20,
+                                           fill=(253, 252, 248, 218), outline=(255, 190, 40, 200), width=2)
+    img.alpha_composite(band)
+    dr = ImageDraw.Draw(img)
+    for i, (c, t) in enumerate(rows[:2]):
         tw = dr.textlength(t, font=f)
-        dr.text(((w - tw) / 2, FOOTER_Y + i * 32), t, font=f, fill=c)
+        dr.text(((w - tw) / 2, by0 + 6 + i * 32), t, font=f, fill=c)
 
 
 def comma_frame(photo_path, idx, scene, footer, cta, font_path):
@@ -366,7 +400,7 @@ def comma_frame(photo_path, idx, scene, footer, cta, font_path):
     scene = scene or {}
     cta = cta or {}
     lines = split_cues(scene.get("text") or "")
-    img = comma_bg(W, H).convert("RGBA")
+    img = comma_bg(W, H, photo_path).convert("RGBA")
     if idx == 2:
         badge_label, badge_sub, emoji = "딱 하나 아쉬운 점", str(scene.get("sub") or ""), "⚠️"
     elif idx == 3:
@@ -390,9 +424,10 @@ def layout_check():
     assert CAP_BOTTOM <= 1600, "자막 하단이 안전영역(1600) 침범"
     assert CAP_L == CARD_X and CAP_R == CARD_X + CARD, "자막박스 좌우가 카드 박스와 다름(같은 폭이어야 함)"
     assert 0 < CAP_L and CAP_R <= W - CARD_X, "자막박스가 화면 여백(70)을 넘음"
-    assert cap_top_min > CARD_Y + CARD + 40, "자막이 카드와 겹침"
+    assert cap_top_min > CARD_Y + CARD_H + 40, "자막이 카드와 겹침"
     assert FOOTER_Y + 60 < cap_top_min, "푸터가 자막과 겹침"
-    assert FOOTER_Y > CARD_Y + CARD, "푸터가 카드와 겹침"
-    return {"cap_top_min": cap_top_min, "card_bottom": CARD_Y + CARD, "footer": FOOTER_Y,
+    assert FOOTER_Y > CARD_Y + CARD_H, "푸터가 카드와 겹침"
+    return {"cap_top_min": cap_top_min, "card_bottom": CARD_Y + CARD_H, "card_h": CARD_H, "footer": FOOTER_Y,
             "cap_bottom": CAP_BOTTOM, "cap_right": CAP_R, "card": CARD, "card_x": CARD_X, "card_y": CARD_Y,
-            "badge_y": BADGE_Y, "cap_l": CAP_L, "cap_size": CAP_SIZE, "cap_min": CAP_MIN, "photo_pad": PHOTO_PAD}
+            "badge_y": BADGE_Y, "cap_l": CAP_L, "cap_size": CAP_SIZE, "cap_min": CAP_MIN, "photo_pad": PHOTO_PAD,
+            "photo_w": CARD - PHOTO_PAD * 2, "photo_h": CARD_H - PHOTO_PAD * 2}
