@@ -1128,7 +1128,14 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             except Exception:  # noqa: BLE001
                 pass
             try:
-                im = _to_vertical(Image.open(src_path), _CROP_MODE)
+                _raw = Image.open(src_path).convert("RGB")
+                if _CROP_MODE == "pad_full":
+                    # 2026-12-26 SF — 쇼핑 2채널: 1080×1920 이중 패드 금지 · 원본 비율 그대로(최대 1080) 저장
+                    #   → comma_shorts_layout 사진 창(920×976)이 contain 으로 한 번만 패드한다(상품 전체 보임 유지·확대)
+                    _raw.thumbnail((1080, 1920), Image.LANCZOS)
+                    im = _raw
+                else:
+                    im = _to_vertical(_raw, _CROP_MODE)
                 im.save(out, "JPEG", quality=92, optimize=True)
                 if _valid_image(out):
                     rec["path"] = str(out)
