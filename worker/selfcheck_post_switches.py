@@ -584,10 +584,10 @@ try:
           all(x in css for x in (".mp4-sw {", ".mp4-sw.on {", ".mp4-sw:active:not(:disabled)",
                                  ".mp4-sw:disabled {", '[data-theme="dark"] .mp4-sw.on',
                                  ".mp4-sw .mp4-sw-track {", ".mp4-sw.on .mp4-sw-track i {", "width: 42px; height: 24px;")))
-    check("캐시 버프: main 77 · tabs 20 · mp4-review 18",
-          "./js/main.js?v=77" in idx and "from './mp4-review.js?v=18'" in tabs
-          and "import { setTab } from './tabs.js?v=20';" in rd("js/auth.js")
-          and "from'./tabs.js?v=20'" in rd("js/notify.js"))
+    check("캐시 버프: main 78 · tabs 21 · mp4-review 18",
+          "./js/main.js?v=78" in idx and "from './mp4-review.js?v=18'" in tabs
+          and "import { setTab } from './tabs.js?v=21';" in rd("js/auth.js")
+          and "from'./tabs.js?v=21'" in rd("js/notify.js"))
 
 except Exception as exc:  # noqa: BLE001
     check("run", False, f"{type(exc).__name__}: {exc}")
