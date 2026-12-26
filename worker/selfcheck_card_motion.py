@@ -74,23 +74,29 @@ _lh_roles = [e.get("role") for e in _lh_m.get("elements") or []]
 check("① 뉴스 모션 메타 — v1·news·1080×1920·panel_h 1270",
       _lh_m.get("v") == 1 and _lh_m.get("card") == "news" and _lh_m.get("canvas") == [1080, 1920]
       and _lh_m.get("panel_h") == 1270 and _lh_m.get("bg") == list(PC.NEWS_CARD_THEMES["lighthouse"]["bg"]), str(_lh_m)[:120])
-check("① 뉴스 요소 z-order — header·tag·title·bullet×3·box·source·footer",
-      _lh_roles == ["header", "tag", "title", "bullet", "bullet", "bullet", "box", "source", "footer"], str(_lh_roles))
+check("① 뉴스 요소 z-order — header·tag·title·emphasis·bullet×2·box·source·footer (2026-12-26 UD)",
+      _lh_roles == ["header", "tag", "title", "emphasis", "bullet", "bullet", "box", "source", "footer"], str(_lh_roles))
 _in = all(0 <= e["rect"][0] < e["rect"][2] <= 1080 and 0 <= e["rect"][1] < e["rect"][3] <= 1270 for e in _lh_m.get("elements") or []
           if isinstance(e.get("rect"), list) and len(e["rect"]) == 4)
 check("① 뉴스 요소 좌표 — 모두 카드 판(0~1270) 안 · 사각형 유효", _in and len(_lh_m.get("elements") or []) == 9)
 _lh_acc = PC.NEWS_CARD_THEMES["lighthouse"]["acc"]
 _lh_plate = PC.NEWS_CARD_THEMES["lighthouse"]["plate"]
 _lh_bg = PC.NEWS_CARD_THEMES["lighthouse"]["bg"]
+_lh_card = PC.NEWS_CARD_THEMES["lighthouse"]["card"]
 _el = {e.get("role"): e for e in (_lh_m.get("elements") or []) if e.get("role") != "bullet"}
-check("① 뉴스 요소 바탕색 — 헤더·박스=bg · 태그=acc · 출처·푸터=plate",
-      _el["header"]["fill"] == list(_lh_bg) and _el["box"]["fill"] == list(_lh_bg) and _el["tag"]["fill"] == list(_lh_acc)
-      and _el["source"]["fill"] == list(_lh_plate) and _el["footer"]["fill"] == list(_lh_plate))
+check("① 뉴스 요소 바탕색 — 헤더·박스·출처=bg · 근거 표(tag)=흰 코어 카드 · 푸터=따뜻한 판 (2026-12-26 UD)",
+      _el["header"]["fill"] == list(_lh_bg) and _el["box"]["fill"] == list(_lh_bg) and _el["tag"]["fill"] == list(_lh_card)
+      and _el["source"]["fill"] == list(_lh_bg) and _el["footer"]["fill"] == list(_lh_plate))
 _vt_roles = [e.get("role") for e in (ev_vt.get("motion") or {}).get("elements") or []]
 _vt_acc = PC.NEWS_CARD_THEMES["vector"]["acc"]
-check("① 벡터 카드 모션 — 같은 구조 · 태그 바탕=벡터 짙은 헤더색 · 애니 wipe/fade_up/fade",
-      _vt_roles[:3] == ["header", "tag", "title"] and _vt_roles[-3:] == ["box", "source", "footer"]
-      and (ev_vt["motion"]["elements"][1]["fill"] == list(_vt_acc))
+_vt_card = PC.NEWS_CARD_THEMES["vector"]["card"]
+_vt_bg = PC.NEWS_CARD_THEMES["vector"]["bg"]
+_vte = {e.get("role"): e for e in (ev_vt.get("motion") or {}).get("elements") or [] if e.get("role") != "bullet"}
+check("① 벡터 카드 모션 — 같은 뼈대 · 딥네이비 배경 · 근거 표(tag)=카드색 · 출처·푸터=배경색 · 애니 wipe/fade_up/fade (2026-12-26 UD)",
+      _vt_roles[:4] == ["header", "tag", "title", "emphasis"] and _vt_roles[-3:] == ["box", "source", "footer"]
+      and _vt_roles.count("bullet") == 1
+      and _vt_bg == (10, 20, 30) and _vte["tag"]["fill"] == list(_vt_card)
+      and _vte["source"]["fill"] == list(_vt_bg) and _vte["footer"]["fill"] == list(_vt_bg)
       and {e.get("anim") for e in ev_lh["motion"]["elements"]} == {"wipe", "fade_up", "fade"})
 
 _life_cases = {
@@ -122,14 +128,15 @@ check("① 오늘의 한 장 바탕색 — 헤더=bg · 태그·번호=그린 �
 
 _src_news = inspect.getsource(PC.generate_news_infographic)
 _src_life = inspect.getsource(PC.generate_life_card)
-check("① 정적 디자인 불변 — 템플릿 v6/v4 · 등대 테마 색 · 가운데 정렬 그리기 줄 그대로",
-      PC.NEWS_TEMPLATE_VERSION == "2026-12-25.v6" and PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4"
-      and PC.NEWS_CARD_THEMES["lighthouse"]["acc"] == (150, 72, 50)
-      and PC.NEWS_CARD_THEMES["vector"]["acc"] == (26, 30, 42) and PC.LIFE_CARD_ACCENT == (150, 236, 132)
-      and "d.rectangle([0, 0, W, 190], fill=acc)" in _src_news and "d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink)" in _src_news
-      and "d.ellipse([_tx - 70, y + 16, _tx - 22, y + 64], fill=acc)" in _src_news
-      and "d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)" in _src_life
-      and "d.rectangle([0, 1030, W, 1270], fill=th[\"plate\"])" in _src_news)
+check("① 정적 디자인 불변 — 템플릿 v7/v4 · 등대 따뜻한 테마·벡터 노랑 강조 · 통일 뼈대 그리기 줄 그대로 (2026-12-26 UD)",
+      PC.NEWS_TEMPLATE_VERSION == "2026-12-26.v7" and PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4"
+      and PC.NEWS_CARD_THEMES["lighthouse"]["acc"] == (150, 72, 50) and PC.NEWS_CARD_THEMES["lighthouse"]["bg"] == (250, 246, 238)
+      and PC.NEWS_CARD_THEMES["vector"]["acc"] == (255, 202, 46) and PC.NEWS_CARD_THEMES["vector"]["bg"] == (10, 20, 30)
+      and PC.LIFE_CARD_ACCENT == (150, 236, 132)
+      and 'd.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)' in _src_news
+      and 'd.rectangle([cx0, y, cx1, y + 52], fill=th["tbl_head"])' in _src_news
+      and 'd.rectangle([0, 1056, W, 1270], fill=th["plate"])' in _src_news
+      and "d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)" in _src_life)
 
 # ---------------------------------------------------------------- ② plan_reveals
 _narr = "2027년 1월부터 국민연금 운용 기준이 달라집니다. 새 적용 시점부터 안내를 확인하세요. 환헤지 기간 연장도 의결됐습니다."
@@ -142,17 +149,17 @@ check("② 헤더 0초 와이프 · 태그 0.10 · 제목 0.16",
       _rv[0]["t0"] == 0.0 and _rv[0]["anim"] == "wipe" and _rv[1]["t0"] == 0.10 and _rv[2]["t0"] == 0.16)
 _bt = [r["t0"] for r in _rv if r["role"] == "bullet"]
 check("② 첫 불릿 = 대본 음성 위치(글자 비율) 동기", abs(_bt[0] - _exp) < 0.02, f"{_bt[0]} vs {_exp:.3f}")
-check("② 불릿 1→2→3 차례로 · 출처 판/출처/푸터는 마지막 불릿 뒤",
-      _bt[0] < _bt[1] < _bt[2] and _rv[6]["t0"] > _bt[2] and _rv[7]["t0"] > _rv[6]["t0"] and _rv[8]["t0"] > _rv[7]["t0"])
+check("② 불릿 1→2 차례로 · 요약 박스/출처/푸터는 마지막 불릿 뒤 (2026-12-26 UD · 사실 2줄)",
+      len(_bt) == 2 and _bt[0] < _bt[1] and _rv[6]["t0"] > _bt[-1] and _rv[7]["t0"] > _rv[6]["t0"] and _rv[8]["t0"] > _rv[7]["t0"])
 check("② 모든 요소 장면 끝 0.20초 전 완료", all(r["t0"] + r["dur"] <= 12.0 - 0.20 + 1e-6 for r in _rv),
       str([(r["role"], r["t0"], r["dur"]) for r in _rv if r["t0"] + r["dur"] > 11.8]))
 _narr2 = "완전히 다른 이야기입니다. 아무 단어도 겹치지 않아요."
 _rv2 = CM.plan_reveals(_lh_m["elements"], _narr2, 12.0)
 _bt2 = [r["t0"] for r in _rv2 if r["role"] == "bullet"]
 _bt2s = [r["t0"] for r in CM.plan_reveals(_lh_m["elements"], _narr2, 4.0) if r["role"] == "bullet"]
-check("② 대본에서 못 찾으면 장면 길이에 비례한 간격으로 차례대로(짧은 장면 0.34초 하한 · 긴 장면 최대 1.4초)",
-      abs((_bt2[1] - _bt2[0]) - 1.4) < 0.002 and abs((_bt2[2] - _bt2[1]) - 1.4) < 0.002
-      and 0.34 <= (_bt2s[1] - _bt2s[0]) < 1.4 and abs((_bt2s[1] - _bt2s[0]) - (_bt2s[2] - _bt2s[1])) < 0.002, f"{_bt2} {_bt2s}")
+check("② 대본에서 못 찾으면 장면 길이에 비례한 간격으로 차례대로(짧은 장면 0.34초 하한 · 긴 장면 최대 1.4초 · 2026-12-26 UD 사실 2줄)",
+      len(_bt2) == 2 and abs((_bt2[1] - _bt2[0]) - 1.4) < 0.002
+      and 0.34 <= (_bt2s[1] - _bt2s[0]) < 1.4, f"{_bt2} {_bt2s}")
 _rv3 = CM.plan_reveals(_lh_m["elements"], _narr, 1.2)
 check("② 짧은 장면(1.2초)에서도 전부 장면 안에 들어옴(겹침 허용 · 넘침 0)",
       all(r["t0"] + r["dur"] <= 1.2 - 0.20 + 1e-6 for r in _rv3), str([(r["role"], r["t0"]) for r in _rv3]))
@@ -344,13 +351,16 @@ _RNN = CM.CardMotionRenderer([_SN], fps=_FPS, width=_W, height=_H, config=_cfg, 
 _rvn = CM.plan_reveals(_lh_m["elements"], _narr, 12.0, reveal=0.32)
 _e_tag = next(e for e in _lh_m["elements"] if e["role"] == "tag")
 _e_src = next(e for e in _lh_m["elements"] if e["role"] == "source")
+_e_box = next(e for e in _lh_m["elements"] if e["role"] == "box")
 _rr_box = next(r for e, r in zip(_lh_m["elements"], _rvn) if e["role"] == "box")
 _rr_src = next(r for e, r in zip(_lh_m["elements"], _rvn) if e["role"] == "source")
-check("③ 헤더 와이프 중간(0.08초) — 태그 글자가 먼저 드러나지 않는다(판 단색)",
-      _ink(_RNN._content(0, 0.08), _rect_px(_e_tag), _lh_acc) == 0)
-check("③ 태그 페이드가 끝난 뒤(0.60초) — 태그 글자가 나온다", _ink(_RNN._content(0, 0.60), _rect_px(_e_tag), _lh_acc) > 0)
-check("③ 출처 판 와이프 중간 — 출처 글자가 먼저 드러나지 않는다(판 단색)",
-      _ink(_RNN._content(0, _rr_box["t0"] + 0.13), _rect_px(_e_src), _lh_plate) == 0)
+check("③ 헤더 와이프 중간(0.08초) — 근거 표(tag) 글자가 먼저 드러나지 않는다(카드 바탕 단색 · 2026-12-26 UD)",
+      _ink(_RNN._content(0, 0.08), _rect_px(_e_tag), _lh_card) == 0)
+check("③ 근거 표 페이드가 끝난 뒤(0.60초) — 표 글자가 나온다", _ink(_RNN._content(0, 0.60), _rect_px(_e_tag), _lh_card) > 0)
+check("③ 요약 박스 와이프 전 — 테두리·글자가 아직 없다(바탕 그대로)",
+      _ink(_RNN._content(0, max(0.0, _rr_box["t0"] - 0.05)), _rect_px(_e_box), _lh_bg) == 0)
+check("③ 출처 판 페이드 전 — 판·출처 글자가 아직 없다(바탕 그대로)",
+      _ink(_RNN._content(0, max(0.0, _rr_src["t0"] - 0.05)), _rect_px(_e_src), _lh_bg) == 0)
 check("③ 출처 페이드가 끝난 뒤 — 출처 글자가 나온다",
       _ink(_RNN._content(0, _rr_src["t0"] + 0.26 + 0.05), _rect_px(_e_src), _lh_plate) > 0)
 
