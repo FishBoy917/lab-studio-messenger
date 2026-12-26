@@ -45,16 +45,16 @@ def check(name, ok, detail=""):
 
 
 def _good_script():
-    """쉼표 4구간 유효 대본(의뢰서 §3-2 예시)."""
-    return {"title": "이불 쌓인 옷장 위, 2개 12,370원이면 끝", "scenes": [
-        {"text": "2개 12,370원\n옷장 위 정리 끝", "tts": "2개, 1만 2,370원. 옷장 위 정리가 이렇게 끝납니다.",
-         "image_query": "q1", "badge": "옷장 정리", "sub": "이불·니트 4단", "head": "이불 더미 끝", "deal": "13,530원 절약 (52%)"},
+    """쉼표 4구간 유효 대본(의뢰서 §3-2 예시) — 2026-12-26 SF 개정본: ① 생활 고충 훅(가격 없음) · ④ 본문 후반 가격."""
+    return {"title": "이불 쌓인 옷장 위, 접어 넣으면 끝", "scenes": [
+        {"text": "이불 더미 그대로인가요\n접어 넣으면 끝", "tts": "쌓인 이불 더미 그대로 두셨나요? 접어 넣으면 옷장 정리가 끝납니다.",
+         "image_query": "q1", "badge": "옷장 정리", "sub": "이불·니트 4단", "head": "이불 더미 끝", "deal": "접어 넣으면 끝"},
         {"text": "앞창으로 확인\n위로 쌓아도 OK", "tts": "접어서 넣고 앞창으로 바로 확인돼요. 위로 쌓아도 안 무너져요.",
          "image_query": "q2", "badge": "앞창으로 확인", "sub": "위로 쌓아도 OK", "head": "넣고 바로 확인"},
         {"text": "딱 하나 아쉬움\n젖은 옷은 금지", "tts": "딱 하나 아쉬운 점은 통풍이에요. 젖은 옷은 넣지 마세요.",
          "image_query": "q3", "head": "젖은 옷 금지"},
-        {"text": "13,530원 절약\n옷장 뭐가 쌓였나요", "tts": "정가에서 13,530원 아꼈어요. 옷장에 뭐가 제일 쌓여 있나요? 구독과 좋아요 부탁드립니다.",
-         "image_query": "q4", "head": "13,530원 절약"},
+        {"text": "2개 12,370원\n옷장 뭐가 쌓였나요", "tts": "2개 12,370원이면 끝나요. 옷장에 뭐가 제일 쌓여 있나요? 구독과 좋아요 부탁드립니다.",
+         "image_query": "q4", "head": "2개 12,370원"},
     ]}
 
 
@@ -62,8 +62,8 @@ def _good_script():
 check("b1 COMMA_FORMAT_CHANNELS", tuple(C.COMMA_FORMAT_CHANNELS) == ("comma", "commafinds"), str(getattr(C, "COMMA_FORMAT_CHANNELS", None)))
 _cf = C.comma_format("comma")
 _fmt_expect = {"style": "comma", "scenes": 4, "cues_per_scene": 2, "max_cue_chars": 12, "pad": 0.16, "tail": 0.30,
-               "motion_zoom": 1.045, "card": 940, "card_x": 70, "card_y": 270, "badge_y": 92,
-               "footer_y": 1256, "cap_bottom": 1570, "cap_l": 70, "cap_r": 1010, "cap_size": 84, "cap_min": 54}
+               "motion_zoom": 1.045, "card": 940, "card_x": 70, "card_y": 262, "card_h": 996, "badge_y": 92,
+               "footer_y": 1274, "cap_bottom": 1600, "cap_l": 70, "cap_r": 1010, "cap_size": 84, "cap_min": 54}
 check("b1 comma_format 값", all(_cf.get(k) == v for k, v in _fmt_expect.items()),
       str({k: _cf.get(k) for k, v in _fmt_expect.items() if _cf.get(k) != v}))
 check("b1 footer_channel 2종",
@@ -87,7 +87,7 @@ check("b1 비쉼표 4채널 comma_format·pitch 없음",
       str([ch for ch in OTHER_CH if "comma_format" in C.CHANNEL_CONFIG[ch] or "pitch" in C.CHANNEL_CONFIG[ch]]))
 
 # ====================================================================== B1 QM ⑫~⑰
-_QM_KEYS = ("item12_first2s_price_count", "item13_one_weakness", "item14_reviewer_tone",
+_QM_KEYS = ("item12_first2s_pain_hook", "item13_one_weakness", "item14_reviewer_tone",
             "item15_question_subscribe", "item16_comma_layout", "item17_f6_composition")
 _QM_MARKS = ("⑫", "⑬", "⑭", "⑮", "⑯", "⑰")
 for _ch in ("comma", "commafinds"):
@@ -97,7 +97,7 @@ for _ch in ("comma", "commafinds"):
 check("qm 비쉼표 4채널엔 쉼표 블록 없음",
       all("쉼표 2채널 전용 항목" not in C.channel_audit_template(ch) for ch in OTHER_CH))
 check("qm 템플릿 .format() 안전(중괄호 이중화)",
-      "item12_first2s_price_count" in C.channel_audit_template("comma").format(
+      "item12_first2s_pain_hook" in C.channel_audit_template("comma").format(
           channel_name="x", title="t", min_s=1, max_s=2, target="a", script="s", images_note="n", scene_table="st",
           qm_tone="q", subscribe_label="구독", recent_chart_types="없음"))
 check("qm selfcheck_qm_tone 토큰 유지",
@@ -111,10 +111,10 @@ check("b2 _comma_validate 좋은 예", P._comma_validate(_good_script(), conf) i
 
 _bad = _good_script(); _bad["scenes"] = _bad["scenes"][:3]
 check("b2 나쁜 예: 3장면", P._comma_validate(_bad, conf) is False)
-_bad = _good_script(); _bad["scenes"][0]["text"] = "2개\n옷장 위 정리 끝"; _bad["scenes"][0]["tts"] = "옷장 위 정리가 이렇게 끝납니다."
-check("b2 나쁜 예: 가격 없음", P._comma_validate(_bad, conf) is False)
-_bad = _good_script(); _bad["scenes"][0]["text"] = "12,370원\n옷장 위 정리 끝"; _bad["scenes"][0]["tts"] = "1만 2,370원. 옷장 위 정리가 이렇게 끝납니다."
-check("b2 나쁜 예: 개수 없음", P._comma_validate(_bad, conf) is False)
+_bad = _good_script(); _bad["scenes"][0]["text"] = "2개 12,370원\n옷장 위 정리 끝"; _bad["scenes"][0]["tts"] = "2개, 1만 2,370원. 옷장 위 정리가 이렇게 끝납니다."
+check("b2 나쁜 예: ① 첫 2초에 가격(원) 있음", P._comma_validate(_bad, conf) is False)
+_bad = _good_script(); _bad["scenes"][3]["text"] = "핵심만 정리\n옷장 뭐가 쌓였나요"; _bad["scenes"][3]["tts"] = "옷장에 뭐가 제일 쌓여 있나요? 구독과 좋아요 부탁드립니다."
+check("b2 나쁜 예: ④ 본문 후반에 가격 없음", P._comma_validate(_bad, conf) is False)
 _bad = _good_script(); _bad["scenes"][2]["text"] = "아쉬운 점\n젖은 옷은 금지"; _bad["scenes"][2]["tts"] = "아쉬운 점은 통풍이에요. 젖은 옷은 넣지 마세요."
 check("b2 나쁜 예: 딱 하나 없음", P._comma_validate(_bad, conf) is False)
 _bad = _good_script(); _bad["scenes"][1]["text"] = "앞창으로 확인 위로 쌓아도 OK"
@@ -125,10 +125,17 @@ _bad = _good_script(); _bad["scenes"][3]["tts"] = "정가에서 13,530원 아꼈
 check("b2 나쁜 예: 좋아요 없음", P._comma_validate(_bad, conf) is False)
 _bad = _good_script(); _bad["scenes"][1]["tts"] = "이 제품은 이렇게 구성되어 있습니다."
 check("b2 나쁜 예: 금지 문구", P._comma_validate(_bad, conf) is False)
-_bad = _good_script(); _bad["title"] = "이불 쌓인 옷장 위가 이렇게 끝"
-check("b2 나쁜 예: 제목 가격 없음", P._comma_validate(_bad, conf) is False)
+_bad = _good_script(); _bad["title"] = "#쉼표의자리 이불 정리 끝"
+check("b2 나쁜 예: 제목 해시태그", P._comma_validate(_bad, conf) is False)
+_bad = _good_script(); _bad["title"] = "이불 정리함 2개 12,370원"
+check("b2 나쁜 예: 제목에 가격(원)", P._comma_validate(_bad, conf) is False)
+_bad = _good_script(); _bad["scenes"][0]["deal"] = "14,800원"
+check("b2 나쁜 예: ① 표시 필드(deal)에 가격(원)", P._comma_validate(_bad, conf) is False)
+check("b2 제목은 고충 훅 문장(가격 없이)", P._comma_validate(_good_script(), conf) is True)
 
-check("b2 _comma_title_ok", P._comma_title_ok("무선 청소기 2개 19,900원") is True and P._comma_title_ok("무선 청소기") is False)
+check("b2 _comma_title_ok", P._comma_title_ok("녹슨 욕실 선반, 못 없이 붙여 교체") is True
+      and P._comma_title_ok("무선 청소기 2개 19,900원") is False and P._comma_title_ok("2개 19,900원이면 끝") is False
+      and P._comma_title_ok("짧음") is False and P._comma_title_ok("#쉼표의자리 욕실선반") is False)
 check("b2 _comma_scene_images 순환 배정",
       P._comma_scene_images(["a", "b", "c", "d"]) == ["a", "b", "c", "d"]
       and P._comma_scene_images(["a", "b", "c"]) == ["a", "b", "c", "a"]
@@ -166,7 +173,7 @@ _good = _good_script()
 _ok = P._validate_script(_good, conf=conf)
 check("b2 쉼표 _validate_script + 표시 필드 보존",
       _ok is True and _good["scenes"][0].get("badge") == "옷장 정리" and _good["scenes"][0].get("sub") == "이불·니트 4단"
-      and _good["scenes"][0].get("head") == "이불 더미 끝" and _good["scenes"][0].get("deal") == "13,530원 절약 (52%)",
+      and _good["scenes"][0].get("head") == "이불 더미 끝" and _good["scenes"][0].get("deal") == "접어 넣으면 끝",
       f"ok={_ok} keys={list(_good['scenes'][0].keys())}")
 _vec = _good_script()
 P._validate_script(_vec, conf=P._channel("vector"))
@@ -183,13 +190,17 @@ _fjob = {"topic": "무선 청소기 2개", "price": 19900, "link": "https://www.
          "product_info": {"specs": ["무게 1.2kg"], "selling_points": ["가벼움"], "cautions": ["배터리 30분"]}}
 _fb = P._comma_fallback_script(_fjob, conf)
 check("b3 _comma_fallback_script 검증 통과", P._comma_validate(_fb, conf) is True, str(_fb.get("title")))
-check("b3 폴백 제목 정확 일치(개수 중복 없음)", _fb.get("title") == "무선 청소기 2개 19,900원", str(_fb.get("title")))
-check("b3 폴백 ④구간 질문·구독 문구",
-      _fb["scenes"][3]["text"].split("\n")[1] == "뭐가 궁금하세요?" and "구독과 좋아요" in _fb["scenes"][3]["tts"]
+check("b3 폴백 제목(훅 없으면 상품명)", _fb.get("title") == "무선 청소기 2개", str(_fb.get("title")))
+check("b3 폴백 ④구간 가격·질문·구독 / ①구간 고충 훅 자리",
+      _fb["scenes"][3]["text"].split("\n")[0] == "2개 19,900원" and _fb["scenes"][3]["text"].split("\n")[1] == "뭐가 궁금하세요?"
+      and "구독과 좋아요" in _fb["scenes"][3]["tts"]
       and _fb["scenes"][2]["text"].split("\n")[0] == "딱 하나 아쉬움"
-      and _fb["scenes"][0]["text"].split("\n")[0] == "2개 19,900원")
+      and _fb["scenes"][0]["text"].split("\n")[0] == "무선 청소기 2개" and "원" not in _fb["scenes"][0]["tts"])
 check("b3 폴백 tts 금지 문구(입니다) 없음",
       not any("입니다" in str(s.get("tts") or "") for s in _fb["scenes"]))
+check("b3 가격형 캐비넷 훅은 ①·제목에서 제외(폴백 검증 통과)",
+      P._comma_validate(P._comma_fallback_script({**_fjob, "hook": "2개 19,900원이면 끝"}, conf), conf) is True
+      and P._comma_hook_clean("2개 19,900원이면 끝") == "" and P._comma_hook_clean("욕실 선반 녹슬었나요?") == "욕실 선반 녹슬었나요?")
 _csrc = inspect.getsource(P.compose_script)
 _vsrc = _csrc + "\n" + inspect.getsource(P._comma_vprompt)
 check("b3 compose_script 쉼표 블록 호출",
@@ -212,7 +223,7 @@ check("b4 produce_video 순환 배정·job 전달 3곳",
 # ====================================================================== B5 audit 백스톱·meta
 _vpass = {"overall": "pass", "items": {k: {"pass": True} for k in P.COMMA_QM_KEYS}}
 check("b5 백스톱 ⑫~⑰ 모두 pass 유지", P._comma_verdict_backstop(copy.deepcopy(_vpass), conf).get("overall") == "pass")
-_vmiss = {"overall": "pass", "items": {"item12_first2s_price_count": {"pass": True}}}
+_vmiss = {"overall": "pass", "items": {"item12_first2s_pain_hook": {"pass": True}}}
 _rm = P._comma_verdict_backstop(copy.deepcopy(_vmiss), conf)
 check("b5 백스톱 누락 → fail", _rm.get("overall") == "fail" and len(_rm.get("fatal_defects") or []) == 5, str(_rm.get("fatal_defects")))
 _vfalse = {"overall": "pass", "items": {**{k: {"pass": True} for k in P.COMMA_QM_KEYS}, "item13_one_weakness": {"pass": False}}}
@@ -229,9 +240,10 @@ check("b5 insert_review meta.comma_format", 'meta["comma_format"]' in inspect.ge
 # ====================================================================== B6/B7 레이아웃·조립기
 _lc = L.layout_check()
 check("b6 layout_check 수치",
-      _lc.get("cap_top_min") == 1322 and _lc.get("card_bottom") == 1210 and _lc.get("footer") == 1256
-      and _lc.get("cap_bottom") == 1570 and _lc.get("cap_right") == 1010 and _lc.get("cap_l") == 70
-      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card"), str(_lc))
+      _lc.get("cap_top_min") == 1352 and _lc.get("card_bottom") == 1258 and _lc.get("footer") == 1274
+      and _lc.get("cap_bottom") == 1600 and _lc.get("cap_right") == 1010 and _lc.get("cap_l") == 70
+      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card")
+      and _lc.get("card_h") == 996 and _lc.get("photo_w") == 920 and _lc.get("photo_h") == 976, str(_lc))
 check("b6 split_cues 2줄", L.split_cues("2개 12,370원\n옷장 위 정리 끝") == ["2개 12,370원", "옷장 위 정리 끝"]
       and L.split_cues("한 줄만") == ["한 줄만"])
 _cues = L.comma_cues({"text": "2개 12,370원\n옷장 위 정리 끝"}, 0.0, 4.0)
