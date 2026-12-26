@@ -65,10 +65,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:  # 단독 실행(CLI)에서도 동작하도록 mw_core 가 없으면 print 로 대신한다
-    from mw_core import log
+    from mw_core import log, proc_flags
 except Exception:  # noqa: BLE001
     def log(level, msg):
         print(f"[{level}] {msg}", flush=True)
+
+    def proc_flags() -> dict:  # 2026-12-26 CNW-2: mw_core 없이 단독 실행(CLI) 폴백
+        return {}
 
 KST = timezone(timedelta(hours=9))
 STATE_PATH = Path(__file__).resolve().parent / "state" / "affiliate_links.json"
@@ -628,7 +631,8 @@ def _run_browser(tool: str, params: dict, timeout_s=None) -> dict:
             temp_path = handle.name
             json.dump({"tool": tool, "params": params or {}}, handle, ensure_ascii=False)
         proc = subprocess.run([sys.executable, str(BROWSER_PATH), "--job", temp_path], timeout=timeout_s,
-                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              **proc_flags())  # 2026-12-26 CNW-2: 숨은 콘솔 창 방지
         lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
         if lines:
             return json.loads(lines[-1])
