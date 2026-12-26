@@ -36,6 +36,10 @@ OLD_PUBLISH_SLOTS = ("publish-0830", "publish-0930", "publish-1200", "publish-15
 PUBLISH_LEAD_MIN = 30   # 예약 공개(publishAt)는 지금부터 최소 30분 뒤 — 안정화 여유 (2026-12-19 대표님 지시)
 EXTRA_LEAD_MIN = 30      # 추가·긴급 편성(emg-*)·수시 채널 안정화 여유 — 승인/업로드 시점 +30분 예약 공개
 NO_REGULAR_SCHEDULE = ("gakkeum",)   # 오늘의 한 장 — 정규 편성 없음(수시/긴급 편성분만)
+# 2026-12-26 대표님(11:03 KST): "쇼핑도 채널도 업로드 간격을 넓게 잡아야 할 것 같은데"
+#   쇼핑 2채널 공개 시각표 — 같은 채널 당일 2편은 최소 6시간(실제 8.5~9시간) 간격.
+SHOP_PUBLISH_SLOTS = {"comma": ("09:30", "18:30"), "commafinds": ("11:30", "20:00")}
+SHOP_PUBLISH_MIN_GAP_MIN = 360      # 같은 채널 같은 날 공개 간격 최소 6시간
 
 
 def _minutes(hhmm: str) -> int:
@@ -76,6 +80,46 @@ def next_extra_publish_at(now: datetime | None = None, lead_min: int = EXTRA_LEA
     if now.tzinfo is None:
         now = now.replace(tzinfo=KST)
     return now.astimezone(KST) + timedelta(minutes=max(0, int(lead_min or 0)))
+
+
+def next_shop_publish_at(channel: str, now: datetime | None = None, reserved=(),
+                         lead_min: int = PUBLISH_LEAD_MIN) -> datetime | None:
+    """쇼핑 2채널 다음 공개 시각(KST) — 채널 공개 시각표(쉼표의자리 09:30·18:30 / 쉼표 직구템 11:30·20:00)에서
+    지금+lead_min 이후의 가장 빠른 빈 칸. 이미 예약된(reserved) 시각과 같은 날 6시간 미만 간격이면 건너뛴다."""
+    slots = SHOP_PUBLISH_SLOTS.get(str(channel or "").strip())
+    if not slots:
+        return None
+    now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    earliest = now.astimezone(KST) + timedelta(minutes=max(0, int(lead_min or 0)))
+    taken: list = []
+    for item in (reserved or ()):
+        text = str(item or "").strip()
+        if not text:
+            continue
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=KST)
+            taken.append(dt.astimezone(KST))
+        except ValueError:
+            continue
+    taken_utc = {to_publish_at_utc(dt) for dt in taken}
+    for add in range(0, 14):
+        day = earliest.date() + timedelta(days=add)
+        for hhmm in slots:
+            minute = _minutes(hhmm)
+            cand = datetime(day.year, day.month, day.day, minute // 60, minute % 60, tzinfo=KST)
+            if cand < earliest:
+                continue
+            if to_publish_at_utc(cand) in taken_utc:
+                continue
+            if any(t.date() == cand.date()
+                   and abs((cand - t).total_seconds()) < SHOP_PUBLISH_MIN_GAP_MIN * 60 for t in taken):
+                continue
+            return cand
+    return None
 
 
 def is_extra_schedule(value) -> bool:
