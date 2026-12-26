@@ -23,7 +23,7 @@ import time
 import urllib.request
 import urllib.parse
 from datetime import datetime, timedelta
-from mw_core import log, lit, KST
+from mw_core import log, lit, KST, proc_flags
 from mw_gemini import call_gemini
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -195,7 +195,8 @@ def browser_tool(tool: str, params: dict) -> dict:
             capture_output=True,
             text=True,
             encoding="utf-8",
-            errors="replace"
+            errors="replace",
+            **proc_flags(),  # 2026-12-26 CNW-3: 숨은 콘솔 창 방지
         )
         
         # 결과 파싱
