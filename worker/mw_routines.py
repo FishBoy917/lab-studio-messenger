@@ -651,6 +651,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[완료 기록] 실행 오류: {str(error)[:200]}")
 
+    # 2026-12-26 정상 운영 — 쇼핑 2채널 01:00~05:00 직렬 큐: 앞 편이 끝났으면 다음 편 하나만 만든다(05:00 상한)
+    try:
+        from mw_shop_queue import tick as tick_shop_queue
+        tick_shop_queue(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[쇼핑 직렬 큐] 실행 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
 
     # 2026-12-19: 매일 07:15 일일 스캔 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관(멱등·알림 없음)
