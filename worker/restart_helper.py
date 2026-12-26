@@ -22,18 +22,11 @@ import subprocess
 import time
 
 TASK = os.environ.get("WORKER_TASK_NAME", "LabStudio_P1_MessengerWorker")
-# 2026-12-26 CNW-4: schtasks 호출에 콘솔 창이 뜨지 않게 한다(mw_core 와 같은 규칙 · 단독 스크립트라 자체 정의)
-CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-
-
-def proc_flags() -> dict:
-    return {"creationflags": CREATE_NO_WINDOW} if CREATE_NO_WINDOW else {}
 
 
 def run(*args: str) -> int:
     try:
-        return subprocess.run(["schtasks", *args], capture_output=True, timeout=60,
-                              **proc_flags()).returncode  # 2026-12-26 CNW-4: 숨은 콘솔 창 방지
+        return subprocess.run(["schtasks", *args], capture_output=True, timeout=60).returncode
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"schtasks 실패: {error}", flush=True)
         return 1
