@@ -65,7 +65,7 @@ check("data.js traffic 목록은 id,captured_at 만 · 60행",
 check("data.js traffic payload 는 최신 + 비교 기준 1~2건만 (.in(\"id\", needIds))",
       '.from("traffic_snapshots").select("id,payload").in("id", needIds)' in data)
 check("data.js 비교 기준(pickBaseRow)을 captured_at 만으로 먼저 고름",
-      "import { pickBaseRow } from './traffic-util.js';" in data
+      "import { pickBaseRow } from './traffic-util.js?v=1';" in data
       and "const base = snapRow ? pickBaseRow(list, snapRow) : null;" in data)
 check("data.js 비교 기준이 사라졌을 때만 실패 처리(trafficOk) — 실패하면 이전 목록 유지",
       "let trafficOk = true;" in data and "if (trafficOk) {" in data and "state.trafficList = list;" in data)
@@ -127,19 +127,20 @@ def importers(name):
 
 
 _d = importers("data.js")
-check("data.js importers 6곳 모두 v=67", len(_d) == 6 and all(v == 67 for _, v in _d), str(_d))
+check("data.js importers 6곳 모두 v=68", len(_d) == 6 and all(v == 68 for _, v in _d), str(_d))
 _t = importers("tabs.js")
-check("tabs.js importers 5곳 모두 v=20", len(_t) == 5 and all(v == 20 for _, v in _t), str(_t))
+check("tabs.js importers 5곳 모두 v=21", len(_t) == 5 and all(v == 21 for _, v in _t), str(_t))
 _dv = importers("dev.js")
 check("dev.js importers 3곳 모두 v=2", len(_dv) == 3 and all(v == 2 for _, v in _dv), str(_dv))
 _n = importers("notify.js")
 check("notify.js importers 2곳 모두 v=3", len(_n) == 2 and all(v == 3 for _, v in _n), str(_n))
 check("tabs.js mp4-review.js?v=18 import", "from './mp4-review.js?v=18'" in rd("js/tabs.js"))
-check("index.html main.js?v=77", './js/main.js?v=77' in rd("index.html"))
-check("구버전 잔존 0 (data v65/v66 · tabs v14/v15/v16/v17/v18/v19 · mp4-review v15/v16/v17)",
-      "data.js?v=65" not in allsj and "data.js?v=66" not in allsj and "tabs.js?v=14" not in allsj
+check("index.html main.js?v=78", './js/main.js?v=78' in rd("index.html"))
+check("구버전 잔존 0 (data v65/v66/v67 · tabs v14/v15/v16/v17/v18/v19/v20 · mp4-review v15/v16/v17)",
+      "data.js?v=65" not in allsj and "data.js?v=66" not in allsj and "data.js?v=67" not in allsj
+      and "tabs.js?v=14" not in allsj
       and "tabs.js?v=15" not in allsj and "tabs.js?v=16" not in allsj and "tabs.js?v=17" not in allsj
-      and "tabs.js?v=18" not in allsj and "tabs.js?v=19" not in allsj
+      and "tabs.js?v=18" not in allsj and "tabs.js?v=19" not in allsj and "tabs.js?v=20" not in allsj
       and "mp4-review.js?v=15" not in allsj and "mp4-review.js?v=16" not in allsj and "mp4-review.js?v=17" not in allsj)
 
 if fails:
