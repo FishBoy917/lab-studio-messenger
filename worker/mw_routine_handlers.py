@@ -1146,11 +1146,17 @@ NEWS_SLOT_WINDOWS = {
     "news-1300": ((9, 0, 0), (12, 59, 59)),
     "news-2015": ((13, 0, 0), (19, 59, 59)),
 }
+# 2026-12-26 정상 운영 — 18:30 미달 보충 슬롯(`newsbf-YYYYMMDD-<채널>-N`)은 하루 전체 창(01:00~19:59)을 본다.
+NEWS_BACKFILL_PREFIX = "newsbf-"
+NEWS_BACKFILL_WINDOW = ((1, 0, 0), (19, 59, 59))
 
 
 def _news_slot_window(slot_key: str, run_date: str) -> tuple[datetime, datetime] | None:
     """slot_key 가 고정 창 슬롯이면 run_date 당일(KST)의 (start_dt, end_dt) — 아니면 None."""
-    spec = NEWS_SLOT_WINDOWS.get(str(slot_key or "").strip())
+    key = str(slot_key or "").strip()
+    spec = NEWS_SLOT_WINDOWS.get(key)
+    if not spec and key.startswith(NEWS_BACKFILL_PREFIX):
+        spec = NEWS_BACKFILL_WINDOW
     if not spec:
         return None
     try:
@@ -1364,6 +1370,10 @@ def handle_news(ctx: dict) -> dict:
     seen = _load_json(seen_path, {}) or {}
     topic_state = _load_news_topics(now)
     slot_window = _news_slot_window(ctx.get("slot_key") or "", run_date)
+    # 2026-12-26 정상 운영 — 18:30 미달 보충(backfill): 하루 전체 창 · seen 무시 · 채널 1개만(only_channels)
+    _slot_detail = (ctx.get("slot") or {}).get("detail") or {}
+    only_channels = [str(c) for c in (_slot_detail.get("only_channels") or []) if str(c).strip()]
+    backfill = bool(_slot_detail.get("backfill"))
     base_cut = now - timedelta(hours=NEWS_CUTOFF_MAX_HOURS)
     last_run_at = _news_last_run()
     cutoff = max(base_cut, last_run_at) if last_run_at else base_cut
@@ -1387,7 +1397,7 @@ def handle_news(ctx: dict) -> dict:
             if not any(kw in title for kw in _kws):
                 continue
             key = _hash(item["link"] or title)
-            if key in seen or key in fresh:
+            if (key in seen and not backfill) or key in fresh:
                 continue
             fresh[key] = {"key": key, "group": group, "title": title, "link": item["link"],
                           "source_url": item.get("source_url") or "",
@@ -1543,6 +1553,19 @@ def handle_news(ctx: dict) -> dict:
         max_per_run, enabled_map = NEWS_MAX_PER_RUN_DEFAULT, None
     if isinstance(enabled_map, dict):
         parsed = [p for p in parsed if enabled_map.get(p["channel"], True)]
+    # 2026-12-26 정상 운영 — 일일 목표(2편) 가드: 오늘 이미 목표를 채운 채널(생성+진행 중)은 후보에서 뺀다.
+    #   뉴스 09·13·18시 3회 + 18:30 보충을 합쳐도 채널당 2편을 넘지 않는다.
+    #   exclude_slot_key — 지금 돌고 있는 이 슬롯(예: newsbf-…-1)이 진행 중 집계에 자기 자신으로 잡혀
+    #   보충이 막히지 않게 자기 slot_key 는 진행 중에서 뺀다(mw_daily_target.inflight_counts).
+    try:
+        from mw_daily_target import shortfall_channels, NEWS_CHANNELS
+        _short = set(shortfall_channels(db, run_date, NEWS_CHANNELS,
+                                        exclude_slot_key=str(ctx.get("slot_key") or "")))
+        parsed = [p for p in parsed if p.get("channel") in _short]
+    except Exception as _dt_err:  # noqa: BLE001 — 집계 실패 시 가드 없이 기존 동작 유지
+        log("WARN", f"뉴스 일일 목표 가드 실패 — 가드 없이 진행: {str(_dt_err)[:120]}")
+    if only_channels:
+        parsed = [p for p in parsed if p.get("channel") in only_channels]
     selected, meeting_results, offered = None, [], {}
     for cand in parsed:
         ch = cand["channel"]
@@ -2018,6 +2041,71 @@ def handle_blog_handoff(ctx: dict) -> dict:
                    slot_key=str(ctx.get("slot_key") or "blog-raw-0900"))
 
 
+def handle_shop_queue(ctx: dict) -> dict:
+    """shop-serial-0100 — 쇼핑 2채널 01:00~05:00 순차 직렬 큐 시작(arm).
+    첫 편 1회성 슬롯(shopq-YYYYMMDD-01)만 만들고, 다음 편은 mw_shop_queue.tick 이 '앞 편 완료' 뒤 하나씩 잇는다."""
+    from mw_shop_queue import arm
+    return arm(ctx["db"], ctx["now"], ctx.get("slot") or {})
+
+
+_NEWSBF_CHANNELS = ("lighthouse", "vector", "gakkeum")
+
+
+def handle_news_backfill(ctx: dict) -> dict:
+    """news-backfill-1830 — 비쇼핑 4채널 당일 목표(2편) 미달분만 보충 편성 (2026-12-26 정상 운영).
+
+    · 뉴스 3채널: 미달 편수만큼 1회성 뉴스 슬롯 `newsbf-<YYYYMMDD>-<channel>-<n>`(handler news · only_channels [ch] ·
+      backfill) 을 등록 → 기존 뉴스 판독→제작회의→[MUSE_NEWS]→뮤즈→muse-news→제작 경로를 그대로 탄다(새 파이프라인 없음).
+    · 눈깜빡: 미달 편수만큼 1회성 제작 슬롯 `blinkbf-<YYYYMMDD>-<n>`(handler produce · channel nyunkkambbak ·
+      daily_target_guard) 을 등록.
+    · 미달 계산에는 진행 중([MUSE_NEWS] 대기 · muse-news/직렬 큐 슬롯)도 포함(mw_daily_target) → 과다 보충 0.
+    """
+    db, now, run_date = ctx["db"], ctx["now"], str(ctx["run_date"])[:10]
+    from mw_daily_target import CHANNEL_NAMES, NONSHOP_CHANNELS, shortfall
+    try:
+        need = shortfall(db, run_date, NONSHOP_CHANNELS)
+    except Exception as error:  # noqa: BLE001 — 집계 실패면 보충하지 않는다(과다 보충 방지)
+        return {"status": "partial", "note": f"미달 보충 집계 실패 — 보충 안 함: {type(error).__name__}: {str(error)[:140]}",
+                "link": "", "evidence": {"failure_class": "transient", "fail_cause": "daily_target_unavailable"}}
+    total_need = sum(int(v or 0) for v in need.values())
+    if total_need <= 0:
+        return {"status": "skipped", "note": "비쇼핑 4채널 오늘 목표(2편) 모두 달성 — 보충할 미달분 없음", "link": "",
+                "evidence": {"need": need, "created": []}}
+    minute = int(now.hour) * 60 + int(now.minute)
+    day8 = run_date.replace("-", "")
+    created, seq = [], 0
+
+    def _insert(key, title, detail, category, sort_no):
+        start = min(minute + (seq - 1) * 3, 1430)   # 3분 간격으로 흩어 둔다(한 tick 에 몰려 도는 것 방지)
+        db.q("insert into public.schedule_plan (slot_key, kind, layer, weekdays, start_min, end_min, title, detail, "
+             "category, assignee, action_name, grace_min, judged, sort_order, enabled, once_date, skip_dates) values ("
+             + lit(key) + ", 'slot', 'work', '{" + str(now.isoweekday()) + "}', " + str(start) + ", "
+             + str(min(start + 60, 1439)) + ", " + lit(title[:120]) + ", " + lit(json.dumps(detail, ensure_ascii=False))
+             + "::jsonb, " + lit(category) + ", '루다', '', 30, true, " + str(sort_no) + ", true, " + lit(run_date) + "::date, '{}') "
+             "on conflict (slot_key) do nothing")
+        created.append(key)
+
+    for ch in _NEWSBF_CHANNELS:
+        for n in range(1, int(need.get(ch) or 0) + 1):
+            seq += 1
+            detail = {"runner": "server", "handler": "news", "only_channels": [ch], "backfill": True,
+                      "channel": ch, "channel_name": CHANNEL_NAMES.get(ch, ch),
+                      "note": "18:30 미달 보충 — 오늘 목표 2편 중 미달분만"}
+            _insert(f"newsbf-{day8}-{ch}-{n}", f"[미달보충] {CHANNEL_NAMES.get(ch, ch)}", detail, "뉴스", 1015 + seq)
+    for n in range(1, int(need.get("nyunkkambbak") or 0) + 1):
+        seq += 1
+        detail = {"runner": "server", "handler": "produce", "channel": "nyunkkambbak", "channel_name": "눈깜빡",
+                  "topic": "", "memo": "눈깜빡 체감형 쇼츠 — 착시 도표 자동 선정(전체 공개 이력 미사용 도표 우선)",
+                  "link": "", "emergency": True, "daily_target_guard": True, "backfill": True,
+                  "note": "18:30 미달 보충 — 눈깜빡 목표 2편 중 미달분"}
+        _insert(f"blinkbf-{day8}-{n}", "[미달보충] 눈깜빡", detail, "제작", 1015 + seq)
+    note = ("비쇼핑 미달 보충 편성 — 미달 "
+            + ", ".join(f"{CHANNEL_NAMES.get(c, c)} {int(v)}" for c, v in need.items() if int(v or 0) > 0)
+            + f" → 슬롯 {len(created)}개")
+    return {"status": "done", "note": note[:1500], "link": "",
+            "evidence": {"need": need, "created": created}}
+
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -2034,4 +2122,6 @@ HANDLERS = {
     "cabinet_check": handle_cabinet_check,
     "compile": handle_compile,
     "blog_handoff": handle_blog_handoff,
+    "shop_queue": handle_shop_queue,
+    "news_backfill": handle_news_backfill,
 }
