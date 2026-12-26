@@ -1479,9 +1479,10 @@ QM_FRAME_BLOCK = (
 
 # 2026-12-24 N3 — 뉴스 2채널 QM ㉑~㉓(3초 훅·숫자 상한·실익·행동 1줄) — news_issue 한정
 # 2026-12-25 FN — QM ㉔(쉬운 말: 어려운 금융·경제·행정 용어를 풀이 없이 쓰면 fail) 추가
-NEWS_QM_KEYS = ("item21_news_hook", "item22_number_cap", "item23_action_line", "item24_easy_words")
+# 2026-12-26 NB-13 — QM ㉕(1인칭 화법: 등대=시청자 1인칭 기준 정보 전달성 · 벡터=1인칭 시점 직접 전달) 추가
+NEWS_QM_KEYS = ("item21_news_hook", "item22_number_cap", "item23_action_line", "item24_easy_words", "item25_first_person")
 QM_NEWS_BLOCK = (
-    "\n[뉴스 대본 계약 검수 — ㉑~㉔ · 위 [판정 규칙]의 ①~⑪(＋⑱~⑳) 에 더해 ㉑~㉔ 도 모두 pass 여야 overall=\"pass\" 이며, "
+    "\n[뉴스 대본 계약 검수 — ㉑~㉕ · 위 [판정 규칙]의 ①~⑪(＋⑱~⑳) 에 더해 ㉑~㉔ · ㉕ 도 모두 pass 여야 overall=\"pass\" 이며, "
     "아래 키를 items 객체 안에 추가해 판정하세요] — ② 길이 판정은 코드가 ffprobe 로 잰 실측값이 우선한다(마크 ②는 참고).\n"
     "㉑ 첫 3초 훅(news_hook): 첫 3초(첫 문장)에 시청자 상황·손익을 찌르는 1문장이 자막·음성에 있는가? "
     "등대지기 = 통계·제목형 첫 문장(\"…가 79% 늘었습니다\") 금지, 첫 장면에 핵심 숫자 1개 포함 / "
@@ -1497,14 +1498,16 @@ QM_NEWS_BLOCK = (
     "제목·자막·카드 불릿은 괄호로 짧게 풀어 쓴 것도 pass('환헤지(환율 변동 대비)' 형식 허용) — 낭독(tts)은 괄호를 읽지 않으므로 쉬운 생활 단어로 바꾸거나 말로 풀어 쓴 것만 pass(예: '환헤지, 즉 환율 변동에 대비하는 조치'). "
     "국민연금·기초연금·국민연금공단·기금운용위원회 같은 기관·제도 이름은 그대로 둬도 pass. "
     "벡터 라이더 랩은 수수료·정산·배달료 같은 현장 용어는 허용하고, 현장에서 안 쓰는 어려운 금융·법률 용어만 같은 기준으로 본다.\n"
+    "㉕ 1인칭 화법(first_person): 등대지기 = 화법이 시청자 자신(1인칭 기준)의 정보 전달성 — '내가 받을 수 있는지 / 내 연금·지원금이 어떻게 바뀌는지 / 내가 뭘 챙겨야 하는지' 시점인가? 제3자 기사 전달체·뉴스 요약체(\"정부가 ~를 발표했습니다\")로만 전하면 fail. \\n"
+    "벡터 라이더 랩 = 화법이 1인칭 시점 직접 전달 — 제3자 뉴스 요약이 아니라 현장 라이더 본인이 직접 말하고 전하는 느낌('내 콜·내 단가·우리가 현장에서 겪는 일')인가? 기사 요약·보도체로만 전하면 fail.\\n"
     "출력 JSON 의 items 안에 추가할 키: \"item21_news_hook\":{\"pass\":true,\"evidence\":\"..\"}, "
     "\"item22_number_cap\":{\"pass\":true,\"evidence\":\"..\"}, \"item23_action_line\":{\"pass\":true,\"evidence\":\"..\"}, "
-    "\"item24_easy_words\":{\"pass\":true,\"evidence\":\"..\"}\n"
+    "\"item24_easy_words\":{\"pass\":true,\"evidence\":\"..\"}, \"item25_first_person\":{\"pass\":true,\"evidence\":\"..\"}\n"
 )
 
 
 def _news_verdict_backstop(verdict: dict) -> dict:
-    """2026-12-24 N3 · 2026-12-25 FN — 뉴스 2채널 ㉑~㉔ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail) + 사유(fatal_defects)."""
+    """2026-12-24 N3 · 2026-12-25 FN · 2026-12-26 NB-13 — 뉴스 2채널 ㉑~㉕ 이 빠졌거나 pass 가 아니면 강제 반려(overall=fail) + 사유(fatal_defects)."""
     if not isinstance(verdict, dict):
         return verdict
     items = verdict.get("items") if isinstance(verdict.get("items"), dict) else {}
