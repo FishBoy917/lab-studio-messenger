@@ -129,6 +129,41 @@ def test_precheck_urls():
     check("raw_image_urls 원문 개수 유지(중복 제거 전)", len(raw) == 4 and len(S.raw_image_urls(_img_row(same4))) == 4)
 
 
+def test_markdown_link_urls():
+    """2026-12-26 SH-9 (09:08 실측 오탐): 캐비넷 '실물 이미지' 가 마크다운 링크 `[https://…](https://…)` 형식이면
+    같은 URL 을 2번 세어 정상 4장을 '8개 중 4개'로 [DUP_IMG_URL] 오탐 탈락시켰다 → 링크를 url 1개로 정규화."""
+    base = "https://ae-pic-a1.aliexpress-media.com/kf/S"
+    urls = [base + "e388fdae0d804081a05822dcff0f9afaq.jpg_800x800.jpg",
+            base + "8ba4dab19982491e8bd2fd5f74463baaT.jpg_800x800.jpg",
+            base + "c36fc6faa407463cb1128f3122eea022R.jpg_800x800.jpg",
+            base + "a08dc2c608434a0b88f00c5e520ce2f45.jpg_800x800.jpg"]
+    md_same = "\n".join(f"[{u}]({u})" for u in urls)
+    raw = S.raw_image_urls(_img_row(md_same))
+    check("SH-9 마크다운 링크 [url](url) 4줄 → raw 8개 아닌 4개", len(raw) == 4 and raw == urls, str(len(raw)))
+    r = S.precheck_image_urls(_img_row(md_same))
+    check("SH-9 마크다운 링크 [url](url) 서로 다른 4개 → 통과(None) (09:08 오탐 재현 방지)", r is None, str(r))
+    check("SH-9 마크다운 링크 [설명](url) 4줄 → 통과(None)",
+          S.precheck_image_urls(_img_row("\n".join(f"[이미지 {i + 1}]({u})" for i, u in enumerate(urls)))) is None)
+    check("SH-9 마크다운 이미지 ![설명](url) 4줄 → 통과(None)",
+          S.precheck_image_urls(_img_row("\n".join(f"![컷 {i + 1}]({u})" for i, u in enumerate(urls)))) is None)
+    mixed = f"[{urls[0]}]({urls[0]})\n{urls[1]}\n[사진 3]({urls[2]})\n{urls[3]}"
+    check("SH-9 마크다운 링크 + 평문 URL 섞인 4줄 → 통과(None)",
+          S.precheck_image_urls(_img_row(mixed)) is None)
+    check("SH-9 닫는 괄호가 잘린 링크 [url](url 4줄 → 통과(None)",
+          S.precheck_image_urls(_img_row("\n".join(f"[{u}]({u}" for u in urls))) is None)
+    r = S.precheck_image_urls(_img_row("\n".join(f"[{u}]({u})" for u in [urls[0], urls[0], urls[1], urls[2]])))
+    check("SH-9 마크다운 링크 4줄 중 같은 주소 1쌍 → DUP_IMG_URL(4개 중 서로 다른 주소 3개)",
+          bool(r) and r[0] == "DUP_IMG_URL" and "4개 중" in r[1] and "서로 다른 주소 3개" in r[1], str(r))
+    r = S.precheck_image_urls(_img_row("\n".join(f"[{urls[0]}]({urls[0]})" for _ in range(4))))
+    check("SH-9 같은 마크다운 링크 4번 복붙 → DUP_IMG_URL(4개 중 서로 다른 주소 1개)",
+          bool(r) and r[0] == "DUP_IMG_URL" and "4개 중" in r[1] and "서로 다른 주소 1개" in r[1]
+          and "같은 주소 3개 반복" in r[1], str(r))
+    r = S.precheck_image_urls(_img_row("\n".join(f"[{u}]({u})" for u in urls[:3])))
+    check("SH-9 마크다운 링크 3줄 → IMG_LT4(3장)", bool(r) and r[0] == "IMG_LT4" and "3장" in r[1], str(r))
+    check("SH-9 괄호 없는 [url] 4줄 → 통과(None) (기존 동작 유지)",
+          S.precheck_image_urls(_img_row("\n".join(f"[{u}]" for u in urls))) is None)
+
+
 def test_precheck_hashes():
     r = S.precheck_image_hashes(["a" * 64, "a" * 64, "b" * 64, "c" * 64])
     check("해시 1쌍 중복 → DUP_IMG_HASH", bool(r) and r[0] == "DUP_IMG_HASH"
@@ -812,7 +847,7 @@ def test_cli():
 
 def main():
     global total
-    tests = [test_classify_and_tag, test_precheck_urls, test_precheck_hashes, test_precheck_count,
+    tests = [test_classify_and_tag, test_precheck_urls, test_markdown_link_urls, test_precheck_hashes, test_precheck_count,
              test_restockable_codes, test_tally_and_filter, test_render, test_guideline_blocks,
              test_splice_and_task_instruction, test_run_loop, test_prefix_and_state, test_cli,
              test_checkout_guard_flow, test_checkout_count_guard_flow, test_checkout_remove_failure,
