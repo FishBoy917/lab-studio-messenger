@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_news_boundary_1226.py — 3뉴스 채널 소재 경계·타겟 강화 + 벡터 플랫폼 정책 우려 1줄 소패치 자체점검 (2026-12-26 v1.2)
+"""selfcheck_news_boundary_1226.py — 3뉴스 채널 소재 경계·타겟 강화 + 벡터 플랫폼 정책 우려 1줄 소패치 자체점검 (2026-12-26 v1.2 · NB-9~13 1인칭 화법 102점)
 
 DB·네트워크 없음. `python selfcheck_news_boundary_1226.py` → SELFCHECK OK n/n · exit 0 / 실패 FAIL · exit 1.
 점검 범위
@@ -56,6 +56,8 @@ MT_SRC = (HERE / "mw_a1_meeting.py").read_text(encoding="utf-8")
 PR = (HERE / "mw_a1_producer.py").read_text(encoding="utf-8")
 
 _D = "배달 플랫폼(배민·배달의민족·쿠팡이츠·요기요·배달앱) 또는 배달 라이더의 정책·수수료·배차·약관·단가·정산·등급·보험·의무화 변경(바뀐다·신설·확대·축소·개편 포함 · 소비자 가격·배달 음식값·플랫폼 기업 주가·실적 제외)"
+_FLH = "시청자 자신(1인칭 기준)의 정보 전달성 — '내가 받을 수 있는지 / 내 연금·지원금이 어떻게 바뀌는지 / 내가 뭘 챙겨야 하는지'"
+_FVT = "1인칭 시점 직접 전달 — 제3자 뉴스 요약이 아니라 현장 라이더 본인이 직접 말하고 전하는 느낌('내 콜·내 단가·우리가 현장에서 겪는 일')"
 
 # ====================================================================== A. 채널 설정 — 소재 경계·타겟 (NB-1)
 _lh = C.CHANNEL_CONFIG["lighthouse"]
@@ -64,9 +66,9 @@ _gk = C.CHANNEL_CONFIG["gakkeum"]
 
 check("1 등대지기 target: 복지·지원금·연금·생활 경제·세금·공과금",
       all(x in _lh["target"] for x in ("복지", "지원금", "연금", "생활 경제", "세금", "공과금", "40~70대 시니어")), _lh["target"])
-check("2 등대지기 tone: 40~70대 시니어 전용 5범위 + 단순 건강·운동·식단 탈락",
+check("2 등대지기 tone: 40~70대 시니어 전용 6범위(복지·지원금·연금·일자리·생활 경제·세금·공과금) + 단순 건강·운동·식단 탈락",
       "40~70대 시니어 전용" in _lh["tone"] and "단순 건강·운동·식단·다이어트" in _lh["tone"]
-      and "탈락" in _lh["tone"] and "① 복지" in _lh["tone"] and "⑤ 세금·공과금" in _lh["tone"], _lh["tone"][:90])
+      and "탈락" in _lh["tone"] and "① 복지" in _lh["tone"] and "④ 일자리" in _lh["tone"] and "⑥ 세금·공과금" in _lh["tone"], _lh["tone"][:90])
 check("3 등대지기 tone: 옛 건강·감성·국뽕 범위 제거",
       "① 건강(당뇨·치매 등)" not in _lh["tone"] and "K-방산" not in _lh["tone"] and "감성(인생 이야기)" not in _lh["tone"])
 check("4 벡터 target·tone: 배달 플랫폼(정산·등급·보험·의무화 포함) + 라이더 안전·현장 수익 / 일반 노동·제도 탈락",
@@ -75,8 +77,8 @@ check("4 벡터 target·tone: 배달 플랫폼(정산·등급·보험·의무화
       and "일반 노동·제도 뉴스" in _vt["tone"] and "탈락" in _vt["tone"], _vt["tone"][:100])
 check("5 오늘의 한 장 tone: 전국민 생활·제도·일반 시사·경제·건강 + 산재 처리·식단·건강 배정",
       all(x in _gk["tone"] for x in ("전국민", "생활·제도", "일반 시사", "경제", "건강", "산재 처리", "식단", "배정")), _gk["tone"][:100])
-check("6 등대 qm_tone: 복지·지원금·연금·생활 경제·세금·공과금 정보를",
-      "복지·지원금·연금·생활 경제·세금·공과금 정보를" in _lh["qm_tone"] and "복지·제도·건강·경제 정보를" not in _lh["qm_tone"])
+check("6 등대 qm_tone: 복지·지원금·연금·일자리·복지주택·생활 경제·세금·공과금 정보를",
+      "복지·지원금·연금·일자리·복지주택·생활 경제·세금·공과금 정보를" in _lh["qm_tone"] and "복지·제도·건강·경제 정보를" not in _lh["qm_tone"])
 check("7 등대 QM note ④-2 소재 경계 추가", any("④-2 소재 경계" in str(n) and "단순 건강·운동·식단" in str(n) for n in _lh["qm"]["notes"]))
 check("8 벡터 QM note ⑥-2 플랫폼 정책 변경 우려·대응 1줄(정의 통일 · 집단 발언 귀속 금지)",
       any("⑥-2 플랫폼 정책 변경 우려·대응 1줄" in str(n) and "정산·등급·보험·의무화" in str(n)
@@ -151,9 +153,9 @@ _gkw = R.NEWS_KEYWORDS_GAKKEUM
 check("27 NEWS_KEYWORDS_GAKKEUM: 건강·식단·산재·노동·제도 키워드 추가 + 등대 전용 세금·환급·은퇴는 제외",
       all(k in _gkw for k in ("건강", "식단", "산재", "노동", "제도", "정책", "공공요금"))
       and all(k not in _gkw for k in ("세금", "환급", "은퇴")), str([k for k in ("세금", "환급", "은퇴") if k in _gkw]))
-check("28 판독 프롬프트: 등대지기 줄 — 복지·지원금·연금·생활 경제·세금/공과금만 + 단순 건강·운동·식단 제외",
-      "등대지기(lighthouse)(40~70대 시니어 전용 — 복지·지원금·연금·생활 경제·세금/공과금만" in RH
-      and "단순 건강·운동·식단·다이어트 기사는 고르지 말 것" in RH)
+check("28 판독 프롬프트: 등대지기 줄 — 크게 복지(일자리·복지주택 포함) + 1인칭 기준 + 단순 건강·운동·식단 제외",
+      "등대지기(lighthouse)(40~70대 시니어 전용 — 크게 복지: 복지·지원금·연금·일자리·복지주택·생활 경제·세금/공과금 등 시니어 본인 실익" in RH
+      and _FLH in RH and "단순 건강·운동·식단·다이어트 기사는 고르지 말 것" in RH)
 check("29 판독 프롬프트: 벡터 줄 — 배달 플랫폼(정산·등급·보험·의무화 포함) + 일반 노동·제도 뉴스 제외",
       "배달 플랫폼 배민·배달의민족·쿠팡이츠·요기요·배달앱 등의 정책·수수료·배차·약관·단가·정산·등급·보험·의무화 변경 + 라이더 안전·현장 수익 직결만" in RH
       and "일반 노동·제도 뉴스(예: 산재 처리 단축·사회보험 사각지대)는 고르지 말 것" in RH)
@@ -161,7 +163,7 @@ check("30 판독 프롬프트: 오늘의 한 장 줄 — 전국민 생활·제�
       "③ 오늘의 한 장(gakkeum)(전국민 — 생활·제도·일반 시사·경제·건강 뉴스" in RH
       and "산재 처리·식단·건강 같은 일반 이슈는 이 채널로" in RH)
 check("31 판독 프롬프트: 우선순위(시니어 제도·세금은 등대지기) + 1차 필터 예외 안내 + 벡터 정책 정의 통일",
-      "오늘의 한 장은 전국민 일반 제도만 — 시니어 대상 복지·지원금·연금·세금/공과금 소재는 등대지기로 보낸다" in RH
+      "오늘의 한 장은 전국민 일반 제도만 — 시니어 대상 복지·지원금·연금·일자리·복지주택·세금/공과금 소재는 등대지기로 보낸다" in RH
       and "제도·지원·플랫폼·라이더 단어가 함께 있으면 통과(예외)" in RH
       and "소비자 가격·배달 음식값·플랫폼 기업 주가·실적 제외" in RH and "집단 발언 귀속 금지" in RH)
 check("32 판독 프롬프트: 기존 스키마 유지", '"channel":"lighthouse|vector|gakkeum"' in RH)
@@ -197,7 +199,7 @@ check("40 벡터 완성 예시 2종: rider_concern·action_point 포함(60자 �
           for e in (_vtc, _vtm)))
 check("41 벡터 완성 예시 2종: 현장 우려 1줄이 1번 장면 자막·낭독에, 대응 1줄이 3번 장면 자막·낭독에 실제로 들어 있다",
       all("걱정" in e["scenes"][0]["text"] and "걱정" in e["scenes"][0]["tts"] for e in (_vtc, _vtm))
-      and all(e["scenes"][2]["text"].split("\n")[0] == "정산표부터 챙겨 봐" and "정산표에서 빠진 금액부터 확인" in e["scenes"][2]["tts"] for e in (_vtc, _vtm))
+      and all(e["scenes"][2]["text"].split("\n")[0] == "내 정산표부터 챙겨 봐" and "정산표에서 빠진 금액부터 확인" in e["scenes"][2]["tts"] for e in (_vtc, _vtm))
       and all(_slen(s["tts"]) <= 60 for e in (_vtc, _vtm) for s in e["scenes"]))
 check("42 벡터 완성 예시 2종 tts 공백 제외 합계 108~124자 (우려 1줄 포함하고도 계약 유지)",
       all(108 <= sum(_slen(s["tts"]) for s in e["scenes"]) <= 124 for e in (_vtc, _vtm)),
@@ -288,8 +290,8 @@ check("60 QM ㉓: 벡터 플랫폼 정책 변경 뉴스면 현장 라이더 우�
       _D in P.QM_NEWS_BLOCK and "현장 라이더 입장의 현실적 우려 1줄" in P.QM_NEWS_BLOCK
       and "실전 대응·확인 포인트 1줄" in P.QM_NEWS_BLOCK and "정산·등급·보험·의무화" in P.QM_NEWS_BLOCK
       and "집단 발언으로 귀속" in P.QM_NEWS_BLOCK and "명예훼손" in P.QM_NEWS_BLOCK)
-check("61 NEWS_QM_KEYS 는 기존 4키 그대로(새 키 없음 · 자체점검 호환)",
-      tuple(P.NEWS_QM_KEYS) == ("item21_news_hook", "item22_number_cap", "item23_action_line", "item24_easy_words"))
+check("61 NEWS_QM_KEYS 는 5키(㉑~㉕ · NB-13 item25_first_person 추가)",
+      tuple(P.NEWS_QM_KEYS) == ("item21_news_hook", "item22_number_cap", "item23_action_line", "item24_easy_words", "item25_first_person"))
 check("62 QM_NEWS_BLOCK 머리말 ㉑~㉔ 유지 + 벡터 백스톱 동작",
       "㉑~㉔" in P.QM_NEWS_BLOCK
       and P._news_verdict_backstop({"overall": "pass", "items": {k: {"pass": True} for k in P.NEWS_QM_KEYS}})["overall"] == "pass"
@@ -312,6 +314,96 @@ check("65 fit_criteria_text: 새 등대·벡터·오늘의 한 장 tone 반영",
 _gold_src = (HERE / "selfcheck_channel_config.py").read_text(encoding="utf-8")
 check("66 selfcheck_channel_config GOLD meeting_fit_block 이 새 fit_criteria_text 와 동기",
       ("GOLD[\"misc\"][\"meeting_fit_block\"] = " + json.dumps(_fit, ensure_ascii=False)) in _gold_src)
+
+# ====================================================================== I. 1인칭 화법 보강 (NB-9 ~ NB-13 · 2026-12-26 17:42·17:44 대표님 지시)
+check("67 등대지기 tone: 크게 복지 + 일자리·복지주택 + 1인칭 기준 문구",
+      "크게 복지" in _lh["tone"] and "복지주택" in _lh["tone"] and "④ 일자리" in _lh["tone"]
+      and _FLH in _lh["tone"] and "시점으로 전달한다" in _lh["tone"])
+check("68 등대지기 tone·qm_tone: 자부심·국뽕·감성 기준 없음",
+      all(x not in (_lh["tone"] + _lh["qm_tone"]) for x in ("국뽕", "자부심", "K-방산", "누리호", "감성")))
+check("69 등대지기 target: 복지(연금·지원금·일자리·복지주택) 반영",
+      all(x in _lh["target"] for x in ("일자리", "복지주택", "연금", "지원금", "40~70대 시니어")))
+check("70 등대지기 qm_tone: 1인칭 기준 문구 + 제3자 기사 전달체 금지",
+      _FLH in _lh["qm_tone"] and "제3자 기사 전달체·뉴스 요약체로 끝내지 않는다" in _lh["qm_tone"])
+check("71 등대지기 QM note ④-3 1인칭 기준 + ④-2 일자리·복지주택",
+      any("④-3 1인칭 기준" in str(n) and _FLH in str(n) and "fail" in str(n) for n in _lh["qm"]["notes"])
+      and any("④-2 소재 경계" in str(n) and "일자리·복지주택" in str(n) for n in _lh["qm"]["notes"]))
+check("72 벡터 tone: 1인칭 시점 직접 전달 문구",
+      _FVT in _vt["tone"] and "이어야 pass" in _vt["tone"])
+check("73 벡터 qm_tone: 1인칭 시점 직접 전달 문구", _FVT in _vt["qm_tone"])
+check("74 벡터 QM note ⑥-3 1인칭 시점",
+      any("⑥-3 1인칭 시점" in str(n) and _FVT in str(n) and "fail" in str(n) for n in _vt["qm"]["notes"]))
+check("75 FALLBACK_TOPICS 등대: 일자리·복지주택 2개 추가",
+      any("노인 일자리" in x for x in C.FALLBACK_TOPICS["lighthouse"]) and any("복지주택" in x for x in C.FALLBACK_TOPICS["lighthouse"]))
+check("76 등대 쿼리: 노인 일자리·복지주택 공공임대 2개 추가",
+      any("노인 일자리" in q for q in _lh_q) and any("복지주택" in q for q in _lh_q))
+check("77 NEWS_KEYWORDS: 등대 일자리·복지주택·공공임대 추가(기존 제외 단어 없음)",
+      all(k in _kw for k in ("노인일자리", "복지주택", "공공임대")) and all(k not in _kw for k in ("당뇨", "치매", "방산", "산재")))
+check("78 판독 프롬프트: 등대 1인칭 기준 + 크게 복지(일자리·복지주택)",
+      _FLH in RH and "크게 복지: 복지·지원금·연금·일자리·복지주택·생활 경제·세금/공과금" in RH)
+check("79 판독 프롬프트: 벡터 1인칭 시점 직접 전달",
+      _FVT in RH and "고르지 말 것. 화법은 1인칭 시점 직접 전달" in RH)
+check("80 판독 프롬프트 facts 줄: 등대 소재별 항목(연금·지원금 / 일자리·복지주택) + 출처 없는 자격·소득 기준 금지 + 벡터 내 콜·내 단가",
+      "연금·지원금 소재는 내 연금·지원금이 어떻게 바뀌는지·대상·신청 기간·마감·금액을" in RH
+      and "일자리·복지주택 소재는 대상·자격·신청 기간·마감·내가 뭘 챙겨야 하는지를 포함한다" in RH
+      and "출처에 없는 자격·소득 기준·금액은 지어내지 않는다" in RH and "내 콜·내 단가에 미치는 영향" in RH)
+check("81 제작회의 등대 기준: 주제 축 크게 복지 + 일자리·복지주택 + 1인칭 기준",
+      "주제 축은 크게 복지" in MT_SRC and "④ 일자리" in MT_SRC and "복지주택·공공임대" in MT_SRC and _FLH in MT_SRC)
+check("82 제작회의 벡터 기준: 1인칭 시점 직접 전달", _FVT in MT_SRC and "현장 라이더 본인이 직접 말하고 전하는 느낌" in MT_SRC)
+check("83 _NEWS_RULES_LIGHTHOUSE(_CARD): 1인칭 기준 화법 규칙 포함",
+      _FLH in T._NEWS_RULES_LIGHTHOUSE and _FLH in T._NEWS_RULES_LIGHTHOUSE_CARD
+      and "제3자 기사 전달체·뉴스 요약체" in T._NEWS_RULES_LIGHTHOUSE_CARD)
+check("84 _NEWS_RULES_VECTOR(_CARD): 1인칭 시점 화법 규칙 포함",
+      _FVT in T._NEWS_RULES_VECTOR and _FVT in T._NEWS_RULES_VECTOR_CARD)
+_lhc2 = json.loads(T._NEWS_EXAMPLE_LIGHTHOUSE_CARD)
+_lhm2 = json.loads(T._NEWS_EXAMPLE_LIGHTHOUSE)
+check("85 등대 완성 예시 2종: 1인칭 기준 화법(내가·내) 반영",
+      all(("내가" in e["scenes"][0]["text"] and "내가" in e["scenes"][0]["tts"] and "내" in e["scenes"][1]["text"]
+           and "오늘 내가" in e["scenes"][2]["text"] and "내 부모님도" in e["scenes"][3]["text"]) for e in (_lhc2, _lhm2)))
+check("86 등대 완성 예시 2종 tts 합계 142~200자",
+      all(142 <= sum(_slen(s["tts"]) for s in e["scenes"]) <= 200 for e in (_lhc2, _lhm2)),
+      str([sum(_slen(s["tts"]) for s in e["scenes"]) for e in (_lhc2, _lhm2)]))
+check("87 등대 완성 예시 2종 자막 줄 ≤16자·2줄 이하",
+      all(len(e["scenes"][i]["text"].split("\n")) <= 2 and all(len(ln) <= 16 for ln in e["scenes"][i]["text"].split("\n"))
+          for e in (_lhc2, _lhm2) for i in range(4)))
+check("88 벡터 완성 예시 2종: 1인칭 시점(내 단가·내 정산) 반영",
+      all("내 단가" in e["scenes"][0]["text"] and "내 단가" in e["scenes"][0]["tts"]
+          and "내 정산" in e["scenes"][1]["text"] and "내 정산표" in e["scenes"][2]["text"] for e in (_vtc, _vtm)))
+check("89 벡터 완성 예시 2종 rider_concern·action_point 1인칭",
+      all(e["rider_concern"] == "수수료 오르면 내 단가 줄까 걱정" and e["action_point"] == "내 정산표에서 빠진 금액부터 확인" for e in (_vtc, _vtm)))
+check("90 뮤즈 지시문 작성 규칙: 1인칭 화법 줄(등대·벡터) 실림",
+      "화법: 등대지기 = " + _FLH in _ins and "벡터 라이더 랩 = " + _FVT in _ins
+      and "제3자 기사 전달체·뉴스 요약체로만 쓰면 반려됩니다" in _ins)
+_h_ins_lh = T._news_instruction({**_hand, "channel": "lighthouse", "channel_name": "등대지기"}, _dl, _hand["task_id"])
+check("90b 등대 뮤즈 지시문에도 1인칭 규칙·1인칭 예시 실림", _FLH in _h_ins_lh and "내가 65세라면" in _h_ins_lh)
+check("91 QM ㉕ 1인칭 화법(first_person) 문구 + 등대·벡터 정의",
+      "㉕ 1인칭 화법(first_person)" in P.QM_NEWS_BLOCK and "item25_first_person" in P.QM_NEWS_BLOCK
+      and _FLH in P.QM_NEWS_BLOCK and _FVT in P.QM_NEWS_BLOCK)
+check("91b NEWS_QM_KEYS 에 item25_first_person 포함", "item25_first_person" in P.NEWS_QM_KEYS and len(P.NEWS_QM_KEYS) == 5)
+_v25ok = {"overall": "pass", "items": {k: {"pass": True, "evidence": "x"} for k in P.NEWS_QM_KEYS}}
+_v25miss = {"overall": "pass", "items": {k: {"pass": True, "evidence": "x"} for k in P.NEWS_QM_KEYS if k != "item25_first_person"}}
+_v25fail = {"overall": "pass", "items": {**{k: {"pass": True, "evidence": "x"} for k in P.NEWS_QM_KEYS}, "item25_first_person": {"pass": False, "evidence": "기사 요약체"}}}
+check("92 QM 백스톱: ㉕ 모두 pass→pass · item25 빠지면 fail · false 면 fail",
+      P._news_verdict_backstop(dict(_v25ok)).get("overall") == "pass"
+      and P._news_verdict_backstop(dict(_v25miss)).get("overall") == "fail"
+      and "item25_first_person" in (P._fatal_list(P._news_verdict_backstop(dict(_v25miss))) or [])
+      and P._news_verdict_backstop(dict(_v25fail)).get("overall") == "fail")
+_p_prompt = P._audit_prompt({"news_issue": True, "recent_chart_types": []}, C.get_channel("lighthouse"),
+                            {"title": "t", "scenes": [{"text": "a", "tts": "a"}]}, [])
+check("93 마크 QM 프롬프트(news_issue)에 ㉕·item25_first_person 포함 + 머리말 ㉑~㉔ 호환 유지",
+      "㉕ 1인칭 화법(first_person)" in _p_prompt and "item25_first_person" in _p_prompt and "㉑~㉔" in P.QM_NEWS_BLOCK)
+check("94 채널 QM 프롬프트 런타임: 등대 ④-3 · 벡터 ⑥-3 1인칭 화법 실림",
+      "④-3 1인칭 기준" in _t_lh and _FLH in _t_lh and "⑥-3 1인칭 시점" in _t_vt and _FVT in _t_vt)
+check("95 오늘의 한 장 1인칭 화법·형식 변경 0: gakkeum tone·qm_tone·규칙·예시에 1인칭 화법 없음",
+      "1인칭" not in _gk["tone"] and "1인칭" not in _gk["qm_tone"] and "1인칭" not in T._NEWS_RULES_GAKKEUM
+      and "1인칭" not in T._NEWS_EXAMPLE_GAKKEUM and "내 콜" not in _gk["tone"])
+check("96 fit_criteria_text: 등대 새 tone(크게 복지·일자리·복지주택·1인칭) + 벡터 1인칭",
+      _FLH in _fit and "④ 일자리" in _fit and _FVT in _fit)
+check("97 오늘의 한 장 경계(등대 전용)에 일자리·복지주택 반영 — tone·QM note ⑧·판독 프롬프트 2줄",
+      "등대지기 전용(시니어 복지·지원금·연금·일자리·복지주택·세금·공과금)" in _gk["tone"]
+      and any("⑧ 소재 경계" in str(n) and "일자리·복지주택" in str(n) for n in _gk["qm"]["notes"])
+      and "등대지기 전용(시니어 복지·지원금·연금·일자리·복지주택·세금·공과금)·벡터 전용(배달 플랫폼·라이더) 영역과 정치·갈등은 제외" in RH
+      and "시니어 대상 복지·지원금·연금·일자리·복지주택·세금/공과금 소재는 등대지기로 보낸다" in RH)
 
 if fails:
     print("FAIL ·", len(fails), "/", total)
