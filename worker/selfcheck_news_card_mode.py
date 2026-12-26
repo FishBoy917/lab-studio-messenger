@@ -184,8 +184,8 @@ check("7 card_only 등대 4장면 → 카드 4장 verified", len(res) == 4 and a
 check("7 카드 index/total = 장면번호/전체 장면 수",
       [r["chart"]["parameters"]["index"] for r in res] == [1, 2, 3, 4]
       and all(r["chart"]["parameters"]["total"] == 4 for r in res))
-check("7 장면별 card_facts 기록", res[0].get("card_facts") == ["65세 되셨다면", "받을 돈이 있어요", "만 65세 이상이면 대상"]
-      and res[1].get("card_facts")[:2] == ["월 최대 34만 원", "기초연금 대상"])
+check("7 장면별 card_facts 기록", res[0].get("card_facts") == ["내가 65세라면", "받을 돈이 있어요", "만 65세 이상이면 대상"]
+      and res[1].get("card_facts")[:2] == ["내 기초연금", "월 최대 34만 원"])
 check("7 카드 4장 불릿 교차 중복 0", len({b for r in res for b in (r.get("card_facts") or [])}) == 12, str([r.get("card_facts") for r in res]))
 check("7 카드 4장 서로 다른 파일", len({Path(r["path"]).read_bytes() for r in res}) == 4)
 p_vt = json.loads(T._NEWS_EXAMPLE_VECTOR_CARD)
