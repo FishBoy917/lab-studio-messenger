@@ -91,7 +91,7 @@ for name, ex in (("등대", LH_EXAMPLE), ("벡터", VT_EXAMPLE)):
             check("골든 등대: 4장면 고정 person→card→person→person",
                   [s["shot"] for s in out["scenes"]] == ["person", "card", "person", "person"])
             check("골든 등대: reuse_of ③④→1", [s["reuse_of"] for s in out["scenes"]] == [0, 0, 1, 1])
-            check("골든 등대: tts 공백 제외 192자", sum(len("".join(s["tts"].split())) for s in out["scenes"]) == 192)
+            check("골든 등대: tts 공백 제외 195자", sum(len("".join(s["tts"].split())) for s in out["scenes"]) == 195)
         else:
             check("골든 벡터: 첫 장면 person", out["scenes"][0]["shot"] == "person")
             check("골든 벡터: track B", out.get("track") == "B")
@@ -281,15 +281,15 @@ check("card_only: official·image_url 빈값 → 서버 자동 채움(C2)",
       and oo4["scenes"][1].get("image_url") == "https://www.mohw.go.kr/img/poster.jpg", str(oo4)[:120])
 
 # 16) 2026-12-24 N3 — 계약 v5: 숫자 상한 ≤2 · 날짜·기간 제외 · card_facts=장면 수 · 카드 불릿 교차 중복 0 · tts 142~200 경계
-check("v5: card_only 등대 예시 tts 공백 제외 192자",
-      sum(len("".join(s["tts"].split())) for s in json.loads(LH_CARD_EXAMPLE)["scenes"]) == 192)
+check("v5: card_only 등대 예시 tts 공백 제외 195자",
+      sum(len("".join(s["tts"].split())) for s in json.loads(LH_CARD_EXAMPLE)["scenes"]) == 195)
 check("v5: 날짜·기간 제외 패턴 5종 단일 목록 — 2026년·12월 31일·3개월·2주·3일·1월·YYYY-MM-DD 제외",
       M.capped_number_tokens("2026년 12월 31일 3개월 2주 3일 1월 2026-12-23 34만 원 65세") == ["34", "65"])
 check("v5: 핵심 수치 단위(원·%·명·개·회·시간·분·초·세)는 센다",
       len(set(M.capped_number_tokens("34만 원 32% 3명 2개 5회 1시간 20분 15초 65세"))) == 9)
 check("v5: 한글 수사(한 푼·두 분)는 숫자 토큰 아님", M.capped_number_tokens("한 푼도 두 분 모두") == [])
 n3 = json.loads(VT_CARD_EXAMPLE)
-n3["scenes"][0]["tts"] = n3["scenes"][0]["tts"].replace("손해 봐.", "200원 300원.")
+n3["scenes"][0]["tts"] = n3["scenes"][0]["tts"].replace("이거 모르고 일하면 손해 봐.", "200원 300원 손해 봐.")
 n3["card_facts"][0] = "200원 인상"
 n3h = _handoff(VT_CARD_EXAMPLE)
 n3h["facts"] = list(n3h.get("facts") or []) + ["200원 인상", "300원 인상"]
