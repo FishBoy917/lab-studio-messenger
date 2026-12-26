@@ -1154,11 +1154,11 @@ def test_p4_producer_prompt_and_gate():
 
     def fake_cg_img(model, persona, prompt, paths, *a, **k):
         captured["vprompt"] = prompt
-        return json.dumps({"title": "무선 청소기 2개 19,900원", "scenes": [
-            {"text": "2개 19,900원\n무선 청소기 끝", "tts": "2개, 1만 9,900원. 무선 청소기, 이걸로 끝납니다.", "image_query": "cordless vacuum", "image_prompt": "p1", "badge": "무선 청소기", "sub": "2개 세트", "head": "무선 청소기 끝", "deal": ""},
+        return json.dumps({"title": "쌓인 먼지, 한 손으로 쓱", "scenes": [
+            {"text": "쌓인 먼지 그대로인가요\n한 손으로 쓱", "tts": "쌓인 먼지 그대로 두셨나요? 한 손으로 쓱 쓸어요.", "image_query": "cordless vacuum", "image_prompt": "p1", "badge": "무선 청소기", "sub": "2개 세트", "head": "한 손으로 쓱", "deal": "한 손으로 쓱"},
             {"text": "가벼운 본체\n한 손으로 쓱", "tts": "가벼운 본체라 한 손으로 쓱 씁니다. 고른 이유는 무게예요.", "image_query": "light vacuum", "image_prompt": "p2", "badge": "가벼운 본체", "sub": "", "head": "한 손으로 쓱"},
             {"text": "딱 하나 아쉬움\n배터리 30분", "tts": "딱 하나 아쉬운 점은 배터리가 30분이라는 것. 넓은 집엔 짧아요.", "image_query": "vacuum battery", "image_prompt": "p3", "head": "배터리 30분"},
-            {"text": "핵심은 가성비\n집 어디가 먼지인가요?", "tts": "2개 세트라 나눠 쓰기 좋아요. 우리 집, 어디가 먼지인가요? 구독과 좋아요 부탁드립니다.", "image_query": "vacuum home", "image_prompt": "p4", "head": "핵심은 가성비"},
+            {"text": "2개 19,900원\n집 어디가 먼지인가요?", "tts": "2개 19,900원이면 끝나요. 우리 집, 어디가 먼지인가요? 구독과 좋아요 부탁드립니다.", "image_query": "vacuum home", "image_prompt": "p4", "head": "2개 19,900원"},
         ]}, ensure_ascii=False)
 
     ok2b = False
@@ -1175,7 +1175,7 @@ def test_p4_producer_prompt_and_gate():
         with patch.object(G, "call_gemini_images", side_effect=fake_cg_img):
             sc, src = P.compose_script(jobc, conf)
         vp = captured.get("vprompt") or ""
-        ok2b = ("첫 장면은 다음 3초 훅으로 시작하라: 3초 훅!" in vp and "상품 사실: 판매가 19,900원" in vp
+        ok2b = ("첫 장면(첫 2초)은 다음 생활 고충 훅으로 시작하라(가격 금지): 3초 훅!" in vp and "상품 사실: 판매가 19,900원" in vp
                 and "첫 3초 훅(그대로 또는 살려서): 3초 훅!" in vp and str(src).startswith("gemini-vision:")
                 and len(sc["scenes"]) == 4 and "딱 하나" in sc["scenes"][2]["text"]
                 and "구독과 좋아요" in sc["scenes"][3]["tts"])
