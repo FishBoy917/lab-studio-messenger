@@ -6,11 +6,11 @@ import { $, state, supabase, kstDayStartIso, shortWhen } from './core.js';
 import { renderStats, renderDayStats, renderOffice } from './office.js?v=1';
 import { renderThreads, renderChat, renderDeliveries } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
-import { renderTraffic } from './traffic.js?v=3';
+import { renderTraffic } from './traffic.js?v=4';
 import { renderDev } from './dev.js?v=2';
 import { isGemMessage } from './gems.js?v=1';
 import { loadIotCommands } from './iot-controls.js?v=4';
-import { pickBaseRow } from './traffic-util.js';
+import { pickBaseRow } from './traffic-util.js?v=1';
 
 /* ---------- 최상단 3상태 배지 공통 상태 ---------- */
 // 실시간 연결 상태: state.liveKind ('on' 정상 / 'err' 오류 / 'off' 연결 중·끊김)
