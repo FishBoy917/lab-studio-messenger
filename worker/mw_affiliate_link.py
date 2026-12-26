@@ -546,6 +546,21 @@ def _extract_affiliate(obj, platform: str) -> str:
 
 
 # ---------------------------------------------------------------- 발급 경로 — 알리 공식 API(api 모드)
+def _ali_resp_code(data) -> tuple:
+    """알리 TOP 응답의 (resp_code, error_response) — 2026-12-26 AP(사전 체크).
+    resp_code 200 + 링크 없음 = 이 상품은 제휴 대상 아님(non_affiliate) · 그 밖(오류 응답·형식 다름)은 일시 오류로 본다."""
+    err = isinstance(data, dict) and bool(data.get("error_response"))
+    code = None
+    try:
+        node = data.get("aliexpress_affiliate_link_generate_response") if isinstance(data, dict) else None
+        res = (node or {}).get("resp_result") or {}
+        if res.get("resp_code") is not None:
+            code = int(res.get("resp_code"))
+    except (TypeError, ValueError, AttributeError):
+        code = None
+    return code, err
+
+
 def _ali_api(url: str, tracking_id: str = "") -> dict:
     app_key = _env("ALIEXPRESS_APP_KEY")
     secret = _env("ALIEXPRESS_APP_SECRET")
@@ -571,7 +586,9 @@ def _ali_api(url: str, tracking_id: str = "") -> dict:
     link = _extract_affiliate(data, "aliexpress")
     if link:
         return {"ok": True, "affiliate_url": link}
-    return {"ok": False, "reason": ("ali_api_no_link: " + str(data)[:80])[:120], "fatal": False}
+    code, err = _ali_resp_code(data)
+    return {"ok": False, "reason": ("ali_api_no_link: " + str(data)[:80])[:120], "fatal": False,
+            "resp_code": code, "error_response": err}
 
 
 # ---------------------------------------------------------------- 발급 경로 — 쿠팡 딥링크 API(api 모드·최종승인 뒤)
@@ -732,6 +749,59 @@ def resolve(url: str, channel: str = "", db=None, runner=None, today=None, now=N
     except Exception as error:  # noqa: BLE001 - 알림 실패가 발급 결과를 막지 않는다
         log("WARN", f"제휴 링크 실패 알림 오류: {str(error)[:120]}")
     return _fail(reason, platform, attempts=attempts, queued=queued)
+
+
+# ---------------------------------------------------------------- 2026-12-26 AP: 출고 전 제휴 가능 여부 사전 체크
+def classify_precheck_reason(reason, resp_code=None, error_response=False) -> str:
+    """사전 체크 실패 사유 → 'non_affiliate'(영구 탈락) | 'transient'(대기 보류).
+
+    · ali_api_no_link 라도 resp_code 200(정상 응답)에 링크만 없을 때만 non_affiliate —
+      2026-12-26 실측 Xiaomi(1005009567914956): resp_code 200 'Call succeeds' · total_result_count 1 · promotion_link 없음.
+    · 네트워크·타임아웃·HTTP 오류(ali_api_error:*)·키 미설정·error_response·그 밖의 resp_code 는 전부 transient(보수적).
+    """
+    r = str(reason or "").strip()
+    if r.startswith("ali_api_no_link") and not error_response and resp_code == 200:
+        return "non_affiliate"
+    return "transient"
+
+
+def precheck_link(url: str, channel: str = "", tracking_id: str = "") -> dict:
+    """출고(checkout) 단계 제휴 가능 여부 사전 체크 — MP4 제작 전에 1회 확인한다(2026-12-26 AP).
+
+    반환: {"ok": True, "verdict": "ok"|"off", "affiliate_url", "platform", "method", "reason"}
+          {"ok": False, "verdict": "non_affiliate"|"transient", "platform", "reason"}
+      · ok/off → 출고 진행(현행과 같다). non_affiliate → 호출부가 [NON_AFFILIATE] 탈락.
+        transient → 호출부가 대기 보류(탈락 아님).
+      · api 모드일 때만 호출한다(1회 · 재시도 없음). browser 모드·off 는 호출 0 → off(현행 유지).
+      · 성공하면 캐시에 저장 → 업로드 직전 ensure_affiliate_link 의 resolve 는 캐시로 즉시 통과(API 추가 호출 0).
+    """
+    src = str(url or "").strip()
+    if not src:
+        return {"ok": True, "verdict": "off", "affiliate_url": "", "platform": "", "method": "", "reason": "empty_link"}
+    platform = platform_of(src)
+    if is_affiliate_link(src):
+        return {"ok": True, "verdict": "ok", "affiliate_url": src, "platform": platform, "method": "already", "reason": ""}
+    cached = cache_get(src)
+    if cached:
+        return {"ok": True, "verdict": "ok", "affiliate_url": str(cached.get("affiliate_url") or ""),
+                "platform": platform, "method": "cache", "reason": ""}
+    mode = link_mode(platform)
+    if mode != "api" or platform not in ("aliexpress", "coupang"):
+        return {"ok": True, "verdict": "off", "affiliate_url": "", "platform": platform, "method": "",
+                "reason": "mode_" + str(mode or "off")}
+    tid = str(tracking_id or "").strip() or ali_tracking_id(channel)
+    result = _generate_once(src, platform, mode, tracking_id=tid) or {}
+    if result.get("ok"):
+        link = str(result.get("affiliate_url") or "").strip()
+        if is_affiliate_link(link):
+            cache_put(src, link, platform=platform, method="api")
+            return {"ok": True, "verdict": "ok", "affiliate_url": link, "platform": platform,
+                    "method": "api", "reason": ""}
+        result = {"ok": False, "reason": "invalid_affiliate_url"}
+    reason = str(result.get("reason") or "unknown")[:120]
+    verdict = classify_precheck_reason(reason, result.get("resp_code"), bool(result.get("error_response")))
+    return {"ok": False, "verdict": verdict, "affiliate_url": "", "platform": platform, "method": "",
+            "reason": reason}
 
 
 # ---------------------------------------------------------------- CLI
