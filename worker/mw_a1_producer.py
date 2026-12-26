@@ -1360,14 +1360,13 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
                 images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products", "match": "verified"}
     if job and job.get("news_issue") and script.get("scene_shots"):
         # 2026-12-24 N10b — 뉴스 2채널 장면별 편집 옵션: 인물·카드 pad 크롭 · 카드/공식 장면 자막 끄기(카드 출처와 겹침 방지)
-        # 2026-12-25 CT — card_only(기본)에서는 카드 장면도 하단 낭독 자막 박스를 켠다(photo_mixed 카드 장면·공식 이미지 장면은 기존대로 끔)
-        _card_sub_on = news_visual_mode() == "card_only"
+        # 2026-12-26 UD — 카드 장면은 중복 하단 자막을 끈다(2026-12-25 CT 켬 → UD 끔 · 카드의 요약 박스가 자막을 대신한다: 등대·벡터)
         for idx, sh in enumerate(script.get("scene_shots") or []):
             if idx >= len(scenes_out) or not isinstance(sh, dict):
                 break
             scenes_out[idx]["crop_mode"] = "pad"
             _shot = str(sh.get("shot") or "")
-            if _shot == "official" or (_shot == "card" and not _card_sub_on):
+            if _shot in ("official", "card"):
                 scenes_out[idx]["no_subtitle"] = True
     script_json = {
         "title": script.get("title") or video_id,
