@@ -61,6 +61,30 @@ GAKKEUM_CTA_MAX = 20
 _NUM_TOKEN_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S | re.I)
 
+# 2026-12-26 NB(v1.2) — 벡터 플랫폼 정책 변경 뉴스: 현장 라이더 우려 1줄(rider_concern) + 대응·확인 포인트 1줄(action_point) 필수
+#   지시문(NB-4)·QM ㉓(NB-6)과 같은 정의 — 배달 플랫폼(배민·배달의민족·쿠팡이츠·요기요·배달앱) 또는 배달 라이더의
+#   정책·수수료·배차·약관·단가·정산·등급·보험·의무화 변경(바뀐다·신설·확대·축소·개편 포함 · 소비자 가격·배달 음식값·플랫폼 기업 주가·실적 제외)
+VT_PLATFORM_WORDS = ("배민", "배달의민족", "쿠팡이츠", "요기요", "배달앱", "배달 앱", "배달 플랫폼", "플랫폼 라이더", "배달 라이더", "라이더")
+VT_POLICY_WORDS = ("정책", "수수료", "배차", "약관", "단가", "요금", "변경", "개편", "인상", "인하", "조정", "적용", "도입",
+                   "정산", "등급", "보험", "의무화", "신설", "확대", "축소", "제한", "강화", "폐지", "바뀐다")
+VT_RIDER_WORDS = ("수수료", "배차", "약관", "단가", "정산", "등급", "보험", "의무화", "라이더")
+VT_POLICY_EXCLUDE_WORDS = ("소비자", "주가", "음식값", "음식 가격", "배달 음식", "실적")
+VT_CONCERN_FIELD_MAX = 60
+
+
+def is_vector_platform_policy(topic) -> bool:
+    """벡터 플랫폼 정책 변경 뉴스인가 — 플랫폼·라이더 단어 + 정책 변경 단어.
+    2026-12-26 NB v1.2 — 제외어(소비자·주가·음식값·실적)는 라이더 직결 정책어(VT_RIDER_WORDS)가 없을 때만 적용
+    (예: '배민 라이더 수수료 변경, 소비자 부담 논란' 은 정책 뉴스 / '배달앱 소비자 요금 변경' 은 아님)."""
+    t = str(topic or "")
+    if not any(w in t for w in VT_PLATFORM_WORDS):
+        return False
+    if not any(w in t for w in VT_POLICY_WORDS):
+        return False
+    if not any(w in t for w in VT_RIDER_WORDS) and any(w in t for w in VT_POLICY_EXCLUDE_WORDS):
+        return False
+    return True
+
 
 def handoff_from_desc(desc) -> dict:
     """[MUSE_NEWS] 태스크 description → 인계 JSON dict (실패 시 {})."""
@@ -454,6 +478,33 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
     capped = sorted(set(capped_number_tokens(blob_all)))
     if len(capped) > NUMBER_TOKEN_MAX:
         return ("skip", f"invalid_result: 숫자 {len(capped)}개 — 상한 {NUMBER_TOKEN_MAX}개 초과({','.join(capped[:6])})")
+
+    # ⑨ 2026-12-26 NB(v1.2) — 벡터 플랫폼 정책 변경 뉴스: 현장 라이더 우려 1줄 + 대응·확인 포인트 1줄 필수
+    if channel == "vector":
+        tp_h = str(h.get("topic") or "").strip()
+        tp_p = str(payload.get("topic") or "").strip()
+        if not tp_h and not tp_p:
+            return ("skip", "invalid_result: 벡터 topic 없음 — 플랫폼 정책 뉴스 여부 판정 불가")
+        if is_vector_platform_policy(tp_h) or is_vector_platform_policy(tp_p):
+            concern_raw = payload.get("rider_concern")
+            action_raw = payload.get("action_point")
+            if concern_raw is None:
+                concern_raw = ""
+            if action_raw is None:
+                action_raw = ""
+            if not isinstance(concern_raw, str) or not isinstance(action_raw, str):
+                return ("skip", "invalid_result: rider_concern·action_point 는 문자열 1줄이어야 함")
+            concern = concern_raw.strip()
+            action = action_raw.strip()
+            if not concern or not action:
+                return ("skip", "invalid_result: 벡터 플랫폼 정책 뉴스 — 현장 우려(rider_concern)·대응 확인 포인트(action_point) 1줄 필수")
+            if "\n" in concern or "\r" in concern or "\n" in action or "\r" in action:
+                return ("skip", "invalid_result: rider_concern·action_point 는 한 줄(개행 금지)")
+            if len(concern) > VT_CONCERN_FIELD_MAX or len(action) > VT_CONCERN_FIELD_MAX:
+                return ("skip", f"invalid_result: rider_concern·action_point 는 각 {VT_CONCERN_FIELD_MAX}자 이하 1줄")
+            bad_fields = [t for t in num_tokens(concern + " " + action) if t not in (allowed or set())]
+            if bad_fields:
+                return ("skip", "invalid_result: 우려·대응 문장에 facts 밖 숫자 토큰 " + ",".join(sorted(set(bad_fields))[:6]))
 
     payload["scenes"] = scenes
     payload["version"] = TEMPLATE_VERSION
