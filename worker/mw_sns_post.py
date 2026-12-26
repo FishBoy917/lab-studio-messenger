@@ -29,7 +29,7 @@ from pathlib import Path
 import psutil
 from playwright.sync_api import sync_playwright
 
-from mw_core import KST, lit, log
+from mw_core import KST, lit, log, proc_flags
 from mw_gemini import call_gemini
 from mw_messages import insert_reply
 
@@ -52,7 +52,7 @@ def video_has_audio(path: str) -> bool:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "a",
              "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=20)
+            capture_output=True, text=True, timeout=20, **proc_flags())  # 2026-12-26 CNW-1: 숨은 콘솔 창 방지
     except Exception:
         return False
     if out.returncode != 0:
