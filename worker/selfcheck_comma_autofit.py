@@ -137,8 +137,8 @@ if FONT:
         _bx = [x for y in range(1390, 1570) for x in range(1080) if sum(_px[x, y]) > 520]
         check("⑤ 자막 글자가 노란 자막박스(70~1010) 안에만 있다", bool(_bx) and min(_bx) >= L.CAP_L and max(_bx) <= L.CAP_R,
               f"{min(_bx) if _bx else None}~{max(_bx) if _bx else None}")
-        _yl = [x for x in range(1080) if _px[x, 1450][0] > 150 and _px[x, 1450][1] > 120 and _px[x, 1450][2] < 120]
-        check("⑤ 노란 자막박스 테두리 좌우 끝 = 카드 박스 좌우 끝(70~1010)",
+        _yl = [x for x in range(1080) if _px[x, 1500][0] > 150 and _px[x, 1500][1] > 120 and _px[x, 1500][2] < 120]  # 2026-12-26 SF — box_top 1426·radius 32 → 직선 구간 y=1500
+        check("⑤ 앰버 자막박스 테두리 좌우 끝 = 카드 박스 좌우 끝(70~1010)",
               bool(_yl) and min(_yl) == L.CARD_X and max(_yl) == L.CARD_X + L.CARD, f"{min(_yl) if _yl else None}~{max(_yl) if _yl else None}")
         _ws = [x for x in range(1080) if sum(_px[x, 600]) > 600]
         check("⑤ 흰 카드 박스가 같은 좌우 폭(테두리 안 74~1006)",
@@ -158,10 +158,11 @@ check("⑥ fallback 절단은 fit_to_box 안에서만", "_fit_cut_words(" in ins
 
 # ---------------------------------------------------------------- ⑦ 기존 동작 유지
 _lc = L.layout_check()
-check("⑦ layout_check 수치 유지(정렬 포함)", _lc.get("cap_top_min") == 1322 and _lc.get("card_bottom") == 1210
-      and _lc.get("footer") == 1256 and _lc.get("cap_bottom") == 1570 and _lc.get("cap_right") == 1010
+check("⑦ layout_check 수치 유지(정렬 포함·SF 사진 확대 940×996)", _lc.get("cap_top_min") == 1352 and _lc.get("card_bottom") == 1258
+      and _lc.get("footer") == 1274 and _lc.get("cap_bottom") == 1600 and _lc.get("cap_right") == 1010
       and _lc.get("cap_l") == 70 and _lc.get("cap_size") == 84 and _lc.get("cap_min") == 54
-      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card"), str(_lc))
+      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card")
+      and _lc.get("card_h") == 996 and _lc.get("photo_w") == 920 and _lc.get("photo_h") == 976, str(_lc))
 try:
     L.fit_to_box("확인🔥", CAP_W, FONT or "x", "caption", DR); _r = 0
 except ValueError:
