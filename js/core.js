@@ -44,7 +44,7 @@ export const state = {
   traffic: null,
   trafficList: [],
   trafficSelected: null,
-  counts: null,           // 제휴 등록 상품 수 · SNS 누적 게시 수 (channel_counts)
+  counts: null,           // 제휴 등록 상품 수 · SNS 자동 게시 기록 (get_channel_counts)
   iotCommands: [],        // 최근 원격 제어 8건
   seasonals: null,        // 계절 가전 자동화 스위치 4종 (iot_seasonal_switches)
   seasonBusy: false,
@@ -55,7 +55,7 @@ export const state = {
   channel: null,
   seq: 0,
   refreshTimer: null,
-  tab: "office",
+  tab: "traffic",          // 2026-12-26 TOP4 — 사무실 탭 숨김 · 기본 첫 화면은 트래픽 탭
   dev: { items: [], loaded: false, updated: null, error: null, status: "all", scope: "all" }
 };
 
