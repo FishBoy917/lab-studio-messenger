@@ -6,7 +6,7 @@ import { $, state, kstDayStartIso, statusLabels, easyTitle, supabase } from './c
 import { selectThread } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
 import { loadIotCommands } from './iot-controls.js?v=4';
-import { renderTraffic } from './traffic.js?v=3';
+import { renderTraffic } from './traffic.js?v=4';
 import { renderProgress } from './progress.js?v=3';
 import { renderDev } from './dev.js?v=2';
 import { renderMp4Review } from './mp4-review.js?v=18';
@@ -15,11 +15,12 @@ import { renderMp4Review } from './mp4-review.js?v=18';
 // 관제실은 4탭이다(2026-12-17 '개발현황' 임시 추가). 제휴 카드 생성기는 affiliate.html 로 따로 있다.
 // 2026-12-18: "mp4"(🎬 MP4 검수·승인 결재, P2) 탭 추가.
 // 2026-12-20 대표님 지시 — 개발현황·Gems 탭 비활성화(UI 숨김). 2026-12-26 대표님 지시 — 진행현황 탭 숨김(추적·노션 동기화는 그대로). 재활성화하려면 true 로.
-const TAB_FLAGS = { dev: false, gems: false, progress: false };
+// 2026-12-26 TOP4 대표님 지시 — 사무실 탭 숨김(채팅·사내 메신저 등 백엔드는 그대로 · 기본 첫 화면은 트래픽 탭). 재활성화하려면 true 로.
+const TAB_FLAGS = { office: false, dev: false, gems: false, progress: false };
 const TAB_ORDER_ALL = ["office", "traffic", "iot", "week", "mp4", "dev", "gems"];  // 재활성화 시 원래 순서 복원용
 
-// 활성 탭만. 비활성(flag false) dev·gems 는 제외하고, iot 는 맨 마지막에 오도록
-const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.progress ? ["progress"] : []), ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "iot"];const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
+// 활성 탭만. 비활성(flag false) office·dev·gems 는 제외하고, iot 는 맨 마지막에 오도록
+const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.progress ? ["progress"] : []), ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "iot"].filter((t) => TAB_FLAGS[t] !== false);const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
   const rows = kpiRows(k);
   const wrap = document.createElement("div");
   wrap.style.cssText = "position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.55);padding:24px 12px;overflow:auto";
@@ -59,7 +60,7 @@ const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.progress ? ["pro
 
 
 export function setTab(name, { updateHash = true } = {}) {
-  state.tab = TABS.includes(name) ? name : "office";
+  state.tab = TABS.includes(name) ? name : "traffic";
   // Initialize hidden state for feature tabs
   for (const btn of document.querySelectorAll('.tab[data-feature]')) {
     btn.hidden = !TAB_FLAGS[btn.dataset.feature];
