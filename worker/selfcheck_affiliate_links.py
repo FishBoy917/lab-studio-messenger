@@ -469,8 +469,9 @@ def test_url_re_markdown():
 
 
 # ------------------------------------------------------------------ 9) checkout — 발급 시점 이동(출고 무호출)
-def test_checkout_no_affiliate_call():
-    """2026-12-24 AL(발급 시점 이동): 출고(checkout)는 제휴 링크를 발급하지 않는다 — 원본 판매처 URL 그대로."""
+def test_checkout_precheck_only():
+    """2026-12-26 AP: checkout 은 제휴 '사전 체크'(precheck_link)만 부르고 발급(resolve)은 부르지 않는다 —
+    출고 fields.link 는 원본 판매처 URL 그대로(실제 meta.link 갱신은 업로드 직전 ensure_affiliate_link)."""
     today = "2026-12-24"
 
     def _row(pid, title, link, channel="commafinds"):
@@ -493,6 +494,12 @@ def test_checkout_no_affiliate_call():
             return None
         return fp
 
+    prechecked = []
+
+    def _pre(url, channel="", tracking_id=""):
+        prechecked.append((url, channel))
+        return {"ok": True, "verdict": "off", "affiliate_url": "", "platform": "", "method": "", "reason": "mode_off"}
+
     def _run(cands, commerce="affiliate", mode="api", channel="commafinds"):
         notified, rejected = [], []
         with env_ctx(COMMERCE_MODE=commerce, AFFILIATE_LINK_MODE=mode), \
@@ -501,7 +508,8 @@ def test_checkout_no_affiliate_call():
              patch.object(CAB, "recheck_price_stock", lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": row["price"]}), \
              patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
              patch.object(CAB, "mark_rejected", lambda pid, reason="": rejected.append((pid, reason))), \
-             patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: notified.append((ch, rej, dfr))):
+             patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: notified.append((ch, rej, dfr))), \
+             patch.object(L, "precheck_link", _pre):
             res = CAB.checkout(channel, today)
             return res, notified, rejected
 
@@ -520,9 +528,217 @@ def test_checkout_no_affiliate_call():
           and r_br["ok"] is True and r_br["fields"]["link"] == ALI_ITEM
           and r_cp["ok"] is True and r_cp["fields"]["link"] == CP_ITEM
           and r_res["ok"] is True and r_res["fields"]["link"] == ALI_ITEM
-          and r_api.get("link_deferred") == [] and n_api == [] and rej_api == [])
-    check("checkout(발급 시점 이동): 스위치 ON 이어도 링크 발급 호출 0 — 원본 URL 그대로 출고(보류 없음)", ok,
-          f"api={r_api.get('ok')}/{r_api.get('fields', {}).get('link')} called={len(called)}")
+          and r_api.get("link_deferred") == [] and n_api == [] and rej_api == []
+          and len(prechecked) == 4)
+    check("checkout(AP): 제휴 사전 체크(precheck_link)만 1회 · resolve 호출 0 · 원본 URL 그대로 출고(보류 없음)", ok,
+          f"api={r_api.get('ok')}/{r_api.get('fields', {}).get('link')} called={len(called)} pre={len(prechecked)}")
+
+
+# ------------------------------------------------------------------ 9b) 2026-12-26 AP 제휴 가능 여부 사전 체크
+def _ali_resp_with_link():
+    return {"aliexpress_affiliate_link_generate_response": {"resp_result": {
+        "resp_code": 200, "resp_msg": "Call succeeds",
+        "result": {"total_result_count": 1, "tracking_id": "default",
+                   "promotion_links": {"promotion_link": [{"promotion_link": S_CLICK, "source_value": ALI_ITEM}]}}}}}
+
+
+def _ali_resp_no_link():
+    """2026-12-26 09:10 실측 Xiaomi 응답: resp_code 200 'Call succeeds' · total_result_count 1 · source_value만 있고 promotion_link 없음."""
+    return {"aliexpress_affiliate_link_generate_response": {"resp_result": {
+        "resp_code": 200, "resp_msg": "Call succeeds",
+        "result": {"total_result_count": 1, "tracking_id": "default",
+                   "promotion_links": {"promotion_link": [{"source_value": ALI_ITEM}]}}}}}
+
+
+class _AliResp:
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_affiliate_precheck():
+    reset_state()
+
+    # 1) resp_code 200 + promotion_link 없음 → non_affiliate
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", lambda req, timeout=30: _AliResp(_ali_resp_no_link())):
+        r = L.precheck_link(ALI_ITEM, channel="commafinds")
+    check("AP precheck: resp_code 200 + promotion_link 없음 → non_affiliate",
+          r.get("ok") is False and r.get("verdict") == "non_affiliate" and "ali_api_no_link" in r.get("reason", ""),
+          str(r)[:200])
+
+    # 2) error_response(API 오류) → transient
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", lambda req, timeout=30: _AliResp({"error_response": {"code": "15", "msg": "limit"}})):
+        r2 = L.precheck_link(ALI_ITEM)
+    check("AP precheck: error_response 응답 → transient(탈락 아님)", r2.get("ok") is False and r2.get("verdict") == "transient", str(r2)[:200])
+
+    # 3) resp_code 405 → transient
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", lambda req, timeout=30: _AliResp({"aliexpress_affiliate_link_generate_response": {
+             "resp_result": {"resp_code": 405, "resp_msg": "The result is empty", "result": {}}}})):
+        r3 = L.precheck_link(ALI_ITEM)
+    check("AP precheck: resp_code 405 → transient", r3.get("ok") is False and r3.get("verdict") == "transient", str(r3)[:200])
+
+    # 4) timeout / HTTP 429·5xx → ali_api_error → transient
+    import urllib.error
+
+    def _boom(*a, **k):
+        raise TimeoutError("timed out")
+
+    def _http429(req, timeout=30):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", _boom):
+        r4 = L.precheck_link(ALI_ITEM)
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", _http429):
+        r5 = L.precheck_link(ALI_ITEM)
+    check("AP precheck: timeout·HTTP 429 → ali_api_error → transient",
+          r4.get("verdict") == "transient" and "ali_api_error" in r4.get("reason", "")
+          and r5.get("verdict") == "transient" and "ali_api_error" in r5.get("reason", ""),
+          f"{r4.get('verdict')}/{r4.get('reason')} · {r5.get('verdict')}/{r5.get('reason')}")
+
+    # 5) 키 미설정(api_not_configured) → transient
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api"):
+        r6 = L.precheck_link(ALI_ITEM)
+    check("AP precheck: 키 미설정(api_not_configured) → transient",
+          r6.get("verdict") == "transient" and r6.get("reason") == "api_not_configured", str(r6)[:160])
+
+    # 6) off·browser 모드 → 호출 0 · off(현행 유지)
+    calls = []
+
+    def _counting(req, timeout=30):
+        calls.append(1)
+        return _AliResp(_ali_resp_with_link())
+
+    with env_ctx(), patch("urllib.request.urlopen", _counting):
+        r7 = L.precheck_link(ALI_ITEM)
+    with env_ctx(AFFILIATE_LINK_MODE="browser"), patch("urllib.request.urlopen", _counting):
+        r8 = L.precheck_link(ALI_ITEM)
+    check("AP precheck: off·browser 모드는 API 호출 0 · verdict off(현행 유지)",
+          r7.get("ok") is True and r7.get("verdict") == "off" and r8.get("ok") is True and r8.get("verdict") == "off"
+          and calls == [], f"{r7} {r8} calls={len(calls)}")
+
+    # 7) 성공 → ok + 캐시 저장 · 두 번째는 캐시(API 추가 호출 0)
+    reset_state()
+    calls2 = []
+
+    def _counting2(req, timeout=30):
+        calls2.append(1)
+        return _AliResp(_ali_resp_with_link())
+
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", _counting2):
+        r9 = L.precheck_link(ALI_ITEM, channel="commafinds")
+        r10 = L.precheck_link(ALI_ITEM_Q, channel="commafinds")
+    check("AP precheck: 성공 → ok + 캐시 · 같은 상품 두 번째는 캐시(API 호출 1회만)",
+          r9.get("ok") is True and r9.get("verdict") == "ok" and r9.get("method") == "api"
+          and r9.get("affiliate_url") == S_CLICK
+          and r10.get("verdict") == "ok" and r10.get("method") == "cache" and len(calls2) == 1,
+          f"{r9.get('verdict')}/{r9.get('method')} {r10.get('method')} calls={len(calls2)}")
+
+    # 8) 이미 제휴 링크 → API 호출 0 · 이미 ok
+    reset_state()
+    with env_ctx(AFFILIATE_ALIEXPRESS_MODE="api", ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s"), \
+         patch("urllib.request.urlopen", _counting):
+        r11 = L.precheck_link(S_CLICK)
+    check("AP precheck: 이미 제휴 링크 → API 호출 0 · ok(already)",
+          r11.get("ok") is True and r11.get("method") == "already", str(r11)[:160])
+
+    # 9) classify_precheck_reason 직접 확인
+    okcls = (L.classify_precheck_reason("ali_api_no_link: {...}", 200, False) == "non_affiliate"
+             and L.classify_precheck_reason("ali_api_no_link: {...}", 200, True) == "transient"
+             and L.classify_precheck_reason("ali_api_no_link: {...}", 405, False) == "transient"
+             and L.classify_precheck_reason("ali_api_no_link: {...}", None, False) == "transient"
+             and L.classify_precheck_reason("ali_api_error:HTTPError", None, False) == "transient"
+             and L.classify_precheck_reason("api_not_configured", None, False) == "transient")
+    check("AP classify: resp_code 200+비오류만 non_affiliate · 나머지 transient", okcls)
+
+
+def test_checkout_precheck_flow():
+    """AP — checkout(출고) 전에 제휴 가능 여부를 확인: promotion_link 없음 → [NON_AFFILIATE] 탈락 · 일시 오류 → 대기 보류."""
+    reset_state()
+    today = "2026-12-26"
+    XIAOMI = "https://ko.aliexpress.com/item/1005009567914956.html"
+    UGREEN = "https://ko.aliexpress.com/item/1005009391020333.html"
+
+    def _row(pid, title, link):
+        return {"page_id": pid, "channel": "commafinds", "channel_label": "직구(쉼표 직구템)", "title": title,
+                "summary": "설명", "demand": "근거", "link": link, "price": 22100, "cost": 15000,
+                "margin_rate": 4.0, "shipping_raw": "무료배송 · 원산지 중국", "detail_raw": "핵심 스펙\n- 스펙1",
+                "hook": "훅", "valid_until": "2026-12-31"}
+
+    DL_OK = {"ok": True, "paths": ["/tmp/a.jpg", "/tmp/b.jpg"], "rel": [], "failed": [], "network_failed": [],
+             "transient": False, "reason": ""}
+
+    def _pick(cands):
+        def fp(channel, today=None, dups=None, exclude_ids=None):
+            ex = exclude_ids or set()
+            for r in cands:
+                if r["page_id"] not in ex:
+                    return r
+            return None
+        return fp
+
+    def fake_urlopen(req, timeout=30):
+        body = req.data.decode("utf-8")
+        if "1005009567914956" in body:
+            return _AliResp(_ali_resp_no_link())      # Xiaomi 실측: promotion_link 없음
+        return _AliResp(_ali_resp_with_link())         # UGREEN: 정상 발급
+
+    rejected, deferred_seen = [], []
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api",
+                 ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s", LAB_UPLOAD_MODE="live"), \
+         patch("urllib.request.urlopen", fake_urlopen), \
+         patch.object(CAB, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+         patch.object(CAB, "pick_ready", _pick([_row("p1", "Xiaomi 저울", XIAOMI), _row("p2", "UGREEN 카드리더기", UGREEN)])), \
+         patch.object(CAB, "recheck_price_stock", lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": row["price"]}), \
+         patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
+         patch.object(CAB, "mark_rejected", lambda pid, reason="": rejected.append((pid, reason))), \
+         patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: deferred_seen.extend(dfr or [])):
+        res = CAB.checkout("commafinds", today)
+    check("AP checkout: promotion_link 없음 Xiaomi → [NON_AFFILIATE] 탈락 · 다음 후보 UGREEN 출고",
+          res.get("ok") is True and res.get("row", {}).get("page_id") == "p2"
+          and len(rejected) == 1 and rejected[0][0] == "p1" and rejected[0][1].startswith("[NON_AFFILIATE]")
+          and res.get("fields", {}).get("link") == UGREEN,
+          f"ok={res.get('ok')} row={res.get('row', {}).get('page_id')} rej={rejected[:1]}")
+    check("AP checkout: NON_AFFILIATE 사유 표준 코드 분류·재입고 허용",
+          CAB._reject_code(rejected[0][1]) == "NON_AFFILIATE"
+          and CAB.restockable_reject({"status": CAB.STATUS_REJECTED, "reject_reason": rejected[0][1]}) is True)
+    check("AP checkout: 성공한 UGREEN 은 캐시에 저장 → 업로드 직전 resolve 는 API 추가 호출 0",
+          (L.cache_get(UGREEN) or {}).get("affiliate_url") == S_CLICK)
+
+    # 일시 오류 → 탈락 아님 · 대기 보류(deferred stage affiliate)
+    reset_state()
+
+    def _timeout_urlopen(req, timeout=30):
+        raise TimeoutError("timed out")
+
+    rejected2, deferred2 = [], []
+    with env_ctx(COMMERCE_MODE="affiliate", AFFILIATE_ALIEXPRESS_MODE="api",
+                 ALIEXPRESS_APP_KEY="k", ALIEXPRESS_APP_SECRET="s", LAB_UPLOAD_MODE="live"), \
+         patch("urllib.request.urlopen", _timeout_urlopen), \
+         patch.object(CAB, "recent_duplicates", lambda today=None, days=30: (set(), set())), \
+         patch.object(CAB, "pick_ready", _pick([_row("p3", "UGREEN Uno", "https://ko.aliexpress.com/item/1005013807975609.html")])), \
+         patch.object(CAB, "recheck_price_stock", lambda row, tool=None, tolerance_pct=10: {"ok": True, "verdict": "ok", "observed_price": row["price"]}), \
+         patch.object(CAB, "download_images", lambda row, limit=4, fetch=None: DL_OK), \
+         patch.object(CAB, "mark_rejected", lambda pid, reason="": rejected2.append((pid, reason))), \
+         patch.object(CAB, "_notify_restock", lambda ch, rej=None, dfr=None, td=None: deferred2.extend(dfr or [])):
+        res_t = CAB.checkout("commafinds", today)
+    check("AP checkout: 알리 API timeout → 탈락 0 · 대기 보류(deferred stage affiliate) · transient",
+          res_t.get("ok") is False and res_t.get("reason") == "transient" and rejected2 == []
+          and len(deferred2) == 1 and deferred2[0].get("stage") == "affiliate",
+          f"{res_t.get('ok')}/{res_t.get('reason')} rej={rejected2} dfr={deferred2[:1]}")
 
 
 # ------------------------------------------------------------------ 10) 업로드·고정댓글 가드
@@ -936,7 +1152,9 @@ def main():
         test_api_mock_success,
         test_browser_module_guards,
         test_url_re_markdown,
-        test_checkout_no_affiliate_call,
+        test_checkout_precheck_only,
+        test_affiliate_precheck,
+        test_checkout_precheck_flow,
         test_notify_once_atomic,
         test_state_corrupt_and_cross_process,
         test_module_load_failure_guard,
