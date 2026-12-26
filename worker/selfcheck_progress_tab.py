@@ -57,7 +57,7 @@ check("index.html 일자 기준 안내 문구 — 예정 시각 포함", '일자
 check("index.html 바닥 고지 — 쇼핑 2채널의 최근 24건만 조회", '쇼핑 2채널(쉼표의자리·쉼표 직구템)의 최근 24건(폐기 제외)만 조회합니다' in idx)
 check("index.html styles.css?v=20 (버프)", 'css/styles.css?v=20' in idx)
 check("index.html 8단계 진행 배지 배지 표기", '8단계 진행 배지' in idx)
-check("index.html main.js?v=77 (버프)", './js/main.js?v=77' in idx)
+check("index.html main.js?v=78 (버프)", './js/main.js?v=78' in idx)
 check("index.html 바닥 고지 — 출고 전 캐비넷 대기 상품 미표시", '출고 전 캐비넷 대기 상품은 아직 표시되지 않고' in idx)
 check("index.html 바닥 고지 — 최근 24건 밖으로 밀리면 빠짐", '최근 24건 밖으로 밀리면 빠져요' in idx)
 check("index.html 바닥 고지 — 배지 신선도(탭을 열 때 갱신)", '막힘 배지 ⛔N은 진행현황 탭을 열 때 갱신돼요' in idx)
@@ -68,25 +68,26 @@ check("tabs.js TABS progress 조건부(숨김 플래그 · mp4 뒤)", '"mp4", ..
 check("tabs.js tab-progress hidden 토글", '$("tab-progress")?.classList.toggle("hidden", state.tab !== "progress");' in tabs)
 check("tabs.js progress 탭에서 renderProgress() 호출", 'if (state.tab === "progress") renderProgress();' in tabs)
 check("tabs.js 기존 탭 순서 보존(office·traffic·week·mp4)", '"office", "traffic", "week", "mp4"' in tabs)
-check("tabs.js importers 5곳 모두 v=20 (최종 캐시 1:1)",
-      "import { setTab } from './tabs.js?v=20';" in auth and "import { setTab } from './tabs.js?v=20';" in gems_js
-      and "import { setTab } from './tabs.js?v=20';" in week_js and "import './tabs.js?v=20';" in main_js
-      and "from'./tabs.js?v=20'" in notify_js)
-check("main.js auth.js?v=3 (auth.js 내용 변경 버프)", "import './auth.js?v=3';" in main_js)
-check("구버전 잔존 0 (tabs v15/v16/v17/v18/v19 · auth v1/v2 · main v72/v73/v74/v75/v76)",
+check("tabs.js importers 5곳 모두 v=21 (최종 캐시 1:1)",
+      "import { setTab } from './tabs.js?v=21';" in auth and "import { setTab } from './tabs.js?v=21';" in gems_js
+      and "import { setTab } from './tabs.js?v=21';" in week_js and "import './tabs.js?v=21';" in main_js
+      and "from'./tabs.js?v=21'" in notify_js)
+check("main.js auth.js?v=4 (auth.js 내용 변경 버프)", "import './auth.js?v=4';" in main_js)
+check("구버전 잔존 0 (tabs v15/v16/v17/v18/v19/v20 · auth v1/v2/v3 · main v72/v73/v74/v75/v76/v77)",
       "tabs.js?v=15" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=16" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=17" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=18" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
       and "tabs.js?v=19" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
-      and "auth.js?v=1" not in main_js and "auth.js?v=2" not in main_js
-      and "main.js?v=72" not in idx and "main.js?v=73" not in idx and "main.js?v=74" not in idx and "main.js?v=75" not in idx and "main.js?v=76" not in idx)
-check("기존 selfcheck 5종 버프 단언 갱신(20 · 77)",
-      'tabs.js importers 5곳 모두 v=20' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=77' in read("worker/selfcheck_sl_format.py")
-      and './js/main.js?v=77' in read("worker/selfcheck_mp4_wait_slot.py")
-      and './js/main.js?v=77' in read("worker/selfcheck_week_pair_no.py")
-      and 'tabs.js importers 5곳 모두 v=20' in read("worker/selfcheck_egress_light.py"))
+      and "tabs.js?v=20" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
+      and "auth.js?v=1" not in main_js and "auth.js?v=2" not in main_js and "auth.js?v=3" not in main_js
+      and "main.js?v=72" not in idx and "main.js?v=73" not in idx and "main.js?v=74" not in idx and "main.js?v=75" not in idx and "main.js?v=76" not in idx and "main.js?v=77" not in idx)
+check("기존 selfcheck 5종 버프 단언 갱신(21 · 78)",
+      'tabs.js importers 5곳 모두 v=21' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=78' in read("worker/selfcheck_sl_format.py")
+      and './js/main.js?v=78' in read("worker/selfcheck_mp4_wait_slot.py")
+      and './js/main.js?v=78' in read("worker/selfcheck_week_pair_no.py")
+      and 'tabs.js importers 5곳 모두 v=21' in read("worker/selfcheck_egress_light.py"))
 
 # ---------------------------------------------------------------- 3) progress.js
 check("progress.js RPC 이름", "supabase.rpc('get_pipeline_progress'" in js and "p_limit: LIMIT" in js)
