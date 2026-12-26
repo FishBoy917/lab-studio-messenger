@@ -4,7 +4,7 @@
 DB·네트워크 없음. 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 ① 뉴스 카드(등대·벡터) — 제목·불릿·출처·푸터 가운데 정렬 + 본문 세로 중앙 배치 · template 2026-12-25.v6
 ② 오늘의 한 장 — 대표 그린 강조색 #96EC84(대비 규칙: 위에는 짙은 글자 #1F2430 만) · 상단 헤더 바 · 가운데 정렬·세로 중앙
-③ card_only(기본) 카드 장면 하단 낭독 자막 켜짐(no_subtitle 없음) · photo_mixed 카드·공식 이미지 장면은 기존처럼 끔 · cardnews 도 켜짐
+③ card_only(기본) 카드 장면 하단 낭독 자막 끔(no_subtitle True · 2026-12-26 UD) · photo_mixed 카드·공식 이미지 장면도 끔 · cardnews 는 켜짐
 ④ 눈깜빡 — transition_sec 0.35 + --no-motion 유지 · 조립기 크로스디졸브(xfade) 분기 · 다른 채널은 transition_sec 없음
 ⑤ 1080×1920 상단(0) 패드 · 카드 본문/푸터와 하단 낭독 자막 자리(SAFE_BOTTOM 1560)가 겹치지 않는다
 """
@@ -61,32 +61,99 @@ def _cr(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-# ---------------------------------------------------------------- ① 뉴스 카드 가운데 정렬 · 세로 중앙
+# ---------------------------------------------------------------- ① 뉴스 카드 통일 뼈대(2026-12-26 UD) — 가운데 정렬 · 근거 표 · 핵심 숫자 · 사실 2줄
 dr = []
 _ot = ImageDraw.ImageDraw.text
-ImageDraw.ImageDraw.text = lambda s, xy, t, *a, **k: (dr.append((str(t), xy[0], xy[1])), _ot(s, xy, t, *a, **k))[1]
+ImageDraw.ImageDraw.text = lambda s, xy, t, *a, **k: (dr.append((str(t), xy[0], xy[1], k.get("font"))), _ot(s, xy, t, *a, **k))[1]
 try:
     ev = PC.generate_news_infographic("기초연금 제도 안내", ["기초연금 34만 원", "받으실 수 있어요", "대상: 만 65세 이상"],
                                       "보건복지부", "2026-12-23", TMP / "lh.jpg", index=1, total=4, channel="lighthouse")
 finally:
     ImageDraw.ImageDraw.text = _ot
-lines = ("기초연금 제도 안내", "기초연금 34만 원", "받으실 수 있어요", "대상: 만 65세 이상",
-         "출처: 보건복지부 · 2026-12-23", "자체 인포그래픽 · 등대지기 1/4")
-centers = []
-for t in lines:
-    row = next((r for r in dr if r[0] == t), None)
-    if row is None:
-        centers.append(None)
-        continue
-    sz = 78 if t == "기초연금 제도 안내" else (52 if t.startswith("출처") else (40 if t.startswith("자체") else 68))   # 2026-12-25 C3V — 불릿 68px
-    centers.append(row[1] + _draw.textlength(t, font=ImageFont.truetype(FONTP, sz)) / 2)
-check("① 뉴스 카드 6줄 모두 가운데 정렬(x 중심 540)", all(c is not None and abs(c - 540) < 1 for c in centers), str(centers))
-_title_y = next((r[2] for r in dr if r[0] == "기초연금 제도 안내"), 0)
-_last = next((r for r in dr if r[0] == "대상: 만 65세 이상"), (0, 0, 0))
-check("① 뉴스 카드 본문 세로 중앙 배치(헤더 190~출처 판 1030 안 · 제목 y 300~360)",
-      300 <= _title_y <= 360 and _last[2] + 84 <= 1010, f"title_y={_title_y} last={_last[2]}")
-check("① 뉴스 템플릿 v6 · 가운데 정렬 코드", ev.get("template_version") == "2026-12-25.v6"
-      and "d.text(((W - _tw) / 2, y), ln, font=F(tsize), fill=ink)" in inspect.getsource(PC.generate_news_infographic))
+
+
+def _ctr(t, pick="first"):
+    rows = [r for r in dr if r[0] == t and r[3] is not None]
+    if not rows:
+        return None
+    row = max(rows, key=lambda r: r[3].size) if pick == "max" else rows[0]
+    return row[1] + _draw.textlength(t, font=row[3]) / 2
+
+
+centers = [_ctr(t, p) for t, p in (("기초연금 제도 안내", "first"), ("34만 원", "max"), ("받으실 수 있어요", "first"),
+                                   ("대상: 만 65세 이상", "first"), ("출처: 보건복지부 · 2026-12-23", "first"),
+                                   ("자체 인포그래픽 · 등대지기 1/4", "first"))]
+check("① 뉴스 카드 핵심 줄 6종 모두 가운데 정렬(x 중심 540)", all(c is not None and abs(c - 540) < 1 for c in centers), str(centers))
+_roles = [e.get("role") for e in (ev.get("motion") or {}).get("elements") or []]
+_dr_t = [r[0] for r in dr]
+check("① 뉴스 카드 통일 뼈대 — header·tag(근거 표)·title·emphasis(큰 핵심 숫자)·bullet×2·box·source·footer",
+      _roles == ["header", "tag", "title", "emphasis", "bullet", "bullet", "box", "source", "footer"]
+      and all(h in _dr_t for h in ("출처", "기사일자", "핵심 수치·키워드")) and "근거 자료" in _dr_t
+      and "기초연금 34만 원" not in _dr_t, f"{_roles} {_dr_t[:14]}")
+_mmax = max((r for r in dr if r[3] is not None and r[0] == "34만 원"), key=lambda r: r[3].size, default=None)
+check("① 큰 핵심 숫자 = 카드에서 가장 큰 글자(≥100px · 표 칸 숫자와 별개) · 예전 불릿 3줄 제거(사실 2줄)",
+      _mmax is not None and _mmax[3].size >= 100 and _roles.count("bullet") == 2,
+      str(_mmax[3].size if _mmax is not None else None))
+check("① 뉴스 템플릿 v7 · 통일 뼈대 그리기 코드", ev.get("template_version") == "2026-12-26.v7"
+      and PC.NEWS_TEMPLATE_VERSION == "2026-12-26.v7"
+      and 'd.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)' in inspect.getsource(PC.generate_news_infographic))
+
+# ①-b 핵심 숫자 규칙(2026-12-26 UD v1.1) — 음수·범위 보존 · 조/만 단위 · 사실 줄 전체 스캔 · 패밀리 우선순위 · 라벨 수식어 제외
+_mp = PC._news_metric_pick
+check("①-b 핵심 숫자 — 음수 부호 보존", _mp("물가 -0.5% 상승", ["체감 물가 하락"])[:1] == ("-0.5%",), str(_mp("물가 -0.5% 상승", ["체감 물가 하락"])))
+check("①-b 핵심 숫자 — 범위 보존(10~20만 원 · 10만 원~20만 원 · 10만~20만 원 · 음수 범위 -10~-5만 원)",
+      _mp("월 10~20만 원 지원", ["신청하세요"])[:1] == ("10~20만 원",)
+      and _mp("배달 10만 원~20만 원", ["기사"])[:1] == ("10만 원~20만 원",)
+      and _mp("10만~20만 원 지원", ["기사"])[:1] == ("10만~20만 원",)
+      and _mp("지원금 -10~-5만 원", ["기사"])[:1] == ("-10~-5만 원",),
+      str(_mp("10만~20만 원 지원", ["기사"])) + " " + str(_mp("지원금 -10~-5만 원", ["기사"])))
+check("①-b 핵심 숫자 — 큰 단위(1조원 · 3조 · 2억 · 3만 명 · 1조 2,000억원 · 1시간 30분 · 1만 2000원)",
+      _mp("1조원 규모 지원", ["대상은 중소기업"])[:1] == ("1조원",)
+      and _mp("예산 3조 투입", ["기사"])[:1] == ("3조",)
+      and _mp("2억 확보", ["기사"])[:1] == ("2억",)
+      and _mp("3만 명에게 지급", ["신청은 온라인으로"])[:1] == ("3만 명",)
+      and _mp("1조 2,000억원 투입", ["예산 확대"])[:1] == ("1조 2,000억원",)
+      and _mp("배달 1시간 30분 걸렸다", ["기사 내용"])[:1] == ("1시간 30분",)
+      and _mp("최저임금 1만 2000원으로", ["기사"])[:1] == ("1만 2000원",))
+check("①-b 핵심 숫자 — %p·%포인트는 %와 다른 단위로 그대로 보존(0.5%p · 0.5%포인트)",
+      _mp("금리 0.5%p 인상", ["기사"])[:2] == ("0.5%p", "금리")
+      and _mp("0.5%포인트 인상", ["기사"])[:1] == ("0.5%포인트",),
+      str(_mp("금리 0.5%p 인상", ["기사"])) + " " + str(_mp("0.5%포인트 인상", ["기사"])))
+check("①-b 핵심 숫자 — 쉼표 숫자 · 사실 줄 전체 스캔 · 제목의 사소한 숫자보다 금액 우선",
+      _mp("2027년 최저임금 시간당 12,000원 확정", ["1만 2000원으로 인상"])[:2] == ("12,000원", "시간당")
+      and _mp("기초연금 인상", ["올해는 주 단위에서 바뀜", "건당 100원 인상"])[:3] == ("100원", "건당", "facts")
+      and _mp("3회 신청하세요", ["기초연금 34만 원", "받으실 수 있어요"])[:2] == ("34만 원", "기초연금")
+      and _mp("수수료 100원 인상·건수 3배 증가", ["기사 내용"])[:2] == ("100원", "수수료"))
+check("①-b 핵심 숫자 — 라벨에 '최대·약·이상·만' 같은 수식어를 쓰지 않는다",
+      _mp("에너지바우처 최대 70만 원, 31일 마감", ["기초생활수급 가구"])[:2] == ("70만 원", "에너지바우처")
+      and _mp("월 최대 34만 원 지급", ["신청하세요"])[:2] == ("34만 원", "")
+      and _mp("만 65세 이상 34만 원", ["기사"])[:2] == ("34만 원", ""))
+# ①-c 긴 입력 · 빈 입력(2026-12-26 UD v1.1) — 상한(제목 40자 · 사실 56자) 안에서는 말줄임 0, 넘으면 '…' 로 표시
+dr.clear()
+ImageDraw.ImageDraw.text = lambda s, xy, t, *a, **k: (dr.append((str(t), xy[0], xy[1], k.get("font"))), _ot(s, xy, t, *a, **k))[1]
+try:
+    _lt = ("가나다라마바사아자차카타파하 " * 3)[:40]
+    _lf = ("가나다라마바사아자차카타파하 " * 4)[:56]
+    PC.generate_news_infographic(_lt, [_lf, "받으실 수 있어요"], "보건복지부", "2026-12-23", TMP / "long.jpg", index=1, total=4, channel="lighthouse")
+    _long_dr = [r[0] for r in dr]
+    dr.clear()
+    PC.generate_news_infographic(("가나다라마바사아자차카타파하 " * 8).strip(), ["짧은 사실"], "보건복지부", "2026-12-23", TMP / "over.jpg", index=1, total=4, channel="lighthouse")
+    _over_dr = [r[0] for r in dr]
+    dr.clear()
+    _empty_ev = PC.generate_news_infographic("", [], "", "", TMP / "empty.jpg", index=1, total=1, channel="vector")
+finally:
+    ImageDraw.ImageDraw.text = _ot
+_fact_concat = "".join(t.replace(" ", "") for t in _long_dr if "가나다" in t and not t.endswith("…"))
+_lt_ns, _lf_ns = _lt.replace(" ", ""), _lf.replace(" ", "")
+check("①-c 입력 상한(제목 40자 · 사실 56자) 안에서는 제목 본문(2줄)·사실 줄(2줄)에 말줄임 0 — 잘림 없이 다 그린다(표 값·큰 숫자 포함)",
+      bool(_long_dr) and _fact_concat == _lt_ns + _lt_ns[:14] + _lt_ns[:14] + _lf_ns,
+      f"{len(_fact_concat)} vs {len(_lt_ns + _lt_ns[:14] + _lt_ns[:14] + _lf_ns)}")
+check("①-c 상한을 넘는 제목은 무음 잘림 대신 '…' 를 붙인다", any(t.endswith("…") for t in _over_dr), str(_over_dr[:8]))
+check("①-c 빈 입력(제목·사실·출처 모두 빈 값) — 예외 0 · 제목 '카드 요약' 폴백 · 사실 0줄",
+      _empty_ev.get("type") == "news_infographic" and (TMP / "empty.jpg").exists()
+      and [e["role"] for e in _empty_ev["motion"]["elements"]].count("bullet") == 0
+      and any(e.get("role") == "title" and e.get("text") == "카드 요약" for e in _empty_ev["motion"]["elements"]),
+      str([e.get("text") for e in _empty_ev["motion"]["elements"]]))
 
 # ---------------------------------------------------------------- ② 오늘의 한 장 색·대비·헤더
 check("② 오늘의 한 장 대표 그린 #96EC84 · 대비(짙은 글자 ≥4.5 / 흰 글자 금지)",
@@ -133,9 +200,13 @@ try:
                    "scene_shots": [{"shot": "card"}, {"shot": "official"}]}
     os.environ.pop("NEWS_VISUAL_MODE", None)
     _co = _sim("lighthouse", news_script, {"news_issue": True})
-    check("③ card_only 카드 장면 자막 켜짐(no_subtitle 없음) · 공식 이미지 장면은 끔",
-          _co["json"]["scenes"][0].get("no_subtitle") is None and _co["json"]["scenes"][1].get("no_subtitle") is True,
+    check("③ card_only 카드 장면 자막 끔(no_subtitle True · 2026-12-26 UD 중복 하단 자막 제거) · 공식 이미지 장면도 끔",
+          _co["json"]["scenes"][0].get("no_subtitle") is True and _co["json"]["scenes"][1].get("no_subtitle") is True,
           str([s.get("no_subtitle") for s in _co["json"]["scenes"]]))
+    _cv = _sim("vector", {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}],
+                          "scene_shots": [{"shot": "card"}, {"shot": "card"}]}, {"news_issue": True})
+    check("③ 벡터 카드 장면도 자막 끔(no_subtitle True)", all(s.get("no_subtitle") is True for s in _cv["json"]["scenes"]),
+          str([s.get("no_subtitle") for s in _cv["json"]["scenes"]]))
     os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"
     _pm = _sim("lighthouse", news_script, {"news_issue": True})
     check("③ photo_mixed 카드 장면은 기존처럼 자막 끔", _pm["json"]["scenes"][0].get("no_subtitle") is True)
