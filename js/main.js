@@ -3,20 +3,20 @@
    역할: 각 기능 모듈을 불러 리스너를 등록시키고, 주간 시간표 모듈 연결 + 1분 갱신 타이머를 건다.
    ===================================================================== */
 import './core.js';
-import { initLiveBadge, refreshSystemMode } from './data.js?v=67';
+import { initLiveBadge, refreshSystemMode } from './data.js?v=68';
 import './office.js?v=1';
 import './chat.js?v=1';
 import './gems.js?v=1';
-import './tabs.js?v=20';
+import './tabs.js?v=21';
 import './dev.js?v=2';
-import './traffic.js?v=3';
+import './traffic.js?v=4';
 import './iot.js?v=4';
 import './iot-controls.js?v=4';
 import './iot-board.js?v=4';
 import './schedule-bridge.js?v=16';
 import { renderOffice } from './office.js?v=1';
 import { $, state, minutesSince, shortWhen } from './core.js';
-import './auth.js?v=3';
+import './auth.js?v=4';
 import './notify.js?v=3';
 
 // 최상단 3상태 배지(운영 중 · 개발 중 · 연결 끊김) 클릭/툴팁 리스너
