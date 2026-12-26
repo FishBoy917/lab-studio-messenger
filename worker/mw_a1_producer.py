@@ -752,7 +752,7 @@ COMMA_NUM_UNIT_RE = re.compile(
 #   좋은 LLM 제목("케이블 없이 5000DPI, 22,925원이면 끝")이 전부 반려되고 템플릿 폴백("블루투스")으로 떨어졌다.
 COMMA_BAN_PHRASES = ("구성되어 있습니다", "되어 있습니다", "판매하고 있", "제공합니다",
                      "안내드립니다", "출시되었습니다", "소개합니다")
-COMMA_QM_KEYS = ("item12_first2s_price_count", "item13_one_weakness", "item14_reviewer_tone",
+COMMA_QM_KEYS = ("item12_first2s_pain_hook", "item13_one_weakness", "item14_reviewer_tone",
                  "item15_question_subscribe", "item16_comma_layout", "item17_f6_composition")
 COMMA_SCENE_EXTRA_KEYS = ("badge", "sub", "head", "deal")
 
@@ -836,13 +836,24 @@ def _comma_scene_images(pre_images) -> list:
 
 
 def _comma_title_ok(title: str) -> bool:
-    t = str(title or "")
-    return bool(COMMA_PRICE_RE.search(t) and COMMA_NUM_UNIT_RE.search(t))
+    """쉼표 제목 하드 검증 — 2026-12-26 SF(v1.2): 생활 고충 해결 훅 문장. 가격('원')·해시태그·EP/회차 금지, 6~90자.
+    가격은 제목이 아니라 ④ 본문 후반·설명·고정댓글에만 둔다."""
+    t = str(title or "").strip()
+    if len(t) < 6 or len(t) > 90:
+        return False
+    if "#" in t:
+        return False
+    if COMMA_PRICE_RE.search(t):
+        return False         # 2026-12-26 SF v1.2 — 제목에 가격('원') 금지(뮤즈 TASK-292 필수 2)
+    if re.search(r"EP[.\s]?\d+|제\s?\d+\s?(화|편)", t, re.I):
+        return False
+    return True
 
 
 def _comma_validate(data: dict, conf: dict | None = None) -> bool:
-    """쉼표 4구간 대본 하드 검증 — 4장면·2줄 자막(≤12자)·첫 장면 개수+가격·3번째 '딱 하나'·
-    마지막 구독+좋아요+질문·금지 문구(공식몰 안내체)·제목 개수+가격."""
+    """쉼표 4구간 대본 하드 검증 — 2026-12-26 SF(v1.2) 개정: 4장면·2줄 자막(≤12자)·
+    ① 첫 2초는 생활 고충 훅(자막·낭독·badge·sub·head·deal 어디에도 가격 '원' 금지) · ③ '딱 하나' ·
+    ④ 본문 후반에 가격(원) 유지 + 구독+좋아요+질문 · 금지 문구(공식몰 안내체) · 제목은 가격 없이 통과(생활 고충 훅 문장)."""
     if not isinstance(data, dict):
         return False
     scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
@@ -860,8 +871,11 @@ def _comma_validate(data: dict, conf: dict | None = None) -> bool:
             return False
     s0 = scenes[0]
     t0 = str(s0.get("text") or "") + " " + str(s0.get("tts") or "")
-    if not (COMMA_PRICE_RE.search(t0) and COMMA_NUM_UNIT_RE.search(t0)):
-        return False
+    if COMMA_PRICE_RE.search(t0):
+        return False        # 2026-12-26 SF — 가격('원')은 ① 첫 2초가 아니라 ④ 본문 후반으로
+    for _fld in ("badge", "sub", "head", "deal"):
+        if COMMA_PRICE_RE.search(str(s0.get(_fld) or "")):
+            return False    # 2026-12-26 SF v1.2 — ① 첫 프레임 표시 필드에도 가격('원') 금지(뮤즈 TASK-292 필수 1b)
     s2 = scenes[2]
     t2 = str(s2.get("text") or "") + " " + str(s2.get("tts") or "")
     if "딱 하나" not in t2:
@@ -869,6 +883,8 @@ def _comma_validate(data: dict, conf: dict | None = None) -> bool:
     s3 = scenes[3]
     tt3 = str(s3.get("text") or "")
     t3 = tt3 + " " + str(s3.get("tts") or "")
+    if not COMMA_PRICE_RE.search(t3):
+        return False        # 2026-12-26 SF — 가격(원)은 ④ 장면(본문 후반)에 유지
     if "구독" not in t3 or "좋아요" not in t3:
         return False
     if not any(m in tt3 for m in ("?", "요", "나요", "까", "죠")):
@@ -884,23 +900,25 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
     return (
         "\n[쉼표 쇼핑 쇼츠 대본 기준 — 4구간 고정 · 필수]\n"
         "- 위 공통 조건보다 이 쉼표 기준이 우선한다 — '장면 3~5개' → 정확히 4개, '마지막 장면 text·tts 모두에 구독' → 자막(text)은 질문만·'구독과 좋아요'는 음성(tts).\n"
-        "- 장면은 정확히 4개다(①첫 2초 훅 ②특징/스펙 ③⚠️ 딱 하나 아쉬운 점 ④절약/핵심 정리·질문·구독). 3개나 5개로 만들지 마라.\n"
+        "- 장면은 정확히 4개다(①첫 2초 생활 고충 해결 훅 ②특징/스펙 ③⚠️ 딱 하나 아쉬운 점 ④가격·핵심 정리·질문·구독). 3개나 5개로 만들지 마라.\n"
         "- 각 장면의 \"text\"는 두 줄로 쓴다(줄바꿈 \\n). 한 줄은 9자 안팎(최대 12자). 4장면×2줄 = 8큐 리듬.\n"
-        "- ① 첫 장면: 첫 줄 자막과 첫 음성(tts)에 '개수+가격'을 함께 넣어라(예: \"2개 12,370원\"). 개수 표기가 없는 상품은 "
-        "상품 사실에 있는 규격 수치(예: \"6.3M\")로 대신한다. 상품 사실에 정가·할인 근거가 있을 때만 둘째 줄에 절약액·할인율을 "
-        "선노출하고 \"deal\" 에도 넣어라(근거가 없으면 숫자를 지어내지 말고 생략). 첫 장면은 상품 실물 전체 컷이다.\n"
+        "- ① 첫 장면(첫 2초): 이 상품이 해결하는 **구체적 생활 고충·불편**을 찌르는 한 줄 훅을 첫 줄 자막과 첫 음성(tts)에 넣어라"
+        "(예: \"욕실 선반 녹슬었나요?\", \"현관 악취 그대로인가요?\"). 막연한 칭찬·과장·허위 체험담 금지 — 상품 사실(스펙·주의사항·상품명)로 확인되는 고충만 쓴다. "
+        "첫 장면에는 가격('원')을 쓰지 말고 개수·가격은 ④ 장면(본문 후반)으로 보낸다. 첫 장면은 상품 실물 전체 컷이다.\n"
         "- ② 둘째 장면: 특징·스펙 1~2개를 리뷰어 화법으로. 스펙 표·나열 금지. WHY(내가 이걸 고른 이유) 1문장을 tts 에 자연스럽게 넣는다.\n"
         "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실의 주의사항·스펙에 있는 것만 쓰고 지어내지 마라. "
         "옵션 표기(예: '옵션 검정색')는 단점이 아니므로 쓰지 말고, 주의사항이 없으면 '사용 전 확인'처럼 확인 안내 1문장으로 써라.\n"
-        "- ④ 넷째 장면: 절약 금액(근거 있을 때만) 또는 핵심 정리를 첫 줄, 대상 맞춤 구체 질문(예 \"옷장에 뭐가 쌓였나요?\")을 둘째 줄. "
-        "tts 는 그 질문 뒤에 \"구독과 좋아요 부탁드립니다.\" 로 끝낸다.\n"
+        "- ④ 넷째 장면: 첫 줄에 개수(또는 규격 수치)와 가격(예: \"1개 14,800원\") 또는 절약 금액을 넣고, 둘째 줄에 대상 맞춤 구체 질문"
+        "(예 \"옷장에 뭐가 쌓였나요?\")을 넣는다. tts 는 그 질문 뒤에 \"구독과 좋아요 부탁드립니다.\" 로 끝낸다(tts 에도 가격을 말한다).\n"
         f"- CTA 칩 문구는 \"{cta['chip']}\" 이다.\n"
         "- 말투: '~끝'·'~금지'·'~아꼈어요'·'~마세요'·'~세요' 같은 리뷰어 화법(짧은 단문 존댓말). "
         "'~구성되어 있습니다'·'~입니다'·'~합니다' 공식몰·홈쇼핑 안내체 금지.\n"
         "- 원가(도매가)는 화면·음성 어디에도 쓰지 마라.\n"
-        "- 제목(title)은 개수(또는 규격 수치)와 가격을 포함한 리뷰어 문장으로(예: \"이불 쌓인 옷장 위, 2개 12,370원이면 끝\"). 해시태그·EP 번호 금지.\n"
-        "- 각 장면에 표시용 필드를 함께 넣는다: \"badge\"(≤10자: ①·②만 — 예 \"누빔 방한 커튼\"), \"sub\"(≤14자: ①·②만), "
-        "\"head\"(≤12자: 카드 상단 큰 문구 — 예 \"이불 더미 끝\"), \"deal\"(①만, 정가 근거 있을 때만 — 예 \"13,530원 절약 (52%)\").\n"
+        "- 제목(title)은 이 상품이 해결하는 **생활 고충 해결 한 줄 훅**이 드러나는 리뷰어 문장으로 쓴다"
+        "(예: \"녹슨 욕실 선반, 못 없이 붙여 교체\", \"이불 쌓인 옷장 위, 접어 넣으면 끝\"). 가격('원')은 제목에 넣지 마라(개수·규격 표기는 허용 — 가격은 ④ 장면·설명·고정댓글에만). "
+        "해시태그·EP 번호 금지. 상품 사실에 없는 고충·과장 금지.\n"
+        "- 각 장면에 표시용 필드를 함께 넣는다: \"badge\"(≤10자: ①·②만 — 예 \"욕실 선반\"), \"sub\"(≤14자: ①·②만), "
+        "\"head\"(≤12자: 카드 상단 큰 문구 — ①은 생활 고충 훅 한 줄, 예 \"녹슨 선반 교체\"), \"deal\"(①만 — 첫 프레임 해결 키워드 짧은 pill, 예 \"못 없이 부착\"; 가격·할인 금액 금지 — ①의 badge·sub·head·deal 어디에도 '원' 가격 금지).\n"
         "- 글자 수를 맞추려고 단어 중간에서 자르지 마라(나쁜 예: 'UGREEN 트리플 슬롯' -> 'UGREEN 트'). "
         "상품명이 길면 브랜드·핵심 명사만 골라 단어 경계에서 줄여 써라(예: \"UGREEN 스탠드\", \"트리플 스탠드\"). 말줄임표(...) 금지.\n"
         "- ③ 구간 badge 는 고정 \"딱 하나 아쉬운 점\", ④ 구간은 CTA 배지로 대체되므로 badge·sub 를 쓰지 않아도 된다.\n"
@@ -933,9 +951,25 @@ def _comma_weak_text(pi: dict) -> str:
     return "사용 전 확인"
 
 
+def _comma_hook_clean(hook: str) -> str:
+    """캐비넷 영상 훅에서 가격('원')을 덜어 내고 ① 첫 2초 고충 훅 재료로 쓸 수 있게 정리한다(2026-12-26 SF v1.2 — 뮤즈 TASK-292 필수 1a).
+    가격형 훅(예 '2개 12,370원이면 끝')은 고충 훅이 아니므로 정리 후 6자 미만이면 빈 문자열을 돌려 ① 재료에서 뺀다."""
+    t = str(hook or "").strip()
+    if not t or not COMMA_PRICE_RE.search(t):
+        return t
+    c = COMMA_PRICE_RE.sub(" ", t)
+    c = re.sub(r"(?:이면|라면|부터|정도|만에|에)\s*(?=$|\s)", " ", c)
+    c = re.sub(r"\s*,\s*", " ", c)
+    c = re.sub(r"\s+", " ", c).strip(" ,·-/~")
+    if c.endswith(" 끝"):
+        c = c[:-2].strip()
+    return c if len(c) >= 6 else ""
+
+
 def _comma_fallback_script(job: dict, conf: dict) -> dict:
     """LLM 전 경로 실패 시 쉼표 4구간 골격 — 상품 사실에서만 채운다(지어내기 금지).
-    _comma_validate(구조 하드검증)를 통과하도록 만든다 — 품질(QM ⑬~⑰)은 보장하지 않는다."""
+    2026-12-26 SF v1.2: ① 첫 2초 = 생활 고충 훅(가격 없음·가격형 캐비넷 훅은 _comma_hook_clean 으로 제외) · ④ 본문 후반 = 개수+가격 · 제목에 가격 없음.
+    _comma_validate(구조 하드검증)를 통과하도록 만든다 — 품질(QM ⑫~⑰)은 보장하지 않는다."""
     pi = job.get("product_info") or {}
     topic = str(job.get("topic") or job.get("title") or "").strip()
     price = job.get("price")
@@ -943,34 +977,39 @@ def _comma_fallback_script(job: dict, conf: dict) -> dict:
     count = m_cnt.group(0).replace(" ", "") if m_cnt else ""
     p_txt = f"{int(price):,}원" if price not in (None, "") else ""
     first = f"{count} {p_txt}".strip() if (count and p_txt) else (p_txt or _cut_words(topic, 12) or "오늘의 꿀템")
+    _raw_hook = str(job.get("hook") or "").strip()
+    hook = _comma_hook_clean(_raw_hook)
+    if _raw_hook and not hook:
+        log("INFO", f"A1 쉼표 훅 가격 문구 제거 — ① 고충 훅 재료에서 제외: {_raw_hook[:40]!r}")
+    hook1 = _cut_words(hook, 12) or _cut_words(topic, 12) or "사용 전 확인"
+    cap2 = _cut_words(topic, 10) or "생활 고충 해결"
+    if cap2 == hook1:
+        cap2 = "생활 고충 해결"
     points = [str(x).strip() for x in (pi.get("selling_points") or []) if str(x).strip()]
     specs = _comma_public_specs(pi)
     feature = _cut_words((points or specs or [topic or "특징"])[0], 10) or "특징"
     weak = _cut_words(_comma_weak_text(pi), 10) or "사용 전 확인"
     question = "뭐가 궁금하세요?"          # 9자 완성형 — _comma_validate 질문 마커('?','요') 통과
-    if _comma_title_ok(topic[:80]):
-        title = topic[:80]
-    elif COMMA_NUM_UNIT_RE.search(topic) and p_txt:
-        title = f"{_cut_words(topic, 60)} {p_txt}".strip()          # 예: "무선 청소기 2개" + "19,900원" → "무선 청소기 2개 19,900원"
-    else:
-        title = f"{_cut_words(topic, 40)} {first}".strip()
+    title = _cut_words(hook, 60) if len(hook) >= 6 else (_cut_words(topic, 60) or "오늘의 꿀템 정리")
     if not _comma_title_ok(title):
-        title = f"{first} {_cut_words(topic, 40)}".strip()
+        title = _cut_words(topic, 60) or "오늘의 꿀템 정리"
+    if not _comma_title_ok(title):
+        title = "오늘의 꿀템 정리"
     if len(first) <= 12:
-        cap1, cap2 = first, (_cut_words(topic, 10) or "꿀템 정리")
+        cap1 = first
     else:
-        # 규격 수치가 길면(예: 10000mAh 19,900원) 한 줄 12자에 다 안 들어간다 — 규격·가격을 두 줄로 나눠 잘림 없이 보여 준다.
-        cap1, cap2 = (_cut_words(count, 12) or _cut_words(first, 12)), (p_txt or _cut_words(topic, 10) or "꿀템 정리")
+        # 규격 수치가 길면(예: 10000mAh 19,900원) 한 줄 12자에 다 안 들어간다 — 첫 줄에는 규격만, 가격은 낭독(tts)에 그대로 남긴다.
+        cap1 = _cut_words(count, 12) or _cut_words(first, 12)
     return {"title": title[:90], "scenes": [
-        {"text": f"{cap1}\n{cap2}", "tts": f"{first}. {topic}.",
+        {"text": f"{hook1}\n{cap2}", "tts": f"{hook or topic}.",
          "image_query": "product photo", "image_prompt": "product photo",
-         "badge": (_cut_words(topic, 8) or "오늘의 꿀템"), "sub": count, "head": (_cut_words(topic, 12) or "꿀템 정리")},
+         "badge": (_cut_words(topic, 8) or "오늘의 꿀템"), "sub": count, "head": hook1, "deal": ""},
         {"text": f"특징 하나\n{feature}", "tts": f"{feature} — 이걸로 고른 이유예요. 스펙표 말고 딱 하나만 봤어요.",
          "image_query": "product detail", "image_prompt": "product detail", "head": _cut_words(feature, 12)},
         {"text": f"딱 하나 아쉬움\n{weak}", "tts": f"딱 하나 아쉬운 점은 {weak} 쪽이에요. 주문 전에 한 번 봐 주세요.",
          "image_query": "product check", "image_prompt": "product check", "head": _cut_words(weak, 12), "sub": _cut_words(weak, 14)},
-        {"text": f"핵심만 정리\n{question}", "tts": f"핵심만 정리하면 {first}. {question} 구독과 좋아요 부탁드립니다.",
-         "image_query": "product photo", "image_prompt": "product photo", "head": "핵심만 정리"},
+        {"text": f"{cap1}\n{question}", "tts": f"핵심만 정리하면 {first}. {question} 구독과 좋아요 부탁드립니다.",
+         "image_query": "product photo", "image_prompt": "product photo", "head": _cut_words(first, 12)},
     ]}
 
 
@@ -986,7 +1025,7 @@ def _comma_vprompt(job: dict, conf: dict, target_sec: int, hook: str, cust_v: li
             + "- 각 장면의 image_query(영문 2~4단어 검색어)와 image_prompt(그 순번 사진에 보이는 것을 영어 실사 사진 묘사로, "
             "세로 9:16, 글자·로고·워터마크 없음, 160자 이내)를 함께 넣어라.\n"
             + f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라.\n"
-            + (f"- 첫 장면은 다음 3초 훅으로 시작하라: {hook}\n" if hook else "")
+            + (f"- 첫 장면(첫 2초)은 다음 생활 고충 훅으로 시작하라(가격 금지): {_comma_hook_clean(hook)}\n" if _comma_hook_clean(hook) else "")
             + (f"- 상품 사실: {_cfacts}\n" if _cfacts else "")
             + comma_script_rules_text(job, conf)
             + "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"첫째 줄\\n둘째 줄\", \"tts\": \"...\", "
@@ -1047,6 +1086,8 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             + (f" 상품 정보: {_facts}." if _facts else "")
         )
     _hook = str(job.get("hook") or "").strip()
+    if _is_comma:
+        _hook = _comma_hook_clean(_hook)      # 2026-12-26 SF v1.2 — 가격형 캐비넷 훅은 ①·제목 재료로 쓰지 않는다(뮤즈 TASK-292 필수 1a)
     if _hook:
         extra_hint = ((extra_hint + " / ") if extra_hint else "") + f"첫 3초 훅(그대로 또는 살려서): {_hook}"
     common = (
