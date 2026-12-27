@@ -8,7 +8,7 @@
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
-import { setTab } from './tabs.js?v=21';
+import { setTab } from './tabs.js?v=22';
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
 const CHANNELS = [
@@ -46,6 +46,7 @@ function isVideoRow(r) {
   if (!r) return false;
   if (r.kind === 'rest' || r.category === '여유') return false;   // 여유 더미 슬롯은 화면에서 숨긴다(DB 행은 유지)
   if (r.layer === 'life' || r.kind === 'always') return false;
+  if (r.slot_key === 'longform-nyun-daily') return false;   // 2026-12-27 C-3: #week 표시만 숨김 — 감시·기록(schedule_runs)은 그대로
   return VIDEO_CATEGORIES.has(r.category);
 }
 
@@ -281,10 +282,31 @@ function withPairNo(title, n) {
   if (/\(홍보\)$/.test(title)) return title.replace(/\(홍보\)$/, '#' + n + '(홍보)');
   return title + '#' + n;
 }
+/* 2026-12-27 C-3: #week 슬롯 표시 이름 축약(대표님 "함축적인 단어" 지시) — 셀 칸 표시 전용, hover title·드로어는 원문 */
+const SLOT_SHORT_BY_KEY = {
+  'shop-serial-0100': '쇼핑 직렬',
+  'blink-daily-0330': '눈깜빡 오전',
+  'blink-daily-1500': '눈깜빡 오후',
+  'news-backfill-1830': '뉴스 보충',
+};
+const SLOT_SHORT_CH = { comma: '내수', commafinds: '직구', lighthouse: '등대', vector: '벡터', gakkeum: '한장', nyunkkambbak: '눈깜빡' };
+const WEEK_LEGEND = '내수=쉼표의자리 · 직구=쉼표 직구템 · 등대=등대지기 · 벡터=벡터 라이더 랩 · 한장=오늘의 한 장 · (S)쇼츠 (L)롱폼 · #N=같은 날 순번';
+
+function slotShortTitle(it) {
+  const key = String((it.row && it.row.slot_key) || '');
+  const d = (it.plan && it.plan.detail) || {};
+  const ch = String(d.channel || '');
+  if (SLOT_SHORT_BY_KEY[key]) return SLOT_SHORT_BY_KEY[key];
+  if (key.startsWith('shopq-')) return SLOT_SHORT_CH[ch] || '쇼핑';
+  if (key.startsWith('newsbf-')) return '보충 ' + (SLOT_SHORT_CH[ch] || '뉴스');
+  if (key.startsWith('blinkbf-')) return '보충 눈깜빡';
+  if (key.startsWith('muse-news-')) return '뉴스 ' + (SLOT_SHORT_CH[ch] || '뉴스');
+  return shortTitle(it.row.title);   // 매핑에 없는 슬롯은 기존 그대로
+}
 function slotTitleText(it) {
-  let s = shortTitle(it.row.title);
-  s = withPairNo(s, slotPairNo(it));
-  return withFmtTag(s, slotFmtTag(it));
+  let s = slotShortTitle(it);
+  s = withPairNo(s, slotPairNo(it));     // #N
+  return withFmtTag(s, slotFmtTag(it));   // (S)/(L)
 }
 
 /* ---------- 초기화 ---------- */
@@ -531,8 +553,10 @@ function renderHeader() {
   const scopeEl = $('week-scope');
   if (scopeEl) {
     scopeEl.textContent = '🎬 영상제작 전용';
-    scopeEl.title = state.hiddenCount > 0 ? '개인 일정·상시 감시·인프라 ' + state.hiddenCount + '건 숨김' : '';
+    scopeEl.title = WEEK_LEGEND + (state.hiddenCount > 0 ? ' · 개인 일정·상시 감시·인프라 ' + state.hiddenCount + '건 숨김' : '');
   }
+  const legendEl = $('week-legend');
+  if (legendEl) legendEl.textContent = WEEK_LEGEND;
 }
 
 async function cellInner(items) {
@@ -544,7 +568,7 @@ async function cellInner(items) {
   const chips = items.map((it) => {
     const v = slotVisual(it);
     const time = it.row.start_min != null ? '<span class="week-slot-time">' + fmtHM(it.row.start_min) + '</span> ' : '';
-    return '<div class="week-slot state-' + v.cls + '" title="' + esc(slotTitleText(it)) + '">'
+    return '<div class="week-slot state-' + v.cls + '" title="' + esc(it.row.title) + '">'
       + time + '<span class="week-slot-title">' + v.icon + ' ' + esc(slotTitleText(it)) + '</span></div>';
   }).join('');
   return '<div class="week-cell-head sig-' + s.signal + '"><span class="week-cell-sig">' + sigEmoji + '</span>' + count + '</div>' + chips;
@@ -675,7 +699,7 @@ function slotDetailHtml(it) {
     ? dateLabel(String(r.run_date).slice(0, 10)) + ' ' + fmtHM(r.start_min) + '~' + fmtHM(r.end_min)
     : dateLabel(String(r.run_date).slice(0, 10)) + ' 상시 (24시간)';
   parts.push('<div class="drawer-section">'
-    + '<div class="wk-d-title">' + esc(slotTitleText(it)) + '</div>'
+    + '<div class="wk-d-title">' + esc(it.row.title) + '</div>'
     + '<div class="wk-d-badges">'
     + '<span class="wk-badge state-' + v.cls + '">' + v.icon + ' ' + esc(v.label) + '</span>'
     + '<span class="wk-badge">' + esc(KIND_LABEL[r.kind] || r.kind) + '</span>'
