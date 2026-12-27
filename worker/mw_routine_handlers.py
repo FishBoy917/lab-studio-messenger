@@ -1160,7 +1160,7 @@ def _news_traffic(db, cand: dict, conf: dict, now: datetime, mentions: int = 0) 
 
 
 NEWS_GROUP_CHANNEL = {"등대지기": "lighthouse", "벡터": "vector", "오늘의 한 장": "gakkeum"}
-NEWS_MAX_PER_CHANNEL = 5   # 2026-12-22 대표 지시 — "10건도 많아요 5건 씩"
+NEWS_MAX_PER_CHANNEL = max(1, int(os.environ.get("NEWS_MAX_PER_CHANNEL", "12") or 12))  # 2026-12-27 B-1 — 5 → 12 (env 우선)
 NEWS_CUTOFF_MAX_HOURS = 12  # 2026-12-22 대표 지시 — 직전 회차 성공 이후 새 기사만(첫 실행·장시간 공백 시 기본 창 12시간)
 # 2026-12-22 대표 확정 — 회차별 고정 시간 창(KST, 당일). 밀려 실행돼도 창이 겹치지 않아 중복 수집 0%.
 #   news-0900: 01:00:00~08:59:59 / news-1300: 09:00:00~12:59:59 / news-1800: 13:00:00~19:59:59 (창 값은 12-22 확정 그대로)
