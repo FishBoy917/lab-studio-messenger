@@ -1178,7 +1178,7 @@ def _restock_payload(row, now):
     if not task_id:
         return None
     key = "restock:" + task_id
-    origin = re.sub(r"^\[캐비넷 재입고\]\s*", "", str(row.get("title") or "").strip())
+    origin = re.sub(r"^\[캐비넷 재입고[^\]]*\]\s*", "", str(row.get("title") or "").strip())
     desc = str(row.get("description") or "")
     title = f"[뮤즈 캐비넷 재입고] {origin[:80]}"
     # [CABINET_RESTOCK] JSON 줄은 절대 자르지 않는다(앞쪽에 그대로 두고, 사람용 본문만 1600자로 줄인다)
@@ -2285,6 +2285,12 @@ def _register_new(db, candidate, now, dry, reserved, seen, result):
         entry["handoff"] = candidate.get("handoff") or {}
     if reused:
         entry["reused"] = True
+    if candidate["kind"] == "restock" and candidate.get("task_id"):
+        try:  # 2026-12-28 RCW-1 — 노션 업무 지시서 표에 TASK 행 등록이 '실제로 성공'한 뒤에만 재입고 쿨다운을 기록한다
+            from mw_restock import mark_registered
+            mark_registered(candidate["task_id"], task_no, db=db, now=now)
+        except Exception as _error:  # noqa: BLE001 — 기록 실패가 등록을 막지 않는다
+            log("WARN", f"재입고 노션 등록 확인 기록 실패: {type(_error).__name__}: {str(_error)[:120]}")
     seen[key] = entry
     if candidate["kind"] == "emg" and candidate.get("slot_key"):
         trigger = {"state": "sent", "task_no": task_no, "block_id": block_id, "key": key, "sent_at": _iso(now)}
