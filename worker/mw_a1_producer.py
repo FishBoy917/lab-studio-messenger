@@ -1359,15 +1359,20 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             if idx_last < len(images):
                 images[idx_last] = {**images[idx_last], "path": product_imgs[k % len(product_imgs)], "source": "product", "credit": "commerce_products", "match": "verified"}
     if job and job.get("news_issue") and script.get("scene_shots"):
-        # 2026-12-24 N10b — 뉴스 2채널 장면별 편집 옵션: 인물·카드 pad 크롭 · 카드/공식 장면 자막 끄기(카드 출처와 겹침 방지)
-        # 2026-12-26 UD — 카드 장면은 중복 하단 자막을 끈다(2026-12-25 CT 켬 → UD 끔 · 카드의 요약 박스가 자막을 대신한다: 등대·벡터)
+        # 2026-12-24 N10b — 뉴스 2채널 장면별 편집 옵션: 인물·카드 pad 크롭
+        # 2026-12-27 UD v8 — 카드·공식 장면도 하단 낭독 자막을 다시 켠다(2026-12-26 UD 의 no_subtitle 제거는 루다 메모 오기였다 · 대표님 확인)
         for idx, sh in enumerate(script.get("scene_shots") or []):
             if idx >= len(scenes_out) or not isinstance(sh, dict):
                 break
             scenes_out[idx]["crop_mode"] = "pad"
             _shot = str(sh.get("shot") or "")
             if _shot in ("official", "card"):
-                scenes_out[idx]["no_subtitle"] = True
+                scenes_out[idx].pop("no_subtitle", None)
+        if str(conf["key"]) == "vector":
+            # 2026-12-27 UD v8 — 벡터 3·4장면은 완성 화면을 최소 2.5초 이상 읽을 수 있게 꼬리 여유(hold)를 붙인다
+            for _i in (2, 3):
+                if _i < len(scenes_out):
+                    scenes_out[_i]["hold"] = 3.0
     script_json = {
         "title": script.get("title") or video_id,
         "voice": conf["voice"], "rate": rate_override or conf["rate"], "volume": "+0%",
@@ -1475,11 +1480,39 @@ def delete_from_storage(key: str) -> bool:
         return False
 
 
-def make_thumbnail(mp4: Path) -> Path:
-    """첫 프레임(1초 지점) JPEG 썸네일 → <mp4>.jpg (poster 용)."""
+def _first_scene_end(mp4: Path) -> float:
+    """동봉 SRT 첫 큐의 종료 시각(초) = 1장면이 끝나는 시각. SRT 가 없거나 못 읽으면 0.0."""
+    try:
+        text = mp4.with_suffix(".srt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0.0
+    m = re.search(r"(\d\d):(\d\d):(\d\d)[,.](\d{3})\s*-->\s*(\d\d):(\d\d):(\d\d)[,.](\d{3})", text)
+    if not m:
+        return 0.0
+    return int(m.group(5)) * 3600 + int(m.group(6)) * 60 + int(m.group(7)) + int(m.group(8)) / 1000.0
+
+
+def make_thumbnail(mp4: Path, channel: str = "") -> Path:
+    """썸네일 JPEG → <mp4>.jpg (poster 용).
+    2026-12-27 UD v8 — 등대·벡터(카드 뉴스)만 1장면 완성 화면(4~5초)에서 캡처한다.
+      · 1장면이 4.5초보다 짧으면 SRT 첫 큐 종료 시각 − 0.3초로 당긴다(최소 1.0초 · 2장면 전환 화면 방지).
+      · 다른 채널은 기존 그대로 1초(→ 0초 폴백).
+    """
     thumb = mp4.with_suffix(".jpg")
     ff = _tool("ffmpeg")
-    for ss in ("1", "0"):
+    stamps = ("1", "0")
+    if str(channel or "") in ("lighthouse", "vector"):
+        t = 4.5
+        _end = _first_scene_end(mp4)
+        if _end > 0.0 and (_end - 0.3) < t:
+            t = max(1.0, round(_end - 0.3, 1))
+        stamps = (f"{t:.1f}", "4.5", "5", "4", "1", "0")
+    for ss in stamps:
+        if thumb.exists():
+            try:
+                thumb.unlink()
+            except OSError:
+                pass
         run = subprocess.run(
             [ff, "-y", "-v", "error", "-ss", ss, "-i", str(mp4), "-frames:v", "1",
              "-q:v", "4", str(thumb)],
@@ -2674,7 +2707,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     
     def _do_thumb() -> str:
         try:
-            thumb = make_thumbnail(mp4)
+            thumb = make_thumbnail(mp4, str(conf.get("key") or ""))   # 2026-12-27 UD v8 — 등대·벡터만 4~5초(1장면 완성) 캡처
             return upload_to_storage(thumb, storage_key[:-4] + "-thumb.jpg", "image/jpeg")
         except Exception as error:  # noqa: BLE001 - 썸네일 실패는 제작을 막지 않는다
             log("WARN", f"A1 썸네일 업로드 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
