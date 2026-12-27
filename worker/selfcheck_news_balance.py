@@ -130,19 +130,67 @@ def _read_json(path: Path):
 
 
 # ================================================================ 1) 순수 함수 _pick_news_balanced
-check("max per channel = 5", H.NEWS_MAX_PER_CHANNEL == 5)
+# 2026-12-27 B-5: 상한 5 → 12 · 채널 라운드로빈 + 채널별 published 최신순(없음·실패는 맨 뒤 · 동률은 원래 순서)
+check("max per channel = 12", H.NEWS_MAX_PER_CHANNEL == 12)
+check("article fetch max = 12", H.NEWS_ARTICLE_FETCH_MAX == 12)
 mix = ([{"key": f"L{i}", "group": "등대지기"} for i in range(15)]
        + [{"key": f"V{i}", "group": "벡터"} for i in range(10)])
 picked = H._pick_news_balanced(mix)
-check("balanced 15L+10V -> 5L+5V", len(picked) == 10
-      and sum(1 for x in picked if x["group"] == "등대지기") == 5
-      and sum(1 for x in picked if x["group"] == "벡터") == 5, f"picked={len(picked)}")
-picked_rev = H._pick_news_balanced(list(reversed(mix)))
-check("balanced order-independent", len(picked_rev) == 10
-      and sum(1 for x in picked_rev if x["group"] == "등대지기") == 5
-      and sum(1 for x in picked_rev if x["group"] == "벡터") == 5)
-picked_v = H._pick_news_balanced([{"key": f"V{i}", "group": "벡터"} for i in range(12)])
-check("vector only capped 5", len(picked_v) == 5 and all(x["group"] == "벡터" for x in picked_v))
+check("balanced 15L+10V -> 12L+10V = 22건", len(picked) == 22
+      and sum(1 for x in picked if x["group"] == "등대지기") == 12
+      and sum(1 for x in picked if x["group"] == "벡터") == 10, f"picked={len(picked)}")
+# published 가 모두 있으면 질의 순서와 무관하게 같은 결과(최신순 · 라운드로빈)
+mix_pub = ([{"key": f"L{i}", "group": "등대지기", "published": (NOW - timedelta(minutes=i)).isoformat()} for i in range(15)]
+           + [{"key": f"V{i}", "group": "벡터", "published": (NOW - timedelta(minutes=i)).isoformat()} for i in range(10)])
+picked_pub = H._pick_news_balanced(mix_pub)
+picked_pub_rev = H._pick_news_balanced(list(reversed(mix_pub)))
+check("balanced published order-independent (질의 순서 무관 · 같은 순서 22건)",
+      len(picked_pub) == 22 and [x["key"] for x in picked_pub] == [x["key"] for x in picked_pub_rev],
+      f"len={len(picked_pub)}/{len(picked_pub_rev)}")
+mix3 = ([{"key": f"L{i}", "group": "등대지기"} for i in range(12)]
+        + [{"key": f"V{i}", "group": "벡터"} for i in range(12)]
+        + [{"key": f"G{i}", "group": "오늘의 한 장"} for i in range(12)])
+picked3 = H._pick_news_balanced(mix3)
+head12 = picked3[:H.NEWS_ARTICLE_FETCH_MAX]
+check("round-robin: 3채널 각 12건 → 36건 · 선두 12건 4/4/4",
+      len(picked3) == 36
+      and sum(1 for x in head12 if x["group"] == "등대지기") == 4
+      and sum(1 for x in head12 if x["group"] == "벡터") == 4
+      and sum(1 for x in head12 if x["group"] == "오늘의 한 장") == 4,
+      f"len={len(picked3)} head={[x['key'] for x in head12]}")
+_pub_mix = [
+    {"key": "old", "group": "벡터", "published": (NOW - timedelta(hours=3)).isoformat()},
+    {"key": "new", "group": "벡터", "published": (NOW - timedelta(minutes=5)).isoformat()},
+    {"key": "mid", "group": "벡터", "published": (NOW - timedelta(hours=1)).isoformat()},
+]
+check("published 최신순 정렬", [x["key"] for x in H._pick_news_balanced(_pub_mix)] == ["new", "mid", "old"],
+      str([x["key"] for x in H._pick_news_balanced(_pub_mix)]))
+_pub_bad = [
+    {"key": "bad", "group": "벡터", "published": "not-a-date"},
+    {"key": "empty", "group": "벡터", "published": ""},
+    {"key": "ok1", "group": "벡터", "published": (NOW - timedelta(hours=2)).isoformat()},
+    {"key": "ok2", "group": "벡터", "published": (NOW - timedelta(hours=1)).isoformat()},
+    {"key": "none", "group": "벡터"},
+]
+check("published 빈 값·파싱 실패·없음 → 맨 뒤(제외 아님)",
+      [x["key"] for x in H._pick_news_balanced(_pub_bad)] == ["ok2", "ok1", "bad", "empty", "none"],
+      str([x["key"] for x in H._pick_news_balanced(_pub_bad)]))
+_pub_tie = [
+    {"key": "t1", "group": "등대지기", "published": NOW.isoformat()},
+    {"key": "t2", "group": "등대지기", "published": NOW.isoformat()},
+    {"key": "t3", "group": "등대지기", "published": NOW.isoformat()},
+]
+check("published 동점 → 원래 입력 순서",
+      [x["key"] for x in H._pick_news_balanced(_pub_tie)] == ["t1", "t2", "t3"])
+_pub_fut = [
+    {"key": "now", "group": "벡터", "published": NOW.isoformat()},
+    {"key": "future", "group": "벡터", "published": (NOW + timedelta(hours=1)).isoformat()},
+    {"key": "past", "group": "벡터", "published": (NOW - timedelta(hours=1)).isoformat()},
+]
+check("미래 시각 → 최신순 앞",
+      [x["key"] for x in H._pick_news_balanced(_pub_fut)] == ["future", "now", "past"])
+picked_v = H._pick_news_balanced([{"key": f"V{i}", "group": "벡터"} for i in range(20)])
+check("vector only capped 12", len(picked_v) == 12 and all(x["group"] == "벡터" for x in picked_v))
 check("empty -> []", H._pick_news_balanced([]) == [])
 
 # ================================================================ 2) 시나리오 A — 첫 실행(12h 기본 창) 25건 → 등대 5 + 벡터 5, seen 10건만
@@ -163,15 +211,15 @@ check("A run1: note 건너뜀 표시", "뮤즈 인계 0건" in r1.get("note", ""
 items1 = r1.get("evidence", {}).get("items", [])
 seen_a1 = _read_json(TMP_A / "news_seen.json")
 lh1, vec1 = _group_marks(_listing_lines(PROMPTS[-1]))
-check("A run1: 판독 목록 등대 5 + 벡터 5 = 10건", lh1 == 5 and vec1 == 5 and len(items1) == 10,
+check("A run1: 판독 목록 등대 12 + 벡터 10 = 22건", lh1 == 12 and vec1 == 10 and len(items1) == 22,
       f"lh={lh1} vec={vec1} items={len(items1)}")
 check("A run1: 첫 실행 12h 기본 창 — 20시간 전 기사 제외, 25건만 fresh",
       r1.get("evidence", {}).get("new") == 25 and _key(100) not in seen_a1,
       f"new={r1.get('evidence', {}).get('new')}")
 leftover_keys = ({_key(i) for i in range(1, 16)} | {_key(i) for i in range(16, 26)}) - {it["key"] for it in items1}
-check("A run1: seen = 선택 10키만 · 나머지 15키 미기록 유지",
-      len(seen_a1) == 10 and {it["key"] for it in items1} == set(seen_a1)
-      and len(leftover_keys) == 15 and all(k not in seen_a1 for k in leftover_keys),
+check("A run1: seen = 선택 22키만 · 나머지 3키 미기록 유지",
+      len(seen_a1) == 22 and {it["key"] for it in items1} == set(seen_a1)
+      and len(leftover_keys) == 3 and all(k not in seen_a1 for k in leftover_keys),
       f"seen={len(seen_a1)} leftover={len(leftover_keys)}")
 lr1 = _read_json(TMP_A / "news_last_run.json").get("last_run_at")
 check("A run1: last_run_at = 성공 시각 기록", lr1 == NOW.isoformat(), str(lr1))
@@ -195,7 +243,7 @@ check("A run2: last_run_at 이후 신규 8건만 fresh → 등대 4 + 벡터 4",
       f"new={r2.get('evidence', {}).get('new')} lh={lh2} vec={vec2}")
 check("A run2: last_run_at 이전 기사(11:00)는 미판독 15건까지 전부 제외",
       all("신규" in ln for ln in lines2) and not ({it["key"] for it in items2} & leftover_keys))
-check("A run2: seen 누적 10 + 8 = 18", len(seen_a2) == 18, f"seen={len(seen_a2)}")
+check("A run2: seen 누적 22 + 8 = 30", len(seen_a2) == 30, f"seen={len(seen_a2)}")
 check("A run2: last_run_at = NOW2", _read_json(TMP_A / "news_last_run.json").get("last_run_at") == NOW2.isoformat())
 
 # ================================================================ 4) 시나리오 B — 필터 제외(dropped)만 seen 기록 · 컷에 걸린 건 미기록 · 다음 회차 시간 컷 제외
@@ -213,8 +261,8 @@ lh_b = [
     "서울시 기초연금 추가 지원 신청 안내",                  # target_exclude:서울시
     "기초생활수급 지원금 확대 — 유튜브 구독자 이벤트",       # meta_topic:구독자
     "기초연금 지급 대상 확대 검토 — 복지부 발표",           # 통과 → 판독
-    "국민연금 제도 변경 토론회 개최 안내",                  # 컷(6번째) → 미기록
-    "어르신 건강검진 무료 대상 확대 안내",                  # 컷(7번째) → 미기록
+    "국민연금 제도 변경 토론회 개최 안내",                  # 상한 12 확대 후 포함 → 판독 (3번째)
+    "어르신 건강검진 무료 대상 확대 안내",                  # 신규 후보 keyword 탈락(수집 제외) → 미기록
 ]
 vec_b = [
     "배달 수수료 조정 논의 01탄 - 테스트뉴스",
@@ -231,7 +279,7 @@ items_b = rb.get("evidence", {}).get("items", [])
 dropped_b = rb.get("evidence", {}).get("dropped", [])
 seen_b = _read_json(TMP_B / "news_seen.json")
 lh_bm, vec_bm = _group_marks(_listing_lines(PROMPTS[-1]))
-check("B: 필터 뒤 판독 목록 = 등대 2 + 벡터 3 = 5건", lh_bm == 2 and vec_bm == 3 and len(items_b) == 5,
+check("B: 필터 뒤 판독 목록 = 등대 3 + 벡터 3 = 6건", lh_bm == 3 and vec_bm == 3 and len(items_b) == 6,
       f"lh={lh_bm} vec={vec_bm} items={len(items_b)}")
 reasons = [d.get("reason", "") for d in dropped_b]
 check("B: dropped 3건 사유(target_exclude·meta_topic·duplicate_7d)",
@@ -239,9 +287,9 @@ check("B: dropped 3건 사유(target_exclude·meta_topic·duplicate_7d)",
       and any(r.startswith("target_exclude:서울시") for r in reasons)
       and any(r.startswith("meta_topic:구독자") for r in reasons)
       and "duplicate_7d" in reasons, str(reasons))
-check("B: seen = 판독 5건 + 제외 3건 = 8키", len(seen_b) == 8, f"seen={len(seen_b)}")
+check("B: seen = 판독 6건 + 제외 3건 = 9키", len(seen_b) == 9, f"seen={len(seen_b)}")
 unseen_b = [k for k in (_key(6), _key(7)) if k not in seen_b]
-check("B: 컷에 걸린 2건은 seen 미기록 유지", len(unseen_b) == 2, f"unseen={len(unseen_b)}")
+check("B: keyword 탈락 1건은 seen 미기록 유지", len(unseen_b) == 1, f"unseen={len(unseen_b)}")
 
 rb2 = H.handle_news(_ctx(NOW + timedelta(hours=1)))   # 14:00 — 11:00 기사는 last_run_at(13:00) 이전
 check("B run2: 시간 컷으로 이전 기사 전부 제외 → 새 이슈 없음",
@@ -498,6 +546,22 @@ check("I: 판독 프롬프트 — 채널 목록·출력 스키마에 오늘의 �
 check("I: 오늘의 한 장 채널 지침 주입", "· 오늘의 한 장 채널 지침: 한 장 지침" in _prompt_i, _prompt_i[-160:])
 check("I: 기존 긴급 기준·빈 결과 문구 그대로",
       "긴급한 순" in _prompt_i and '쓸 만한 것이 없으면 {"picks":[]} 만 출력' in _prompt_i)
+# 2026-12-27 B-4 — 판독 프롬프트 문구 2개(채널당 최대 2건 · 최근 7일 '같은 사건만 제외')
+check("B4: 채널당 최대 2건(하루 목표 2편) · 5건 문구 제거",
+      "· 채널당 최대 2건(하루 목표 2편), 긴급한 순. 쓸 만한 것이 없으면 {\"picks\":[]} 만 출력." in _prompt_i
+      and "채널당 최대 5건" not in _prompt_i, _prompt_i[:220])
+TMP_B4 = Path(tempfile.mkdtemp(prefix="news_balance_b4_"))
+_use_dir(TMP_B4)
+(TMP_B4 / "news_topics.json").write_text(json.dumps({
+    "version": 1,
+    "topics": [{"channel": "lighthouse", "title": "국민연금 수령 연령 변경 논의", "date": RUN_DATE, "status": "done"}],
+    "blacklist": []}, ensure_ascii=False), encoding="utf-8")
+_install_mocks(_build_query_map([_ent("기초연금 인상 논의 B4 복지 정책 변경 안내", NOW - timedelta(hours=1), 751)], []))
+H.handle_news(_ctx(NOW))
+_prompt_b4 = PROMPTS[-1]
+check("B4: 최근 7일 주제 — 같은 사건만 제외(새 수치·새 제도·새 대상은 허용)",
+      "· 최근 7일 다룬 주제(같은 사건만 다시 고르지 말 것 — 같은 분야라도 새 수치·새 제도·새 대상이면 고를 수 있다): " in _prompt_b4,
+      _prompt_b4[:160])
 
 # ================================================================ 12) 시나리오 J — 2026-12-25 NW-1: 판독 JSON 필드 보존 · 요약 주제 매칭 보강 · RSS 출처 폴백
 #   gk2 실전 재실행 실측(2026-12-25 13:45): ① 등대지기 — 원문 URL 해제 성공(elderlypress 57261)인데
