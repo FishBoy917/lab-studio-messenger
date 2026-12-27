@@ -250,6 +250,7 @@ ctx = _ctx(datetime(2026, 12, 27, 13, 0, tzinfo=KST), "news-1300")
 ctx["db"] = NEWSDB
 r = H.handle_news(ctx)
 check("normal slot: seen items skipped", r["status"] == "skipped" and len(NEWSDB.inserts) == 0, str(r)[:200])
+(TMP / "news_topics.json").write_text("{}", encoding="utf-8")   # 2026-12-28 GAP-3: 앞 시험(3-A·3-B)이 queued 로 남긴 주제 기록 비우기
 NEWSDB = NewsDB(made=[])
 ctx = _ctx(datetime(2026, 12, 27, 18, 30, tzinfo=KST), "newsbf-20261227-gakkeum-1",
            {"only_channels": ["gakkeum"], "backfill": True, "channel": "gakkeum"})
@@ -295,6 +296,7 @@ check("3-G made1 + own newsbf slot -> handoff 1", r["status"] == "done" and len(
       and '"channel": "vector"' in NEWSDB.inserts[0], str(r)[:200])
 
 # 3-H) 오늘 0편 + 보충 슬롯 2개(자기 running + 동생 ''): 자기 제외 → 진행 중 1 → 미달 1 → 인계 1
+(TMP / "news_topics.json").write_text("{}", encoding="utf-8")   # 2026-12-28 GAP-3: 3-G 가 queued 로 남긴 vector 주제 기록 비우기
 NEWSDB = NewsDB(made=[],
                 slots=[{"slot_key": SELF_SLOT, "detail": {"channel": "vector"}, "run_status": "running"},
                        {"slot_key": "newsbf-20261227-vector-2", "detail": {"channel": "vector"}, "run_status": ""}])
@@ -305,6 +307,7 @@ r = H.handle_news(ctx)
 check("3-H made0 + newsbf2 -> handoff 1 at slot1", r["status"] == "done" and len(NEWSDB.inserts) == 1, str(r)[:200])
 
 # 3-I) 두 번째 슬롯: 동생 슬롯(뒷편)은 running·자기 제외 · 첫 슬롯의 [MUSE_NEWS] task 대기(1) 가 진행 중 → 미달 1 → 인계 1
+(TMP / "news_topics.json").write_text("{}", encoding="utf-8")   # 2026-12-28 GAP-3: 3-H 가 queued 로 남긴 vector 주제 기록 비우기
 NEWSDB = NewsDB(made=[],
                 slots=[{"slot_key": SELF_SLOT, "detail": {"channel": "vector"}, "run_status": "done"},
                        {"slot_key": "newsbf-20261227-vector-2", "detail": {"channel": "vector"}, "run_status": "running"}],
