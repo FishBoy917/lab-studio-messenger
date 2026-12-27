@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#ffffff">
   <title>채널별 전문몰 · Lab Studio</title>
   <meta name="description" content="쉼표의자리 · 쉼표 직구템 · 벡터 라이더 랩 · 등대지기 · 오늘의 한 장 채널별 맞춤 상품만 모은 전문몰. 상품 상세 스펙·이미지·소구점·주의사항 확인 후 바로 구매.">
-  <link rel="stylesheet" href="css/hub.css?v=2">
+  <link rel="stylesheet" href="css/hub.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -17,11 +17,27 @@
   </header>
 
   <main id="app" class="app">
+    <aside class="hub-disclosure" aria-label="제휴 대가성 고지">
+      <span class="disc-tag">광고</span>
+      <div>
+        <p>이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.</p>
+        <p>이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다.</p>
+      </div>
+    </aside>
+
     <section id="landing" class="landing" hidden>
       <div class="landing-head">
         <h1>채널별 전문몰</h1>
         <p>각 채널에 맞는 상품만 골라, 상세 스펙·이미지·소구점·주의사항까지 한 페이지에 담았습니다.</p>
       </div>
+      <section id="partnerSection" class="partner" hidden aria-labelledby="partnerTitle">
+        <div class="partner-head">
+          <h2 id="partnerTitle">제휴 추천</h2>
+          <p class="partner-sub">오늘의집 · 텐핑에서 지금 챙길 만한 것</p>
+        </div>
+        <div id="partnerCards" class="grid"></div>
+        <p id="partnerDisc" class="partner-disc"></p>
+      </section>
       <div id="channelCards" class="channel-cards"></div>
     </section>
 
@@ -42,6 +58,7 @@
 
   <footer class="footer">
     <p>※ 이 페이지는 쿠팡 파트너스 및 알리익스프레스 어필리에이트 활동의 일환으로, 구매 발생 시 일정액의 수수료를 제공받습니다.</p>
+    <p>※ 오늘의집 큐레이터·텐핑 소문내기 활동의 일환으로, 구매·사전등록 발생 시 일정액의 수수료를 제공받습니다.</p>
   </footer>
 
   <!-- 상세페이지 (모바일: 전체화면 시트 / PC: 중앙 모달) -->
@@ -55,5 +72,6 @@
   </div>
 
   <script src="js/hub.js?v=4" type="module"></script>
+  <script src="js/hub-partners.js?v=1" type="module"></script>
 </body>
 </html>

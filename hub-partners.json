@@ -1,0 +1,48 @@
+{
+  "ok": true,
+  "updated_at": "2026-12-27",
+  "title": "제휴 추천",
+  "subtitle": "오늘의집 · 텐핑에서 지금 챙길 만한 것",
+  "disclosures": [
+    "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.",
+    "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다."
+  ],
+  "products": [
+    {
+      "slug": "partner-ohou-hoodfilter",
+      "platform": "ohou",
+      "platform_label": "오늘의집",
+      "title": "품격리빙 주방 3중망 렌지 후드필터",
+      "summary": [
+        "정가 18,000원 → 46%↓ 9,600원 (쿠폰가 9,216원) · 리뷰 979개·평점 4.8",
+        "3중망 알루미늄·스텐 · 사이즈 주문제작 가능 · 배송비 3,000원"
+      ],
+      "price_text": "9,600원",
+      "orig_text": "18,000원",
+      "off_text": "46%",
+      "cta": "오늘의집에서 보기",
+      "affiliate_url": "https://ozip.me/FcJvfq9?af",
+      "image": "hub-img/affiliate/ohou-hoodfilter-info-card.png",
+      "image_alt": "품격리빙 주방 3중망 렌지 후드필터 9,600원 정보 카드",
+      "as_of": "2026-12-27"
+    },
+    {
+      "slug": "partner-tenping-koreabuild",
+      "platform": "tenping",
+      "platform_label": "텐핑",
+      "title": "2027 코리아빌드위크 무료 사전등록",
+      "summary": [
+        "2월 17~20일 · 일산 킨텍스 제1전시장 · 현장 20,000원 → 사전등록 0원",
+        "사전등록 2.16 23:59 마감 · 참가기업 900개사 · 3,000부스"
+      ],
+      "price_text": "사전등록 0원",
+      "orig_text": "현장 20,000원",
+      "off_text": "무료",
+      "cta": "무료 사전등록",
+      "affiliate_url": "https://poery.me/t8hh7izdpg",
+      "image": "hub-img/affiliate/tenping-koreabuild-info-card.png",
+      "image_alt": "2027 코리아빌드위크 무료 사전등록 정보 카드",
+      "as_of": "2026-12-27"
+    }
+  ]
+}

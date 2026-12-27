@@ -223,3 +223,31 @@ button { font: inherit; color: inherit; }
 .footer { max-width: 1120px; margin: 0 auto; padding: 22px 16px 36px; color: var(--muted); font-size: 11.5px; border-top: 1px solid var(--line); }
 .footer p { margin: 0 0 4px; }
 .footer a { text-decoration: underline; }
+
+/* ---------- 제휴 대가성 고지 · 제휴 추천 (2026-12-27) ---------- */
+.hub-disclosure {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin: 8px 0 2px; padding: 9px 12px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  color: var(--muted); font-size: 11.5px; line-height: 1.55;
+}
+.hub-disclosure p { margin: 0; }
+.disc-tag {
+  flex: 0 0 auto; display: inline-block; background: #d9480f; color: #fff;
+  font-size: 10.5px; font-weight: 800; border-radius: 6px; padding: 2px 6px; line-height: 1.4;
+}
+.partner { padding-top: 4px; }
+.partner-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 12px 2px 8px; }
+.partner-head h2 { font-size: 19px; margin: 0; letter-spacing: -.02em; }
+.partner-head .partner-sub { margin: 0; color: var(--muted); font-size: 12.5px; }
+.partner .grid { grid-template-columns: 1fr; }
+@media (min-width: 640px) { .partner .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.partner-card .thumb-wrap { aspect-ratio: 4 / 5; }
+.partner-card .thumb { object-fit: cover; }
+.partner-card .body { gap: 6px; padding: 12px 14px 14px; }
+.partner-card .title { font-size: 15.5px; -webkit-line-clamp: 2; }
+.partner-card .sub { font-size: 12px; -webkit-line-clamp: 4; min-height: 0; }
+.partner-card .badges .badge.ad { background: #d9480f; }
+.partner-card .price { font-size: 17px; }
+.partner-card .cta { font-size: 12.5px; font-weight: 800; color: var(--accent); margin-top: 2px; }
+.partner-disc { margin: 12px 2px 0; font-size: 11px; color: var(--muted); line-height: 1.55; }
