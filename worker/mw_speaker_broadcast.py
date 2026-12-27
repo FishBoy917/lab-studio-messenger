@@ -497,8 +497,9 @@ APPROVAL_SQL = (
     "select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from ("
     " select id::text as id, channel, coalesce(channel_name, '') as channel_name, coalesce(title, '') as title,"
     " created_at::text as created_at, coalesce(video_url, '') as video_url, coalesce(file_path, '') as file_path,"
-    " coalesce(duration_sec, 0) as duration_sec, coalesce(mark_overall, '') as mark_overall"
-    " from public.mp4_reviews where status = 'pending' order by created_at asc limit 60) r"
+    " coalesce(duration_sec, 0) as duration_sec, coalesce(mark_overall, '') as mark_overall,"
+    " coalesce(meta->'auto_hold'->>'reason','') as auto_hold_reason"
+    " from public.mp4_reviews where status = 'pending' and coalesce(meta->'auto_hold'->>'reason','') = '' order by created_at asc limit 60) r"
 )
 
 
@@ -528,6 +529,8 @@ def approval_due(items: list[dict], notified: set, presence: str, now: datetime)
         rid = str(row.get("id") or "")
         if not rid or rid in notified:
             continue
+        if str(row.get("auto_hold_reason") or "").strip():
+            continue  # 2026-12-27 C-1: 자동 승인 보류(auto_hold) 건은 승인 대기 안내에서 제외
         age = parse_age_min(row.get("created_at") or "", now)
         if age is None or age < APPROVAL_HOME_MIN:
             continue
@@ -677,7 +680,7 @@ def approval_step(db, state: dict, now: datetime, dry: bool = False) -> int:
         short = rid[:8]
         # 0) 실제 대기 상태 재확인 — 그사이 대표님이 처리했으면 조용히 알림 기록만
         try:
-            cur = db.q("select coalesce(status, '') as s from public.mp4_reviews where id = " + lit(rid) + "::uuid limit 1")
+            cur = db.q("select coalesce(status, '') as s, coalesce(meta->'auto_hold'->>'reason','') as h from public.mp4_reviews where id = " + lit(rid) + "::uuid limit 1")
         except Exception as error:  # noqa: BLE001
             log("WARN", f"승인건 상태 재확인 실패 {short}: {str(error)[:120]}")
             continue
@@ -686,6 +689,8 @@ def approval_step(db, state: dict, now: datetime, dry: bool = False) -> int:
             if not dry:
                 new_ids.append(rid)
             continue
+        if str((cur[0].get("h") if isinstance(cur, list) and cur and isinstance(cur[0], dict) else "") or "").strip():
+            continue  # 2026-12-27 C-1: 그새 auto_hold 가 붙은 건도 안내·방송 안 함
         if dry:
             log("INFO", f"[dry] 승인건 {short} — 눈 검수·방송 예정 ({row.get('channel_name') or row.get('channel')} · {str(row.get('title') or '')[:24]})")
             continue
@@ -729,12 +734,13 @@ def approval_step(db, state: dict, now: datetime, dry: bool = False) -> int:
         for row in passed:
             rid = str(row.get("id") or "")
             try:
-                cur2 = db.q("select coalesce(status, '') as s from public.mp4_reviews where id = " + lit(rid) + "::uuid limit 1")
+                cur2 = db.q("select coalesce(status, '') as s, coalesce(meta->'auto_hold'->>'reason','') as h from public.mp4_reviews where id = " + lit(rid) + "::uuid limit 1")
             except Exception as error:  # noqa: BLE001
                 log("WARN", f"승인건 방송 직전 재확인 실패 {rid[:8]} — 이 건은 건너뜀: {str(error)[:120]}")
                 continue
             st2 = str(cur2[0].get("s") or "") if isinstance(cur2, list) and cur2 and isinstance(cur2[0], dict) else ""
-            if st2 == "pending":
+            h2 = str(cur2[0].get("h") or "") if isinstance(cur2, list) and cur2 and isinstance(cur2[0], dict) else ""
+            if st2 == "pending" and not h2.strip():
                 still.append(row)
             else:
                 new_ids.append(rid)
