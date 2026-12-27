@@ -61,6 +61,16 @@ check("WK-2 isVideoRow emg-* 과정 슬롯 #week 숨김",
       "if (String(r.slot_key || '').startsWith('emg-')) return false;" in wk)
 check("WK-2 isVideoRow [재제작]/[교체] 과정 슬롯 #week 숨김",
       "if (/^\\[(재제작|교체)\\]/.test(String(r.title || ''))) return false;" in wk)
+# 2026-12-28 WK-3: mp4_done 완료 기록 슬롯은 제작 편 번호(#N)·칸 카운트에서 제외
+check("WK-3 isDoneRecordSlot 정의",
+      "function isDoneRecordSlot(it) {" in wk
+      and "return d.role === 'mp4_done' || (String(r.slot_key || '').startsWith('mp4-wait-') && r.category === '제작');" in wk)
+check("WK-3 buildPairNoMap — 완료 기록 슬롯 제외",
+      "if (isDoneRecordSlot(it)) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 번호에서 제외" in wk)
+check("WK-3 cellSummary — 칸 카운트 제외",
+      "const slots = items.filter((it) => it.row.kind === 'slot' && !isDoneRecordSlot(it));" in wk)
+check("WK-3 renderHeader — 완료·누락 카운트 제외",
+      "if (isDoneRecordSlot(toItem(r))) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 카운트에서 제외" in wk)
 
 # ---------------------------------------------------------------- 2) 짝 번호 산식 (파이썬 재현)
 # week.js buildPairNoMap() 와 같은 규칙: 같은 날 같은 채널 제작·긴급제작을 시각 순 #1…,
@@ -95,6 +105,9 @@ def build_pair_no_map(rows):
             d = r.get("detail") or {}
             ch = d.get("channel")
             cat = r.get("category")
+            # 2026-12-28 WK-3: mp4_done 완료 기록 슬롯(제작 카테고리 mp4-wait-*)은 제작 편 번호에서 제외
+            if d.get("role") == "mp4_done" or (str(r.get("slot_key") or "").startswith("mp4-wait-") and cat == "제작"):
+                continue
             is_prod = cat in PROD
             is_wait = cat == "업로드" and d.get("role") == "mp4_pending"
             is_promo = cat == "홍보" and d.get("role") == "promo"
@@ -229,6 +242,21 @@ m8 = build_pair_no_map(waiting)
 check("mp4-wait 대기 슬롯 번호 — 쉼표#1", m8.get("2026-12-24|mp4-wait-32f2d67e") == 1, str(m8))
 check("mp4-wait 다음 날 홍보 — 같은 #1 (mp4_review_id 전역)", m8.get("2026-12-25|dyn-promo-32f2d67e") == 1, str(m8))
 
+# 2026-12-28 WK-3: 오늘 눈깜빡 실제 모양 — 03:30 제작 + 03:32 mp4_done 완료 기록 + 04:03 홍보 + 15:00 제작
+mp4done = [
+    R("blink-daily-0330", 210, "제작", "nyunkkambbak", run_date="2026-12-28", evidence_review_id="0aa11e6e"),
+    R("mp4-wait-0aa11e6e", 212, "제작", "nyunkkambbak", run_date="2026-12-28", role="mp4_done",
+      review_id="0aa11e6e", source="blink-daily-0330"),
+    R("dyn-promo-0aa11e6e", 243, "홍보", "nyunkkambbak", run_date="2026-12-28", role="promo",
+      review_id="0aa11e6e", source="blink-daily-0330"),
+    R("blink-daily-1500", 900, "제작", "nyunkkambbak", run_date="2026-12-28"),
+]
+m10 = build_pair_no_map(mp4done)
+check("WK-3 mp4_done 제외 — 03:30 이 #1", m10.get("2026-12-28|blink-daily-0330") == 1, str(m10))
+check("WK-3 mp4_done 제외 — 완료 기록 슬롯은 번호 없음", "2026-12-28|mp4-wait-0aa11e6e" not in m10, str(m10))
+check("WK-3 mp4_done 제외 — 15:00 이 #2 (3편 아님)", m10.get("2026-12-28|blink-daily-1500") == 2, str(m10))
+check("WK-3 mp4_done 제외 — 홍보는 review_id 폴백으로 #1 유지", m10.get("2026-12-28|dyn-promo-0aa11e6e") == 1, str(m10))
+
 # 같은 날 같은 채널: 제작 1개 + 짝 없는 홍보 1개 → 번호가 겹치지 않는다
 clash = [
     R("p1", 100, "제작", "nyunkkambbak"),
@@ -289,13 +317,13 @@ check("공백 없음 — #N 뒤에 공백 0", all(" " not in _label(r, n, t) for
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=19", "from './week.js?v=19'" in sb)
-check("main schedule-bridge.js v=16", "import './schedule-bridge.js?v=16';" in mj)
-check("index main.js v=79", "./js/main.js?v=79" in idx)
-check("구버전 잔존 0 (week v16/v17/v18)", "week.js?v=16" not in sb + mj + idx and "week.js?v=17" not in sb + mj + idx and "week.js?v=18" not in sb + mj + idx)
-check("구버전 잔존 0 (schedule-bridge v14)", "schedule-bridge.js?v=14" not in mj + idx)
+check("schedule-bridge week.js v=20", "from './week.js?v=20'" in sb)
+check("main schedule-bridge.js v=17", "import './schedule-bridge.js?v=17';" in mj)
+check("index main.js v=80", "./js/main.js?v=80" in idx)
+check("구버전 잔존 0 (week v16/v17/v18)", "week.js?v=16" not in sb + mj + idx and "week.js?v=17" not in sb + mj + idx and "week.js?v=18" not in sb + mj + idx and "week.js?v=19" not in sb + mj + idx)
+check("구버전 잔존 0 (schedule-bridge v14)", "schedule-bridge.js?v=14" not in mj + idx and "schedule-bridge.js?v=16" not in mj + idx)
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 19/16/79", "./week.js?v=19" in mws and "./schedule-bridge.js?v=16" in mws and "./js/main.js?v=79" in mws)
+check("mp4_wait_slot 캐시 단언 20/17/80", "./week.js?v=20" in mws and "./schedule-bridge.js?v=17" in mws and "./js/main.js?v=80" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
