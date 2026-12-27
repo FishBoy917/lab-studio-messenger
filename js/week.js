@@ -206,6 +206,13 @@ function withFmtTag(title, tag) {
    · 끝내 짝을 못 찾은 홍보는 그 날 이미 쓴 번호 다음 번호부터 시각 순으로 대체 부여 — 같은 날 같은 채널 홍보가 서로 겹치지 않는다.
    · 공백 없이 `눈깜빡#1` ↔ `눈깜빡#1(홍보)` (좁은 칸 유지). */
 const PROD_CATEGORIES = new Set(['제작', '긴급제작']);
+/* 2026-12-28 WK-3: 업로드 완료 기록 슬롯(detail.role='mp4_done' · mp4-wait-* 완료 기록)은 같은 영상의 완료 기록이라
+   제작 편 번호(#N)·칸 카운트에서 뺀다 — 오늘 눈깜빡이 3편이 아닌 실제 2편(03:30 #1 · 15:00 #2)으로 보이게. */
+function isDoneRecordSlot(it) {
+  const r = (it && it.row) || {};
+  const d = (it && it.plan && it.plan.detail) || {};
+  return d.role === 'mp4_done' || (String(r.slot_key || '').startsWith('mp4-wait-') && r.category === '제작');
+}
 function slotPairKey(it) {
   const r = (it && it.row) || {};
   return String(r.run_date || '').slice(0, 10) + '|' + String(r.slot_key || '');
@@ -225,6 +232,7 @@ function buildPairNoMap() {
       const it = toItem(r);
       const d = (it.plan && it.plan.detail) || {};
       if (!d.channel) continue;
+      if (isDoneRecordSlot(it)) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 번호에서 제외
       const isProd = PROD_CATEGORIES.has(r.category);
       const isWait = r.category === '업로드' && d.role === 'mp4_pending';   // 검수 통과 — 업로드·승인 대기(mp4-wait)
       const isPromo = r.category === '홍보' && d.role === 'promo';
@@ -518,7 +526,8 @@ function slotVisual(it) {
   return { icon: m.icon, label, cls };
 }
 function cellSummary(items) {
-  const slots = items.filter((it) => it.row.kind === 'slot');
+  // 2026-12-28 WK-3: 완료 기록 슬롯(mp4_done)은 제작 편 칸 카운트에서 제외(완료 2/2 → 1/1)
+  const slots = items.filter((it) => it.row.kind === 'slot' && !isDoneRecordSlot(it));
   const total = slots.length;
   const done = slots.filter((it) => it.row.state === 'done').length;
   let signal = 'none';
@@ -548,6 +557,7 @@ function renderHeader() {
   let done = 0, missed = 0;
   for (const r of state.rpcRows) {
     if (r.kind !== 'slot') continue;
+    if (isDoneRecordSlot(toItem(r))) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 카운트에서 제외
     if (r.state === 'done') done += 1;
     if (r.state === 'missed' || r.state === 'failed') missed += 1;
   }
