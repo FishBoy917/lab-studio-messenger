@@ -65,12 +65,12 @@ check("백엔드 유지 — office.js · chat.js 파일 그대로 · get_office 
       (ROOT / "js/office.js").is_file() and (ROOT / "js/chat.js").is_file()
       and 'supabase.rpc("get_office")' in data_js)
 check("tabs.js tab-office 숨김 토글 그대로(재활성화 시 복원)", '$("tab-office").classList.toggle("hidden", state.tab !== "office");' in tabs)
-check("main.js tabs v21 · data v68 · traffic v4 · auth v4",
-      "import './tabs.js?v=21';" in main_js and "from './data.js?v=68';" in main_js
+check("main.js tabs v22 · data v69 · traffic v4 · auth v4",
+      "import './tabs.js?v=22';" in main_js and "from './data.js?v=69';" in main_js
       and "import './traffic.js?v=4';" in main_js and "import './auth.js?v=4';" in main_js)
-check("tabs.js traffic v4 import · auth.js tabs v21 · data v68",
+check("tabs.js traffic v4 import · auth.js tabs v22 · data v69",
       "import { renderTraffic } from './traffic.js?v=4';" in tabs
-      and "import { setTab } from './tabs.js?v=21';" in auth and "from './data.js?v=68';" in auth)
+      and "import { setTab } from './tabs.js?v=22';" in auth and "from './data.js?v=69';" in auth)
 
 # ================================================================ 2) ② 쿠팡 파트너스 — 수동 확인(정직 표시)
 check("traffic.js 쿠팡 카드 = '수동 확인'", '$("tr-coupang").textContent = "수동 확인";' in traffic)
