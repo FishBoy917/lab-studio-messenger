@@ -54,6 +54,13 @@ check("C-3 셀 hover title 원문 it.row.title", "title=\"' + esc(it.row.title) 
 check("C-3 드로어 제목 원문 it.row.title", "'<div class=\"wk-d-title\">' + esc(it.row.title) + '</div>'" in wk)
 check("C-3 SLOT_SHORT_CH 매핑", "const SLOT_SHORT_CH = { comma: '내수', commafinds: '직구', lighthouse: '등대', vector: '벡터', gakkeum: '한장', nyunkkambbak: '눈깜빡' };" in wk)
 check("C-3 isVideoRow longform-nyun-daily #week 숨김", "if (r.slot_key === 'longform-nyun-daily') return false;" in wk)
+check("WK-1 눈깜빡 오전·오후 제거 — '눈깜빡' 매핑",
+      "'blink-daily-0330': '눈깜빡'," in wk and "'blink-daily-1500': '눈깜빡'," in wk
+      and "눈깜빡 오전" not in wk and "눈깜빡 오후" not in wk)
+check("WK-2 isVideoRow emg-* 과정 슬롯 #week 숨김",
+      "if (String(r.slot_key || '').startsWith('emg-')) return false;" in wk)
+check("WK-2 isVideoRow [재제작]/[교체] 과정 슬롯 #week 숨김",
+      "if (/^\\[(재제작|교체)\\]/.test(String(r.title || ''))) return false;" in wk)
 
 # ---------------------------------------------------------------- 2) 짝 번호 산식 (파이썬 재현)
 # week.js buildPairNoMap() 와 같은 규칙: 같은 날 같은 채널 제작·긴급제작을 시각 순 #1…,
