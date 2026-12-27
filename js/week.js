@@ -47,6 +47,9 @@ function isVideoRow(r) {
   if (r.kind === 'rest' || r.category === '여유') return false;   // 여유 더미 슬롯은 화면에서 숨긴다(DB 행은 유지)
   if (r.layer === 'life' || r.kind === 'always') return false;
   if (r.slot_key === 'longform-nyun-daily') return false;   // 2026-12-27 C-3: #week 표시만 숨김 — 감시·기록(schedule_runs)은 그대로
+  // 2026-12-28 WK-2: #week 는 결과만 — 재제작·교체 등 '과정' 슬롯(emg-* · [재제작]/[교체])은 화면에서 숨긴다(DB·실행·기록은 유지)
+  if (String(r.slot_key || '').startsWith('emg-')) return false;
+  if (/^\[(재제작|교체)\]/.test(String(r.title || ''))) return false;
   return VIDEO_CATEGORIES.has(r.category);
 }
 
@@ -285,8 +288,9 @@ function withPairNo(title, n) {
 /* 2026-12-27 C-3: #week 슬롯 표시 이름 축약(대표님 "함축적인 단어" 지시) — 셀 칸 표시 전용, hover title·드로어는 원문 */
 const SLOT_SHORT_BY_KEY = {
   'shop-serial-0100': '쇼핑 직렬',
-  'blink-daily-0330': '눈깜빡 오전',
-  'blink-daily-1500': '눈깜빡 오후',
+  // 2026-12-28 WK-1: 시각(03:30·15:00)이 옆에 표시되므로 '오전·오후'는 뺀다 → 눈깜빡#1(S) / 눈깜빡#2(S)
+  'blink-daily-0330': '눈깜빡',
+  'blink-daily-1500': '눈깜빡',
   'news-backfill-1830': '뉴스 보충',
 };
 const SLOT_SHORT_CH = { comma: '내수', commafinds: '직구', lighthouse: '등대', vector: '벡터', gakkeum: '한장', nyunkkambbak: '눈깜빡' };
