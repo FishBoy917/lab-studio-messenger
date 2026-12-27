@@ -4,7 +4,7 @@
 DB·네트워크 없음. 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 점검: mw_moa_trigger 카드 규칙이 N3(4줄·142~200자)인가(옛 A안 ≤3줄·238~276자 부활 금지) ·
       _news_instruction(card_only 등대·벡터) 지시문에 N3 규칙 · 소스 중복 정의 1회 ·
-      mw_tasks.fetch_pending_task SQL 에 [MUSE_NEWS]·[MUSE_REVIEW]·[MOA_REVIEW] 3종 제외 ·
+      mw_tasks.fetch_pending_task SQL 에 [MUSE_NEWS]·[MUSE_REVIEW]·[MOA_REVIEW]·[CABINET_RESTOCK]·[MUSE_EVICT] 5종 제외 ·
       벡터 tts 계약 공백 제외 108~124자(20~25초 · +12% InJoonNeural 실측) · 벡터 완성 예시 2종 범위 안
 """
 import json
@@ -93,15 +93,18 @@ flat = re.sub(r"\s+", " ", sql)
 check("4 [MUSE_NEWS] 제외 조건 포함", "not like '%[MUSE_NEWS]%'" in sql)
 check("4 [MUSE_REVIEW]·[MOA_REVIEW] 제외 유지",
       "not like '%[MUSE_REVIEW]%'" in sql and "not like '%[MOA_REVIEW]%'" in sql)
-check("4 제외 3종 모두 description 조건",
-      flat.count("not like") == 3 and flat.count("coalesce(t.description, '') not like") == 3)
+check("4 [CABINET_RESTOCK]·[MUSE_EVICT] 제외 추가(2026-12-28 GAP-1)",
+      "not like '%[CABINET_RESTOCK]%'" in sql and "not like '%[MUSE_EVICT]%'" in sql)
+check("4 제외 5종 모두 description 조건",
+      flat.count("not like") == 5 and flat.count("coalesce(t.description, '') not like") == 5)
 check("4 pending·모아·마크·그록 조회 유지",
       "t.status = 'pending'" in flat and "t.assignee in ('모아', '마크', '그록')" in flat)
 m = re.search(r"where\s+t\.status\s*=\s*'pending'(.*?)order by", flat)
 w = m.group(1) if m else ""
 check("4 제외 조건 AND 결합(where~order by) · or 없음",
       "not like '%[MUSE_NEWS]%'" in w and "not like '%[MUSE_REVIEW]%'" in w
-      and "not like '%[MOA_REVIEW]%'" in w and " or " not in w.lower())
+      and "not like '%[MOA_REVIEW]%'" in w and "not like '%[CABINET_RESTOCK]%'" in w
+      and "not like '%[MUSE_EVICT]%'" in w and " or " not in w.lower())
 
 # 5) 2026-12-25 — 벡터 tts 길이 계약: 공백 제외 108~124자(20~25초 · ko-KR-InJoonNeural +12% 실측 5.4자/초)
 import mw_news_handoff as H  # noqa: E402
