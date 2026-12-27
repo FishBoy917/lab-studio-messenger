@@ -47,6 +47,7 @@ RESTOCKABLE_REJECT_CODES = (
     "DUP_IMG_HASH",
     "DUP_IMG_URL",
     "IMG_LT4",
+    "IMG_URL_EMPTY",   # 2026-12-28 CAB-1 v1.1: 이미지 URL 없음 — 뮤즈가 실물 이미지 4 URL 채워 재입고 가능
     "PRICE_MISMATCH",
     "SPEC_MISSING",
     "MULTI_OPTION_MIX",
@@ -386,21 +387,163 @@ _DETAIL_POINT_HINTS = ("접이식", "접기", "쌓을", "방수", "재사용", "
 
 
 def _split_detail_fragments(text: str) -> list[str]:
-    """한 문장을 스펙 조각으로 분리 — 괄호 밖의 쉼표(,)·가운데점(·)·슬래시(/)만 자른다."""
+    """한 문장을 스펙 조각으로 분리 — 괄호 밖의 쉼표(,)·가운데점(·)·공백 포함 슬래시(' / ')만 자른다.
+    2026-12-28 CAB-1 v1.1: 공백 없는 슬래시(ABS/PP · 충전/유선)와 숫자 사이 쉼표(1,200mm)는 값의 일부로 보존한다."""
     out, buf, depth = [], [], 0
-    for ch in str(text or ""):
+    s = str(text or "")
+    for i, ch in enumerate(s):
         if ch in "([（":
             depth += 1
             buf.append(ch)
         elif ch in ")]）":
             depth = max(0, depth - 1)
             buf.append(ch)
-        elif depth == 0 and ch in ",·/":
+        elif depth == 0 and ch == "·":
+            out.append("".join(buf))
+            buf = []
+        elif depth == 0 and ch == ",":
+            if 0 < i < len(s) - 1 and s[i - 1].isdigit() and s[i + 1].isdigit():
+                buf.append(ch)   # 1,200mm 같은 치수 표기 — 쉼표를 값의 일부로 보존
+            else:
+                out.append("".join(buf))
+                buf = []
+        elif depth == 0 and ch == "/" and ((i > 0 and s[i - 1].isspace()) or (i + 1 < len(s) and s[i + 1].isspace())):
             out.append("".join(buf))
             buf = []
         else:
             buf.append(ch)
     out.append("".join(buf))
+    return out
+
+
+# ---------------------------------------------------------------- 2026-12-28 CAB-1 v1.1 — '상세 정보' 구조화 파싱
+#  · 항목 구분자는 괄호 깊이 0의 공백 포함 슬래시(' / ')와 쉼표(,)만 인정하고, 공백 없는 슬래시(ABS/PP·충전/유선)와
+#    숫자 사이 쉼표(1,200mm)는 값의 일부로 보존한다(뮤즈 TASK-309 필수 1).
+#  · '스펙:' 라벨이 있을 때만 구조화 모드 — '스펙:·장점:·주의:' 라벨 구간 본문만 섹션으로 넣고 나머지 라벨은 버린다.
+#  · '스펙:' 라벨이 있는데 구조화 결과가 0개면 폴백하지 않고 WARN 1줄 + 빈 스펙(제작회의 blocked 로 드러남 — 뮤즈 권장 2).
+def _detail_warn(message: str) -> None:
+    try:
+        from mw_core import log as _core_log
+        _core_log("WARN", message)
+    except Exception:  # noqa: BLE001 — 로그 모듈을 못 읽어도 파싱은 계속한다
+        print(f"WARN: {message}")
+
+
+def _detail_slash_segments(text: str) -> list[str]:
+    """한 줄 '상세 정보'를 괄호 밖의 공백 포함 슬래시(' / ')로만 자른다 — 공백 없는 슬래시는 값의 일부(2026-12-28 CAB-1 v1.1)."""
+    out, buf, depth = [], [], 0
+    s = str(text or "")
+    for i, ch in enumerate(s):
+        if ch in "([（":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]）":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif depth == 0 and ch == "/" and ((i > 0 and s[i - 1].isspace()) or (i + 1 < len(s) and s[i + 1].isspace())):
+            out.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    out.append("".join(buf))
+    return out
+
+
+_DETAIL_SECTION_LABEL_RE = re.compile(
+    r"^(스펙|상세\s*스펙|핵심\s*스펙|스펙\s*정보|장점|소구점|핵심\s*포인트|특징|주의사항|주의|단점|유의)\s*[:：]\s*(.+)$")
+_DETAIL_SPEC_LABEL_RE = re.compile(r"^(스펙|상세\s*스펙|핵심\s*스펙|스펙\s*정보)\s*[:：]\s*(.+)$")
+_DETAIL_NOISE_RE = re.compile(
+    r"^\s*\[?\s*(?:입고검증|제휴용?(?:\s*[:：(]|\s)|알리\s*SiteStripe|선택\s*옵션|실판매가|일반\s*표시가|"
+    r"고시\s*원산지|원산지\s*[:：])")
+_DETAIL_NEXT_LABEL_RE = re.compile(
+    r"(?:\s|^)(?:고시\s*원산지|원산지\s*[:：]|선택\s*옵션|실판매가|일반\s*표시가|제휴|입고검증)")
+_DETAIL_URL_RE = re.compile(r"https?://")
+_DETAIL_PRICE_RE = re.compile(
+    r"(?:[0-9][0-9,]*\s*원(?:\s|$|[.,)])|₩|[$＄]\s*[0-9]|(?:할인|수수료|적립|포인트|쿠폰)[^,:]{0,14}[0-9]+\s*%)")
+
+
+def _detail_sentence_noise(sentence: str) -> bool:
+    """'스펙'이 아닌 메타 문장 — 선택 옵션·실판매가·일반 표시가·고시 원산지·제휴 수수료·입고검증·이미지 대기 안내(2026-12-28)."""
+    t = str(sentence or "").strip()
+    if not t:
+        return True
+    if "입고검증" in t or "SiteStripe" in t:
+        return True
+    if "제휴" in t and "수수료" in t:
+        return True
+    if "자동 추출" in t or ("이미지" in t and "800px" in t) or ("갤러리" in t and "눈 확인" in t):
+        return True
+    return bool(_DETAIL_NOISE_RE.match(t))
+
+
+def _detail_fragment_noise(fragment: str) -> bool:
+    """스펙·장점·주의가 아닌 잡음 조각 — 가격(원·₩)·URL·할인/수수료 %·제휴/입고검증 문구(2026-12-28).
+    재질 함량 %(예 폴리에스터 92%)는 할인·수수료 문맥이 아니면 보존한다."""
+    t = str(fragment or "").strip()
+    if not t:
+        return True
+    if _detail_sentence_noise(t):
+        return True
+    if _DETAIL_URL_RE.search(t) or _DETAIL_PRICE_RE.search(t):
+        return True
+    return False
+
+
+def _detail_has_spec_label(text) -> bool:
+    """'상세 정보' 원문에 '스펙:' 라벨이 있었는지 — 제작회의 blocked 사유에서 기재 부족과 파싱 오탐을 가르는 표시(2026-12-28)."""
+    for line in str(text or "").split("\n"):
+        line = re.split(r"\s*\[?\s*입고검증", line, 1)[0].strip()
+        if not line:
+            continue
+        for seg in _detail_slash_segments(line):
+            for piece in re.split(r"(?<=[.!?])\s+", seg):
+                if _DETAIL_SPEC_LABEL_RE.match(piece.strip()):
+                    return True
+    return False
+
+
+def _parse_labeled_detail_line(line: str, placeholder_exact: set) -> dict | None:
+    """'스펙:' 라벨이 있는 한 줄 '상세 정보'에서 '스펙:·장점:·주의:' 라벨 구간만 구조화 파싱한다.
+    '스펙:' 라벨이 없으면 None(기존 문장 분리 경로로). (2026-12-28 CAB-1 v1.1)"""
+    pieces = []
+    for seg in _detail_slash_segments(line):
+        for piece in re.split(r"(?<=[.!?])\s+", seg):
+            piece = piece.strip()
+            if piece:
+                pieces.append(piece)
+    if not any(_DETAIL_SPEC_LABEL_RE.match(p) for p in pieces):
+        return None
+    out = {"specs": [], "selling_points": [], "cautions": []}
+    seen = set()
+
+    def _add(target, fragment):
+        fragment = fragment.strip().strip(".。").strip()
+        if not fragment or fragment.lower() in placeholder_exact:
+            return
+        if _detail_fragment_noise(fragment):
+            return
+        key = re.sub(r"\s+", " ", fragment).lower()
+        if key in seen:      # 중복·공백 조각은 스펙 개수에 세지 않는다(뮤즈 권장 1)
+            return
+        seen.add(key)
+        out[target].append(fragment)
+
+    for piece in pieces:
+        m = _DETAIL_SECTION_LABEL_RE.match(piece)
+        if not m:
+            continue
+        label, body = m.group(1), m.group(2)
+        body = _DETAIL_NEXT_LABEL_RE.split(body, 1)[0]   # 라벨 구간은 다음 라벨에서 끝난다(뮤즈 필수 1)
+        if label.startswith(("주의", "단점", "유의")):
+            target = "cautions"
+        elif label.startswith(("장점", "소구점", "특징")) or label == "핵심 포인트":
+            target = "selling_points"
+        else:
+            target = "specs"
+        for fragment in _split_detail_fragments(body):
+            _add(target, fragment)
+    if not out["specs"]:
+        _detail_warn("상세 정보 '스펙:' 라벨 구조화 파싱 결과 0개 — 폴백 없이 빈 스펙(제작회의 blocked 예정) · 원문: " + line[:100])
     return out
 
 
@@ -453,29 +596,43 @@ def parse_detail(text) -> dict:
         # (v2 · 필수 보완 1) 이 분기에 들어온 줄은 결과와 무관하게 여기서 끝낸다 —
         # 플레이스홀더·제휴 문장만 있는 줄이 아래 일반 처리로 떨어져 specs로 되살아나지 않게.
         if not current_section and not is_bullet:
-            for sentence in re.split(r"(?<=[.!?])\s+", line):
-                sentence = sentence.strip()
-                if not sentence:
-                    continue
-                target = None
-                sm = re.match(r"^(주의사항|주의|단점|유의)\s*[:：]\s*(.+)$", sentence)
-                lm = re.match(r"^(장점|소구점|특징|핵심 포인트)\s*[:：]\s*(.+)$", sentence)
-                if sm:
-                    target, sentence = "cautions", sm.group(2)
-                elif lm:
-                    target, sentence = "selling_points", lm.group(2)
-                if "제휴" in sentence and "수수료" in sentence:
-                    continue  # 알리익스프레스 제휴 수수료 안내 — 상품 스펙이 아니다
-                for fragment in _split_detail_fragments(sentence):
-                    fragment = fragment.strip().strip(".").strip()
-                    if not fragment or fragment.lower() in placeholder_exact:
+            # 2026-12-28 CAB-1 v1.1: '[입고검증 …]' 꼬리표와 그 뒤는 스펙이 아니다(한 줄·다줄 공통)
+            line = re.split(r"\s*\[?\s*입고검증", line, 1)[0].strip()
+            if not line:
+                continue
+            # 2026-12-28 CAB-1 v1.1: '스펙:' 라벨이 있는 한 줄 '상세 정보'(선택 옵션 / 실판매가 / 스펙: … /
+            #   고시 원산지 / 제휴 / [입고검증 …])는 '스펙:·장점:·주의:' 라벨 구간만 구조화 파싱한다.
+            labeled = _parse_labeled_detail_line(line, placeholder_exact)
+            if labeled is not None:
+                for _key in ("specs", "selling_points", "cautions"):
+                    sections[_key].extend(labeled[_key])
+                continue
+            for seg in _detail_slash_segments(line):   # 2026-12-28 CAB-1 v1.1: 한 줄 슬래시 필드를 먼저 구간으로 나눈다
+                for sentence in re.split(r"(?<=[.!?])\s+", seg):
+                    sentence = sentence.strip()
+                    if not sentence:
                         continue
-                    if target == "cautions":
-                        sections["cautions"].append(fragment)
-                    elif target == "selling_points" or any(h in fragment for h in _DETAIL_POINT_HINTS):
-                        sections["selling_points"].append(fragment)
-                    else:
-                        sections["specs"].append(fragment)
+                    target = None
+                    sm = re.match(r"^(주의사항|주의|단점|유의)\s*[:：]\s*(.+)$", sentence)
+                    lm = re.match(r"^(장점|소구점|특징|핵심 포인트)\s*[:：]\s*(.+)$", sentence)
+                    if sm:
+                        target, sentence = "cautions", sm.group(2)
+                    elif lm:
+                        target, sentence = "selling_points", lm.group(2)
+                    elif _detail_sentence_noise(sentence):
+                        continue  # 2026-12-28: 선택 옵션·실판매가·고시 원산지·제휴 수수료 안내 구간은 버린다
+                    for fragment in _split_detail_fragments(sentence):
+                        fragment = fragment.strip().strip(".").strip()
+                        if not fragment or fragment.lower() in placeholder_exact:
+                            continue
+                        if _detail_fragment_noise(fragment):
+                            continue  # 2026-12-28: 제휴·입고검증 잡음은 조각 단위로만 버린다(한 문장 전체를 버리지 않는다)
+                        if target == "cautions":
+                            sections["cautions"].append(fragment)
+                        elif target == "selling_points" or any(h in fragment for h in _DETAIL_POINT_HINTS):
+                            sections["selling_points"].append(fragment)
+                        else:
+                            sections["specs"].append(fragment)
             continue
 
         # Handle bullet points or regular lines
@@ -541,6 +698,7 @@ def row_to_job_fields(row, image_paths) -> dict:
         "origin": shipping["origin"],
         "product_info": {
             "specs": detail["specs"],
+            "spec_label": _detail_has_spec_label(row.get("detail_raw")),   # 2026-12-28 CAB-1 v1.1 — 제작회의 blocked 사유에서 parse_empty(파싱 오탐) 구분용
             "selling_points": detail["selling_points"],
             "cautions": detail["cautions"],
             **shipping,
