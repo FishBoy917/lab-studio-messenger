@@ -298,6 +298,13 @@ def cabinet_checkout(channel: str, today: str | None = None, exclude_page_ids=No
     return checkout(channel, today=today, exclude_page_ids=exclude_page_ids)
 
 
+# 2026-12-28 WQ-1: mw_shop_queue 가 슬롯 생성 전에 실제 출고(체크아웃)해 detail 에 담아 둔 상품 필드 —
+#   _run_planned_production 은 이 표시가 있으면 다시 출고하지 않고 그 상품으로 제작회의로 간다.
+_CABINET_PRE_KEYS = ("topic", "memo", "link", "price", "cost", "hook", "valid_until", "cabinet_page_id",
+                     "shorts_type", "commerce_mode", "shipping_fee", "delivery_days", "origin",
+                     "product_info", "pre_images", "images", "image_kind", "sourcing_evidence", "margin_rate")
+
+
 def _channel(channel_key: str) -> dict:
     return get_channel(channel_key or "")
 
@@ -2827,13 +2834,23 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
     blocked: list = []
     transient: list = []      # ② 자동복구: 일시(transient) 실패 — task pending 유지, 러너가 재시도 예약
     tried: dict = {}          # channel_key → 이번 실행에서 이미 시도한 task id
+    retry_slots: list = []    # 2026-12-28 WQ-2: 편집 문제 → 같은 상품 재제작 슬롯으로 이관된 슬롯 키
     checked_out: set[str] = set()   # 2026-12-22: 같은 실행 안 캐비넷 재출고 금지
     for channel_key, count in targets:
         conf = _channel(channel_key)
         for _ in range(max(1, int(count or 1))):
             if conf["key"] in SHOPPING_CHANNELS and cabinet_mode():
-                cab = cabinet_checkout(conf["key"], today=str(run_date)[:10] or None,
-                                       exclude_page_ids=sorted(checked_out))
+                _d0 = slot.get("detail") or {}
+                _pre_ok = (bool(_d0.get("cabinet_precheckout")) and str(_d0.get("assign_source") or "") == "cabinet"
+                           and str(_d0.get("cabinet_page_id") or "").strip() != ""
+                           and str(_d0.get("channel") or conf["key"]) == conf["key"])
+                if _pre_ok:
+                    # 2026-12-28 WQ-1: 슬롯 생성 전에 mw_shop_queue 가 실제 출고한 상품 — 재출고하지 않는다
+                    cab = {"ok": True, "fields": {_k: _d0.get(_k) for _k in _CABINET_PRE_KEYS
+                                                  if _d0.get(_k) not in (None, "", [])}}
+                else:
+                    cab = cabinet_checkout(conf["key"], today=str(run_date)[:10] or None,
+                                           exclude_page_ids=sorted(checked_out))
                 if not cab.get("ok"):
                     reason = cab.get("reason") or "cabinet_empty"
                     item = {"channel": conf["key"], "channel_name": conf["name"],
@@ -2876,7 +2893,9 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 log("INFO", f"A1 계획 제작 {slot_key} · {conf['name']} · {topic[:50]} (task #{task_id[:8]})")
                 result = produce_video(db, job)          # 예외는 러너가 retry/failed 로 처리한다
             if result.get("cabinet_edit_retry"):
-                _reserve_cabinet_edit_retry(db, job, slot_key)
+                _retry_res = _reserve_cabinet_edit_retry(db, job, slot_key) or {}
+                if str(_retry_res.get("slot_key") or ""):
+                    retry_slots.append(str(_retry_res.get("slot_key")))
                 continue
             if result.get("ok"):
                 if task_id:
@@ -2951,6 +2970,12 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                              "topic": b.get("topic") or "", "slot_key": slot_key,
                              "failure_class": "deterministic", "fail_cause": "meeting_blocked",
                              "skipped": blocked + skipped}}
+    if not produced and not skipped and not blocked and not transient and retry_slots:
+        # 2026-12-28 WQ-2: 편집 문제로 같은 상품 재제작 슬롯으로 넘어간 실행 — '소재 없음'으로 잘못 적어 슬롯을 멈추지 않는다
+        return {"status": "skipped",
+                "note": "재제작 슬롯으로 이관 — 같은 상품 재제작 예약 (" + ", ".join(retry_slots) + ")",
+                "link": "", "evidence": {"cabinet_edit_retry": True, "retry_slots": retry_slots,
+                                         "slot_key": slot_key, "produced": 0}}
     excluded_only = bool(skipped) and all(str(x.get("channel") or "") in AUTO_SOURCE_EXCLUDED for x in skipped)
     if excluded_only and not produced and not transient and not blocked:
         return {"status": "done", "note": "자동 수집 제외 채널 — 정상 건너뜀", "link": "",
@@ -3122,10 +3147,11 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         except Exception as error:  # noqa: BLE001 — 가드 실패 시 기존대로 제작
             log("WARN", f"일일 목표 가드 실패 {slot_key}: {type(error).__name__}: {str(error)[:120]}")
     if detail.get("emergency"):
+        _src = {}
         try:  # 2026-12-19 대표님 지시: memo·link·pre_images 가 비면 제작회의 전에 모아가 자동 1차 소싱(캐비넷 먼저)
             from mw_emergency_source import ensure_sourced, needs_source
             if needs_source(detail):
-                _src = ensure_sourced(db, {**slot, "slot_key": slot_key, "detail": detail}, str(run_date or ""))
+                _src = ensure_sourced(db, {**slot, "slot_key": slot_key, "detail": detail}, str(run_date or "")) or {}
                 if _src.get("ok"):
                     detail = dict(detail)
                     detail["memo"] = _src.get("memo") or detail.get("memo") or ""
@@ -3135,6 +3161,12 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     slot = {**slot, "detail": detail}
         except Exception as error:  # noqa: BLE001 - 소싱 실패해도 기존 흐름(제작회의)으로 간다
             log("WARN", f"긴급 편성 자동 1차 소싱 건너뜀 {slot_key}: {str(error)[:160]}")
+        if str(_src.get("reason") or "") == "cabinet_empty":
+            # 2026-12-28 WQ-3 (출고 0건 스킵): 캐비넷 출고 유효 상품 0건 — 제작회의에 진입하지 않고 즉시 건너뛴다
+            log("INFO", f"긴급 편성 출고 유효 상품 0건 — 제작회의 미진입·건너뜀 {slot_key}")
+            return {"status": "skipped", "note": "캐비넷 출고 유효 상품 0건 — 제작회의 미진입·건너뜀", "link": "",
+                    "evidence": {"cabinet_empty": True, "meeting_skipped": True, "slot_key": slot_key,
+                                 "channel": str(detail.get("channel") or ""), "reason": "cabinet_empty"}}
     if not detail.get("emergency"):
         # 2026-12-19: 계획 슬롯(01:00 night-shop-0100 · 03:00 night-nonshop-0300 및 공실 이관 슬롯)
         try:
