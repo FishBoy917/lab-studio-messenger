@@ -974,6 +974,25 @@ def _news_duplicate(topic_state: dict, title: str, channel: str) -> dict | None:
     return None
 
 
+def _news_queued_duplicate(topic_state: dict, topic: str, channel: str) -> dict | None:
+    """인계 직전 중복 검사 — 최근 7일 안에 이미 'queued'(뮤즈 인계)로 기록된 같은 사건이면 그 항목, 아니면 None.
+
+    2026-12-28 GAP-3: 입수 단계 _news_duplicate 는 RSS 원제목으로만 비교하고, 인계 직전에는
+    제목 완전 일치(title =)만 봤다. 그래서 모델이 요약한 주제('기초연금 하위 30% …' ↔
+    '기초연금 소득 하위 30% …')가 같은 사건인데도 다시 인계됐다(TASK-328·329).
+    인계 직전에도 _news_topic_similar 로 최근 7일 queued 주제와 대조한다.
+    """
+    for t in topic_state.get("topics") or []:
+        if str(t.get("status") or "") != "queued":
+            continue
+        ch = str(t.get("channel") or "")
+        if ch and ch not in (channel, "common") and "gakkeum" not in (channel, ch):
+            continue
+        if _news_topic_similar(topic, str(t.get("title") or "")):
+            return t
+    return None
+
+
 def _news_record_topic(topic_state: dict, title: str, channel: str, status: str, run_date: str) -> None:
     """주제 기록 — 같은 주제가 이미 있으면 strikes 증가, 2회 연속 blocked 면 discarded + blacklist 등록."""
     title = str(title or "").strip()[:200]
@@ -1725,8 +1744,12 @@ def handle_news(ctx: dict) -> dict:
             dup = db.q(
                 "select 1 from public.tasks where assignee='모아' and status in ('pending','in_progress') "
                 "and description like '%[MUSE_NEWS]%' and title = " + lit(title) + " limit 1")
+            # 2026-12-28 GAP-3: 제목 완전 일치만 보던 인계 직전 검사에 최근 7일 queued 주제 유사 대조 추가
+            dup_similar = _news_queued_duplicate(topic_state, selected["topic"], selected["channel"])
             if isinstance(dup, list) and dup:
                 used_fallback = "handoff_dup"   # 같은 채널·주제 인계가 이미 대기 중
+            elif dup_similar is not None:
+                used_fallback = "handoff_dup_similar"   # 최근 7일 queued 주제와 같은 사건(제목 완전 일치 외)
             else:
                 handoff = {
                     "slot_key": str(ctx.get("slot_key") or ""),
