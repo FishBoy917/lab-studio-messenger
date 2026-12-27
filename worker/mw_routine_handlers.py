@@ -1210,16 +1210,53 @@ def _news_last_run() -> datetime | None:
     return dt.astimezone(KST)
 
 
+def _news_published_dt(it: dict):
+    """후보의 published 를 KST datetime 으로 — 빈 값·파싱 실패는 None(정렬 맨 뒤)."""
+    pub = it.get("published")
+    dt = None
+    if isinstance(pub, datetime):
+        dt = pub
+    elif pub:
+        try:
+            dt = datetime.fromisoformat(str(pub).strip().replace("Z", "+00:00"))
+        except ValueError:
+            dt = None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=KST)
+    return dt.astimezone(KST)
+
+
 def _pick_news_balanced(candidates) -> list:
-    """채널별 균형 선별 — 등대지기 최대 5건 + 벡터 최대 5건(총 최대 10건).
-    2026-12-22: NEWS_QUERIES 순서 때문에 등대지기가 앞자리를 독식해 벡터가 0건 되던 문제 해결."""
-    picked, counts = [], {}
+    """채널별 균형 선별 — 채널 라운드로빈 + 채널별 published 최신순(채널당 최대 NEWS_MAX_PER_CHANNEL건).
+    2026-12-27 B-2: 채널 묶음 → published 내림차순(빈 값·파싱 실패는 맨 뒤 · 동률은 원래 입력 순서) →
+    lighthouse → vector → gakkeum 고정 순서로 한 건씩 번갈아 각 채널 상한까지.
+    반환 순서가 라운드로빈 → items[:NEWS_ARTICLE_FETCH_MAX] 원문 요약이 채널에 고르게 간다."""
+    groups = {}
     for it in candidates:
         ch = NEWS_GROUP_CHANNEL.get(it.get("group") or "", "")
-        if not ch or counts.get(ch, 0) >= NEWS_MAX_PER_CHANNEL:
+        if not ch:
             continue
-        picked.append(it)
-        counts[ch] = counts.get(ch, 0) + 1
+        groups.setdefault(ch, []).append((_news_published_dt(it), it))
+    queues = {}
+    for ch, rows in groups.items():
+        # 최신순 — published 없음(None)은 맨 뒤, 동률은 원래 입력 순서(안정 정렬) 유지 · 미래 시각도 최신순 앞
+        rows.sort(key=lambda r: (r[0] is not None, r[0] or datetime.min.replace(tzinfo=KST)), reverse=True)
+        queues[ch] = [r[1] for r in rows[:NEWS_MAX_PER_CHANNEL]]
+    order = ["lighthouse", "vector", "gakkeum"] + [c for c in groups if c not in ("lighthouse", "vector", "gakkeum")]
+    picked = []
+    depth = 0
+    while True:
+        added = False
+        for ch in order:
+            q = queues.get(ch) or []
+            if depth < len(q):
+                picked.append(q[depth])
+                added = True
+        if not added:
+            break
+        depth += 1
     return picked
 
 
