@@ -246,7 +246,7 @@ button { font: inherit; color: inherit; }
 .partner-card .thumb { object-fit: cover; }
 .partner-card .body { gap: 6px; padding: 12px 14px 14px; }
 .partner-card .title { font-size: 15.5px; -webkit-line-clamp: 2; }
-.partner-card .sub { font-size: 12px; -webkit-line-clamp: 4; min-height: 0; }
+.partner-card .sub { font-size: 12px; -webkit-line-clamp: 5; min-height: 0; }
 .partner-card .badges .badge.ad { background: #d9480f; }
 .partner-card .price { font-size: 17px; }
 .partner-card .cta { font-size: 12.5px; font-weight: 800; color: var(--accent); margin-top: 2px; }
