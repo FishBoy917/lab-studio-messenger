@@ -99,6 +99,24 @@ def _restock(channel, rejected=None, deferred=None, source="", today=None, now=N
 
 mw_restock.request_restock = _restock
 
+# 2026-12-28 WQ-1: 슬롯 생성 전 실제 출고(체크아웃) 스텁 — 기본은 출고 성공, CHECKOUT_FAIL[채널] 로 실패 시나리오
+CHECKOUT = []
+CHECKOUT_FAIL = {}
+
+
+def _checkout(channel, today=None, tool=None, fetch=None, exclude_page_ids=None, max_tries=6):
+    CHECKOUT.append({"channel": channel, "today": today})
+    why = CHECKOUT_FAIL.get(channel)
+    if why:
+        return {"ok": False, "reason": why,
+                "failure_class": "permanent" if why == "cabinet_empty" else "transient"}
+    return {"ok": True, "fields": {"channel": channel, "topic": "테스트 상품 " + channel,
+                                   "memo": "메모", "link": "https://shop.example/" + channel,
+                                   "cabinet_page_id": "pid-" + channel}}
+
+
+mw_cabinet.checkout = _checkout
+
 T0 = datetime(2026, 12, 27, 1, 0, tzinfo=KST)
 DAY = "2026-12-27"
 
@@ -487,6 +505,130 @@ check("04:59 blink pending -> yield", Q.tick(db, datetime(2026, 12, 27, 4, 59, t
 made = Q.tick(db, datetime(2026, 12, 27, 5, 0, tzinfo=KST))
 check("05:00 -> cutoff finish (timeout)", made == 0 and db.state.get("active") is False
       and db.state.get("stop_reason") == "cutoff" and "'partial'" in db.runs_updates[-1], str(db.state)[:200])
+
+# ================================================================ 16) 2026-12-28 WQ-1~3 — 출고 유효 상품 0건이면 슬롯 생성·제작회의 진입 스킵
+from unittest.mock import patch  # noqa: E402
+
+# 16-A) arm — 두 채널 모두 출고(체크아웃) 유효 상품 0건 → 슬롯 0 · 대기 · checkout_empty_until 기록
+_set(SNEED, STOCK)
+RESTOCK.clear()
+CHECKOUT.clear()
+CHECKOUT_FAIL.clear()
+CHECKOUT_FAIL.update({"comma": "cabinet_empty", "commafinds": "price_changed"})
+try:
+    dbA = FakeDB()
+    resA = Q.arm(dbA, T0)
+    check("WQ-1 arm 출고 0건 — 슬롯 미생성", len(dbA.plan_inserts) == 0, str(len(dbA.plan_inserts)))
+    check("WQ-1 arm 출고 0건 — note 문구", resA["status"] == "done" and "출고 유효 상품 0건" in resA["note"]
+          and resA["evidence"].get("queue") == "waiting_stock", str(resA)[:200])
+    check("WQ-1 arm 출고 0건 — checkout_empty_until 2채널 기록",
+          set((dbA.state.get("checkout_empty_until") or {}).keys()) == {"comma", "commafinds"}
+          and dbA.state.get("wait_until") == "2026-12-27T01:20:00+09:00", str(dbA.state)[:300])
+    check("WQ-1 arm 출고 0건 — 체크아웃 2회 시도(두 채널)", [c["channel"] for c in CHECKOUT] == ["comma", "commafinds"], str(CHECKOUT))
+finally:
+    CHECKOUT_FAIL.clear()
+
+# 16-B) tick — 한 채널만 출고 0건이면 그 채널은 쿨다운, 다른 채널로 슬롯 생성 (그 상품 필드 담아서)
+_set(SNEED, STOCK)
+CHECKOUT.clear()
+CHECKOUT_FAIL["commafinds"] = "cabinet_empty"
+_S16 = {"date": DAY, "active": True, "seq": 1, "last_channel": "comma", "wait_until": "",
+        "cutoff_min": 300, "attempts": {"comma": 1}}
+_SP16 = [{"slot_key": "shopq-20261227-01", "seq": 1, "channel": "comma", "run_status": "done", "note": "", "evidence": {}}]
+try:
+    dbB = FakeDB(state=copy.deepcopy(_S16), spawned=copy.deepcopy(_SP16))
+    made = Q.tick(dbB, datetime(2026, 12, 27, 1, 5, tzinfo=KST))
+    ins = dbB.plan_inserts[-1] if dbB.plan_inserts else ""
+    check("WQ-1 tick 한 채널 0건 — 다른 채널로 다음 편 생성", made == 1 and dbB.spawned[-1]["slot_key"] == "shopq-20261227-02"
+          and dbB.spawned[-1]["channel"] == "comma", str(dbB.spawned[-1:]))
+    check("WQ-1 tick 한 채널 0건 — 쿨다운 기록", "commafinds" in (dbB.state.get("checkout_empty_until") or {}),
+          str(dbB.state.get("checkout_empty_until")))
+    check("WQ-1 tick — 출고 상품 필드를 detail 에 담음(precheckout)", '"cabinet_precheckout": true' in ins
+          and '"assign_source": "cabinet"' in ins and '"cabinet_page_id": "pid-comma"' in ins, ins[:400])
+finally:
+    CHECKOUT_FAIL.clear()
+
+# 16-C) tick — 모든 채널 출고 0건 → 슬롯 0 · wait_until · 다음 tick 은 간격 대기(체크아웃 재시도 0)
+_set(SNEED, STOCK)
+CHECKOUT.clear()
+CHECKOUT_FAIL.update({"comma": "cabinet_empty", "commafinds": "cabinet_empty"})
+try:
+    dbC = FakeDB(state=copy.deepcopy(_S16), spawned=copy.deepcopy(_SP16))
+    made = Q.tick(dbC, datetime(2026, 12, 27, 1, 5, tzinfo=KST))
+    check("WQ-1 tick 출고 0건 — 슬롯 미생성 · wait_until", made == 0 and len(dbC.plan_inserts) == 0
+          and dbC.state.get("wait_until") == "2026-12-27T01:25:00+09:00", str(dbC.state)[:200])
+    n_ck = len(CHECKOUT)
+    made2 = Q.tick(dbC, datetime(2026, 12, 27, 1, 10, tzinfo=KST))
+    check("WQ-1 tick 출고 0건 — 쿨다운 중 체크아웃 재시도 0", made2 == 0 and len(CHECKOUT) == n_ck)
+    CHECKOUT_FAIL.clear()
+    made3 = Q.tick(dbC, datetime(2026, 12, 27, 1, 26, tzinfo=KST))
+    check("WQ-1 tick 쿨다운 뒤 출고 성공 → 슬롯 생성", made3 == 1 and len(dbC.plan_inserts) == 1, str(dbC.spawned[-1:]))
+finally:
+    CHECKOUT_FAIL.clear()
+
+# 16-D) _stock_usable — 출고 0건 쿨다운 동안 그 채널 재고 0
+_now16 = datetime(2026, 12, 27, 1, 5, tzinfo=KST)
+_st16 = {"checkout_empty_until": {"comma": "2026-12-27T01:25:00+09:00"}}
+_usable16 = Q._stock_usable(DAY, _st16, _now16)
+check("WQ-1 _stock_usable 쿨다운 채널 0", _usable16.get("comma") == 0 and _usable16.get("commafinds") == STOCK["commafinds"],
+      str(_usable16))
+check("WQ-1 _stock_usable 쿨다운 끝나면 원복", Q._stock_usable(DAY, _st16, datetime(2026, 12, 27, 1, 26, tzinfo=KST)).get("comma") == STOCK["comma"])
+
+# 16-E) producer — precheckout detail 이면 재출고 없이 그 상품으로 제작회의 진행
+_pre_slot = {"title": "[쇼핑직렬] 쉼표의자리", "start_min": 60,
+             "detail": {"channel": "comma", "handler": "produce", "cabinet_precheckout": True, "assign_source": "cabinet",
+                        "cabinet_page_id": "pid-comma", "topic": "테스트 상품 comma", "memo": "메모",
+                        "link": "https://shop.example/comma",
+                        "targets": [{"channel": "comma", "count": 1}]}}
+_seen16 = {}
+
+
+def _fake_prod16(db, job):
+    _seen16.update(job)
+    return {"ok": True, "review_id": "rid-pre", "title": job.get("topic") or "t", "duration": 1.0,
+            "video_url": "u"}
+
+
+os.environ["CABINET_MODE"] = "1"
+try:
+    def _boom_checkout(*a, **k):
+        raise AssertionError("precheckout 인데 cabinet_checkout 재호출!")
+
+    with patch.object(P, "cabinet_checkout", side_effect=_boom_checkout), \
+         patch.object(P, "produce_video", side_effect=_fake_prod16):
+        rE = P._run_planned_production(FakeDB(), _pre_slot, "shopq-20261227-01", DAY, [("comma", 1)])
+    check("WQ-1 producer precheckout — 재출고 없이 제작", _seen16.get("cabinet_page_id") == "pid-comma"
+          and _seen16.get("topic") == "테스트 상품 comma" and rE.get("status") == "done",
+          str({k: _seen16.get(k) for k in ("cabinet_page_id", "topic")}) + " / " + str(rE)[:120])
+
+    # 16-F) producer — 편집 문제 → 재제작 슬롯 이관 기록(소재 없음·no_material 아님)
+    with patch.object(P, "produce_video", return_value={"ok": False, "cabinet_edit_retry": True,
+                                                        "reason": "meeting_blocked"}), \
+         patch.object(P, "_reserve_cabinet_edit_retry", return_value={"mode": "new_slot", "slot_key": "emg-20261227-0106"}):
+        rF = P._run_planned_production(FakeDB(), _pre_slot, "shopq-20261227-01", DAY, [("comma", 1)])
+    check("WQ-2 edit_retry — 재제작 이관 note · no_material 아님", rF.get("status") == "skipped"
+          and "재제작 슬롯으로 이관" in (rF.get("note") or "") and "emg-20261227-0106" in (rF.get("note") or "")
+          and not (rF.get("evidence") or {}).get("no_material")
+          and (rF.get("evidence") or {}).get("cabinet_edit_retry") is True, str(rF)[:300])
+
+    # 16-G) emergency — 캐비넷 출고 유효 상품 0건(cabinet_empty) → 제작회의 진입 없이 즉시 skipped
+    _emg_slot = {"title": "[교체] 쉼표의자리", "start_min": 600,
+                 "detail": {"emergency": True, "channel": "comma", "topic": "", "memo": "", "link": "", "date": DAY}}
+
+
+    def _no_produce(*a, **k):
+        raise AssertionError("cabinet_empty 인데 produce_video(제작회의) 진입!")
+
+    with patch("mw_emergency_source.ensure_sourced", return_value={"ok": False, "reason": "cabinet_empty",
+                                                                  "failure_class": "permanent"}), \
+         patch.object(P, "produce_video", side_effect=_no_produce):
+        rG = P.run_production(FakeDB(), _emg_slot, "emg-20261227-0600", DAY)
+    check("WQ-3 emergency cabinet_empty — 제작회의 미진입 스킵", rG.get("status") == "skipped"
+          and "제작회의 미진입" in (rG.get("note") or "")
+          and (rG.get("evidence") or {}).get("meeting_skipped") is True
+          and (rG.get("evidence") or {}).get("cabinet_empty") is True, str(rG)[:300])
+finally:
+    os.environ.pop("CABINET_MODE", None)
 
 if fails:
     print("FAIL")
