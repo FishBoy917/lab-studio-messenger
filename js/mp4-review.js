@@ -712,7 +712,7 @@ function cardHtml(r) {
   const cab = (r.meta && r.meta.cabinet) || {};
   const isCab = !!(cab.page_id) || r.channel === 'comma' || r.channel === 'commafinds';
   const video = r.video_url
-    ? '<video class="mp4-video" controls playsinline webkit-playsinline preload="auto"'
+    ? '<video class="mp4-video" controls playsinline webkit-playsinline preload="metadata"'
       + (r.thumb_url ? ' poster="' + esc(r.thumb_url) + '"' : '')
       + ' src="' + esc(r.video_url) + '"></video>'
       + '<div class="mp4-vlinks">'
