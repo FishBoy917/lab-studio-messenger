@@ -75,6 +75,8 @@ def test_classify_and_tag():
         "이미지 부족 — 1장 확보(최소 2장)": "IMG_LT4",
         "제휴 이미지 4장 기준 미달: 갤러리 3장만 존재": "IMG_LT4",
         "가격 변동 — 캐비넷 22,922원 → 판매처 38,777원 (2026-12-25T06:12)": "PRICE_MISMATCH",
+        "이미지 URL 없음": "IMG_URL_EMPTY",
+        "[IMG_URL_EMPTY] 실물 이미지 없음 — 실물 이미지 칸에 800px URL 4개를 직접 채운다": "IMG_URL_EMPTY",
         "스펙 누락 — 상세 정보 비어 있음": "SPEC_MISSING",
         "[DUP_IMG_URL] 실물 이미지 URL 중복 — 4개 중 서로 다른 주소 1개": "DUP_IMG_URL",
     }
@@ -235,6 +237,15 @@ def test_render():
     check("1회 코드는 경고 줄 없음", not any("PRICE_MISMATCH" in ln for ln in lines))
     check("핵심 요약 3줄 포함(알리 browser 분업·교차 출처 보충 허용·이미지 4장 중복 금지)",
           "알리 browser 모드 분업" in text and "교차 출처 보충 허용" in text and "이미지 4장 중복 금지" in text)
+    check("2026-12-28 핵심 요약 ① — 집 서버 자동 추출 문구 제거 · 뮤즈 실물 이미지 직접 입력",
+          "집 서버가 알리 페이지에서 800px 이미지 4장 주소 추출" not in text
+          and "'실물 이미지' 칸에 800px 이상 이미지 URL 4개를 직접" in text and "집 서버 자동 추출 없음" in text)
+    lines_h = S.render_section_lines(rep, counts, 3, NOW, 2)
+    check("실측 스펙 auto_hold 집계 줄(hold_spec>0 일 때만)", any("실측 스펙 자동승인 보류 2건" in ln for ln in lines_h)
+          and not any("실측 스펙 자동승인 보류" in ln for ln in lines), str(lines_h[-3:]))
+    blocks_h = S.render_section_blocks(rep, counts, 3, NOW, 2)
+    check("hold_spec 블록 — 불릿 1개 추가(6불릿·8블록)", len(blocks_h) == 8 and len([b for b in blocks_h if b["type"] == "bulleted_list_item"]) == 6,
+          str(len(blocks_h)))
     check("끝 마커", lines[-1] == S.SECTION_END_TEXT and lines[-1].startswith("▲ 자동 경고 끝"))
     lines0 = S.render_section_lines({}, {"PRICE_MISMATCH": 1}, 1, NOW)
     check("반복 없음 문구", any("반복 탈락" in ln and "없음" in ln for ln in lines0) and "DUP_IMG_HASH 2회" not in "\n".join(lines0))
@@ -561,6 +572,22 @@ def test_run_loop():
           and d["ok"] is False and d["reason"] == "query_error")
 
 
+def test_auto_hold_tally():
+    class HDB:
+        def q(self, sql):
+            return [{"n": 2}] if "auto_hold" in sql else []
+
+    class BadH:
+        def q(self, sql):
+            raise RuntimeError("db down")
+
+    check("실측 스펙 auto_hold 집계 → n", S.count_spec_auto_hold(HDB()) == 2)
+    check("auto_hold 집계 실패 → 0 (예외 없음)", S.count_spec_auto_hold(BadH()) == 0)
+    check("IMG_URL_EMPTY 가 CODE_ORDER·CODE_GUIDE·재입고 목록에 있음",
+          "IMG_URL_EMPTY" in S.CODE_ORDER and "IMG_URL_EMPTY" in S.CODE_GUIDE
+          and "IMG_URL_EMPTY" in C.RESTOCKABLE_REJECT_CODES)
+
+
 def test_prefix_and_state():
     db = FakeDB(state={"last_section_text": SAMPLE})
     check("task_alert_prefix 상태 캐시 반환", S.task_alert_prefix(db) == SAMPLE)
@@ -848,7 +875,7 @@ def test_cli():
 def main():
     global total
     tests = [test_classify_and_tag, test_precheck_urls, test_markdown_link_urls, test_precheck_hashes, test_precheck_count,
-             test_restockable_codes, test_tally_and_filter, test_render, test_guideline_blocks,
+             test_restockable_codes, test_tally_and_filter, test_render, test_auto_hold_tally, test_guideline_blocks,
              test_splice_and_task_instruction, test_run_loop, test_prefix_and_state, test_cli,
              test_checkout_guard_flow, test_checkout_count_guard_flow, test_checkout_remove_failure,
              test_mark_rejected_wiring,
