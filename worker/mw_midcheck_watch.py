@@ -442,21 +442,24 @@ def run_cycle(db, now, state: dict, status_rows_fn=None, blog_rows_fn=None,
     sent_keys = []
 
     def _emit(level: str, it: dict, e: dict, message: str) -> str:
-        """level 'remind' | 'warn' — 반환 'sent' | 'pending'(07:00 이전 보류) | 'overflow'(하루 상한 → 09:00 브리핑 합침) | 'failed'."""
+        """level 'remind' | 'warn' — 반환 'sent' | 'pending'(07:00 이전 보류) | 'overflow'(하루 상한 → 09:00 브리핑 합침) | 'failed'.
+        2026-12-28 v1.2 보완: 경고의 기록(public.tasks 확인 행)은 '알림'과 분리해 07:00 이전·상한 초과라도 판정 즉시 남긴다
+        (07:00 이전에는 알림만 보류하고 판정·기록은 그대로 — v1.2 5-4)."""
         rec = {"type": level, "key": it["key"], "kind": it["kind"], "at": _iso(now), "message": message}
         if quiet:
             pending.append(rec)
-            return "pending"
-        if len(alerts_today) >= cap:
+            out = "pending"
+        elif len(alerts_today) >= cap:
             overflow.append(rec)
-            return "overflow"
-        try:
-            alert(db, message)
-        except Exception as error:  # noqa: BLE001 — 전송 실패는 다음 체크에 다시 시도(표시는 아직 안 찍음)
-            log("WARN", f"[공통 중간 체크] 알림 저장 실패 {it['key']}: {str(error)[:140]}")
-            return "failed"
-        alerts_today.append(rec)
-        overdue = [r for r in overflow if str(r.get("at")) == _iso(now) and r.get("key") == it["key"]]
+            out = "overflow"
+        else:
+            try:
+                alert(db, message)
+            except Exception as error:  # noqa: BLE001 — 전송 실패는 다음 체크에 다시 시도(표시는 아직 안 찍음)
+                log("WARN", f"[공통 중간 체크] 알림 저장 실패 {it['key']}: {str(error)[:140]}")
+                return "failed"
+            alerts_today.append(rec)
+            out = "sent"
         if level == "warn":
             try:
                 e["task_id"] = make_task(db, f"{TASK_TITLE_PREFIX} {it['key']} — {it['title'][:70]}",
@@ -467,7 +470,7 @@ def run_cycle(db, now, state: dict, status_rows_fn=None, blog_rows_fn=None,
                                                       ensure_ascii=False))
             except Exception as error:  # noqa: BLE001 — 확인 행 저장 실패가 경고를 되돌리지 않는다
                 log("WARN", f"[공통 중간 체크] 확인 행 저장 실패 {it['key']}: {str(error)[:140]}")
-        return "sent"
+        return out
 
     for it in items:
         k = it["key"]
