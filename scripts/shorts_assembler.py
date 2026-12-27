@@ -195,6 +195,7 @@ class Scene:
     deal: str = ""
     crop_mode: str = ""          # 2026-12-24 N10 — 장면별 크롭(pad | center | pad_full), 빈 값이면 CLI 기본
     no_subtitle: bool = False    # 카드·공식 장면 자막 끄기(카드 출처와 겹침 방지)
+    hold: float = 0.0            # 2026-12-27 UD v8 — 장면 끝에 붙이는 꼬리 여유(초 · 완성 화면 읽을 시간)
     hide_channel: bool = False   # 2026-12-24 FT — 자체 뉴스 카드 장면은 상단 채널명 글자를 그리지 않는다(카드 제목과 겹침 방지)
     no_veil: bool = False        # 2026-12-24 CN — 생활 카드뉴스 카드 장면은 자막용 하단 베일을 덮지 않는다(카드 글자 가림 방지)
     card_motion: dict | None = None   # 2026-12-25 C3M — 카드 3채널 2D 모션 메타(elements·panel_h·bg) · 없으면 정적 카드
@@ -293,6 +294,7 @@ def load_project(args: argparse.Namespace) -> Project:
             deal=str(s.get("deal") or ""),
             crop_mode=str(s.get("crop_mode") or ""),
             no_subtitle=bool(s.get("no_subtitle")),
+            hold=float(s.get("hold") or 0.0),
             hide_channel=bool(s.get("hide_channel")),
             no_veil=bool(s.get("no_veil")),
             card_motion=(s.get("card_motion") if isinstance(s.get("card_motion"), dict) else None),
@@ -358,7 +360,7 @@ def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tai
             sc.length = float(sc.duration)
         elif sc.audio:
             gap_pad = pad if i < len(scenes) - 1 else (tail if tail is not None else pad)
-            sc.length = max(sc.min_duration, sc.audio_len + gap_pad)
+            sc.length = max(sc.min_duration, sc.audio_len + gap_pad) + max(0.0, float(sc.hold or 0.0))
         else:
             sc.length = default_dur
         # 오디오가 장면보다 짧으면 무음으로 채운다.
