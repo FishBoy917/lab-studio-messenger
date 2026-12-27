@@ -30,9 +30,9 @@ LOG_PATH = Path(os.environ.get("WORKER_LOG") or (STATE_DIR / "worker.log"))
 LOCK_PATH = STATE_DIR / "worker.lock"
 
 DEFAULT_REF = "odqxvjmllpmpbqgrdeyv"
-DEFAULT_INTERVAL = 2
+DEFAULT_INTERVAL = 5  # 2026-12-27 A-6: 2 → 5
 DEFAULT_ROGI_INTERVAL = 30
-DEFAULT_DEPLOY_SYNC = 15
+DEFAULT_DEPLOY_SYNC = 60  # 2026-12-27 A-6: 15 → 60
 KST = timezone(timedelta(hours=9))
 UA = "lab-studio-messenger-worker/1.0 (+https://fishboy917.github.io/lab-studio-messenger/)"
 MAX_BODY = 900          # 모델에 넘길 대표 글 길이
