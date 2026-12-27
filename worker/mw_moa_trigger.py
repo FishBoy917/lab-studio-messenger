@@ -204,13 +204,36 @@ def _rich_plain_linked(rich):
     return "".join(out)
 
 
+# 2026-12-28 GAP-2: Notion rich_text text.content 상한은 UTF-16 2,000 코드 유닛(이모지 1자 = 2유닛).
+# 파이썬 len()(코드 포인트) 기준으로 2,000자씩 자르면 이모지가 홀수로 든 청크가 2,002유닛이 돼
+# 400 validation_error 로 거절됐다(12-28 01:25 재입고 요청 🗄·📥 포함 청크). 여유 한도 1,900유닛으로
+# UTF-16 안전 분할하고, 코드 포인트 단위로 돌기 때문에 서로게이트 쌍(이모지)을 절대 쪼개지 않는다.
+_CELL_UTF16_LIMIT = 1900
+
+
+def _utf16_len(text):
+    """UTF-16 코드 유닛 수 — Notion 글자 수 제한 기준(이모지 1자 = 2유닛)."""
+    return len(str(text).encode("utf-16-le")) // 2
+
+
 def _cell_rich(value):
     if isinstance(value, list):
         return value
     text = "" if value is None else str(value)
     if not text:
         return []
-    return [{"type": "text", "text": {"content": text[i:i + 2000]}} for i in range(0, len(text), 2000)]
+    limit = _CELL_UTF16_LIMIT
+    chunks, buf, used = [], [], 0
+    for ch in text:
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if buf and used + width > limit:
+            chunks.append("".join(buf))
+            buf, used = [], 0
+        buf.append(ch)
+        used += width
+    if buf:
+        chunks.append("".join(buf))
+    return [{"type": "text", "text": {"content": chunk}} for chunk in chunks]
 
 
 def _pad_cells(cells):
