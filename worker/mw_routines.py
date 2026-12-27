@@ -658,6 +658,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[쇼핑 직렬 큐] 실행 오류: {str(error)[:200]}")
 
+    # 2026-12-28 RCW-2 — 뮤즈 정기 충원(00:00부터 3시간마다) 회차 미실행·지연 감시: 회차당 1번만 평가
+    try:
+        from mw_restock_watch import tick as tick_restock_watch
+        tick_restock_watch(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[정기 충원 감시] 실행 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
 
     # 2026-12-19: 매일 07:15 일일 스캔 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관(멱등·알림 없음)
