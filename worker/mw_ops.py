@@ -109,7 +109,7 @@ def run_ops_queue(db: DB, state: dict) -> int:
 # 예전에는 메인 루프가 run_ops_queue 를 동기 호출해서, lab_ops 작업(배포·영상 생성 등 수백 초)이
 # 도는 동안 새 대표 글을 폴링하지 못했다(2026-12-19 02:57~03:14 로그: 260초·383초 지연).
 # 이제 전용 데몬 스레드가 새 명령을 하나씩 실행하고 메인 루프는 답장 폴링만 한다.
-OPS_LOOP_INTERVAL = 3.0
+OPS_LOOP_INTERVAL = 15.0  # 2026-12-27 A-5: 3.0 → 15.0 (lab_ops 폴링 완화 · Supabase I/O 절감)
 _ops_thread: dict = {"thread": None}
 
 
