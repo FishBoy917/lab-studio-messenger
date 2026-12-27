@@ -255,11 +255,11 @@ try:
     check("week VIDEO_CATEGORIES has 홍보", "'홍보'" in week.split("VIDEO_CATEGORIES = new Set(", 1)[1].split(");", 1)[0])
     check("week mp4_pending label", "role === 'mp4_pending'" in week and "업로드 대기" in week)
     sb = (HERE.parent / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
-    check("bridge week v=18", "./week.js?v=18" in sb)
+    check("bridge week v=19", "./week.js?v=19" in sb)
     mj = (HERE.parent / "js" / "main.js").read_text(encoding="utf-8")
     check("main bridge v=16", "./schedule-bridge.js?v=16" in mj)
     idx = (HERE.parent / "index.html").read_text(encoding="utf-8")
-    check("index main v=78", "./js/main.js?v=78" in idx)
+    check("index main v=79", "./js/main.js?v=79" in idx)
 except Exception as exc:  # noqa: BLE001
     fails.append("EXCEPTION: " + type(exc).__name__ + ": " + str(exc))
 
