@@ -4,7 +4,7 @@
 DB·네트워크 없음. 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 ① 뉴스 카드(등대·벡터) — 제목·불릿·출처·푸터 가운데 정렬 + 본문 세로 중앙 배치 · template 2026-12-25.v6
 ② 오늘의 한 장 — 대표 그린 강조색 #96EC84(대비 규칙: 위에는 짙은 글자 #1F2430 만) · 상단 헤더 바 · 가운데 정렬·세로 중앙
-③ card_only(기본) 카드 장면 하단 낭독 자막 끔(no_subtitle True · 2026-12-26 UD) · photo_mixed 카드·공식 이미지 장면도 끔 · cardnews 는 켜짐
+③ card_only(기본) 카드·공식 장면 하단 낭독 자막 복원(2026-12-27 UD v8) · photo_mixed 도 켜짐 · cardnews 는 켜짐
 ④ 눈깜빡 — transition_sec 0.35 + --no-motion 유지 · 조립기 크로스디졸브(xfade) 분기 · 다른 채널은 transition_sec 없음
 ⑤ 1080×1920 상단(0) 패드 · 카드 본문/푸터와 하단 낭독 자막 자리(SAFE_BOTTOM 1560)가 겹치지 않는다
 """
@@ -86,17 +86,25 @@ centers = [_ctr(t, p) for t, p in (("기초연금 제도 안내", "first"), ("34
 check("① 뉴스 카드 핵심 줄 6종 모두 가운데 정렬(x 중심 540)", all(c is not None and abs(c - 540) < 1 for c in centers), str(centers))
 _roles = [e.get("role") for e in (ev.get("motion") or {}).get("elements") or []]
 _dr_t = [r[0] for r in dr]
-check("① 뉴스 카드 통일 뼈대 — header·tag(근거 표)·title·emphasis(큰 핵심 숫자)·bullet×2·box·source·footer",
-      _roles == ["header", "tag", "title", "emphasis", "bullet", "bullet", "box", "source", "footer"]
-      and all(h in _dr_t for h in ("출처", "기사일자", "핵심 수치·키워드")) and "근거 자료" in _dr_t
-      and "기초연금 34만 원" not in _dr_t, f"{_roles} {_dr_t[:14]}")
+check("① 등대 카드 5번 구조 뼈대 — header·title·tag(작은 라벨)·emphasis(초대형 핵심)·bullet×2·box·source·footer · 근거 표 3열 없음",
+      _roles == ["header", "title", "tag", "emphasis", "bullet", "bullet", "box", "source", "footer"]
+      and "근거 자료" not in _dr_t and "기사일자" not in _dr_t and "핵심 수치·키워드" not in _dr_t
+      and "기초연금" in _dr_t and "34만 원" in _dr_t, f"{_roles} {_dr_t[:14]}")
 _mmax = max((r for r in dr if r[3] is not None and r[0] == "34만 원"), key=lambda r: r[3].size, default=None)
-check("① 큰 핵심 숫자 = 카드에서 가장 큰 글자(≥100px · 표 칸 숫자와 별개) · 예전 불릿 3줄 제거(사실 2줄)",
-      _mmax is not None and _mmax[3].size >= 100 and _roles.count("bullet") == 2,
+_el_box = [e for e in (ev.get("motion") or {}).get("elements") or [] if e.get("role") == "box"]
+check("① 초대형 핵심 수치 = 카드에서 가장 큰 글자(≥100px) · 설명·강조 수치 2줄 · 요약 박스는 제목 반복이 아닌 핵심 요약 문장",
+      _mmax is not None and _mmax[3].size >= 100 and _roles.count("bullet") == 2
+      and len(_el_box) == 1 and "받으실 수 있어요" in str(_el_box[0].get("text"))
+      and "기초연금 제도 안내" not in str(_el_box[0].get("text")),
       str(_mmax[3].size if _mmax is not None else None))
-check("① 뉴스 템플릿 v7 · 통일 뼈대 그리기 코드", ev.get("template_version") == "2026-12-26.v7"
-      and PC.NEWS_TEMPLATE_VERSION == "2026-12-26.v7"
-      and 'd.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)' in inspect.getsource(PC.generate_news_infographic))
+_src_news_v8 = inspect.getsource(PC.generate_news_infographic)
+check("① 뉴스 템플릿 v8 (2026-12-27 UD v8) · 등대 5번 구조 그리기 코드(가로선·요약 박스) · 세로 100% panel_h=1920 · 요소는 1320 위",
+      ev.get("template_version") == "2026-12-27.v8" and PC.NEWS_TEMPLATE_VERSION == "2026-12-27.v8"
+      and (ev.get("motion") or {}).get("panel_h") == 1920
+      and 'd.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)' in _src_news_v8
+      and 'd.rounded_rectangle([(W - rw) // 2, y, (W + rw) // 2, y + rule_h], radius=5, fill=acc)' in _src_news_v8
+      and all(e["rect"][3] <= 1320 for e in ev["motion"]["elements"]),
+      str([(e["role"], e["rect"][3]) for e in ev["motion"]["elements"]]))
 
 # ①-b 핵심 숫자 규칙(2026-12-26 UD v1.1) — 음수·범위 보존 · 조/만 단위 · 사실 줄 전체 스캔 · 패밀리 우선순위 · 라벨 수식어 제외
 _mp = PC._news_metric_pick
@@ -143,11 +151,12 @@ try:
     _empty_ev = PC.generate_news_infographic("", [], "", "", TMP / "empty.jpg", index=1, total=1, channel="vector")
 finally:
     ImageDraw.ImageDraw.text = _ot
-_fact_concat = "".join(t.replace(" ", "") for t in _long_dr if "가나다" in t and not t.endswith("…"))
+_lt_hit = [t for t in _long_dr if t.startswith("가나다") and len(t) >= 14][:2]
 _lt_ns, _lf_ns = _lt.replace(" ", ""), _lf.replace(" ", "")
-check("①-c 입력 상한(제목 40자 · 사실 56자) 안에서는 제목 본문(2줄)·사실 줄(2줄)에 말줄임 0 — 잘림 없이 다 그린다(표 값·큰 숫자 포함)",
-      bool(_long_dr) and _fact_concat == _lt_ns + _lt_ns[:14] + _lt_ns[:14] + _lf_ns,
-      f"{len(_fact_concat)} vs {len(_lt_ns + _lt_ns[:14] + _lt_ns[:14] + _lf_ns)}")
+check("①-c 제목 40자(상한)는 2줄로 줄지어 말줄임 없이 다 그린다",
+      len(_lt_hit) == 2 and not any(t.endswith("…") for t in _lt_hit)
+      and "".join(t.replace(" ", "") for t in _lt_hit) == _lt_ns,
+      f"{_lt_hit} vs {_lt_ns}")
 check("①-c 상한을 넘는 제목은 무음 잘림 대신 '…' 를 붙인다", any(t.endswith("…") for t in _over_dr), str(_over_dr[:8]))
 check("①-c 빈 입력(제목·사실·출처 모두 빈 값) — 예외 0 · 제목 '카드 요약' 폴백 · 사실 0줄",
       _empty_ev.get("type") == "news_infographic" and (TMP / "empty.jpg").exists()
@@ -200,16 +209,28 @@ try:
                    "scene_shots": [{"shot": "card"}, {"shot": "official"}]}
     os.environ.pop("NEWS_VISUAL_MODE", None)
     _co = _sim("lighthouse", news_script, {"news_issue": True})
-    check("③ card_only 카드 장면 자막 끔(no_subtitle True · 2026-12-26 UD 중복 하단 자막 제거) · 공식 이미지 장면도 끔",
-          _co["json"]["scenes"][0].get("no_subtitle") is True and _co["json"]["scenes"][1].get("no_subtitle") is True,
+    check("③ card_only 카드·공식 장면 하단 낭독 자막 복원(no_subtitle 없음 · 2026-12-27 UD v8)",
+          _co["json"]["scenes"][0].get("no_subtitle") is None and _co["json"]["scenes"][1].get("no_subtitle") is None,
           str([s.get("no_subtitle") for s in _co["json"]["scenes"]]))
     _cv = _sim("vector", {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}],
                           "scene_shots": [{"shot": "card"}, {"shot": "card"}]}, {"news_issue": True})
-    check("③ 벡터 카드 장면도 자막 끔(no_subtitle True)", all(s.get("no_subtitle") is True for s in _cv["json"]["scenes"]),
+    check("③ 벡터 카드 장면도 자막 복원(no_subtitle 없음)", all(s.get("no_subtitle") is None for s in _cv["json"]["scenes"]),
           str([s.get("no_subtitle") for s in _cv["json"]["scenes"]]))
+    _cv4 = _sim("vector", {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}, {"text": "c", "tts": "c"}, {"text": "d", "tts": "d"}],
+                           "scene_shots": [{"shot": "card"}] * 4}, {"news_issue": True})
+    check("③ 벡터 3·4장면 hold 3.0 — 장면 JSON 에 실려 shorts_assembler 로 전달(앞 1·2장면·등대·2장면 벡터는 없음)",
+          [s.get("hold") for s in _cv4["json"]["scenes"]] == [None, None, 3.0, 3.0]
+          and all(s.get("hold") is None for s in _co["json"]["scenes"])
+          and all(s.get("hold") is None for s in _cv["json"]["scenes"]),
+          str([s.get("hold") for s in _cv4["json"]["scenes"]]))
+    _psm = inspect.getsource(P.make_thumbnail)
+    _psrc = inspect.getsource(P)
+    check("③ 썸네일 — 등대·벡터만 4~5초 캡처(다른 채널 1초 그대로) · 1장면 짧으면 SRT 첫 큐 끝−0.3초로 당김 · 호출부가 채널 전달",
+          'in ("lighthouse", "vector")' in _psm and '"1", "0"' in _psm and "_first_scene_end(mp4)" in _psm
+          and 'make_thumbnail(mp4, str(conf.get("key") or ""))' in _psrc)
     os.environ["NEWS_VISUAL_MODE"] = "photo_mixed"
     _pm = _sim("lighthouse", news_script, {"news_issue": True})
-    check("③ photo_mixed 카드 장면은 기존처럼 자막 끔", _pm["json"]["scenes"][0].get("no_subtitle") is True)
+    check("③ photo_mixed 카드 장면도 자막 복원(no_subtitle 없음)", _pm["json"]["scenes"][0].get("no_subtitle") is None)
     os.environ.pop("NEWS_VISUAL_MODE", None)
     _gk = _sim("gakkeum", {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}],
                             "cardnews": {"cover": {"title": "x"}}})
@@ -246,7 +267,7 @@ def _sub_top(text, max_lines, min_font, max_chars):
 
 _lh_top = _sub_top("내 국민연금 운용\n2027년 1월 달라져요", 2, 52, 16)
 _gk_top = _sub_top("다음에도 보려면 구독해 주세요", 3, 48, 0)
-check("⑤ 등대 자막(2줄)은 출처 판(1270) 아래에서 시작", _lh_top is not None and _lh_top >= 1270, str(_lh_top))
+check("⑤ 등대 자막(2줄)은 카드·출처(1320) 아래에서 시작", _lh_top is not None and _lh_top >= 1320, str(_lh_top))
 check("⑤ 오늘의 한 장 자막은 카드 푸터(1246~1280) 아래에서 시작", _gk_top is not None and _gk_top >= 1280, str(_gk_top))
 check("⑤ 1080×1920 패드 상단(0) 배치", "canvas.paste(card, (max(0, (1080 - card.width) // 2), 0))" in inspect.getsource(I._life_card_pad))
 
