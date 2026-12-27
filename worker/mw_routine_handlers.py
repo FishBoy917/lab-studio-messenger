@@ -1262,7 +1262,7 @@ def _pick_news_balanced(candidates) -> list:
 
 NEWS_MARK_MAX_TOKENS = 2800
 NEWS_ARTICLE_TEXT_MAX = 1400
-NEWS_ARTICLE_FETCH_MAX = 6
+NEWS_ARTICLE_FETCH_MAX = max(1, int(os.environ.get("NEWS_ARTICLE_FETCH_MAX", "12") or 12))  # 2026-12-27 B-3 — 6 → 12 (env 우선)
 
 
 def _news_handoff_enabled() -> bool:
@@ -1270,7 +1270,7 @@ def _news_handoff_enabled() -> bool:
     return os.environ.get("NEWS_HANDOFF_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _news_article_text(url: str, timeout: int = 15) -> str:
+def _news_article_text(url: str, timeout: int = 10) -> str:
     """원문 기사 URL → 제목·요약(og:description)·본문 앞 NEWS_ARTICLE_TEXT_MAX자 텍스트(실패 시 '')."""
     url = str(url or "").strip()
     if not url.startswith("http"):
