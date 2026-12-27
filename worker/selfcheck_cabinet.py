@@ -1074,19 +1074,30 @@ def test_p4_meeting_cabinet_and_fit():
     conf = get_channel("comma")
     img_url = "https://example.com/p1.jpg"
     job = {"channel": "comma", "channel_name": conf["name"], "topic": "무선 청소기", "cabinet_page_id": "pid-1",
-           "valid_until": "2099-12-31", "images": [{"src": img_url, "kind": "product"}], "image_kind": "product"}
+           "valid_until": "2099-12-31", "images": [{"src": img_url, "kind": "product"}], "image_kind": "product",
+           "product_info": {"specs": ["무게 1.2kg", "재질 ABS", "크기 250mm"]}}
 
-    # ① 캐비넷 job → check_product_info 미호출·sourcing skipped·LLM 시의성 생략(cabinet_rules/rules)
+    # ① 캐비넷 job → check_product_info 미호출·실측 스펙 ≥3 제작회의 확인(부족 시 차단)·LLM 시의성 생략(cabinet_rules/rules)
     called = []
     orig = MT.check_product_info
     MT.check_product_info = lambda *a, **k: (called.append(1) or {"required": True, "pass": False, "reason": "x"})
     try:
         r = MT.run_production_meeting(None, dict(job), conf, date(2026, 12, 23))
+        r0 = MT.run_production_meeting(None, {**job, "product_info": {"specs": []}}, conf, date(2026, 12, 23))
+        r0l = MT.run_production_meeting(None, {**job, "product_info": {"specs": [], "spec_label": True}}, conf, date(2026, 12, 23))
     finally:
         MT.check_product_info = orig
+    src_pass = (r.get("checks", {}).get("sourcing") or {})
+    src_zero = (r0.get("checks", {}).get("sourcing") or {})
+    src_zero_lab = (r0l.get("checks", {}).get("sourcing") or {})
     okA = (r.get("result") == "pass" and r.get("model") == "cabinet_rules" and r.get("stage") == "rules"
-           and (r.get("checks", {}).get("sourcing") or {}).get("skipped") == "cabinet" and not called)
-    check("P4 캐비넷 라이트 게이트(소싱검사 생략)", okA, f"r={str(r)[:200]} called={called}")
+           and src_pass.get("pass") is True and src_pass.get("skipped") == "" and src_pass.get("required") is True
+           and (src_pass.get("found") or {}).get("specs") == 3 and not called
+           and r0.get("result") == "blocked" and "실측 스펙 부족" in " ".join(r0.get("reasons") or [])
+           and src_zero.get("code") == "spec_missing" and (src_zero.get("found") or {}).get("specs") == 0
+           and src_zero_lab.get("code") == "parse_empty" and not called)
+    check("P4 캐비넷 제작회의 — 실측 스펙 ≥3 확인(부족 시 차단 · parse_empty/spec_missing 구분)", okA,
+          f"pass={str(src_pass)[:160]} r0={str(r0.get('reasons'))[:120]} r0l={str(r0l.get('reasons'))[:120]} called={called}")
 
     # ② 유효기간 만료·실물 사진 확보 실패 → blocked + _reject_cabinet_job(mark_rejected)
     rej = []
@@ -1326,6 +1337,91 @@ def test_commerce_mode_affiliate():
           f"snap={ok_snap} ok={r_ok.get('verdict')} up={r_up.get('verdict')} unc={r_unc.get('verdict')}/{r_unc.get('match_confidence')} resale={r_resale_mode.get('verdict')}")
 
 
+def test_cabinet_parse_v11():
+    """CAB-1 v1.1 — 상세 정보 구조화 파싱 실전 픽스처 + 잡음 차단 + spec_label 표시 (2026-12-28)"""
+    # ① 실전 원문 — 한 줄 슬래시(리빙박스 · 요가매트)
+    slash_box = ("선택 옵션: 화이트 × M × 4개 / 실판매가 11,900원 / 스펙: PP 재질, 불투명, 뚜껑형, 손잡이 있음, 바퀴 없음 / "
+                 "고시 원산지: 대한민국 / 제휴: 쿠팡 파트너스(수수료율 표시 N%로 구체 율 미확인) / "
+                 "[입고검증 6/6 PASS] 판매처=OK(coupang.com) · 옵션일치=4/4(화이트 × M × 4개) · 해상도=OK(1024x1024) · "
+                 "실판매가=11,900원(화이트 × M × 4개) · 원산지/스펙=OK · 중복=0")
+    r = C.parse_detail(slash_box)
+    check("CAB-1 v1.1 한 줄 슬래시(리빙박스) → 5 스펙 · 잡음 0",
+          r["specs"] == ["PP 재질", "불투명", "뚜껑형", "손잡이 있음", "바퀴 없음"]
+          and r["selling_points"] == [] and r["cautions"] == [], str(r["specs"]))
+
+    slash_mat = ("선택 옵션: 네이비 × 1830x610x20mm × 1개 / 실판매가 14,490원 / 스펙: NBR 재질, 두께 20mm, 1830x610mm, 스트랩 포함 / "
+                 "고시 원산지: 중국 / 제휴: 쿠팡 파트너스(수수료율 표시 N%로 구체 율 미확인) / [입고검증 6/6 PASS] x")
+    r = C.parse_detail(slash_mat)
+    check("CAB-1 v1.1 한 줄 슬래시(요가매트) → 4 스펙",
+          r["specs"] == ["NBR 재질", "두께 20mm", "1830x610mm", "스트랩 포함"], str(r["specs"]))
+
+    # ② 실전 원문 — 문장형(우산 · 폼롤러)
+    sent_umb = ("제휴용(쿠팡 파트너스). 선택 옵션: 블랙(성인용) 1개. 실판매가 15,900원. 스펙: 3단 자동우산+커버 세트, 성인용, "
+                "NY 심플로고 레터링, 살대 약 55cm, 펼친 너비 약 110cm, 접은 길이 약 40cm, 무게 약 400g. 고시 원산지: 중국. "
+                "[입고검증 6/6 PASS] 판매처=OK(coupang.com) · 옵션일치=4/4(블랙) · 실판매가=15,900원 · 원산지/스펙=OK · 중복=0")
+    r = C.parse_detail(sent_umb)
+    check("CAB-1 v1.1 문장형(우산) → 7 스펙 · 가격/옵션 잡음 0",
+          len(r["specs"]) == 7 and "살대 약 55cm" in r["specs"] and "무게 약 400g" in r["specs"]
+          and not any("15,900" in x or "선택 옵션" in x or "제휴" in x for x in r["specs"]), str(r["specs"]))
+
+    sent_roll = ("제휴용(쿠팡 파트너스). 선택 옵션: 블루 × 91cm × 1개. 일반 표시가 31,980원(와우쿠폰 적용가 28,880원 제외, 정가 41,800원). "
+                 "스펙: 길이 91cm, 원형, 경도 소프트, 재질 EVA, 지름 15cm, 운동법 매뉴얼+포스터 구성, KC 인증 해당없음. "
+                 "고시 원산지: 중국, 제조자(수입자) (주)나음케어. [입고검증 6/6 PASS] 판매처=OK(coupang.com) · 중복=0")
+    r = C.parse_detail(sent_roll)
+    check("CAB-1 v1.1 문장형(폼롤러) → 7 스펙 · '와우쿠폰' 가격 문장 제외",
+          len(r["specs"]) == 7 and "길이 91cm" in r["specs"] and "재질 EVA" in r["specs"]
+          and not any("와우쿠폰" in x or "31,980" in x or "28,880" in x for x in r["specs"]), str(r["specs"]))
+
+    # ③ 실전 원문 — 알리 문장형(트레킹폴) / 다줄(Loable · UFORU)
+    ali_sent = ("제휴용(알리 SiteStripe 예상 수수료 약 7%). 선택 옵션 PRO Black S 1 piece. 일반 표시가 27,573원(원가 기준, 신규회원가 20,587원 제외, 비로그인 기준). "
+                "스펙: 길이 103~135cm, 5섹션 접이식, 조인트 3개, 탄소섬유+7075 알루미늄 합금, EVA 핸들, 패키지 무게 0.576kg. 원산지 중국. "
+                "갤러리 검정 폴 컷 6장 눈 확인, 이미지 800px 4장은 집 서버 mw_sourcing_browser.py 자동 추출 대기.")
+    r = C.parse_detail(ali_sent)
+    check("CAB-1 v1.1 알리 문장형(트레킹폴) → 6 스펙 · '원산지/갤러리/추출 대기' 잡음 0",
+          len(r["specs"]) == 6 and "길이 103~135cm" in r["specs"] and "패키지 무게 0.576kg" in r["specs"]
+          and not any(("원산지" in x or "갤러리" in x or "자동 추출" in x or "제휴" in x) for x in r["specs"]), str(r["specs"]))
+
+    loable = ("제휴용(알리 SiteStripe 예상 수수료 약 7%).\n일반 표시가: 25,300원(신규회원·Elite 제외, 실제 판매 표시가)\n"
+              "스펙: Filing Cabinets, 비밀번호 잠금, 철\n원산지: 중국\n이미지 800px 4장은 집 서버 mw_sourcing_browser.py 자동 추출 대기.")
+    r = C.parse_detail(loable)
+    check("CAB-1 v1.1 다줄(알리) → 3 스펙", r["specs"] == ["Filing Cabinets", "비밀번호 잠금", "철"], str(r["specs"]))
+
+    uforu = ("제휴용(알리 SiteStripe 예상 수수료 약 7%).\n일반 표시가: 14,800원(신규회원·Elite 제외, 실제 판매 표시가)\n"
+             "스펙: 브랜드 UFORU, Desktop, ABS+PET\n원산지: 중국\n이미지 800px 4장은 집 서버 mw_sourcing_browser.py 자동 추출 대기.")
+    r = C.parse_detail(uforu)
+    check("CAB-1 v1.1 다줄(UFORU · ABS+PET 보존) → 3 스펙",
+          r["specs"] == ["브랜드 UFORU", "Desktop", "ABS+PET"], str(r["specs"]))
+
+    # ④ 뮤즈 필수 1 경계 — 괄호 안 쉼표·슬래시 보존 · 공백 없는 슬래시 보존 · 숫자 사이 쉼표 보존
+    edge = ("선택 옵션: 단품 / 실판매가 12,900원 / 스펙: 최대하중 15kg (건조 시, 접이식), ABS/PP, 충전/유선, 크기 1,200×600mm / "
+            "고시 원산지: 중국 / 제휴: 쿠팡 파트너스(수수료율 표시 N%) / [입고검증 6/6 PASS] x")
+    r = C.parse_detail(edge)
+    check("CAB-1 v1.1 경계 — 괄호 안 쉼표·공백 없는 슬래시·숫자 쉼표 보존",
+          r["specs"] == ["최대하중 15kg (건조 시, 접이식)", "ABS/PP", "충전/유선", "크기 1,200×600mm"], str(r["specs"]))
+
+    # ⑤ 잡음 조각(가격 원·₩·URL·할인 %)·중복 조각 차단 · 플레이스홀더 전체값 제외
+    noise = ("스펙: 40Gbps, ₩12,000, https://example.com/a.jpg, 할인 33%, 재질 스틸, 재질 스틸, 폴리에스터 92%+스판덱스 8%, "
+             "확인 필요, 미확인, 무게 0.5kg / [입고검증 6/6 PASS] 판매처=OK")
+    r = C.parse_detail(noise)
+    check("CAB-1 v1.1 잡음(가격·URL·할인 %·중복) 차단 · 함량 % 보존",
+          r["specs"] == ["40Gbps", "재질 스틸", "폴리에스터 92%+스판덱스 8%", "무게 0.5kg"], str(r["specs"]))
+
+    # ⑥ '스펙:' 라벨 있는데 0개 → 폴백 없이 빈 스펙 + spec_label=True (제작회의 parse_empty 로 드러남)
+    empty_lab = C.parse_detail("선택 옵션: 단품 / 실판매가 1,000원 / 스펙: 확인 필요, 미확인 / 고시 원산지: 중국 / [입고검증 6/6 PASS]")
+    check("CAB-1 v1.1 '스펙:' 라벨 0개 → 폴백 없이 빈 스펙", empty_lab["specs"] == [], str(empty_lab["specs"]))
+    check("CAB-1 v1.1 _detail_has_spec_label — 라벨 있음/없음",
+          C._detail_has_spec_label(slash_box) is True and C._detail_has_spec_label("선택 옵션: x. 스펙: y.") is True
+          and C._detail_has_spec_label("길이 30cm, 무게 1kg") is False)
+    rows = {"page_id": "p", "channel": "comma", "channel_label": "국내(쉼표의자리)", "title": "t", "summary": "",
+            "demand": "", "link": "https://www.coupang.com/vp/products/1", "price": 1000, "cost": 500, "margin_rate": 50.0,
+            "shipping_raw": "배송비 무료 · 원산지 중국", "detail_raw": slash_box, "hook": "", "valid_until": "2099-01-01"}
+    f = C.row_to_job_fields(rows, ["/a.jpg"])
+    check("CAB-1 v1.1 row_to_job_fields product_info.spec_label=True", f["product_info"].get("spec_label") is True
+          and len(f["product_info"]["specs"]) == 5)
+    f0 = C.row_to_job_fields({**rows, "detail_raw": "길이 30cm, 무게 1kg"}, ["/a.jpg"])
+    check("CAB-1 v1.1 라벨 없는 행 product_info.spec_label=False", f0["product_info"].get("spec_label") is False)
+
+
 def main():
     tests = [
         test_ready_filter_query,
@@ -1336,6 +1432,7 @@ def main():
         test_mark_used,
         test_mark_rejected,
         test_parse_shipping_detail,
+        test_cabinet_parse_v11,
         test_row_to_job_fields,
         test_download_images,
         test_download_images_filename_unique,
