@@ -73,9 +73,9 @@ check("week slotFmtTag 채널 영상 슬롯만", "if (!(d.channel || d.role === 
 check("week withFmtTag 홍보 꼬리 앞", "if (/\\(홍보\\)$/.test(title)) return title.replace(/\\(홍보\\)$/, '(' + tag + ')(홍보)');" in wk)
 check("week slotTitleText", "function slotTitleText(it)" in wk and "return withFmtTag(s, slotFmtTag(it));" in wk)
 check("week 셀 제목 slotTitleText 사용", "esc(slotTitleText(it)) + '</span></div>'" in wk)
-check("week 드로어 제목 slotTitleText 사용", "'<div class=\"wk-d-title\">' + esc(slotTitleText(it)) + '</div>'" in wk)
+check("C-3 week 드로어 제목 원문 title 사용", "'<div class=\"wk-d-title\">' + esc(it.row.title) + '</div>'" in wk)
 check("week 셀 shortTitle 직접 사용 잔존 0", "esc(shortTitle(it.row.title))" not in wk)
-check("week tabs import v=21", "import { setTab } from './tabs.js?v=21';" in wk)
+check("week tabs import v=22", "import { setTab } from './tabs.js?v=22';" in wk)
 
 # 표시 변환 기대표 (JS 헬퍼와 같은 규칙을 파이썬으로 재현해 확인)
 def _short_title(t):
@@ -118,39 +118,39 @@ def imports_of(name):
 
 
 tabs_refs = imports_of("tabs.js")
-check("tabs.js importers 5곳 모두 v=21", len(tabs_refs) == 5 and all(v == 21 for _, v in tabs_refs), str(tabs_refs))
+check("tabs.js importers 5곳 모두 v=22", len(tabs_refs) == 5 and all(v == 22 for _, v in tabs_refs), str(tabs_refs))
 data_refs = imports_of("data.js")
-check("data.js importers 6곳 모두 v=68", len(data_refs) == 6 and all(v == 68 for _, v in data_refs), str(data_refs))
+check("data.js importers 6곳 모두 v=69", len(data_refs) == 6 and all(v == 69 for _, v in data_refs), str(data_refs))
 traffic_refs = imports_of("traffic.js")
 check("traffic.js importers 3곳 모두 v=4", len(traffic_refs) == 3 and all(v == 4 for _, v in traffic_refs), str(traffic_refs))
-check("mp4-review.js importer tabs.js v=18", "from './mp4-review.js?v=18'" in read("js/tabs.js"))
+check("mp4-review.js importer tabs.js v=19", "from './mp4-review.js?v=19'" in read("js/tabs.js"))
 check("progress.js importer tabs.js v=3", "from './progress.js?v=3'" in read("js/tabs.js"))
-check("week.js importer schedule-bridge.js v=18", "from './week.js?v=18'" in read("js/schedule-bridge.js"))
+check("week.js importer schedule-bridge.js v=19", "from './week.js?v=19'" in read("js/schedule-bridge.js"))
 check("schedule-bridge.js importer main.js v=16", "import './schedule-bridge.js?v=16';" in read("js/main.js"))
 check("auth.js importer main.js v=4", "import './auth.js?v=4';" in read("js/main.js"))
-check("index.html main.js v=78", './js/main.js?v=78' in read("index.html"))
+check("index.html main.js v=79", './js/main.js?v=79' in read("index.html"))
 alljs = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "js").glob("*.js")))
 check("구버전 잔존 0 (data v64)", "data.js?v=64" not in alljs)
 check("구버전 잔존 0 (traffic v1/v2/v3)", "traffic.js?v=1'" not in alljs and 'traffic.js?v=1"' not in alljs
       and "traffic.js?v=2" not in alljs and "traffic.js?v=3" not in alljs)
 check("구버전 잔존 0 (mp4-review v13)", "mp4-review.js?v=13" not in alljs)
 check("구버전 잔존 0 (tabs v11/v12/v13)", "tabs.js?v=11" not in alljs and "tabs.js?v=12" not in alljs and "tabs.js?v=13" not in alljs)
-check("구버전 잔존 0 (week v15/v16/v17)", "week.js?v=15" not in alljs and "week.js?v=16" not in alljs and "week.js?v=17" not in alljs)
+check("구버전 잔존 0 (week v15/v16/v17/v18)", "week.js?v=15" not in alljs and "week.js?v=16" not in alljs and "week.js?v=17" not in alljs and "week.js?v=18" not in alljs)
 check("구버전 잔존 0 (schedule-bridge v13/v14/v15)", "schedule-bridge.js?v=13" not in alljs and "schedule-bridge.js?v=14" not in alljs and "schedule-bridge.js?v=15" not in alljs)
 check("구버전 잔존 0 (main v68/v69/v70)", "main.js?v=68" not in read("index.html") and "main.js?v=69" not in read("index.html") and "main.js?v=70" not in read("index.html"))
 check("구버전 잔존 0 (mp4-review v14)", "mp4-review.js?v=14" not in alljs)
-check("구버전 잔존 0 (data v65/v66/v67)", "data.js?v=65" not in alljs and "data.js?v=66" not in alljs
-      and "data.js?v=67" not in alljs)
-check("구버전 잔존 0 (tabs v14/v15/v16/v17/v18/v19/v20)", "tabs.js?v=14" not in alljs and "tabs.js?v=15" not in alljs and "tabs.js?v=16" not in alljs and "tabs.js?v=17" not in alljs and "tabs.js?v=18" not in alljs and "tabs.js?v=19" not in alljs and "tabs.js?v=20" not in alljs)
-check("구버전 잔존 0 (mp4-review v15/v16/v17)", "mp4-review.js?v=15" not in alljs and "mp4-review.js?v=16" not in alljs and "mp4-review.js?v=17" not in alljs)
-check("구버전 잔존 0 (main v71/v72/v73/v74/v75/v76/v77)", "main.js?v=71" not in read("index.html") and "main.js?v=72" not in read("index.html")
+check("구버전 잔존 0 (data v65/v66/v67/v68)", "data.js?v=65" not in alljs and "data.js?v=66" not in alljs
+      and "data.js?v=67" not in alljs and "data.js?v=68" not in alljs)
+check("구버전 잔존 0 (tabs v14/v15/v16/v17/v18/v19/v20/v21)", "tabs.js?v=14" not in alljs and "tabs.js?v=15" not in alljs and "tabs.js?v=16" not in alljs and "tabs.js?v=17" not in alljs and "tabs.js?v=18" not in alljs and "tabs.js?v=19" not in alljs and "tabs.js?v=20" not in alljs and "tabs.js?v=21" not in alljs)
+check("구버전 잔존 0 (mp4-review v15/v16/v17/v18)", "mp4-review.js?v=15" not in alljs and "mp4-review.js?v=16" not in alljs and "mp4-review.js?v=17" not in alljs and "mp4-review.js?v=18" not in alljs)
+check("구버전 잔존 0 (main v71/v72/v73/v74/v75/v76/v77/v78)", "main.js?v=71" not in read("index.html") and "main.js?v=72" not in read("index.html")
       and "main.js?v=73" not in read("index.html") and "main.js?v=74" not in read("index.html") and "main.js?v=75" not in read("index.html")
-      and "main.js?v=76" not in read("index.html") and "main.js?v=77" not in read("index.html"))
+      and "main.js?v=76" not in read("index.html") and "main.js?v=77" not in read("index.html") and "main.js?v=78" not in read("index.html"))
 check("구버전 잔존 0 (auth v1/v2/v3)", "auth.js?v=1" not in alljs and "auth.js?v=2" not in alljs and "auth.js?v=3" not in alljs)
 
 # ---------------------------------------------------------------- 6) SL-16 mp4_wait_slot 캐시 단언
 mws = read("worker/selfcheck_mp4_wait_slot.py")
-check("mp4_wait_slot 단언 18/16/78", './week.js?v=18' in mws and './schedule-bridge.js?v=16' in mws and './js/main.js?v=78' in mws)
+check("mp4_wait_slot 단언 19/16/79", './week.js?v=19' in mws and './schedule-bridge.js?v=16' in mws and './js/main.js?v=79' in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
