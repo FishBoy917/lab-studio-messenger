@@ -26,6 +26,10 @@ def fetch_pending_task(db: DB) -> dict | None:
 
     from_messenger — 대표님이 메신저 글 하나로 워커가 자동 등록한 지시인지.
     (그런 지시는 답장에 이미 `[지시 등록: #…]` 이 붙어 있어 별도 `[모아 접수]` 줄을 만들지 않는다.)
+
+    2026-12-28 GAP-1: 뮤즈 전용 특수 태그 5종은 이 일반 폴러(15초)가 가로채지 않는다.
+    — [CABINET_RESTOCK]·[MUSE_EVICT] 추가: 자동 재입고 요청 5/5 가 10~20초 만에 폴러에 잡혀
+      뮤즈에게 전달되지 않고 '완료'로 닫혔고, 퇴출 평가도 같은 폴러 제외 누락이었다.
     """
     sql = f"""
     select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from (
@@ -40,6 +44,8 @@ def fetch_pending_task(db: DB) -> dict | None:
         and coalesce(t.description, '') not like '%[MUSE_REVIEW]%'
         and coalesce(t.description, '') not like '%[MOA_REVIEW]%'
         and coalesce(t.description, '') not like '%[MUSE_NEWS]%'
+        and coalesce(t.description, '') not like '%[CABINET_RESTOCK]%'
+        and coalesce(t.description, '') not like '%[MUSE_EVICT]%'
       order by t.created_at
       limit 1
     ) as x
