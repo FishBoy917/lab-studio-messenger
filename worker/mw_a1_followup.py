@@ -1028,13 +1028,73 @@ def _mark_stale_auto_hold(db, now_iso: str) -> None:
          + " and coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason))
 
 
-def _mark_auto_hold(db, rid: str, fails: list, now_iso: str) -> None:
-    """자동 승인 보류 사유를 meta.auto_hold 에 남긴다 — 같은 사유면 다시 쓰지 않는다(20초 tick 쓰기 최소화)."""
+def _auto_hold_code(fails: list, row: dict | None = None) -> str:
+    """자동 승인 보류 사유 코드 — 알림 dedupe(job+사유 코드) 키. (2026-12-28 CAB-3 v1.1)
+    '실측 스펙' 은 원본에 '스펙:' 라벨이 있었는지로 parse_empty(파싱 오탐 의심) / spec_missing(기재 부족) /
+    spec_short(라벨은 있으나 항목 부족) 로 나눈다(뮤즈 권장 3)."""
+    names = [str(x) for x in (fails or [])]
+    if any(x == "실측 스펙" for x in names):
+        meta = (row or {}).get("meta") if isinstance((row or {}).get("meta"), dict) else {}
+        cab = meta.get("cabinet") if isinstance(meta.get("cabinet"), dict) else {}
+        det = cab.get("detail") if isinstance(cab.get("detail"), dict) else {}
+        pinfo = det.get("product_info") if isinstance(det.get("product_info"), dict) else {}
+        raw = pinfo.get("specs") if isinstance(pinfo.get("specs"), list) else []
+        specs = [str(x).strip() for x in raw if str(x).strip()]
+        if pinfo.get("spec_label"):
+            return "spec_short" if specs else "parse_empty"
+        return "spec_missing"
+    for label, code in (("실물 사진", "photo"), ("판매처 링크", "link"), ("판매가", "price"),
+                        ("원산지", "origin"), ("판매 기간", "period")):
+        if any(x == label for x in names):
+            return code
+    if any("일일 리밋" in x for x in names):
+        return "daily_limit"
+    if any("중복" in x for x in names):
+        return "dup"
+    return "other"
+
+
+def _mark_auto_hold(db, rid: str, fails: list, now_iso: str, title: str = "", row: dict | None = None) -> None:
+    """자동 승인 보류 사유를 meta.auto_hold 에 남긴다 — 같은 사유(코드)면 다시 쓰지 않는다(20초 tick 쓰기 최소화).
+    2026-12-27 CAB-HOLD-1 → 2026-12-28 CAB-3 v1.1: 새 사유로 처음 기록될 때(또는 사유 코드가 바뀔 때)만
+    로그 WARN 1줄 + 사내 메신저(루다 명의) 1줄. 보류 기록 플래그와 알림 발송 성공 플래그(notify_ok)를 분리해,
+    발송 실패 시 다음 tick에서 재시도하고 성공 후에만 1회로 닫는다(뮤즈 TASK-309 필수 4).
+    · 2026-12-28 이전에 이미 기록된(코드 없는 구형) 같은 사유 보류는 건드리지 않는다."""
     reason = " · ".join(str(x) for x in fails)[:200]
-    db.q("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || "
-         + _jsonb({"auto_hold": {"at": now_iso, "reasons": [str(x) for x in fails][:10], "reason": reason}})
-         + " where id = " + lit(rid) + "::uuid and status = 'pending'"
-         + " and coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason))
+    code = _auto_hold_code(fails, row)
+    payload = {"at": now_iso, "reasons": [str(x) for x in fails][:10], "reason": reason, "code": code}
+    reset = {"notify_ok": False, "notified_at": None, "notify_tries": 0}
+    sql = ("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('auto_hold', "
+           "coalesce(meta->'auto_hold', '{}'::jsonb) || " + _jsonb(payload)
+           + " || case when coalesce(meta->'auto_hold'->>'reason','') = " + lit(reason)
+           + " and coalesce(meta->'auto_hold'->>'code','') = " + lit(code)
+           + " then '{}'::jsonb else " + _jsonb(reset) + " end)"
+           + " where id = " + lit(rid) + "::uuid and status = 'pending'"
+           + " and (coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason)
+           + " or (coalesce(meta->'auto_hold'->>'code','') <> '' and coalesce(meta->'auto_hold'->>'code','') <> " + lit(code) + ")"
+           + " or (coalesce(meta->'auto_hold'->>'code','') = " + lit(code)
+           + " and coalesce(meta->'auto_hold'->>'notify_ok','false') <> 'true'))"
+           + " returning id::text as id, coalesce(meta->'auto_hold'->>'notify_tries', '0')::int as notify_tries")
+    res = db.q(sql)
+    if not (isinstance(res, list) and res):
+        return
+    first = res[0] if isinstance(res[0], dict) else {}
+    tries = int(first.get("notify_tries") or 0)
+    if tries == 0:
+        log("WARN", f"P2 자동 승인 보류 {rid[:8]} [{code}] — {reason[:120]}")
+    sent = ""
+    try:
+        from mw_messages import insert_reply
+        sent = str(insert_reply(db, "ruda", f"🤖 영상 자동 승인 보류 — {(title or rid[:8])[:60]} · {reason[:80]} — 승인/폐기는 대표님 결정 몫입니다.", None) or "")
+    except Exception as error:  # noqa: BLE001 - 알림 저장 실패가 보류 기록을 막지 않는다
+        log("WARN", f"P2 자동 승인 보류 알림 저장 실패 {rid[:8]}: {str(error)[:120]}")
+    try:   # 발송 성공 후에만 notify_ok=true 로 닫는다 — 실패면 false 유지(다음 tick 재시도)
+        db.q("update public.mp4_reviews set meta = jsonb_set(coalesce(meta, '{}'::jsonb), '{auto_hold}', "
+             "coalesce(meta->'auto_hold', '{}'::jsonb) || "
+             + _jsonb({"notify_ok": bool(sent), "notified_at": (now_iso if sent else None), "notify_tries": tries + 1})
+             + ") where id = " + lit(rid) + "::uuid and status = 'pending'")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 자동 승인 보류 알림 상태 저장 실패 {rid[:8]}: {str(error)[:120]}")
 
 
 def _revert_auto_approved(db, now_iso: str = "") -> int:
@@ -1106,7 +1166,8 @@ def _auto_approve_pending(db) -> int:
         if ch in AUTO_SHOP_CHANNELS or _is_shop_row(row):
             fails += _auto_shop_gate(row, day)
         if fails:
-            _mark_auto_hold(db, str(row.get("id") or ""), fails, now_iso)
+            _mark_auto_hold(db, str(row.get("id") or ""), fails, now_iso,
+                            title=str(row.get("title") or ""), row=row)
             continue
         rid = str(row.get("id") or "")
         claimed = db.q("update public.mp4_reviews set status = 'approved', reviewed_by = "
