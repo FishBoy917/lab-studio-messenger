@@ -273,12 +273,33 @@ try:
     dbt = AutoDB(pending=[vrow(1)], switches=v2(True, False), used=[used_title])
     check("중복 — 같은 제목(공백 정규화) → 자동 승인 0", F._auto_approve_pending(dbt) == 0 and not claims(dbt)
           and any("같은 제목으로 이미 승인·업로드" in s for s in holds(dbt)))
+    _kst_today = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    _kst_yesterday = (datetime.now(timezone(timedelta(hours=9))).date() - timedelta(days=1)).isoformat()
     used_slot = {"id": "u3", "channel": "lighthouse", "slot_key": "muse-news-1111", "title": "다른 제목",
-                 "link": "https://other.example/kr/2", "cab_link": "", "topic": ""}
+                 "link": "https://other.example/kr/2", "cab_link": "", "topic": "", "kst_day": _kst_today}
     S.clear_cache()
     dbs = AutoDB(pending=[vrow(1)], switches=v2(True, False), used=[used_slot])
-    check("중복 — 같은 슬롯 → 자동 승인 0", F._auto_approve_pending(dbs) == 0 and not claims(dbs)
+    check("중복 — 같은 날 같은 슬롯 → 자동 승인 0", F._auto_approve_pending(dbs) == 0 and not claims(dbs)
           and any("같은 슬롯에 이미 승인·업로드" in s for s in holds(dbs)))
+    # 2026-12-27 C-7: 슬롯 중복 가드는 같은 날(KST)만 — 어제 같은 slot_key 는 중복 아님(반복 슬롯 매일 막힘 버그 회귀)
+    used_slot_y = dict(used_slot, kst_day=_kst_yesterday)
+    S.clear_cache()
+    dbsy = AutoDB(pending=[vrow(1)], switches=v2(True, False), used=[used_slot_y])
+    check("C-6/C-7 어제 같은 slot_key 는 중복 아님 → 자동 승인 1", F._auto_approve_pending(dbsy) == 1 and bool(claims(dbsy))
+          and not any("같은 슬롯" in s for s in holds(dbsy)))
+    check("C-6/C-7 _row_keys slots 에 날짜(@) 포함",
+          list(F._row_keys({"slot_key": "blink-daily-1500", "title": "t"}, "2026-12-27")["slots"]) == ["blink-daily-1500@2026-12-27"]
+          and list(F._row_keys({"slot_key": "blink-daily-1500", "kst_day": _kst_today})["slots"]) == ["blink-daily-1500@" + _kst_today])
+    _src_au = inspect.getsource(F._auto_used)
+    _src_ap = inspect.getsource(F._auto_approve_pending)
+    check("C-6/C-7 SQL: _auto_used·_auto_approve_pending 에 to_char(created_at at time zone 'Asia/Seoul'",
+          "to_char(created_at at time zone 'Asia/Seoul'" in _src_au and "to_char(created_at at time zone 'Asia/Seoul'" in _src_ap)
+    S.clear_cache()
+    vrow2 = vrow(2, title="완전히 다른 두 번째 제목", meta={"link": "https://example.org/second", "topic": ""})
+    dbtk = AutoDB(pending=[vrow(1), vrow2], switches=v2(True, False))
+    n_tk = F._auto_approve_pending(dbtk)
+    check("C-6/C-7 같은 tick taken — 같은 날 같은 슬롯 둘째 행 차단", n_tk == 1 and len(claims(dbtk)) == 1
+          and any("같은 슬롯에 이미 승인·업로드" in s for s in holds(dbtk)), f"n={n_tk}")
     used_other_ch = dict(used_link, channel="vector")
     S.clear_cache()
     dbc = AutoDB(pending=[vrow(1)], switches=v2(True, False), used=[used_other_ch])
@@ -584,10 +605,10 @@ try:
           all(x in css for x in (".mp4-sw {", ".mp4-sw.on {", ".mp4-sw:active:not(:disabled)",
                                  ".mp4-sw:disabled {", '[data-theme="dark"] .mp4-sw.on',
                                  ".mp4-sw .mp4-sw-track {", ".mp4-sw.on .mp4-sw-track i {", "width: 42px; height: 24px;")))
-    check("캐시 버프: main 78 · tabs 21 · mp4-review 18",
-          "./js/main.js?v=78" in idx and "from './mp4-review.js?v=18'" in tabs
-          and "import { setTab } from './tabs.js?v=21';" in rd("js/auth.js")
-          and "from'./tabs.js?v=21'" in rd("js/notify.js"))
+    check("캐시 버프: main 79 · tabs 22 · mp4-review 19",
+          "./js/main.js?v=79" in idx and "from './mp4-review.js?v=19'" in tabs
+          and "import { setTab } from './tabs.js?v=22';" in rd("js/auth.js")
+          and "from'./tabs.js?v=22'" in rd("js/notify.js"))
 
 except Exception as exc:  # noqa: BLE001
     check("run", False, f"{type(exc).__name__}: {exc}")
