@@ -36,8 +36,9 @@ check("loadWeek 에서 호출", "state.pairNoMap = buildPairNoMap();" in wk)
 check("slotPairNo", "function slotPairNo(it)" in wk)
 check("withPairNo 홍보 꼬리 앞", "if (/\\(홍보\\)$/.test(title)) return title.replace(/\\(홍보\\)$/, '#' + n + '(홍보)');" in wk)
 check("withPairNo 공백 없음", "'#' + n + '(홍보)'" in wk and "'#' + n" in wk)
-check("slotTitleText 짝번호 → 형식 배지 순서",
-      "function slotTitleText(it) {\n  let s = shortTitle(it.row.title);\n  s = withPairNo(s, slotPairNo(it));\n  return withFmtTag(s, slotFmtTag(it));\n}" in wk)
+check("slotTitleText 짝번호 → 형식 배지 순서 (slotShortTitle 경유)",
+      "function slotTitleText(it) {\n  let s = slotShortTitle(it);\n  s = withPairNo(s, slotPairNo(it));     // #N\n  return withFmtTag(s, slotFmtTag(it));   // (S)/(L)\n}" in wk
+      and "function slotShortTitle(it) {" in wk)
 check("짝 연결 source_slot_key 우선", "if (src && g.byKey.has(src)) n = g.byKey.get(src);" in wk)
 check("짝 연결 mp4_review_id 폴백", "else if (rid && g.byReview.has(rid)) n = g.byReview.get(rid);" in wk)
 check("다른 날·비활성 짝 — 전역 slot_key 폴백", "else if (src && globalByKey.has(src)) n = globalByKey.get(src);" in wk)
@@ -49,6 +50,10 @@ check("시각 순 정렬", "Number(a.row.start_min) - Number(b.row.start_min)" i
 check("짝 못 찾은 홍보 대체 번호(다음 번호부터)", "let next = Math.max(0, ...g.numbered.map((it) => g.byKey.get(String(it.row.slot_key))), ...used) + 1;" in wk)
 check("DB 쓰기 없음(select 만)", ".update(" not in wk and ".insert(" not in wk)
 check("셀 제목 slotTitleText 사용", "esc(slotTitleText(it)) + '</span></div>'" in wk)
+check("C-3 셀 hover title 원문 it.row.title", "title=\"' + esc(it.row.title) + '\">" in wk)
+check("C-3 드로어 제목 원문 it.row.title", "'<div class=\"wk-d-title\">' + esc(it.row.title) + '</div>'" in wk)
+check("C-3 SLOT_SHORT_CH 매핑", "const SLOT_SHORT_CH = { comma: '내수', commafinds: '직구', lighthouse: '등대', vector: '벡터', gakkeum: '한장', nyunkkambbak: '눈깜빡' };" in wk)
+check("C-3 isVideoRow longform-nyun-daily #week 숨김", "if (r.slot_key === 'longform-nyun-daily') return false;" in wk)
 
 # ---------------------------------------------------------------- 2) 짝 번호 산식 (파이썬 재현)
 # week.js buildPairNoMap() 와 같은 규칙: 같은 날 같은 채널 제작·긴급제작을 시각 순 #1…,
@@ -277,13 +282,13 @@ check("공백 없음 — #N 뒤에 공백 0", all(" " not in _label(r, n, t) for
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=18", "from './week.js?v=18'" in sb)
+check("schedule-bridge week.js v=19", "from './week.js?v=19'" in sb)
 check("main schedule-bridge.js v=16", "import './schedule-bridge.js?v=16';" in mj)
-check("index main.js v=78", "./js/main.js?v=78" in idx)
-check("구버전 잔존 0 (week v16/v17)", "week.js?v=16" not in sb + mj + idx and "week.js?v=17" not in sb + mj + idx)
+check("index main.js v=79", "./js/main.js?v=79" in idx)
+check("구버전 잔존 0 (week v16/v17/v18)", "week.js?v=16" not in sb + mj + idx and "week.js?v=17" not in sb + mj + idx and "week.js?v=18" not in sb + mj + idx)
 check("구버전 잔존 0 (schedule-bridge v14)", "schedule-bridge.js?v=14" not in mj + idx)
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 18/16/78", "./week.js?v=18" in mws and "./schedule-bridge.js?v=16" in mws and "./js/main.js?v=78" in mws)
+check("mp4_wait_slot 캐시 단언 19/16/79", "./week.js?v=19" in mws and "./schedule-bridge.js?v=16" in mws and "./js/main.js?v=79" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
