@@ -47,6 +47,8 @@ function isVideoRow(r) {
   if (r.kind === 'rest' || r.category === '여유') return false;   // 여유 더미 슬롯은 화면에서 숨긴다(DB 행은 유지)
   if (r.layer === 'life' || r.kind === 'always') return false;
   if (r.slot_key === 'longform-nyun-daily') return false;   // 2026-12-27 C-3: #week 표시만 숨김 — 감시·기록(schedule_runs)은 그대로
+  // 2026-12-28 WK-5: 04:00 영상 정리(집계 루틴)는 제작 시간표에서 제외 — #week 표시만 숨김(기록은 그대로)
+  if (r.slot_key === 'night-ledger-0400') return false;
   // 2026-12-28 WK-2: #week 는 결과만 — 재제작·교체 등 '과정' 슬롯(emg-* · [재제작]/[교체])은 화면에서 숨긴다(DB·실행·기록은 유지)
   if (String(r.slot_key || '').startsWith('emg-')) return false;
   if (/^\[(재제작|교체)\]/.test(String(r.title || ''))) return false;
@@ -202,8 +204,7 @@ function withFmtTag(title, tag) {
    표시 이름에만 붙이는 번호다 — DB schedule_plan.title 은 건드리지 않는다.
    · 같은 날 같은 채널의 제작·긴급제작 슬롯을 시각 순으로 #1, #2 … (이어서 업로드 대기 mp4-wait 도 같은 번호열에 포함)
    · 홍보 슬롯(detail.role='promo')은 detail.source_slot_key(없으면 mp4_review_id)로 짝 제작을 찾아 같은 번호.
-   · 짝 제작이 그 날 화면에 없어도(비활성·다른 날짜) 모든 날짜의 제작 번호(전역) → mp4_review_id(전역) 순으로 찾는다.
-   · 끝내 짝을 못 찾은 홍보는 그 날 이미 쓴 번호 다음 번호부터 시각 순으로 대체 부여 — 같은 날 같은 채널 홍보가 서로 겹치지 않는다.
+   · 2026-12-28 WK-4: 짝 제작이 그 날 화면(같은 날 제작·업로드 대기)에 있을 때만 번호를 붙인다 — 다른 날 제작·짝 없는 홍보는 번호 없이 `등대(S)(홍보)`.
    · 공백 없이 `눈깜빡#1` ↔ `눈깜빡#1(홍보)` (좁은 칸 유지). */
 const PROD_CATEGORIES = new Set(['제작', '긴급제작']);
 /* 2026-12-28 WK-3: 업로드 완료 기록 슬롯(detail.role='mp4_done' · mp4-wait-* 완료 기록)은 같은 영상의 완료 기록이라
@@ -222,8 +223,6 @@ function pairTimeOrder(a, b) {
 }
 function buildPairNoMap() {
   const out = new Map();
-  const globalByKey = new Map();     // 모든 날짜의 제작·긴급제작·업로드 대기 slot_key → 번호
-  const globalByReview = new Map();  // 모든 날짜의 mp4_review_id → 번호
   const groups = [];
   for (const [date, rows] of state.rpcByDate.entries()) {
     const byCh = new Map();
@@ -253,17 +252,16 @@ function buildPairNoMap() {
       numbered.forEach((it, i) => {
         const n = i + 1;
         byKey.set(String(it.row.slot_key), n);
-        globalByKey.set(String(it.row.slot_key), n);
         const rid = slotReviewId(it);
-        if (rid) { byReview.set(rid, n); globalByReview.set(rid, n); }
+        if (rid) byReview.set(rid, n);
         out.set(slotPairKey(it), n);
       });
       groups.push({ date, grp, byKey, byReview, numbered });
     }
   }
   for (const g of groups) {
+    // 2026-12-28 WK-4: 홍보 #N 은 짝 제작 칸이 그 날 화면(같은 날 제작·업로드 대기)에 있을 때만 — 짝 없는 홍보는 번호를 뺀다
     const used = new Set();   // 홍보에 배정한 번호 — 같은 날 같은 채널 홍보끼리 겹치지 않게
-    const orphan = [];
     for (const it of g.grp.promo) {
       const d = (it.plan && it.plan.detail) || {};
       const src = String(d.source_slot_key || '');
@@ -271,16 +269,7 @@ function buildPairNoMap() {
       let n = 0;
       if (src && g.byKey.has(src)) n = g.byKey.get(src);
       else if (rid && g.byReview.has(rid)) n = g.byReview.get(rid);
-      else if (src && globalByKey.has(src)) n = globalByKey.get(src);
-      else if (rid && globalByReview.has(rid)) n = globalByReview.get(rid);
       if (n && !used.has(n)) { used.add(n); out.set(slotPairKey(it), n); }
-      else orphan.push(it);
-    }
-    let next = Math.max(0, ...g.numbered.map((it) => g.byKey.get(String(it.row.slot_key))), ...used) + 1;
-    for (const it of orphan) {
-      used.add(next);
-      out.set(slotPairKey(it), next);
-      next += 1;
     }
   }
   return out;
@@ -295,14 +284,19 @@ function withPairNo(title, n) {
 }
 /* 2026-12-27 C-3: #week 슬롯 표시 이름 축약(대표님 "함축적인 단어" 지시) — 셀 칸 표시 전용, hover title·드로어는 원문 */
 const SLOT_SHORT_BY_KEY = {
-  'shop-serial-0100': '쇼핑 직렬',
+  'shop-serial-0100': '쇼핑 예정',   // 2026-12-28 WK-6: 개별 상품 칸(내수·직구)이 없을 때만 보이는 묶음 칸 이름
   // 2026-12-28 WK-1: 시각(03:30·15:00)이 옆에 표시되므로 '오전·오후'는 뺀다 → 눈깜빡#1(S) / 눈깜빡#2(S)
   'blink-daily-0330': '눈깜빡',
   'blink-daily-1500': '눈깜빡',
-  'news-backfill-1830': '뉴스 보충',
+  // 2026-12-28 WK-7: 뉴스 이름 통일 — 이슈(1·2·3차) → 뉴스 1·2·3차 · 뉴스 보충 → 비쇼핑 보충
+  'news-0900': '뉴스 1차',
+  'news-1300': '뉴스 2차',
+  'news-1800': '뉴스 3차',
+  'news-backfill-1830': '비쇼핑 보충',
 };
 const SLOT_SHORT_CH = { comma: '내수', commafinds: '직구', lighthouse: '등대', vector: '벡터', gakkeum: '한장', nyunkkambbak: '눈깜빡' };
-const WEEK_LEGEND = '내수=쉼표의자리 · 직구=쉼표 직구템 · 등대=등대지기 · 벡터=벡터 라이더 랩 · 한장=오늘의 한 장 · (S)쇼츠 (L)롱폼 · #N=같은 날 순번';
+// 2026-12-28 WK-8: 범례도 채널 이름을 내수·직구·등대·벡터·한장·눈깜빡 으로 통일(구 '쉼표의자리/쉼표 직구템' 제거)
+const WEEK_LEGEND = '내수 · 직구 · 등대 · 벡터 · 한장 · 눈깜빡 · (S)쇼츠 (L)롱폼 · #N=같은 날 순번';
 
 function slotShortTitle(it) {
   const key = String((it.row && it.row.slot_key) || '');
@@ -313,6 +307,9 @@ function slotShortTitle(it) {
   if (key.startsWith('newsbf-')) return '보충 ' + (SLOT_SHORT_CH[ch] || '뉴스');
   if (key.startsWith('blinkbf-')) return '보충 눈깜빡';
   if (key.startsWith('muse-news-')) return '뉴스 ' + (SLOT_SHORT_CH[ch] || '뉴스');
+  // 2026-12-28 WK-8: 홍보·업로드 대기 칸도 채널 이름 통일 — 쉼표(홍보) → 내수(홍보) · 쉼표 직구템(홍보) → 직구(홍보)
+  if (key.startsWith('dyn-promo-') && ch) return (SLOT_SHORT_CH[ch] || shortTitle(it.row.title)) + '(홍보)';
+  if (key.startsWith('mp4-wait-') && ch) return SLOT_SHORT_CH[ch] || shortTitle(it.row.title);
   return shortTitle(it.row.title);   // 매핑에 없는 슬롯은 기존 그대로
 }
 function slotTitleText(it) {
@@ -497,6 +494,17 @@ function itemsForCell(dateStr, hour) {
 function itemsForAlways(dateStr) {
   return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
 }
+/* 2026-12-28 WK-6: 그리드에선 숨기는 칸(드로어에만 표시) — ① 업로드 완료 기록(mp4_done) ② 쇼핑 직렬 묶음(그 날 개별 상품 칸 shopq-* 이 있으면) */
+function hasShopProductCell(dateStr) {
+  return (state.rpcByDate.get(String(dateStr || '').slice(0, 10)) || []).some((r) => String(r.slot_key || '').startsWith('shopq-'));
+}
+function isGridHiddenChip(it) {
+  const r = (it && it.row) || {};
+  if (isDoneRecordSlot(it)) return true;
+  if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;
+  return false;
+}
+function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }
 function slotVisual(it) {
   const r = it.row;
   if (r.kind === 'publish') return { icon: '📅', label: '공개', cls: 'publish' };
@@ -558,6 +566,7 @@ function renderHeader() {
   for (const r of state.rpcRows) {
     if (r.kind !== 'slot') continue;
     if (isDoneRecordSlot(toItem(r))) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 카운트에서 제외
+    if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) continue;   // 2026-12-28 WK-6: 개별 상품 칸이 있는 날은 묶음 칸을 숨기므로 카운트에서도 제외
     if (r.state === 'done') done += 1;
     if (r.state === 'missed' || r.state === 'failed') missed += 1;
   }
@@ -620,10 +629,14 @@ async function renderGrid() {
     html += '<div class="week-time-col' + (now ? ' now' : '') + '">' + pad2(h) + ':00' + (now ? ' <b class="week-now-tag">지금</b>' : '') + '</div>';
     for (let i = 0; i < 7; i++) {
       const d = dates[i];
-      const items = itemsForCell(d, h);
+      const allItems = itemsForCell(d, h);
+      const items = gridItems(allItems);
       const cls = 'week-cell' + (d === today ? ' today' : '') + (now ? ' now' : '');
       const past = isPastSlot(d, h);
-      if (!items.length) {
+      if (!items.length && allItems.length) {
+        // 2026-12-28 WK-6: 그리드에서 숨긴 칸(완료 기록·쇼핑 직렬 묶음)만 있는 시간 — 빈칸처럼 두고 누르면 드로어에서 상세
+        html += '<div class="' + cls + ' week-cell-ghost' + (past ? ' is-past' : '') + '" data-date="' + d + '" data-hour="' + h + '" role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 숨김 기록 상세"></div>';
+      } else if (!items.length) {
         html += '<div class="' + cls + ' is-empty' + (past ? ' is-past' : '') + '" data-date="' + d + '" data-hour="' + h + '"' + 
           (past ? ' aria-disabled="true" aria-label="지난 빈 슬롯"' : ' role="button" tabindex="0" aria-label="' + d + ' ' + pad2(h) + '시 빈 슬롯 — 긴급 편성"') + '>'
           + '<button type="button" class="week-empty-slot" data-date="' + d + '" data-hour="' + h + '"' + 
@@ -666,10 +679,15 @@ async function renderMobile() {
       + '<div class="week-slot-time">상시 (24시간)</div>' + (await cellInner(always)) + '</div>';
   }
   for (let h = 0; h < 24; h++) {
-    const items = itemsForCell(date, h);
+    const allItems = itemsForCell(date, h);
+    const items = gridItems(allItems);
     const hourLabel = pad2(h) + ':00' + (h === nowHour && date === today ? ' · 지금' : '');
     const past = isPastSlot(date, h);
-    if (!items.length) {
+    if (!items.length && allItems.length) {
+      // 2026-12-28 WK-6: 모바일도 그리드에서 숨긴 칸만 있는 시간은 빈 카드로 두고 누르면 드로어에서 상세
+      html += '<div class="week-slot-card week-slot-ghost' + (past ? ' is-past' : '') + '" data-date="' + date + '" data-hour="' + h + '" role="button" tabindex="0">'
+        + '<div class="week-slot-time">' + hourLabel + '</div></div>';
+    } else if (!items.length) {
       html += '<div class="week-slot-card is-empty' + (past ? ' is-past' : '') + '" data-date="' + date + '" data-hour="' + h + '"'
         + (past ? ' aria-disabled="true"' : ' role="button" tabindex="0"') + '>'
         + '<div class="week-slot-time">' + hourLabel + '</div>'
