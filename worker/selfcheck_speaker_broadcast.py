@@ -41,11 +41,12 @@ class FakeDB:
     """SQL을 기록하고 정해진 응답을 돌려주는 가짜 DB."""
 
     def __init__(self, pending=None, settings=None, statuses=None, token="", token_error=False,
-                 settings_error=False, discard_rows=True):
+                 settings_error=False, discard_rows=True, holds=None):
         self.executed = []
         self.pending = pending or []
         self.settings = dict(settings or {})
         self.statuses = dict(statuses or {})
+        self.holds = dict(holds or {})
         self.token = token
         self.token_error = token_error
         self.settings_error = settings_error
@@ -82,9 +83,9 @@ class FakeDB:
             return []
         if "from public.mp4_reviews where status = 'pending'" in s:
             return [{"rows": json.dumps(self.pending, ensure_ascii=False)}]
-        if s.startswith("select coalesce(status, '') as s from public.mp4_reviews where id = "):
+        if s.startswith("select coalesce(status, '') as s, coalesce(meta->'auto_hold'->>'reason','') as h from public.mp4_reviews where id = "):
             m = re.search(r"id = '([0-9a-f\-]+)'::uuid", s)
-            return [{"s": self.statuses.get(m.group(1), "pending")}] if m else []
+            return [{"s": self.statuses.get(m.group(1), "pending"), "h": self.holds.get(m.group(1), "")}] if m else []
         if "update public.mp4_reviews set status = 'discarded'" in s:
             self.discarded.append(s)
             m = re.search(r"id = '([0-9a-f\-]+)'::uuid", s)
@@ -186,6 +187,13 @@ check("승인건 due — age_min 계산", abs(due[0]["age_min"] - 31.0) < 0.2, d
 check("승인건 due — 이미 알린 건 제외", SB.approval_due(items, {"aaaa1111-0000-0000-0000-000000000000"}, "present", now) == [])
 check("승인건 due — 외출 중은 빈 목록(피클 담당)", SB.approval_due(items, set(), "away", now) == [])
 check("승인건 due — 29분은 아직", SB.approval_due([{"id": "c", "created_at": (now - timedelta(minutes=29)).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00")}], set(), "present", now) == [])
+# 2026-12-27 C-1/C-2: auto_hold 보류 건은 승인 대기 안내·방송에서 제외
+check("C-1 APPROVAL_SQL — pending 이면서 auto_hold reason 이 빈 행만",
+      "from public.mp4_reviews where status = 'pending'" in SB.APPROVAL_SQL
+      and "and coalesce(meta->'auto_hold'->>'reason','') = ''" in SB.APPROVAL_SQL
+      and "coalesce(meta->'auto_hold'->>'reason','') as auto_hold_reason" in SB.APPROVAL_SQL)
+check("C-1 due — auto_hold_reason 있는 행 제외", SB.approval_due([dict(items[0], auto_hold_reason="실측 스펙")], set(), "present", now) == [])
+check("C-1 due — auto_hold_reason 빈 값은 기존대로 포함", [d["id"][:8] for d in SB.approval_due([dict(items[0], auto_hold_reason="")], set(), "present", now)] == ["aaaa1111"])
 check("경과 계산 — +00 형식", abs(SB.parse_age_min(old, now) - 31.0) < 0.2)
 check("경과 계산 — Z 형식", abs(SB.parse_age_min(old.replace(" ", "T").replace("+00", "Z"), now) - 31.0) < 0.2)
 check("경과 계산 — 깨진 값은 None", SB.parse_age_min("not-a-date", now) is None)
@@ -292,6 +300,15 @@ check("승인건 — 방송 뒤 사내 메신저 기록", len(d1.messages) == 1 
 check("승인건 — notified 공유 기록", ("speaker.notified_ids", ["aaaa1111-0000-0000-0000-000000000000"]) in d1.upserts, d1.upserts)
 check("승인건 — 알림 났으니 다음엔 0건",
       SB.approval_step(d1, s1, now + timedelta(minutes=6)) == 0)
+
+d1h = FakeDB(pending=[dict(_item(), auto_hold_reason="실측 스펙")], settings={SB.NOTIFIED_KEY: []})
+speak_calls.clear()
+n1h = SB.approval_step(d1h, {}, now)
+check("C-1 승인건 — auto_hold 보류 행은 방송 0 · 메신저 0", n1h == 0 and not speak_calls and not d1h.messages)
+d1h2 = FakeDB(pending=[_item()], settings={SB.NOTIFIED_KEY: []}, holds={"aaaa1111-0000-0000-0000-000000000000": "실측 스펙"})
+speak_calls.clear()
+n1h2 = SB.approval_step(d1h2, {}, now)
+check("C-1 상태 재확인 — 그새 auto_hold 가 붙은 행은 방송 0", n1h2 == 0 and not speak_calls)
 
 speak_calls.clear()
 SB.eye_check = lambda mp4, dur: {"verdict": "fail", "defect_type": "edit", "summary": "자막 잘림"}
