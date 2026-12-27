@@ -187,6 +187,9 @@ class CardMotionRenderer:
         return cm if isinstance(cm, dict) else {}
 
     def _backdrop(self, panel_h: int) -> dict:
+        # 2026-12-27 UD v8 — 세로 100% 풀프레임 카드(panel_h == h): 배경 띠 자리 없음(카드가 화면 전체를 덮는다)
+        if panel_h >= self.h:
+            return {"kind": "none", "band": None, "drift": 0, "sheen": None, "bh": 0}
         bh = max(1, self.h - panel_h)
         bd_cfg = self.cfg.get("backdrop") if isinstance(self.cfg.get("backdrop"), dict) else {}
         path = str(bd_cfg.get("path") or "").strip()
@@ -294,6 +297,8 @@ class CardMotionRenderer:
     def _band_at(self, L: dict, local: float, length: float) -> Image.Image:
         bd = L["bd"]
         img = Image.new("RGB", (self.w, self.h))
+        if bd["kind"] == "none":
+            return img                    # 2026-12-27 UD v8 — 풀프레임 카드(패널이 전체를 덮는다)
         if bd["kind"] == "photo" and bd["drift"] > 0 and length > 0:
             f = clamp01(local / length)
             ox = int(round((1.0 - f) * 2.0 * bd["drift"]))       # 왼쪽 → 오른쪽으로 천천히
@@ -341,7 +346,7 @@ class CardMotionRenderer:
                 m = e["mask"].point(lambda v, q=q: int(v * q))
                 dy = int(round((1.0 - q) * self.slide)) if e["anim"] == "fade_up" else 0
                 img.paste(e["crop"], (x, y + dy), m)
-        if with_sub and L["panel_h"] < self.h:
+        if with_sub:                       # 2026-12-27 UD v8 — 풀프레임 카드도 하단 낭독 자막을 다시 그린다(panel_h 조건 제거)
             self._paste_sub(img, sc)
         return img
 
