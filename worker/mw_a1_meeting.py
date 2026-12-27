@@ -526,10 +526,37 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
             from mw_a1_producer import _reject_cabinet_job
             _reject_cabinet_job(job, "실물 사진 확보 실패")
 
-    # ②-b 소싱 결과가 소싱 규칙을 충족하는지(쇼핑 2채널: 상세페이지 풀 정보 4종) — 캐비넷 상품은 생략
+    # ②-b 소싱 결과가 소싱 규칙을 충족하는지(쇼핑 2채널: 상세페이지 풀 정보 4종)
+    # 2026-12-28 CAB-2 v1.1: 캐비넷 출고 상품도 실측 스펙 ≥ min_specs(3)은 제작회의에서 확인한다('생략' 제거).
+    #  blocked 사유에 specs 개수 + 원본 '스펙:' 라벨 유무를 함께 남겨 기재 부족(spec_missing)과 파싱 오탐(parse_empty)을 가른다.
+    #  차단해도 _reject_cabinet_job(노션 탈락)은 부르지 않는다 — 스펙 부족은 파싱·기재 문제일 수 있어 정상 상품을 탈락시키지 않는다.
     if is_cabinet:
-        checks["sourcing"] = {"required": False, "pass": True, "skipped": "cabinet",
-                              "reason": "캐비넷 출고 상품 — 상품 정보 재검사 생략(통합 기준)"}
+        pinfo = job.get("product_info") if isinstance(job.get("product_info"), dict) else {}
+        raw_specs = pinfo.get("specs") if isinstance(pinfo.get("specs"), list) else []
+        mins = 3
+        specs = [str(x).strip() for x in raw_specs if str(x).strip()]
+        try:
+            from mw_channel_config import SHORTS_COMMON_REQ, SHORTS_PLACEHOLDER_MARKERS, SHORTS_SPEC_COPY_RE
+            mins = int(SHORTS_COMMON_REQ.get("min_specs") or mins)
+            specs = [x for x in specs if not any(m in x for m in SHORTS_PLACEHOLDER_MARKERS) and not SHORTS_SPEC_COPY_RE.match(x)]
+        except Exception:  # noqa: BLE001 - 기준 상수를 못 읽으면 기본값(3)으로 센다
+            pass
+        spec_label = bool(pinfo.get("spec_label"))
+        spec_ok = len(specs) >= mins
+        code = "" if spec_ok else ("parse_empty" if (spec_label and not specs) else ("spec_short" if spec_label else "spec_missing"))
+        if spec_ok:
+            src_reason = f"캐비넷 출고 상품 — 실측 스펙 {len(specs)}개(기준 {mins}개) 확인"
+        elif code == "parse_empty":
+            src_reason = f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — 원본에 '스펙:' 라벨 있음 · 파싱 오탐 의심(parse_empty)"
+        elif code == "spec_short":
+            src_reason = f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — '스펙:' 라벨 있음 · 항목 수 확인(spec_short)"
+        else:
+            src_reason = f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — 상세 정보에 '스펙:' 줄 기재 확인(spec_missing)"
+        checks["sourcing"] = {"required": True, "pass": spec_ok, "skipped": "", "code": code,
+                              "found": {"specs": len(specs), "min_specs": mins, "spec_label": spec_label},
+                              "reason": src_reason}
+        if not spec_ok:
+            reasons.append(src_reason)
     else:
         sourcing = check_product_info(job, conf, visual)
         checks["sourcing"] = sourcing
