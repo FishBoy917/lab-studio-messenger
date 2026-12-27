@@ -323,6 +323,7 @@ check("07:00 이전 — 알림 보류(발송 0)", h.alerts == [])
 e = h.db.state["rows"]["TASK-001"]
 check("07:00 이전 — 판정·기록은 그대로(reminded·발생 시각)", e["reminded"] is True and e["reminded_at"] == "2026-12-28T05:20:00+09:00")
 check("07:00 이전 — pending_alerts 1건", len(h.db.state["pending_alerts"]) == 1 and h.db.state["pending_alerts"][0]["at"] == "2026-12-28T05:20:00+09:00")
+check("07:00 이전 — 리마인드는 기록(확인 행) 없음", len(h.tasks) == 0)
 h.tick(T(5, 30))
 h.tick(T(5, 40))            # 40분 → 경고도 07:00 이전이라 보류
 for t in [(5, 50), (6, 0), (6, 30)]:
@@ -331,6 +332,8 @@ check("07:00 이전 계속 — 발송 0 · pending 2건(리마인드 05:20 + 경
 h.tick(T(7, 0))
 check("07:00 첫 전송 — 보류 알림 1줄(발생 시각 05:20·05:40 포함)", len(h.alerts) == 1 and "[05:20]" in h.alerts[0] and "[05:40]" in h.alerts[0] and "⏱️ 중간 체크" in h.alerts[0], str(h.alerts)[:300])
 check("07:00 첫 전송 — pending 비움 · alerts_today 기록", h.db.state["pending_alerts"] == [] and len(h.db.state["alerts_today"]) == 2)
+check("07:00 이전 경고 판정 즉시 확인 행 1개(발송은 보류 · 기록은 그대로)", len(h.tasks) == 1 and "[MIDCHECK_WATCH]" in h.tasks[0]["title"]
+      and h.db.state["rows"]["TASK-001"]["task_id"] == "t-1")
 h.tick(T(7, 10))
 check("07:00 이후 — 재전송 0", len(h.alerts) == 1)
 
