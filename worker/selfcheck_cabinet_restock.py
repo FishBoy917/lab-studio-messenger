@@ -2,7 +2,7 @@
 """selfcheck_cabinet_restock.py — 캐비넷 재입고 요청(mw_restock.py · mw_moa_trigger restock 연결) 자체 점검.
 
 오프라인(모의 DB·stock_fn·patch 만 사용, 네트워크 0).
-통과 → SELFCHECK OK 19/19 · exit 0, 실패 → FAIL (n건 ...) · exit 1
+통과 → SELFCHECK OK 33/33 · exit 0, 실패 → FAIL (n건 ...) · exit 1
 """
 import json
 import os
@@ -153,14 +153,23 @@ def test_trigger_insert():
 
 
 def test_state_saved():
-    """5. lab_settings['cabinet.restock'] upsert (date·count=1·channels.comma)"""
+    """5. lab_settings['cabinet.restock'] upsert — RCW-1: 요청 직후에는 pending 에만(쿨다운 count 0 · channels 비움)"""
     db = FakeDB()
     with patch.object(C, "cabinet_mode", return_value=True), \
          patch.object(C, "stock_counts", side_effect=stock(comma=4)):
         R.request_restock("comma", rejected=REJ, db=db, now=NOW)
     st = [s for s in db.sqls if "insert into public.lab_settings" in s]
-    ok = (bool(st) and "cabinet.restock" in st[0] and '"date": "2026-12-23"' in st[0]
-          and '"count": 1' in st[0] and '"comma"' in st[0])
+    saved = None
+    if st:
+        try:
+            saved = json.loads(_sql_lits(st[0])[1])
+        except Exception:  # noqa: BLE001
+            saved = None
+    pend = (saved or {}).get("pending", {}).get("comma") or {}
+    ok = (bool(st) and "cabinet.restock" in st[0] and isinstance(saved, dict)
+          and saved.get("date") == "2026-12-23" and saved.get("count") == 0 and saved.get("channels") == {}
+          and pend.get("task_id", "").startswith("11111111") and pend.get("attempts") == 1
+          and pend.get("requested_at") == "2026-12-23T13:50:00+09:00")
     check("5 state_saved", ok, st[0][:400] if st else "")
 
 
@@ -429,6 +438,227 @@ def test_long_input_truncation_and_recheck_text():
           f"len={len(ins_text)} parsed={str(parsed)[:200]} tail={ins_text[-120:]}")
 
 
+def test_cooldown_pending_within_2h():
+    """20. RCW-1: 노션 등록 확인 전(pending) 1시간 경과 → cooldown_pending (재요청 0)"""
+    st = {"date": "2026-12-23", "count": 0, "channels": {},
+          "pending": {"comma": {"task_id": "t-1", "requested_at": "2026-12-23T12:50:00+09:00", "attempts": 1}}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=4)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW)
+    ok = (r["requested"] is False and r["reason"] == "cooldown_pending"
+          and not any("insert into public.tasks" in s for s in db.sqls))
+    check("20 cooldown_pending_within_2h", ok, str(r))
+
+
+def test_retry_after_2h():
+    """21. RCW-1: pending 2시간 경과(첫 요청 실패) → 같은 날 1회 재요청 허용 · attempts 2"""
+    st = {"date": "2026-12-23", "count": 0, "channels": {},
+          "pending": {"comma": {"task_id": "t-1", "requested_at": "2026-12-23T10:50:00+09:00", "attempts": 1}}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=4)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW)
+    saved = None
+    st_sql = [s for s in db.sqls if "insert into public.lab_settings" in s]
+    if st_sql:
+        try:
+            saved = json.loads(_sql_lits(st_sql[-1])[1])
+        except Exception:  # noqa: BLE001
+            saved = None
+    pend = ((saved or {}).get("pending") or {}).get("comma") or {}
+    ins = [s for s in db.sqls if "insert into public.tasks" in s]
+    ok = (r["requested"] is True and len(ins) == 1 and pend.get("attempts") == 2
+          and (saved or {}).get("count") == 0 and (saved or {}).get("channels") == {})
+    check("21 retry_after_2h", ok, f"{r} saved={str(saved)[:200]}")
+
+
+def test_retry_cap_same_day():
+    """22. RCW-1: pending attempts 2 (재요청까지 쓴 뒤) → retry_cap (같은 날 최대 2회)"""
+    st = {"date": "2026-12-23", "count": 0, "channels": {},
+          "pending": {"comma": {"task_id": "t-2", "requested_at": "2026-12-23T09:00:00+09:00", "attempts": 2}}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=4)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW)
+    ok = (r["requested"] is False and r["reason"] == "retry_cap"
+          and not any("insert into public.tasks" in s for s in db.sqls))
+    check("22 retry_cap_same_day", ok, str(r))
+
+
+def test_mark_registered_counts_cooldown():
+    """23. RCW-1: mark_registered(노션 TASK 등록 성공) → channels·count 기록 · 이후 cooldown_same_day"""
+    st = {"date": "2026-12-23", "count": 0, "channels": {},
+          "pending": {"comma": {"task_id": "11111111-2222-3333-4444-555555555555",
+                              "requested_at": "2026-12-23T13:40:00+09:00", "attempts": 1}}}
+    db = FakeDB(state=st)
+    res = R.mark_registered("11111111-2222-3333-4444-555555555555", "TASK-340", now=NOW, db=db)
+    st_sql = [s for s in db.sqls if "insert into public.lab_settings" in s]
+    saved = json.loads(_sql_lits(st_sql[-1])[1]) if st_sql else {}
+    ok1 = (res.get("updated") is True and res.get("channel") == "comma" and res.get("count") == 1
+           and saved.get("channels", {}).get("comma") == "2026-12-23T13:50:00+09:00"
+           and saved.get("pending") == {} and saved.get("count") == 1 and saved.get("last_task_no") == "TASK-340")
+    db2 = FakeDB(state=saved)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=4)):
+        r2 = R.request_restock("comma", rejected=REJ, db=db2, now=NOW)
+    ok = ok1 and r2["requested"] is False and r2["reason"] == "cooldown_same_day"
+    check("23 mark_registered_counts_cooldown", ok, f"{res} saved={str(saved)[:200]} r2={r2}")
+
+
+def test_mark_registered_unknown_noop():
+    """24. RCW-1: pending 에 없는 task_id → not_pending (상태 변경 0)"""
+    st = {"date": "2026-12-23", "count": 1, "channels": {"comma": "x"}, "pending": {}}
+    db = FakeDB(state=st)
+    res = R.mark_registered("nope", "TASK-999", now=NOW, db=db)
+    ok = (res.get("updated") is False and res.get("reason") == "not_pending"
+          and not any("insert into public.lab_settings" in s for s in db.sqls))
+    check("24 mark_registered_unknown_noop", ok, str(res))
+
+
+def test_trigger_calls_mark_registered():
+    """25. RCW-1: mw_moa_trigger._register_new 이 노션 등록 성공 뒤 mark_registered 를 부른다"""
+    src = open(HERE / "mw_moa_trigger.py", encoding="utf-8").read()
+    i = src.find("from mw_restock import mark_registered")
+    ok = (i > 0 and 'candidate["kind"] == "restock"' in src[max(0, i - 400):i]
+          and "mark_registered(candidate[\"task_id\"], task_no" in src)
+    check("25 trigger_calls_mark_registered", ok, f"i={i}")
+
+
+def test_again_too_soon():
+    """26. RCW-1 v1.1: again=True 다시 요청 — 직전 요청 40분 미만이면 again_too_soon"""
+    st = {"date": "2026-12-23", "count": 1, "channels": {"comma": "2026-12-23T11:00:00+09:00"},
+          "pending": {}, "last_request_at": {"comma": "2026-12-23T13:40:00+09:00"}, "nudge_counts": {}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    ok = (r["requested"] is False and r["reason"] == "again_too_soon"
+          and not any("insert into public.tasks" in s for s in db.sqls))
+    check("26 again_too_soon", ok, str(r))
+
+
+def test_again_allowed_after_gap():
+    """27. RCW-1 v1.2: 등록된 채널도 30분 지났으면 again=True 다시 요청 허용 · last_request 에 base/target 기록"""
+    st = {"date": "2026-12-23", "count": 1, "channels": {"comma": "2026-12-23T11:00:00+09:00"},
+          "pending": {}, "last_request_at": {"comma": "2026-12-23T13:05:00+09:00"}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1, commafinds=0)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    st_sql = [s for s in db.sqls if "insert into public.lab_settings" in s]
+    saved = json.loads(_sql_lits(st_sql[-1])[1]) if st_sql else {}
+    lr = saved.get("last_request") or {}
+    ok = (r["requested"] is True
+          and lr.get("base") == {"dom": 1, "ovr": 0} and lr.get("target") == {"dom": 5, "ovr": 5}
+          and lr.get("again") is True and lr.get("channel") == "comma" and lr.get("need") == 4
+          and saved.get("last_request_at", {}).get("comma") == "2026-12-23T13:50:00+09:00"
+          and saved.get("pending", {}).get("comma", {}).get("again") is True
+          and saved.get("count") == 1 and "comma" in (saved.get("channels") or {}))
+    check("27 again_allowed_after_gap", ok, f"{r} saved={str(saved)[:300]}")
+
+
+def test_again_ignores_registered_channel():
+    """28. RCW-1 v1.2: 등록 성공한 채널(cooldown_same_day)도 again=True 는 통과(횟수 상한은 회차당 재요청 횟수로만)"""
+    st = {"date": "2026-12-23", "count": 1, "channels": {"comma": "2026-12-23T11:00:00+09:00"},
+          "pending": {}, "last_request_at": {"comma": "2026-12-23T13:10:00+09:00"}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=2, commafinds=0)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    ins = [s for s in db.sqls if "insert into public.tasks" in s]
+    ok = r["requested"] is True and len(ins) == 1 and r.get("need") == 3
+    check("28 again_ignores_registered_channel", ok, str(r))
+
+
+def test_again_pending_cooldown():
+    """29. RCW-1 v1.1: 전달 대기(pending) 2시간 미만이면 again=True 도 cooldown_pending"""
+    st = {"date": "2026-12-23", "count": 0, "channels": {},
+          "pending": {"comma": {"task_id": "t-1", "requested_at": "2026-12-23T12:50:00+09:00", "attempts": 1}},
+          "last_request_at": {"comma": "2026-12-23T12:50:00+09:00"}, "nudge_counts": {}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    ok = (r["requested"] is False and r["reason"] == "cooldown_pending"
+          and not any("insert into public.tasks" in s for s in db.sqls))
+    check("29 again_pending_cooldown", ok, str(r))
+
+
+def test_again_supersede_markers():
+    """30. RCW-1 v1.3 (뮤즈 TASK-341 필수 보완 2): 다시 요청 제목·본문에 '이전 요청 대체 · 한 결과 페이지' 표기"""
+    st = {"date": "2026-12-23", "count": 1, "channels": {"comma": "2026-12-23T11:00:00+09:00"},
+          "pending": {}, "last_request_at": {"comma": "2026-12-23T13:10:00+09:00"},
+          "last_task_ids": {"comma": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
+          "last_ats": {"comma": "2026-12-23T13:10:00+09:00"}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1, commafinds=0)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    ins = [s for s in db.sqls if "insert into public.tasks" in s]
+    sql = ins[0] if ins else ""
+    ok = (r["requested"] is True and "[캐비넷 재입고·재요청]" in sql and "이전 요청 대체" in sql
+          and "한 결과 페이지" in sql and "재요청(독려)" in sql and "직전 task #aaaaaaaa" in sql
+          and "대체품 4건" in sql)
+    check("30 again_supersede_markers", ok, sql[:400])
+
+
+def test_restock_payload_strips_again_prefix():
+    """31. RCW-2 v1.3: 제목 '[캐비넷 재입고·재요청] …' 도 접두어가 벗겨져 노션 제목이 깔끔하다"""
+    row = {"id": "task-uuid-2",
+           "title": "[캐비넷 재입고·재요청] 직구(쉼표 직구템) — 대체품 5건 (대기 0건 · 이전 요청 대체)",
+           "description": "[뮤즈 캐비넷 재입고 요청]\n[CABINET_RESTOCK] {\"channel\": \"commafinds\"}", "status": "pending"}
+    p = M._restock_payload(row, NOW)
+    ok = (bool(p) and p["title"] == "[뮤즈 캐비넷 재입고] 직구(쉼표 직구템) — 대체품 5건 (대기 0건 · 이전 요청 대체)"
+          and p["key"] == "restock:task-uuid-2")
+    check("31 restock_payload_strips_again_prefix", ok, str(p.get("title") if p else None))
+
+
+def test_again_prev_ref_channel_specific():
+    """32. RCW-1 v1.4 (뮤즈 TASK-342 필수 보완 1): 두 채널 연속 again — 각 본문이 자기 채널의 직전 task 만 가리킨다"""
+    st = {"date": "2026-12-23", "count": 2, "channels": {"comma": "x", "commafinds": "y"}, "pending": {},
+          "last_request_at": {"comma": "2026-12-23T12:00:00+09:00", "commafinds": "2026-12-23T12:00:00+09:00"},
+          "last_task_ids": {"comma": "aaaaaaaa-1111-1111-1111-111111111111",
+                            "commafinds": "bbbbbbbb-2222-2222-2222-222222222222"},
+          "last_ats": {"comma": "2026-12-23T12:00:00+09:00", "commafinds": "2026-12-23T12:00:00+09:00"}}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1, commafinds=0)):
+        r1 = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    ins1 = [x for x in db.sqls if "insert into public.tasks" in x]
+    st_sql1 = [x for x in db.sqls if "insert into public.lab_settings" in x]
+    saved1 = json.loads(_sql_lits(st_sql1[-1])[1]) if st_sql1 else {}
+    db2 = FakeDB(state=saved1)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1, commafinds=0)):
+        r2 = R.request_restock("commafinds", rejected=REJ, db=db2, now=NOW, again=True)
+    ins2 = [x for x in db2.sqls if "insert into public.tasks" in x]
+    sql1 = ins1[0] if ins1 else ""
+    sql2 = ins2[0] if ins2 else ""
+    ok = (r1["requested"] is True and r2["requested"] is True
+          and "직전 task #aaaaaaaa" in sql1 and "#bbbbbbbb" not in sql1
+          and "직전 task #bbbbbbbb" in sql2 and "#aaaaaaaa" not in sql2
+          and saved1.get("last_task_ids", {}).get("commafinds") == "bbbbbbbb-2222-2222-2222-222222222222"
+          and saved1.get("last_task_ids", {}).get("comma", "").startswith("11111111"))
+    check("32 again_prev_ref_channel_specific", ok, f"sql1={sql1[:200]} sql2={sql2[:200]}")
+
+
+def test_again_prev_ref_omitted_for_legacy_state():
+    """33. RCW-1 v1.4: 채널별 기록이 없는 구 상태(last_task_id 전역만) → '직전 task' 참조 생략(틀린 참조 금지)"""
+    st = {"date": "2026-12-23", "count": 1, "channels": {"comma": "2026-12-23T11:00:00+09:00"}, "pending": {},
+          "last_request_at": {"comma": "2026-12-23T13:10:00+09:00"},
+          "last_task_id": "cccccccc-3333-3333-3333-333333333333", "last_at": "2026-12-23T13:10:00+09:00"}
+    db = FakeDB(state=st)
+    with patch.object(C, "cabinet_mode", return_value=True), \
+         patch.object(C, "stock_counts", side_effect=stock(comma=1, commafinds=0)):
+        r = R.request_restock("comma", rejected=REJ, db=db, now=NOW, again=True)
+    ins = [x for x in db.sqls if "insert into public.tasks" in x]
+    sql = ins[0] if ins else ""
+    ok = (r["requested"] is True and "직전 요청을 대체합니다" in sql and "직전 task #" not in sql
+          and "#cccccccc" not in sql and "한 결과 페이지" in sql)
+    check("33 again_prev_ref_omitted_for_legacy_state", ok, sql[:300])
+
+
 def main():
     tests = [
         test_mode_off,
@@ -450,6 +680,20 @@ def main():
         test_24h_window_and_seen_dedupe,
         test_state_select_error_aborts,
         test_long_input_truncation_and_recheck_text,
+        test_cooldown_pending_within_2h,
+        test_retry_after_2h,
+        test_retry_cap_same_day,
+        test_mark_registered_counts_cooldown,
+        test_mark_registered_unknown_noop,
+        test_trigger_calls_mark_registered,
+        test_again_too_soon,
+        test_again_allowed_after_gap,
+        test_again_ignores_registered_channel,
+        test_again_pending_cooldown,
+        test_again_supersede_markers,
+        test_restock_payload_strips_again_prefix,
+        test_again_prev_ref_channel_specific,
+        test_again_prev_ref_omitted_for_legacy_state,
     ]
 
     for test in tests:
