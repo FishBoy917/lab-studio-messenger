@@ -181,7 +181,7 @@ export async function refreshAll() {
     // 2026-12-25 Egress: description(행당 수 KB)은 목록에서 뺀다 — 개발현황 탭이 열릴 때 dev.js 가 그때만 읽는다.
     supabase.from("tasks").select("id,title,status,assignee,created_at,updated_at")
       .order("updated_at", { ascending: false }).limit(300),
-    supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 300 }),
+    supabase.rpc("get_feed", { p_task_id: state.activeId, p_limit: 100 }),
     supabase.from("deliveries").select("id,task_id,status,attempt_count,last_http_status,last_error,updated_at")
       .in("status", ["failed", "retrying"]).order("updated_at", { ascending: false }).limit(20),
     supabase.rpc("get_office"),
