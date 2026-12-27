@@ -42,7 +42,8 @@ with tempfile.TemporaryDirectory() as td:
     try:
         PC.generate_news_infographic(_t, ["10년 새 79%", "10년 새 79%", "공적연금 효자"], "JTBC", "2026-12-24", td / "c.jpg", 1, 4)
     finally: ImageDraw.ImageDraw.text = _ot
-    ck("6", dr.count("10년 새 79%") == 1 and "공적연금 효자" in dr and (td / "c.jpg").stat().st_size > 4000)
+    # 2026-12-27 UD v8 — 카드 본문(설명·강조)이 요약 박스에도 한 번 더 나온다(중복 입력은 dedupe 로 1줄 · 박스 포함 각 2회)
+    ck("6", dr.count("10년 새 79%") == 2 and dr.count("공적연금 효자") == 2 and (td / "c.jpg").stat().st_size > 4000)
     s1, s2 = A.Scene(text="자막 확인", hide_channel=True), A.Scene(text="자막 확인")
     A.render_frames(A.Project(title="t"), [s1], td, fp or "x", 1080, 1920, "등대지기"); b1 = s1.frame.read_bytes()
     A.render_frames(A.Project(title="t"), [s2], td, fp or "x", 1080, 1920, "등대지기")
