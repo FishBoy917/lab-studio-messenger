@@ -839,17 +839,22 @@ def _link_keys(row: dict) -> set:
     return out
 
 
-def _row_keys(row: dict) -> dict:
+def _row_keys(row: dict, day: str = "") -> dict:
     meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
     topic = meta.get("topic") or row.get("topic") or ""
+    # 2026-12-27 C-6: 슬롯 중복은 같은 날(KST)만 — 반복 슬롯(blink-daily-1500·0330)이 날마다 막히던 버그 수정
+    d = str(row.get("kst_day") or day or "").strip()
+    slots = {str(row.get("slot_key") or meta.get("slot_key") or "").strip()} - {""}
+    if d:
+        slots = {f"{s}@{d}" for s in slots}
     return {"links": _link_keys(row),
             "titles": {_norm_title(row.get("title"))} - {""},
-            "slots": {str(row.get("slot_key") or meta.get("slot_key") or "").strip()} - {""},
+            "slots": slots,
             "topics": [_topic_tokens(topic)] if _topic_tokens(topic) else []}
 
 
-def _merge_keys(bag: dict, row: dict) -> None:
-    keys = _row_keys(row)
+def _merge_keys(bag: dict, row: dict, day: str = "") -> None:
+    keys = _row_keys(row, day)
     for name in ("links", "titles", "slots"):
         bag[name] |= keys[name]
     bag.setdefault("topics", []).extend(keys.get("topics") or [])
@@ -874,7 +879,8 @@ def _auto_used(db, channel: str, day: str) -> dict:
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
       select id::text as id, coalesce(slot_key,'') as slot_key, coalesce(title,'') as title,
              coalesce(meta->>'link','') as link, coalesce(meta->'cabinet'->'detail'->>'link','') as cab_link,
-             coalesce(meta->>'topic','') as topic
+             coalesce(meta->>'topic','') as topic,
+             to_char(created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD') as kst_day
       from public.mp4_reviews
       where channel = """ + lit(channel) + """
         and (upload_status = 'uploaded' or status = 'approved')
@@ -886,9 +892,9 @@ def _auto_used(db, channel: str, day: str) -> dict:
     return used
 
 
-def _auto_dup_reason(used: dict, taken: dict, row: dict) -> str:
+def _auto_dup_reason(used: dict, taken: dict, row: dict, day: str = "") -> str:
     """이미 승인·업로드된 다른 행과 겹치면 사유(짧은 한국어) · 없으면 ''."""
-    keys = _row_keys(row)
+    keys = _row_keys(row, day)
     for bag in (used, taken):
         if keys["slots"] & bag["slots"]:
             return "중복 — 같은 슬롯에 이미 승인·업로드된 영상"
@@ -1066,7 +1072,8 @@ def _auto_approve_pending(db) -> int:
     day = now.date().isoformat()
     rows = _rows(db, """
     select coalesce(json_agg(row_to_json(r)), '[]'::json) as rows from (
-      select id::text as id, channel, title, coalesce(slot_key,'') as slot_key, coalesce(meta,'{}'::jsonb) as meta
+      select id::text as id, channel, title, coalesce(slot_key,'') as slot_key, coalesce(meta,'{}'::jsonb) as meta,
+             to_char(created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD') as kst_day
       from public.mp4_reviews
       where status = 'pending' and mark_overall = 'pass' and upload_status = ''
         and coalesce(meta->>'manual_check_required','') <> 'true'
@@ -1093,7 +1100,7 @@ def _auto_approve_pending(db) -> int:
         fails = []
         if used["count"] + taken["n"] >= AUTO_CHANNEL_DAILY_MAX:
             fails.append("일일 리밋(2편)")
-        dup = _auto_dup_reason(used, taken, row)
+        dup = _auto_dup_reason(used, taken, row, day)
         if dup:
             fails.append(dup)
         if ch in AUTO_SHOP_CHANNELS or _is_shop_row(row):
@@ -1111,7 +1118,7 @@ def _auto_approve_pending(db) -> int:
         if isinstance(claimed, list) and claimed and str((claimed[0] or {}).get("id") or "") == rid:
             done += 1
             taken["n"] += 1
-            _merge_keys(taken, row)
+            _merge_keys(taken, row, day)
             log("INFO", f"P2 자동 승인 {rid[:8]} — {ch} · {str(row.get('title') or '')[:40]}")
     return done
 
