@@ -6,7 +6,9 @@
    실물 이미지 URL 4개 미만(IMG_LT4) · 같은 주소 반복(DUP_IMG_URL) · URL은 달라도 파일 바이트가 같은
    SHA-256 중복(DUP_IMG_HASH)이면 즉시 상태 '탈락' + 표준 코드 접두어 `[CODE] 사유`를 남긴다.
    그 밖의 기존 탈락(가격 변동 · 수익화 링크 아님 · 옵션 혼입 등)도 mw_cabinet.mark_rejected 에서 같은 표준 코드를 붙인다.
-   (PRICE_MISMATCH · SPEC_MISSING · MULTI_OPTION_MIX · NON_AFFILIATE · IMG_LT4 — 코드 7종)
+   (PRICE_MISMATCH · SPEC_MISSING · MULTI_OPTION_MIX · NON_AFFILIATE · IMG_LT4 · IMG_URL_EMPTY — 코드 8종)
+   · 2026-12-28 SRC-3: IMG_URL_EMPTY(이미지 URL 없음) 추가 + '실측 스펙' 자동 승인 보류(auto_hold) 집계,
+     핵심 요약 ① 의 '집 서버가 알리 이미지 4장 자동 추출' 문구 제거(뮤즈가 실물 이미지 4 URL 직접 입력)
 
 ② 탈락 사유 자동 집계 → 지침 자동 반영(자가개선)
    - 집계: 노션 🗄️ 뮤즈 상품 캐비넷 DB 에서 최근 24시간 탈락 행(상태=탈락 · last_edited_time 24시간 이내)을 읽어
@@ -47,7 +49,7 @@ SOURCE_TASK_KINDS = ("restock", "sourcing")
 
 # 1행 = 대표 코드 1개. 앞에 있는 코드가 우선한다.
 CODE_ORDER = (
-    "DUP_IMG_HASH", "DUP_IMG_URL", "IMG_LT4", "PRICE_MISMATCH",
+    "DUP_IMG_HASH", "DUP_IMG_URL", "IMG_LT4", "IMG_URL_EMPTY", "PRICE_MISMATCH",
     "SPEC_MISSING", "MULTI_OPTION_MIX", "NON_AFFILIATE",
 )
 
@@ -56,6 +58,7 @@ CODE_RULES = (
     ("DUP_IMG_HASH", ("바이트 동일", "바이트 중복", "같은 파일", "sha-256", "sha256")),
     ("DUP_IMG_URL", ("url 중복", "주소 중복", "같은 주소", "url 반복", "주소 반복", "1장 4번", "url 이 같")),
     ("IMG_LT4", ("이미지 부족", "4장 기준 미달", "4개 미만", "4장 미만", "3장만", "이미지 url 4개 미만")),
+    ("IMG_URL_EMPTY", ("이미지 url 없음", "이미지url 없음", "실물 이미지 없음", "실물 이미지 url 없음", "이미지 주소 없음")),
     ("PRICE_MISMATCH", ("가격 변동", "가격 불일치", "가격 불일", "실판매가 불일치", "표시가 불일치", "마진율 25% 미만")),
     ("SPEC_MISSING", ("스펙 누락", "스펙 빈약", "스펙 부족", "스펙 미기재", "원산지 누락", "원산지 미기재", "실측 스펙 부족")),
     ("MULTI_OPTION_MIX", ("옵션 혼입", "타 옵션", "타 색상", "타 용량", "타 모델", "타 브랜드", "멀티팩", "옵션 불일치")),
@@ -67,6 +70,7 @@ CODE_GUIDE = {
     "DUP_IMG_HASH": "실물 이미지 4장이 서로 다른 파일인지 확인(같은 사진 반복 금지) · 무브랜드보다 공식 브랜드 상품 우선",
     "DUP_IMG_URL": "URL 4개가 서로 다른 주소인지 확인 · 같은 주소 복붙 금지 · 무브랜드보다 공식 브랜드 상품 우선",
     "IMG_LT4": "실물 이미지 4장을 모두 채운 뒤 입고(갤러리 3장뿐이면 탈락)",
+    "IMG_URL_EMPTY": "뮤즈가 '실물 이미지' 칸에 800px 이상 이미지 URL 4개를 직접 채워 입고(집 서버 자동 추출 없음 — 12-28 확정)",
     "PRICE_MISMATCH": "캐비넷 기재가와 판매처 표시가(선택 옵션 실판매가)를 다시 대조",
     "SPEC_MISSING": "치수·무게·재질·제조/수입자·고시 원산지 실측값을 채운다(빈칸·확인 필요 금지)",
     "MULTI_OPTION_MIX": "선택 옵션 하나만 4장 · 타 색상·타 용량·멀티팩·연출컷 혼입 금지",
@@ -75,8 +79,9 @@ CODE_GUIDE = {
 
 # 2026-12-26 지침 요약 — TASK-236 본문·소싱 TASK 지시서·고정 지침 행의 경고 구간에 늘 함께 적는다.
 CORE_SUMMARY_LINES = (
-    "· 핵심 요약 — ① 알리 browser 모드 분업(12-26 대표님 승인 · notes/ali-browser-mode-sourcing-guideline-20261226.md): "
-    "뮤즈는 후보·가격·옵션·스펙·원산지 실측 → 원자료 전달, 집 서버가 알리 페이지에서 800px 이미지 4장 주소 추출",
+    "· 핵심 요약 — ① 알리 browser 모드 분업(12-26 대표님 승인 → 12-28 이미지 일원화 · notes/ali-browser-mode-sourcing-guideline-20261226.md): "
+    "뮤즈는 후보·가격·옵션·스펙·원산지 실측과 함께 '실물 이미지' 칸에 800px 이상 이미지 URL 4개를 직접 채워 입고"
+    "(집 서버 자동 추출 없음 — 12-28 대표님 확정)",
     "· ② 교차 출처 보충 허용(12-24 확정): 같은 브랜드·같은 모델·같은 옵션임이 확인된 공식몰·제조사 이미지로 "
     "부족한 컷을 보충할 수 있음(무브랜드·타 모델·타 옵션 혼입 금지)",
     "· ③ 이미지 4장 중복 금지(6항목 게이트 ② · 12-26 05:18·05:29 실측): URL 4개가 서로 다르고 파일 바이트(SHA-256)도 "
@@ -223,6 +228,31 @@ def tally_codes(rows) -> dict:
     return counts
 
 
+HOLD_SPEC_WORD = "실측 스펙"
+
+
+def count_spec_auto_hold(db=None, now=None, hours=WINDOW_HOURS) -> int:
+    """최근 N시간 안에 '실측 스펙' 사유로 자동 승인 보류(auto_hold)된 pending 영상 수 — 자가개선 사각지대 보완(2026-12-28).
+    탈락(노션 캐비넷) 집계와 별개 — 캐비넷 스펙 파싱·기재 문제가 영상 승인 단계에서 드러난 횟수다. 실패해도 0."""
+    db = _db_or_env(db)
+    if db is None:
+        return 0
+    try:
+        rows = db.q("select count(*)::int as n from public.mp4_reviews where status = 'pending'"
+                    " and coalesce(meta->'auto_hold'->>'reason','') like '%" + HOLD_SPEC_WORD + "%'"
+                    " and (meta->'auto_hold'->>'at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'"
+                    " and (meta->'auto_hold'->>'at')::timestamptz >= now() - interval '" + str(int(hours)) + " hours'")
+    except Exception as error:  # noqa: BLE001 — 집계 실패가 자동 경고 갱신을 막지 않는다
+        log("WARN", f"실측 스펙 자동승인 보류 집계 실패: {type(error).__name__}: {str(error)[:120]}")
+        return 0
+    try:
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return int(rows[0].get("n") or 0)
+    except (TypeError, ValueError):
+        pass
+    return 0
+
+
 def repeated_codes(counts, threshold=REPEAT_THRESHOLD) -> dict:
     """같은 코드가 threshold회 이상 — CODE_ORDER 순서 유지."""
     return {c: int((counts or {}).get(c) or 0) for c in CODE_ORDER if int((counts or {}).get(c) or 0) >= threshold}
@@ -233,7 +263,7 @@ def _signature(repeated) -> str:
 
 
 # ------------------------------------------------------------------ ② 경고 구간 내용
-def render_section_lines(repeated, counts, total_rows, now) -> list:
+def render_section_lines(repeated, counts, total_rows, now, hold_spec=0) -> list[str]:
     """「0. 최근 반복 탈락 자동 경고」 본문 줄들 — TASK 지시서(평문)와 고정 지침 행(블록)이 같은 내용을 쓴다."""
     now_k = now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)
     start = (now_k - timedelta(hours=WINDOW_HOURS)).strftime("%m-%d %H:%M")
@@ -254,22 +284,25 @@ def render_section_lines(repeated, counts, total_rows, now) -> list:
     else:
         lines.append(f"· 최근 {WINDOW_HOURS}시간 반복 탈락(같은 사유 코드 {REPEAT_THRESHOLD}회 이상) 없음 — "
                      "아래 핵심 요약과 고정 지침만 지키면 됩니다.")
+    if int(hold_spec or 0) > 0:   # 2026-12-28: 자가개선 사각지대 — '실측 스펙' 자동 승인 보류 집계
+        lines.append(f"· 실측 스펙 자동승인 보류 {int(hold_spec)}건 — 캐비넷 '스펙:' 라벨·구조를 확인"
+                     "(파싱 오탐 parse_empty / 기재 부족 spec_missing)")
     lines.extend(CORE_SUMMARY_LINES)
     lines.append(SECTION_END_TEXT)
     return lines
 
 
-def section_text(repeated, counts, total_rows, now) -> str:
-    return "\n".join(render_section_lines(repeated, counts, total_rows, now))
+def section_text(repeated, counts, total_rows, now, hold_spec=0) -> str:
+    return "\n".join(render_section_lines(repeated, counts, total_rows, now, hold_spec))
 
 
 def _rt(text) -> dict:
     return {"type": "text", "text": {"content": str(text)[:1900]}}
 
 
-def render_section_blocks(repeated, counts, total_rows, now) -> list:
+def render_section_blocks(repeated, counts, total_rows, now, hold_spec=0) -> list:
     """고정 지침 행(노션 블록)용 구간 블록 — heading_2(제목) + 불릿들 + 끝 마커 문단."""
-    lines = render_section_lines(repeated, counts, total_rows, now)
+    lines = render_section_lines(repeated, counts, total_rows, now, hold_spec)
     blocks = [{"object": "block", "type": "heading_2", "heading_2": {"rich_text": [_rt(SECTION_TITLE_FULL)]}}]
     for line in lines[1:-1]:
         text = line[2:] if line.startswith("· ") else line
@@ -613,8 +646,10 @@ def run_loop(now=None, db=None, force=False, recorded=None) -> dict:
         if str(state.get("last_refresh_date") or "") == today and state.get("last_ok") is True:
             out["reason"] = "unchanged_today"
             return out
-    text = section_text(repeated, counts, total, now)
-    blocks = render_section_blocks(repeated, counts, total, now)
+    hold_spec = count_spec_auto_hold(db, now)
+    out["auto_hold_spec"] = hold_spec
+    text = section_text(repeated, counts, total, now, hold_spec)
+    blocks = render_section_blocks(repeated, counts, total, now, hold_spec)
     try:
         guideline = update_guideline_section(blocks)
     except Exception as error:  # noqa: BLE001
@@ -687,7 +722,7 @@ def _cli(argv=None) -> int:
     if "--render" in args:
         rows = recent_reject_rows(now=now)
         counts = tally_codes(rows)
-        print(section_text(repeated_codes(counts), counts, len(rows), now))
+        print(section_text(repeated_codes(counts), counts, len(rows), now, count_spec_auto_hold(None, now)))
         return 0
     print(task_alert_prefix())
     return 0
