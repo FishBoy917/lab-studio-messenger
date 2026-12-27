@@ -17,7 +17,7 @@ from mw_task_report import process_claimed_task
 
 TASK_ASSIGNEE_TO_AGENT = {"모아": "moa", "마크": "mark", "그록": "grok"}
 TASK_ASSIGNEE_LIST_SQL = "('모아', '마크', '그록')"
-TASK_POLL_INTERVAL = max(3, int(os.environ.get("TASK_POLL_INTERVAL", "5") or 5))
+TASK_POLL_INTERVAL = max(3, int(os.environ.get("TASK_POLL_INTERVAL", "15") or 15))  # 2026-12-27 A-7: 기본 5 → 15
 _task_poller: dict = {"thread": None, "last_check": 0.0}
 
 
