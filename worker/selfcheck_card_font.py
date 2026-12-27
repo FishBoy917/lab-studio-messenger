@@ -103,7 +103,7 @@ else:
     check("② Pretendard 글꼴 실측(폰트 없음)", False)
 
 # ---------------------------------------------------------------- ③ 카드 템플릿 버전
-check("③ 뉴스 카드 템플릿 v7 (2026-12-26 UD)", PC.NEWS_TEMPLATE_VERSION == "2026-12-26.v7", PC.NEWS_TEMPLATE_VERSION)
+check("③ 뉴스 카드 템플릿 v8 (2026-12-27 UD v8)", PC.NEWS_TEMPLATE_VERSION == "2026-12-27.v8", PC.NEWS_TEMPLATE_VERSION)
 check("③ 오늘의 한 장 템플릿 v4", PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4", PC.LIFE_CARD_TEMPLATE_VERSION)
 
 # ---------------------------------------------------------------- ④ 하단 자막 글꼴 — 카드 3채널만
@@ -269,8 +269,8 @@ def _cr(a, b):
 
 
 _ftc = (100, 94, 86)
-_fbg = {"lighthouse": PC.NEWS_CARD_THEMES["lighthouse"]["plate"], "vector": PC.NEWS_CARD_THEMES["vector"]["bg"]}
-check("⑧ 하단 푸터 글자 대비 ≥4.5 (등대=따뜻한 판 · 벡터=딥네이비 배경) · 테마 footer 색 (2026-12-26 UD)",
+_fbg = {"lighthouse": PC.NEWS_CARD_THEMES["lighthouse"]["bg"], "vector": PC.NEWS_CARD_THEMES["vector"]["bg"]}
+check("⑧ 하단 푸터 글자 대비 ≥4.5 (등대=따뜻한 크림 바탕 · 벡터=딥네이비 배경) · 테마 footer 색 (2026-12-27 UD v8)",
       PC.NEWS_CARD_THEMES["lighthouse"]["footer"] == _ftc
       and all(_cr(PC.NEWS_CARD_THEMES[k]["footer"], _fbg[k]) >= 4.5 for k in ("lighthouse", "vector")),
       str({k: round(_cr(PC.NEWS_CARD_THEMES[k]["footer"], _fbg[k]), 2) for k in ("lighthouse", "vector")}))
