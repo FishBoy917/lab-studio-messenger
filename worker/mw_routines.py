@@ -665,6 +665,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[정기 충원 감시] 실행 오류: {str(error)[:200]}")
 
+    # 2026-12-28 MC — 일반 지시·블로그 발행·협업/합의 공통 중간 체크(Watchdog) — 10분 간격 게이트
+    try:
+        from mw_midcheck_watch import tick as tick_midcheck
+        tick_midcheck(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[공통 중간 체크] 실행 오류: {str(error)[:200]}")
+
     _deadline_sweep(db, plans, runs, now, minute, weekday, run_date)
 
     # 2026-12-19: 매일 07:15 일일 스캔 — 누락(missed) 제작 슬롯을 당일 빈 공실(rest)로 자동 이관(멱등·알림 없음)
