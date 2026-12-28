@@ -346,6 +346,7 @@ def _run_approved(db) -> int:
             continue
         done += 1
         try:
+            from mw_link_wait import comma_link_wait_needed_for, start_comma_link_wait
             from mw_upload import ensure_affiliate_link, upload_review, promo_followup
             # 2026-12-24 AL(발급 시점 이동): 업로드 직전에 제휴 링크를 발급해 meta.link 에 저장한다(출고 시점 호출 없음).
             #   실패면 {"ok": False, "skip": True, "reason": ...} → 아래 skipped 가드 그대로 중단 + 알림.
@@ -397,25 +398,33 @@ def _run_approved(db) -> int:
                 + " where id = " + lit(rid) + "::uuid"
             )
             row2 = {**row, "upload_status": res.get("mode"), "upload_video_id": res.get("video_id")}
-            promo = promo_followup(db, row2, res)
-            # 2026-12-25 SHP — 업로드 성공(uploaded) + 제휴 추적 링크면 자체 허브(commerce_products) 자동 등록(slug upsert)
-            hub = {"ok": False, "slug": ""}
-            try:
-                from mw_hub_register import register_hub_product
-                hub = register_hub_product(db, row2, res)
-            except Exception as error:  # noqa: BLE001 - 허브 등록 실패가 업로드·홍보 후속을 되돌리지 않는다
-                log("WARN", f"P2 자체 허브 등록 건너뜀 {rid[:8]}: {type(error).__name__}: {str(error)[:120]}")
-            db.q(
-                "update public.mp4_reviews set promo_task_id = " + (lit(promo["task_id"]) + "::uuid" if promo.get("task_id") else "null")
-                + ", promoted_at = now(), followup_state = 'promo_done', updated_at = now()"
-                + (", meta = coalesce(meta, '{}'::jsonb) || " + _jsonb({"hub": {"slug": hub.get("slug") or "", "ok": bool(hub.get("ok"))}})
-                   if hub.get("slug") else "")
-                + " where id = " + lit(rid) + "::uuid"
-            )
-            log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')})"
-                        + (f" · 예약공개 {res.get('publish_at')}" if res.get("publish_at") else "")
-                        + f" → 홍보 후속 task #{str(promo.get('task_id'))[:8]}"
-                        + (f" · 자체 허브 {hub.get('slug')}" if hub.get("ok") else ""))
+            if str(res.get("mode") or "") == "uploaded" and comma_link_wait_needed_for(db, rid, row2):
+                # 2026-12-28 CML — 내수(쉼표의자리) 제휴 추적 링크가 아직 없다(원본 링크): 홍보(고정댓글·Threads·IG)와
+                #   자체 허브 등록을 link_waiting 으로 보류하고 루다를 1회 자동 호출한다. 루다가 meta.link 에
+                #   추적 링크를 넣으면 다음 tick 의 tick_comma_link_wait 이 자동 해제한다(원본 URL 선게시 금지).
+                wres = start_comma_link_wait(db, rid, res)
+                log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')})"
+                            + f" · 내수 제휴 링크 대기(link_waiting) — 루다 호출 task #{str(wres.get('task_id'))[:8]} · 홍보·허브 보류")
+            else:
+                promo = promo_followup(db, row2, res)
+                # 2026-12-25 SHP — 업로드 성공(uploaded) + 제휴 추적 링크면 자체 허브(commerce_products) 자동 등록(slug upsert)
+                hub = {"ok": False, "slug": ""}
+                try:
+                    from mw_hub_register import register_hub_product
+                    hub = register_hub_product(db, row2, res)
+                except Exception as error:  # noqa: BLE001 - 허브 등록 실패가 업로드·홍보 후속을 되돌리지 않는다
+                    log("WARN", f"P2 자체 허브 등록 건너뜀 {rid[:8]}: {type(error).__name__}: {str(error)[:120]}")
+                db.q(
+                    "update public.mp4_reviews set promo_task_id = " + (lit(promo["task_id"]) + "::uuid" if promo.get("task_id") else "null")
+                    + ", promoted_at = now(), followup_state = 'promo_done', updated_at = now()"
+                    + (", meta = coalesce(meta, '{}'::jsonb) || " + _jsonb({"hub": {"slug": hub.get("slug") or "", "ok": bool(hub.get("ok"))}})
+                       if hub.get("slug") else "")
+                    + " where id = " + lit(rid) + "::uuid"
+                )
+                log("INFO", f"P2 승인 {rid[:8]} → 업로드 {res.get('mode')} 완료 ({res.get('video_id')})"
+                            + (f" · 예약공개 {res.get('publish_at')}" if res.get("publish_at") else "")
+                            + f" → 홍보 후속 task #{str(promo.get('task_id'))[:8]}"
+                            + (f" · 자체 허브 {hub.get('slug')}" if hub.get("ok") else ""))
         except Exception as error:  # noqa: BLE001
             log("ERROR", f"P2 승인 후속 실패 {rid[:8]}: {type(error).__name__}: {str(error)[:200]}")
             db.q(
@@ -436,7 +445,7 @@ def _run_discards(db) -> int:
              coalesce(run_date::text,'') as run_date, coalesce(channel,'') as channel,
              coalesce(comment,'') as comment, coalesce(meta,'{}'::jsonb) as meta
       from public.mp4_reviews
-      where status = 'discarded' and coalesce(followup_state,'') = ''
+      where status = 'discarded' and coalesce(followup_state,'') in ('', 'link_waiting')
       order by updated_at limit 5) r
     """)
     done = 0
@@ -444,7 +453,7 @@ def _run_discards(db) -> int:
         rid = row["id"]
         claimed = db.q(
             "update public.mp4_reviews set followup_state = 'discarding', updated_at = now() "
-            f"where id = {lit(rid)}::uuid and followup_state = '' returning id::text as id"
+            f"where id = {lit(rid)}::uuid and coalesce(followup_state,'') in ('', 'link_waiting') returning id::text as id"
         )
         if not isinstance(claimed, list) or not claimed:
             continue
@@ -507,6 +516,17 @@ def _run_discards(db) -> int:
                 slot_result["cabinet_action"] = "kept_remake"
                 slot_result["cabinet_replace"] = replace_result
 
+            # 2026-12-28 CML — 내수 제휴 링크 대기 중 폐기: 루다 호출 task 도 닫아 pending 으로 남지 않게
+            lw_meta = (row.get("meta") or {}).get("link_waiting") if isinstance(row.get("meta"), dict) else None
+            lw_task = str((lw_meta if isinstance(lw_meta, dict) else {}).get("task_id") or "")
+            if lw_task:
+                try:
+                    closed = db.q("update public.tasks set status = 'completed', updated_at = now() "
+                                  f"where id = {lit(lw_task)}::uuid and assignee = '루다' and status = 'pending' returning id::text as id")
+                    if isinstance(closed, list) and closed:
+                        slot_result["link_wait_task_closed"] = lw_task
+                except Exception as error:  # noqa: BLE001 — task 닫기 실패가 폐기 정리를 막지 않는다
+                    log("WARN", f"폐기 — 제휴 링크 대기 task 닫기 실패 {rid[:8]}: {str(error)[:120]}")
             db.q(
                 "update public.mp4_reviews set followup_state = 'discarded', updated_at = now(), "
                 f"meta = coalesce(meta, '{{}}'::jsonb) || {_jsonb({'schedule_cleared': slot_result})} "
@@ -1258,10 +1278,16 @@ def tick_followup(db) -> dict:
         dis = _run_discards(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(discarded) 오류: {str(error)[:160]}")
+    link_wait = 0
+    try:  # 2026-12-28 CML — 내수 제휴 링크 대기: 추적 링크 도착 시 자동 해제(설명란·허브·홍보 1회) · 없으면 루다 호출 1회 보장
+        from mw_link_wait import tick_comma_link_wait
+        link_wait = tick_comma_link_wait(db)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"P2 후속(제휴 링크 대기) 오류: {str(error)[:160]}")
     pinned_due = 0
     try:  # 2026-12-19: 고정댓글은 게시 시각(publish_at 또는 업로드)+1분에 홍보팀 카피 작성·등록 — 2026-12-26 P2: 승인된 영상이면 스위치와 무관하게 단다
         from mw_upload import post_due_pinned_comments
         pinned_due = post_due_pinned_comments(db)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"P2 후속(고정댓글 예약) 오류: {str(error)[:160]}")
-    return {"revisions": rev, "approved": app, "auto_approved": auto_app, "discarded": dis, "pinned_comments": pinned_due, "publish_hold": publish_held}
+    return {"revisions": rev, "approved": app, "auto_approved": auto_app, "discarded": dis, "pinned_comments": pinned_due, "publish_hold": publish_held, "link_wait": link_wait}
