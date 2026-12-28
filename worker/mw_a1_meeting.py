@@ -628,6 +628,7 @@ def meeting_summary(meeting: dict) -> str:
 SHOP_MEETING_PROMPT = """당신은 Lab Studio 쇼핑 숏츠의 제작 검토자입니다. 아래 상품 실사 사진(2~4장)과 대본을 보고
 영상으로 자연스러운지만 가볍게 판정합니다. JSON 외 텍스트를 쓰지 마세요.
 [채널] {channel_name} — {target}
+[지금] {now_text} KST — 이 날짜의 월·계절을 기준으로 판정한다.
 [상품] {topic}
 [영상 훅(첫 3초 목표)] {hook}
 [사진 순서] {photo_desc}
@@ -636,7 +637,8 @@ SHOP_MEETING_PROMPT = """당신은 Lab Studio 쇼핑 숏츠의 제작 검토자�
 ① script_flow — 4구간(①첫 2초 생활 고충 해결 훅 ②특징/스펙 ③'딱 하나 아쉬운 점' 1문장 ④가격·핵심 정리+구체 질문+구독과 좋아요)으로 이어지고, 각 장면 대본이 사진 순서와 맞는가? (사진이 4장 미만이면 ④구간은 ①구간 대표 사진 재사용 — 순환 배정이라 정상이다.) 공식몰 안내체('~구성되어 있습니다')면 문제.
 ② hook3s — 첫 3초(첫 장면)에 그 상품이 해결하는 구체적 생활 고충·불편을 찌르는 훅이 화면·음성으로 시작되는가? 가격·개수 문구만 있고 고충 훅이 없으면 문제(개수·가격은 ④ 장면 본문 후반에 있으면 정상).
 ③ photo_layout — 사진 배치·구도(상품 전체 보이기)가 영상에 어울리는가?
-셋 다 통과일 때만 result="pass". 하나라도 문제 있으면 result="blocked" 와 reasons.
+④ season_fit — 위 [지금] 날짜의 월·계절에 어울리는 소재·사용 맥락인지 확인한다(예: 겨울이면 방한·발열·실내 맥락, 비시즌 상품을 억지로 연결하지 않는다). 시즌에 맞지 않으면 result="blocked" 와 reasons 에 사유를 적는다.
+①~③ 셋 다 통과이고 ④ 도 맞을 때만 result="pass". 하나라도 문제 있으면 result="blocked" 와 reasons.
 출력 JSON 하나만: {{"result":"pass"|"blocked","checks":{{"script_flow":{{"pass":true,"reason":".."}},"hook3s":{{"pass":true,"reason":".."}},"photo_layout":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
 
 
@@ -682,10 +684,12 @@ def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None,
                       for i, s in enumerate(scenes, 1))[:1200]
     paths = [str(p) for p in (image_paths or []) if str(p or "").strip()]
     photo_desc = ", ".join(f"{i}번 {os.path.basename(p)}" for i, p in enumerate(paths, 1))[:400] or "(사진 없음)"
+    # 2026-12-29 WC-9(뮤즈 TASK-395 필수 확인 → v1.1): 프롬프트에 [지금] 날짜·월 주입 — ④ season_fit 판정 기준
     prompt = SHOP_MEETING_PROMPT.format(
         channel_name=conf.get("name") or job.get("channel_name") or channel_key,
         target=conf.get("target") or "", topic=topic,
-        hook=(str(hook or "").strip() or "(없음)")[:200], photo_desc=photo_desc, script=narr or "(대본 없음)")
+        hook=(str(hook or "").strip() or "(없음)")[:200], photo_desc=photo_desc, script=narr or "(대본 없음)",
+        now_text=_now_text())
     # 2026-12-29 GL-1: 채널 지침(topic·meeting)을 프롬프트 끝 1줄로 붙임 — 지침 없으면 원문 그대로
     _cg_text = ""
     if db is not None:
