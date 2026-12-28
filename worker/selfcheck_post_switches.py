@@ -327,9 +327,9 @@ try:
     check("후보 SQL: 신선도 24시간 — created_at > now() - interval '24 hours'",
           "created_at > now() - interval '24 hours'" in cand_f)
     stale_sql = "\n".join(s for s in dbf.sqls if "오래된 대기" in s)
-    check("오래된 pending(24시간 초과)은 자동 승인하지 않고 auto_hold '오래된 대기' 사유만 남긴다(같은 사유 재기록 안 함)",
+    check("오래된 pending(24시간 초과)은 자동 승인하지 않고 auto_hold '오래된 대기' 사유만 남긴다(코드 stale 기준 · 같은 코드 재기록 안 함)",
           "created_at <= now() - interval '24 hours'" in stale_sql and "auto_hold" in stale_sql
-          and "coalesce(meta->'auto_hold'->>'reason','') <>" in stale_sql and "status = 'pending'" in stale_sql)
+          and "coalesce(meta->'auto_hold'->>'code','') <> 'stale'" in stale_sql and "status = 'pending'" in stale_sql)
 
     # 2-d) 일일 채널당 리밋(2편)
     S.clear_cache()
@@ -605,8 +605,8 @@ try:
           all(x in css for x in (".mp4-sw {", ".mp4-sw.on {", ".mp4-sw:active:not(:disabled)",
                                  ".mp4-sw:disabled {", '[data-theme="dark"] .mp4-sw.on',
                                  ".mp4-sw .mp4-sw-track {", ".mp4-sw.on .mp4-sw-track i {", "width: 42px; height: 24px;")))
-    check("캐시 버프: main 79 · tabs 22 · mp4-review 19",
-          "./js/main.js?v=79" in idx and "from './mp4-review.js?v=19'" in tabs
+    check("캐시 버프: main 82 · tabs 22 · mp4-review 19",
+          "./js/main.js?v=82" in idx and "from './mp4-review.js?v=19'" in tabs
           and "import { setTab } from './tabs.js?v=22';" in rd("js/auth.js")
           and "from'./tabs.js?v=22'" in rd("js/notify.js"))
 
