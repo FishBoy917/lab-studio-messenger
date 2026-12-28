@@ -666,8 +666,13 @@ def _parse_shop_verdict(raw: str) -> dict | None:
     return {"result": "blocked" if blocked else "pass", "checks": out_checks, "reasons": reasons}
 
 
-def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None, hook: str = "") -> dict:
-    """캐비넷 상품 대본 뒤 1회 라이트 판정 — 대본 흐름·3초 훅·사진 배치(JSON). 실패·판정 불가 → blocked/unavailable."""
+def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None, hook: str = "", db=None) -> dict:
+    """캐비넷 상품 대본 뒤 1회 라이트 판정 — 대본 흐름·3초 훅·사진 배치(JSON). 실패·판정 불가 → blocked/unavailable.
+
+    2026-12-29 GL-1: db 가 있으면 채널 지침(topic·meeting)을 프롬프트 끝 1줄로 붙인다 — 캐비넷 상품은
+    run_production_meeting 이 cabinet_rules 로 조기 반환해 meeting 지침이 갈 곳이 없었다.
+    지침이 없거나 스위치 OFF·db 없음·조회 실패면 프롬프트 원문은 한 글자도 바뀌지 않는다.
+    """
     from mw_gemini import call_gemini, call_groq
     conf = conf or {}
     channel_key = str(conf.get("key") or job.get("channel") or "").strip()
@@ -681,8 +686,23 @@ def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None,
         channel_name=conf.get("name") or job.get("channel_name") or channel_key,
         target=conf.get("target") or "", topic=topic,
         hook=(str(hook or "").strip() or "(없음)")[:200], photo_desc=photo_desc, script=narr or "(대본 없음)")
+    # 2026-12-29 GL-1: 채널 지침(topic·meeting)을 프롬프트 끝 1줄로 붙임 — 지침 없으면 원문 그대로
+    _cg_text = ""
+    if db is not None:
+        try:
+            from mw_channel_guidance import hint as _cg_hint
+            _cg_text = _cg_hint(db, channel_key, ("topic", "meeting")) or ""
+        except Exception as _cg_err:  # noqa: BLE001 — 지침 조회 실패가 기존 판정을 막지 않는다
+            _cg_text = ""
+            log("WARN", f"쇼핑 제작회의 지침 조회 실패({channel_key}): {str(_cg_err)[:120]}")
+    if _cg_text:
+        prompt += ("\n[채널 지침 — 지난 퇴출 영상 평가에서 나온 제작 기준. 이 판정은 아래 대본·훅·사진만 보므로 "
+                   "지침 중 대본·자막·훅·사진에서 확인할 수 있는 부분에만 반영한다. 조인 자료(가격·배송비·원산지 확인표 등)처럼 "
+                   "이 프롬프트에 없는 자료를 요구하는 항목은 소싱 단계에서 이미 확인한 것으로 보고 이 판정만으로 차단하지 않는다. "
+                   "출력 JSON 형식은 그대로 지킨다]\n" + _cg_text)
     base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
-            "topic": topic, "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text()}
+            "topic": topic, "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text(),
+            "guidance_injected": bool(_cg_text)}
     errors: list[str] = []
     for model in MEETING_MODELS:
         try:
