@@ -327,11 +327,21 @@ check("b8 SHOP_MEETING_PROMPT 쉼표 기준",
       all(x in _smp for x in ("개수", "가격", "4구간", "딱 하나")) and "숫자 강제 없음" not in _smp
       and "순환 배정" in _smp)
 try:
-    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h", photo_desc="1번 …", script="s")
+    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h", photo_desc="1번 …", script="s", now_text="2026-12-29 06:00")
     _okfmt = "4구간" in _fmt
 except Exception as _e:  # noqa: BLE001
     _okfmt = False
 check("b8 SHOP_MEETING_PROMPT.format()", _okfmt)
+# 2026-12-29 WC-9(대표님 05:15 "우리 제작회의에도 시즌에 어울리는 내용인지 확인하는 문구도 필요해 보이네요") — 시즌 적합 ④ 1줄
+# WC-9 v1.1(뮤즈 TASK-395 필수 확인): 프롬프트에 [지금] 날짜·월 주입 — ④ season_fit 판정 기준
+check("b8 SHOP_MEETING_PROMPT 시즌 적합 ④ season_fit 1줄 + [지금] 날짜 주입",
+      "④ season_fit — 위 [지금] 날짜의 월·계절에 어울리는 소재·사용 맥락인지 확인한다" in _smp
+      and "[지금] {now_text} KST — 이 날짜의 월·계절을 기준으로 판정한다." in _smp
+      and "겨울이면 방한·발열·실내 맥락" in _smp and "비시즌 상품을 억지로 연결하지 않는다" in _smp
+      and "시즌에 맞지 않으면 result=\"blocked\" 와 reasons" in _smp
+      and "①~③ 셋 다 통과이고 ④ 도 맞을 때만 result=\"pass\"" in _smp
+      and "now_text=_now_text()" in inspect.getsource(MT.shop_script_fit_check)
+      and "[지금] 2026-12-29 06:00 KST" in _fmt)
 _pvsrc = inspect.getsource(MT._parse_shop_verdict)
 check("b8 checks 키 3개 유지", all(k in _pvsrc for k in ("script_flow", "hook3s", "photo_layout")))
 
