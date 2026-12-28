@@ -115,6 +115,21 @@ check("WK-8 범례 통일 — 내수·직구·등대·벡터·한장·눈깜빡 
 check("WK-8 홍보·업로드 대기 칸 채널 이름 통일",
       "if (key.startsWith('dyn-promo-') && ch) return (SLOT_SHORT_CH[ch] || shortTitle(it.row.title)) + '(홍보)';" in wk
       and "if (key.startsWith('mp4-wait-') && ch) return SLOT_SHORT_CH[ch] || shortTitle(it.row.title);" in wk)
+# 2026-12-28 WK-9: 편 번호(#N)에서 건너뜀(state rest)·보류(결재 대기 pending·보류 hold·폐기 discarded) 칸 제외
+check("WK-9 isSkippedSlot·isHeldProdSlot 정의",
+      "function isSkippedSlot(it) {" in wk and "function isHeldProdSlot(it) {" in wk
+      and "return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');" in wk)
+check("WK-9 buildPairNoMap — 건너뜀·보류 제외",
+      "if ((isProd || isWait) && isSkippedSlot(it)) continue;" in wk
+      and "if (isProd && isHeldProdSlot(it)) continue;" in wk)
+check("WK-9 slotReviewIds — evidence.reviews[] 전부 수집(shopq-* · 다건)",
+      "function slotReviewIds(it) {" in wk and "const rv = Array.isArray(ev.reviews) ? ev.reviews : [];" in wk
+      and "for (const x of rv) {" in wk and "function slotReviewId(it) { return slotReviewIds(it)[0] || ''; }" in wk)
+check("WK-9 isHeldProdSlot — 승인된 검수가 하나라도 있으면 보류 아님(reviews[] 다건)",
+      "if (sts.includes('approved')) return false;" in wk
+      and "const sts = ids.map((id) => String(state.mp4Map.get(id) || ''));" in wk)
+check("WK-9 loadWeek mp4Ids — evidence.reviews[].mp4_review_id 수집",
+      "const rv0 = r0 && r0.evidence && Array.isArray(r0.evidence.reviews) ? r0.evidence.reviews : [];" in wk)
 
 # ---------------------------------------------------------------- 2) 짝 번호 산식 (파이썬 재현)
 # week.js buildPairNoMap() 와 같은 규칙: 같은 날 같은 채널 제작·긴급제작을 시각 순 #1…,
@@ -157,6 +172,13 @@ def build_pair_no_map(rows):
             is_promo = cat == "홍보" and d.get("role") == "promo"
             if not ch or not (is_prod or is_wait or is_promo):
                 continue
+            # 2026-12-28 WK-9: 건너뜀(state rest) 은 번호에서 빼고, 제작 칸은 보류(pending·hold·discarded)면 번호에서 뺀다
+            if (is_prod or is_wait) and str(r.get("state") or "") == "rest":
+                continue
+            if is_prod:
+                sts = [str(x) for x in (r.get("mp4_statuses") or ([r.get("mp4_status")] if r.get("mp4_status") else [])) if x]
+                if sts and "approved" not in sts and any(x in ("pending", "hold", "discarded") for x in sts):
+                    continue
             grp = by_ch.setdefault(ch, {"prod": [], "wait": [], "promo": []})
             (grp["prod"] if is_prod else grp["wait"] if is_wait else grp["promo"]).append(r)
         for grp in by_ch.values():
@@ -188,7 +210,7 @@ def build_pair_no_map(rows):
 
 
 def R(slot_key, start_min, category, channel, run_date="2026-12-24", role=None,
-      review_id="", source="", evidence_review_id=""):
+      review_id="", source="", evidence_review_id="", state="done", mp4_status="", mp4_statuses=None):
     d = {}
     if channel:
         d["channel"] = channel
@@ -199,7 +221,8 @@ def R(slot_key, start_min, category, channel, run_date="2026-12-24", role=None,
     if source:
         d["source_slot_key"] = source
     return {"run_date": run_date, "slot_key": slot_key, "start_min": start_min, "category": category,
-            "detail": d, "evidence_review_id": evidence_review_id}
+            "detail": d, "evidence_review_id": evidence_review_id, "state": state, "mp4_status": mp4_status,
+            "mp4_statuses": list(mp4_statuses or [])}
 
 
 # 오늘(12-24) 실제 모양: 눈깜빡 06:38·06:58 제작 2개 + 07:14·07:35 홍보 2개
@@ -308,6 +331,49 @@ check("WK-3 mp4_done 제외 — 완료 기록 슬롯은 번호 없음", "2026-12
 check("WK-3 mp4_done 제외 — 15:00 이 #2 (3편 아님)", m10.get("2026-12-28|blink-daily-1500") == 2, str(m10))
 check("WK-3 mp4_done 제외 — 홍보는 review_id 폴백으로 #1 유지", m10.get("2026-12-28|dyn-promo-0aa11e6e") == 1, str(m10))
 
+# 2026-12-28 WK-9: 오늘(12-28) 실제 모양 — 건너뜀(직구 01:23)·보류(내수 팬트리 01:45 → 오탐 폐기)는 번호 제외
+#  → 내수 #1 우산(01:48) · #2 폼롤러(09:15) · 직구 #1 Blackdog(09:30)
+wk9 = [
+    R("shopq-20261228-02", 83, "제작", "commafinds", run_date="2026-12-28", state="rest"),
+    R("shopq-20261228-03", 105, "제작", "comma", run_date="2026-12-28", mp4_status="discarded"),
+    R("shopq-20261228-04", 108, "제작", "comma", run_date="2026-12-28", mp4_status="approved", evidence_review_id="9282e55b"),
+    R("shopq-20261228-05", 555, "제작", "comma", run_date="2026-12-28", mp4_status="approved", evidence_review_id="aa9f3964"),
+    R("shopq-20261228-06", 570, "제작", "commafinds", run_date="2026-12-28", mp4_status="approved", evidence_review_id="0e8382c1"),
+    R("dyn-promo-9282e55b", 571, "홍보", "comma", run_date="2026-12-28", role="promo", review_id="9282e55b", source="shopq-20261228-04"),
+    R("dyn-promo-aa9f3964", 1111, "홍보", "comma", run_date="2026-12-28", role="promo", review_id="aa9f3964", source="shopq-20261228-05"),
+    R("dyn-promo-0e8382c1", 691, "홍보", "commafinds", run_date="2026-12-28", role="promo", review_id="0e8382c1", source="shopq-20261228-06"),
+]
+m12 = build_pair_no_map(wk9)
+check("WK-9 건너뜀 제외 — 직구 Blackdog #1 · 건너뜀 슬롯 번호 없음",
+      m12.get("2026-12-28|shopq-20261228-06") == 1 and "2026-12-28|shopq-20261228-02" not in m12, str(m12))
+check("WK-9 보류·폐기 제외 — 내수 #1 우산 · #2 폼롤러 · 팬트리 번호 없음",
+      m12.get("2026-12-28|shopq-20261228-04") == 1 and m12.get("2026-12-28|shopq-20261228-05") == 2
+      and "2026-12-28|shopq-20261228-03" not in m12, str(m12))
+check("WK-9 홍보 짝 번호도 새 번호 — 우산 홍보 #1 · 폼롤러 홍보 #2 · 직구 홍보 #1",
+      m12.get("2026-12-28|dyn-promo-9282e55b") == 1 and m12.get("2026-12-28|dyn-promo-aa9f3964") == 2
+      and m12.get("2026-12-28|dyn-promo-0e8382c1") == 1, str(m12))
+pend = [
+    R("shopq-20261228-03", 105, "제작", "comma", run_date="2026-12-28", mp4_status="pending"),
+    R("shopq-20261228-04", 108, "제작", "comma", run_date="2026-12-28", mp4_status="approved"),
+    R("mp4-wait-32f2d67e", 1393, "업로드", "comma", run_date="2026-12-28", role="mp4_pending", review_id="32f2d67e", mp4_status="pending"),
+]
+m13 = build_pair_no_map(pend)
+check("WK-9 보류(결재 대기 pending) 제작 칸 제외 — 승인된 우산이 #1",
+      m13.get("2026-12-28|shopq-20261228-04") == 1 and "2026-12-28|shopq-20261228-03" not in m13, str(m13))
+check("WK-9 업로드 대기(mp4_pending · category 업로드) 칸은 번호열 유지 — #2",
+      m13.get("2026-12-28|mp4-wait-32f2d67e") == 2, str(m13))
+# 2026-12-28 WK-9 (뮤즈 TASK-358 필수 2): reviews[] 다건 — 승인된 검수가 하나라도 있으면 보류 아님
+multi = [
+    R("shopq-20261228-04", 108, "제작", "comma", run_date="2026-12-28", mp4_statuses=["discarded", "approved"]),
+    R("shopq-20261228-05", 555, "제작", "comma", run_date="2026-12-28", mp4_statuses=["pending", "discarded"]),
+    R("shopq-20261228-06", 570, "제작", "commafinds", run_date="2026-12-28", mp4_statuses=["pending"]),
+]
+m14 = build_pair_no_map(multi)
+check("WK-9 다건 reviews[] — 승인본이 있는 칸은 보류 아님(옛 discarded 를 안 읽어 번호 유지) #1",
+      m14.get("2026-12-28|shopq-20261228-04") == 1, str(m14))
+check("WK-9 다건 reviews[] — 승인본 없이 pending·discarded 만 있으면 보류 제외",
+      "2026-12-28|shopq-20261228-05" not in m14 and "2026-12-28|shopq-20261228-06" not in m14, str(m14))
+
 # 같은 날 같은 채널: 제작 1개 + 짝 홍보 1개 + 짝 없는 홍보 1개 → 짝 홍보만 #1, 짝 없는 홍보는 번호 없음(WK-4)
 clash = [
     R("p1", 100, "제작", "nyunkkambbak"),
@@ -371,13 +437,13 @@ check("공백 없음 — #N 뒤에 공백 0", all(" " not in _label(r, n, t) for
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=21", "from './week.js?v=21'" in sb)
-check("main schedule-bridge.js v=18", "import './schedule-bridge.js?v=18';" in mj)
-check("index main.js v=81", "./js/main.js?v=81" in idx)
-check("구버전 잔존 0 (week v16~v20)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20)))
-check("구버전 잔존 0 (schedule-bridge v14·v16·v17)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17)))
+check("schedule-bridge week.js v=22", "from './week.js?v=22'" in sb)
+check("main schedule-bridge.js v=19", "import './schedule-bridge.js?v=19';" in mj)
+check("index main.js v=82", "./js/main.js?v=82" in idx)
+check("구버전 잔존 0 (week v16~v21)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21)))
+check("구버전 잔존 0 (schedule-bridge v14·v16·v17·v18)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18)))
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 21/18/81", "./week.js?v=21" in mws and "./schedule-bridge.js?v=18" in mws and "./js/main.js?v=81" in mws)
+check("mp4_wait_slot 캐시 단언 22/19/82", "./week.js?v=22" in mws and "./schedule-bridge.js?v=19" in mws and "./js/main.js?v=82" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
