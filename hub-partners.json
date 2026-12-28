@@ -1,11 +1,12 @@
 {
   "ok": true,
-  "updated_at": "2026-12-27",
+  "updated_at": "2026-12-28",
   "title": "제휴 추천",
-  "subtitle": "오늘의집 · 텐핑에서 지금 챙길 만한 것",
+  "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블에서 지금 챙길 만한 것",
   "disclosures": [
     "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.",
-    "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다."
+    "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다.",
+    "이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다."
   ],
   "products": [
     {
@@ -43,6 +44,24 @@
       "image": "hub-img/affiliate/tenping-koreabuild-info-card.png",
       "image_alt": "2027 코리아빌드위크 무료 사전등록 정보 카드",
       "as_of": "2026-12-27"
+    },
+    {
+      "slug": "partner-coupang-travel-splas-resom",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "스플라스 리솜 온천 워터파크 입장권 (~2027.02.28)",
+      "summary": [
+        "대인 38,700원 (정가 55,000원) · 소인 28,100원 (정가 40,000원) · 30% 할인",
+        "충남 예산 덕산온천 · 유효기간 2026.11.24~2027.02.28 · 상품평 86개"
+      ],
+      "price_text": "28,100원~",
+      "orig_text": "40,000원",
+      "off_text": "30%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jQes9M5Y84",
+      "image": "hub-img/affiliate/coupang-travel-splas-resom-info-card.png",
+      "image_alt": "스플라스 리솜 온천 워터파크 입장권 28,100원~ 정보 카드",
+      "as_of": "2026-12-28"
     }
   ]
 }
