@@ -51,10 +51,13 @@ _CONF = {"key": "comma", "name": "쉼표의자리", "target": "20~30대 1인가�
 _JOB = {"channel": "comma", "topic": "틈새 청소 브러시", "slot_key": "shopq-20261229-01"}
 _SCRIPT = {"scenes": [{"text": "구석구석 안 닿았죠", "tts": "구석구석 손이 안 닿았죠?"}]}
 _IMGS = ["/tmp/img1.jpg", "/tmp/img2.jpg"]
+# 2026-12-29 WC-11(뮤즈 TASK-395 필수 확인 → v1.1): shop_script_fit_check 프롬프트에 [지금] 날짜·월 주입(_now_text)
+_NOW_FIXED = "2026-12-29 06:00"
+MT._now_text = lambda: _NOW_FIXED
 _BASELINE = MT.SHOP_MEETING_PROMPT.format(
     channel_name="쉼표의자리", target="20~30대 1인가구", topic="틈새 청소 브러시", hook="(없음)",
     photo_desc="1번 img1.jpg, 2번 img2.jpg",
-    script="1. 구석구석 안 닿았죠 | 구석구석 손이 안 닿았죠?")
+    script="1. 구석구석 안 닿았죠 | 구석구석 손이 안 닿았죠?", now_text=_NOW_FIXED)
 
 _CAP = []
 
@@ -84,6 +87,10 @@ def _hint_mode(mode):
 
 check("A0 시그니처: shop_script_fit_check(db=None)", list(inspect.signature(MT.shop_script_fit_check).parameters)[-1] == "db"
       and inspect.signature(MT.shop_script_fit_check).parameters["db"].default is None)
+check("A0-2 프롬프트에 현재 날짜·월 1줄 — [지금] {now_text} KST + ④ season_fit 기준",
+      "[지금] 2026-12-29 06:00 KST — 이 날짜의 월·계절을 기준으로 판정한다." in _BASELINE
+      and "④ season_fit — 위 [지금] 날짜의 월·계절에 어울리는 소재·사용 맥락인지 확인한다" in _BASELINE
+      and "[지금] {now_text} KST" in MT.SHOP_MEETING_PROMPT)
 
 _orig_hint = CG.hint
 try:
