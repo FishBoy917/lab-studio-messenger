@@ -1084,20 +1084,23 @@ def test_p4_meeting_cabinet_and_fit():
     try:
         r = MT.run_production_meeting(None, dict(job), conf, date(2026, 12, 23))
         r0 = MT.run_production_meeting(None, {**job, "product_info": {"specs": []}}, conf, date(2026, 12, 23))
+        r0m = MT.run_production_meeting(None, {**job, "product_info": {"specs": [], "spec_label": False}}, conf, date(2026, 12, 23))
         r0l = MT.run_production_meeting(None, {**job, "product_info": {"specs": [], "spec_label": True}}, conf, date(2026, 12, 23))
     finally:
         MT.check_product_info = orig
     src_pass = (r.get("checks", {}).get("sourcing") or {})
     src_zero = (r0.get("checks", {}).get("sourcing") or {})
+    src_zero_missing = (r0m.get("checks", {}).get("sourcing") or {})
     src_zero_lab = (r0l.get("checks", {}).get("sourcing") or {})
     okA = (r.get("result") == "pass" and r.get("model") == "cabinet_rules" and r.get("stage") == "rules"
            and src_pass.get("pass") is True and src_pass.get("skipped") == "" and src_pass.get("required") is True
            and (src_pass.get("found") or {}).get("specs") == 3 and not called
            and r0.get("result") == "blocked" and "실측 스펙 부족" in " ".join(r0.get("reasons") or [])
-           and src_zero.get("code") == "spec_missing" and (src_zero.get("found") or {}).get("specs") == 0
+           and src_zero.get("code") == "parse_empty" and (src_zero.get("found") or {}).get("specs") == 0
+           and src_zero_missing.get("code") == "spec_missing"
            and src_zero_lab.get("code") == "parse_empty" and not called)
-    check("P4 캐비넷 제작회의 — 실측 스펙 ≥3 확인(부족 시 차단 · parse_empty/spec_missing 구분)", okA,
-          f"pass={str(src_pass)[:160]} r0={str(r0.get('reasons'))[:120]} r0l={str(r0l.get('reasons'))[:120]} called={called}")
+    check("P4 캐비넷 제작회의 — 실측 스펙 ≥3 확인(부족 시 차단 · parse_empty/spec_missing 구분 · 구형 스냅샷은 parse_empty)", okA,
+          f"pass={str(src_pass)[:160]} r0={str(r0.get('reasons'))[:120]} r0m={str(r0m.get('reasons'))[:120]} r0l={str(r0l.get('reasons'))[:120]} called={called}")
 
     # ② 유효기간 만료·실물 사진 확보 실패 → blocked + _reject_cabinet_job(mark_rejected)
     rej = []
@@ -1420,6 +1423,27 @@ def test_cabinet_parse_v11():
           and len(f["product_info"]["specs"]) == 5)
     f0 = C.row_to_job_fields({**rows, "detail_raw": "길이 30cm, 무게 1kg"}, ["/a.jpg"])
     check("CAB-1 v1.1 라벨 없는 행 product_info.spec_label=False", f0["product_info"].get("spec_label") is False)
+
+    # ⑦ 2026-12-28 CAB-1 v1.2 — 가운데점('·') 구분 한 줄 · 공백 없는 '/' 라벨 구간도 자른다 (값 안 ABS/PP·냉·온 보존)
+    dot_box = ("선택 옵션: 화이트 × M × 4개 · 실판매가 11,900원 · 스펙: PP 재질, 불투명, 뚜껑형, 손잡이 있음, 바퀴 없음 · "
+               "고시 원산지: 대한민국 · 제휴: 쿠팡 파트너스(수수료율 3%) · [입고검증 6/6 PASS] x")
+    r = C.parse_detail(dot_box)
+    check("CAB-1 v1.2 가운데점(·) 한 줄 → 5 스펙 · 제휴 문장에 묻히지 않음",
+          r["specs"] == ["PP 재질", "불투명", "뚜껑형", "손잡이 있음", "바퀴 없음"] and C._detail_has_spec_label(dot_box) is True,
+          str(r["specs"]))
+    noslash_box = "선택옵션/스펙: PP 재질, 불투명/제휴: 쿠팡 파트너스(수수료율 3%)/[입고검증 6/6 PASS] x"
+    r = C.parse_detail(noslash_box)
+    check("CAB-1 v1.2 공백 없는 '/' 라벨 구간 → 2 스펙",
+          r["specs"] == ["PP 재질", "불투명"] and C._detail_has_spec_label(noslash_box) is True, str(r["specs"]))
+    keep_box = ("스펙: 최대하중 15kg (건조 시, 접이식) · ABS/PP · 충전/유선 · 크기 1,200×600mm · "
+                "고시 원산지: 중국 · 제휴: 쿠팡 파트너스(수수료율 3%)")
+    r = C.parse_detail(keep_box)
+    check("CAB-1 v1.2 값 안 공백 없는 슬래시(ABS/PP·충전/유선) 보존",
+          r["specs"] == ["최대하중 15kg (건조 시, 접이식)", "ABS/PP", "충전/유선", "크기 1,200×600mm"], str(r["specs"]))
+    list_box = "스펙: PP 재질 · 불투명 · 뚜껑형 · 손잡이 있음 · 바퀴 없음 / 고시 원산지: 대한민국"
+    r = C.parse_detail(list_box)
+    check("CAB-1 v1.2 스펙 값 나열의 가운데점(·)은 조각 구분 유지",
+          r["specs"] == ["PP 재질", "불투명", "뚜껑형", "손잡이 있음", "바퀴 없음"], str(r["specs"]))
 
 
 def main():
