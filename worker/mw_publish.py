@@ -40,6 +40,16 @@ NO_REGULAR_SCHEDULE = ("gakkeum",)   # 오늘의 한 장 — 정규 편성 없�
 #   쇼핑 2채널 공개 시각표 — 같은 채널 당일 2편은 최소 6시간(실제 8.5~9시간) 간격.
 SHOP_PUBLISH_SLOTS = {"comma": ("09:30", "18:30"), "commafinds": ("11:30", "20:00")}
 SHOP_PUBLISH_MIN_GAP_MIN = 360      # 같은 채널 같은 날 공개 간격 최소 6시간
+# 2026-12-29 SD(대표님 03:27 "어제 건이 오늘 왜 올라오는지"): 하루 생성 2편 = 공개 칸 2개 구조에서 마지막 정규 칸의
+#   30분 리드를 놓치거나 정규 칸이 다 차면 다음 날로 밀려 도미노가 됐다 → 당일 늦은(보조) 칸으로 소화한다.
+#   · 늦은 칸 = 마지막 정규 칸 +30분 격자 ~ 야간 상한(SHOP_PUBLISH_NIGHT_CAP 22:30) 이내
+#   · 같은 날 이미 잡힌 공개 시각과는 최소 SHOP_PUBLISH_LATE_MIN_GAP_MIN(120분) 간격(정규 칸 6시간 규칙은 그대로)
+SHOP_PUBLISH_NIGHT_CAP = "22:30"      # 당일 소화 상한 — 이 시각을 넘기면 다음 날 정규 칸으로
+SHOP_PUBLISH_LATE_STEP_MIN = 30       # 늦은 칸 격자(분) — 마지막 정규 칸 +30분부터
+SHOP_PUBLISH_LATE_MIN_GAP_MIN = 120   # 늦은 칸은 같은 날 기존 공개 시각과 최소 2시간 간격
+# 2026-12-29 SD v1.1(뮤즈 TASK-386 필수 보완) — 늦은 칸도 채널당 하루 공개 상한(일일 목표 2편)을 넘기지 않는다.
+#   정규 2칸이 이미 다 찬 날(예약 2편)에는 늦은 칸을 쓰지 않고 다음 날 정규 칸으로 넘긴다 — 당일 3편째 공개 금지.
+SHOP_PUBLISH_DAILY_CAP = 2            # 채널당 하루 공개 상한(일일 목표 2편과 같은 수)
 
 
 def _minutes(hhmm: str) -> int:
@@ -82,10 +92,24 @@ def next_extra_publish_at(now: datetime | None = None, lead_min: int = EXTRA_LEA
     return now.astimezone(KST) + timedelta(minutes=max(0, int(lead_min or 0)))
 
 
+def _shop_late_slots(slots) -> list:
+    """2026-12-29 SD — 당일 늦은(보조) 칸 후보: 마지막 정규 칸 +30분 격자 ~ 야간 상한(SHOP_PUBLISH_NIGHT_CAP) 이내."""
+    out: list = []
+    minute = _minutes(slots[-1]) + SHOP_PUBLISH_LATE_STEP_MIN
+    cap = _minutes(SHOP_PUBLISH_NIGHT_CAP)
+    while minute <= cap:
+        out.append("%02d:%02d" % (minute // 60, minute % 60))
+        minute += SHOP_PUBLISH_LATE_STEP_MIN
+    return out
+
+
 def next_shop_publish_at(channel: str, now: datetime | None = None, reserved=(),
                          lead_min: int = PUBLISH_LEAD_MIN) -> datetime | None:
     """쇼핑 2채널 다음 공개 시각(KST) — 채널 공개 시각표(쉼표의자리 09:30·18:30 / 쉼표 직구템 11:30·20:00)에서
-    지금+lead_min 이후의 가장 빠른 빈 칸. 이미 예약된(reserved) 시각과 같은 날 6시간 미만 간격이면 건너뛴다."""
+    지금+lead_min 이후의 가장 빠른 빈 칸. 이미 예약된(reserved) 시각과 같은 날 6시간 미만 간격이면 건너뛴다.
+    2026-12-29 SD: 마지막 정규 칸의 30분 리드를 놓쳐 그 칸이 비어 있으면(그날 공개 예약 < SHOP_PUBLISH_DAILY_CAP 2편)
+    다음 날로 넘기지 않고 당일 늦은(보조) 칸(마지막 정규 칸 +30분 격자 ~ 22:30 · 같은 날 기존 공개와 최소 2시간 간격)으로 소화한다.
+    SD v1.1: 그날 공개 예약이 이미 2편(정규 2칸)이면 늦은 칸을 쓰지 않는다(당일 3편째 금지 — 다음 날 정규 칸)."""
     slots = SHOP_PUBLISH_SLOTS.get(str(channel or "").strip())
     if not slots:
         return None
@@ -106,6 +130,7 @@ def next_shop_publish_at(channel: str, now: datetime | None = None, reserved=(),
         except ValueError:
             continue
     taken_utc = {to_publish_at_utc(dt) for dt in taken}
+    late_slots = _shop_late_slots(slots)
     for add in range(0, 14):
         day = earliest.date() + timedelta(days=add)
         for hhmm in slots:
@@ -119,6 +144,21 @@ def next_shop_publish_at(channel: str, now: datetime | None = None, reserved=(),
                    and abs((cand - t).total_seconds()) < SHOP_PUBLISH_MIN_GAP_MIN * 60 for t in taken):
                 continue
             return cand
+        # 2026-12-29 SD — 오늘 정규 칸이 다 찼거나 마지막 칸 리드가 지났으면 다음 날로 넘기지 않고 당일 늦은 칸으로 소화
+        #   SD v1.1(뮤즈 TASK-386 필수 보완) — 단, 그날 공개 예약이 이미 일일 상한(2편)이면 늦은 칸을 쓰지 않는다
+        #   (정규 2칸이 찬 날 늦은 칸으로 3편째를 당일 공개하지 않는다 — 다음 날 정규 칸으로).
+        if add == 0 and sum(1 for t in taken if t.date() == day) < SHOP_PUBLISH_DAILY_CAP:
+            for hhmm in late_slots:
+                minute = _minutes(hhmm)
+                cand = datetime(day.year, day.month, day.day, minute // 60, minute % 60, tzinfo=KST)
+                if cand < earliest:
+                    continue
+                if to_publish_at_utc(cand) in taken_utc:
+                    continue
+                if any(t.date() == cand.date()
+                       and abs((cand - t).total_seconds()) < SHOP_PUBLISH_LATE_MIN_GAP_MIN * 60 for t in taken):
+                    continue
+                return cand
     return None
 
 
