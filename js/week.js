@@ -5,6 +5,14 @@
    - 계획 칸 클릭 → 드로어(drawer.js openDrawer 재사용) · 빈 칸 ➕ 클릭 → 긴급 영상제작 편성 모달
    - 긴급 편성 저장 → RPC schedule_emergency → public.tasks(제작 대기열) + public.schedule_plan(once_date 슬롯)
    연결: js/main.js → js/schedule-bridge.js → 이 파일 · js/tabs.js(setTab("week")) · index.html(#tab-week)
+   ─────────────────────────────────────────────────────────────────────
+   ⛔ 고정 계약 (#week 표시 불변 규칙 — 2026-12-29 대표님 지시 · notes/week-display-contract-20261229.md)
+   이 파일을 고칠 때는 아래 §1·§2 를 먼저 확인하고 자체점검(worker/selfcheck_week_pair_no.py)을 통과해야 한다.
+   §1 무조건 표시 (절대 숨김 금지): 살아 있는 유효 영상(내수·직구·눈깜빡·등대·벡터·한장 — 예정·진행·완료·업로드 완료)
+      · 유효 영상에 붙은 홍보 슬롯(dyn-promo-*, 연결 영상이 살아 있을 때만) · 04:00 영상 정리(night-ledger-0400) · 09:00·13:00·18:00 뉴스
+   §2 무조건 숨김 (절대 노출 금지): discarded(폐기) · skipped(건너뜀) · auto_hold(보류) · 죽은 영상의 완료 칩
+      · shop-serial-0100(묶음) · news-backfill-1830(OFF) · 일상 게시물(7) 스케줄
+   §3 채널명 통일(내수·직구·눈깜빡·등대·벡터·한장) · #N 은 살아 있는 유효 편에만
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
@@ -47,8 +55,9 @@ function isVideoRow(r) {
   if (r.kind === 'rest' || r.category === '여유') return false;   // 여유 더미 슬롯은 화면에서 숨긴다(DB 행은 유지)
   if (r.layer === 'life' || r.kind === 'always') return false;
   if (r.slot_key === 'longform-nyun-daily') return false;   // 2026-12-27 C-3: #week 표시만 숨김 — 감시·기록(schedule_runs)은 그대로
-  // 2026-12-28 WK-5: 04:00 영상 정리(집계 루틴)는 제작 시간표에서 제외 — #week 표시만 숨김(기록은 그대로)
-  if (r.slot_key === 'night-ledger-0400') return false;
+  // 2026-12-29 WC-1(고정 계약 §1): 04:00 영상 정리(night-ledger-0400)는 정규 운영 슬롯 — 무조건 표시(WK-5 숨김 해제 · 대표님 05:38 "영상정리 슬롯이 없네요")
+  if (r.slot_key === 'news-backfill-1830') return false;   // 2026-12-29 WC-1(고정 계약 §2): 비쇼핑 미달 보충(OFF) — #week 무조건 숨김
+  if (r.category === '일상') return false;   // 2026-12-29 WC-1(고정 계약 §2): 일상 게시물(7) 스케줄 — #week 비표시(대표님 지시)
   // 2026-12-28 WK-2: #week 는 결과만 — 재제작·교체 등 '과정' 슬롯(emg-* · [재제작]/[교체])은 화면에서 숨긴다(DB·실행·기록은 유지)
   if (String(r.slot_key || '').startsWith('emg-')) return false;
   if (/^\[(재제작|교체)\]/.test(String(r.title || ''))) return false;
@@ -235,6 +244,22 @@ function isHeldProdSlot(it) {
   if (!ids.length) return false;
   const sts = ids.map((id) => String(state.mp4Map.get(id) || ''));
   // 2026-12-28 WK-9: 수정 재제작으로 reviews[] 가 다건이면 — 승인된 검수가 하나라도 있으면 보류 아님
+  if (sts.includes('approved')) return false;
+  return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');
+}
+/* 2026-12-29 WC-1(고정 계약 §2): #week 는 살아 있는 유효 편만 — 채널 공통으로 죽은 칩을 아예 숨긴다.
+   · 건너뜀 — state rest 또는 실행 status skipped
+   · mp4_reviews 가 살아 있지 않은 칩 — 연결 검수(ids) 중 승인된 것이 없고 pending(결재 대기 · auto_hold 포함)·hold(보류)·discarded(폐기)가 있으면 죽음
+   · 폐기된 유효 편에 붙은 홍보·완료 기록(mp4_done) 칩도 같은 규칙으로 숨긴다 (예: 12-29 01:23·01:26 원형 숯불 그릴)
+   승인(approved)이 하나라도 있으면 살아 있음 · 검수 기록을 못 찾으면 살아 있음으로 본다. 드로어(전체 기록)는 그대로. */
+function isDeadChip(it) {
+  const r = (it && it.row) || {};
+  if (isSkippedSlot(it)) return true;
+  const runSt = String((it && it.run && it.run.status) || r.run_status || '');
+  if (runSt === 'skipped') return true;
+  const ids = slotReviewIds(it);
+  if (!ids.length) return false;
+  const sts = ids.map((id) => String(state.mp4Map.get(id) || ''));
   if (sts.includes('approved')) return false;
   return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');
 }
@@ -527,17 +552,13 @@ function itemsForCell(dateStr, hour) {
 function itemsForAlways(dateStr) {
   return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
 }
-/* 2026-12-28 WK-6: 그리드에선 숨기는 칸(드로어에만 표시) — ① 업로드 완료 기록(mp4_done) ② 쇼핑 직렬 묶음(그 날 개별 상품 칸 shopq-* 이 있으면)
-   2026-12-29 WK-10(대표님 12-28 13:12 "0시간대 등대(S) 있어야 하고 1:23 직구(S) 없어야 할 듯 싶은데"):
-   · 건너뜀(state rest / skipped) 과정 칸은 숨긴다 — 01:23 직구(S) 같은 skipped 칸 제거
-   · 업로드 완료 기록(mp4_done — 00:54 등대(S))은 다시 표시한다 — 칸 카운트·편 번호에서 빼는 WK-3 규칙은 그대로 */
-function hasShopProductCell(dateStr) {
-  return (state.rpcByDate.get(String(dateStr || '').slice(0, 10)) || []).some((r) => String(r.slot_key || '').startsWith('shopq-'));
-}
+/* 2026-12-29 WC-1(고정 계약 §1·§2): 그리드·모바일에서 숨기는 칸(드로어에만 표시)
+   · §2 무조건 숨김: isDeadChip(폐기·건너뜀·보류·죽은 검수 완료 칩) · shop-serial-0100(개별 내수#N·직구#N 이 이미 보임)
+   · §1 무조건 표시: 살아 있는 유효 편 · 유효 영상에 붙은 홍보 · 04:00 영상 정리 · 09/13/18시 뉴스 · 업로드 완료(mp4_done) 칩 */
 function isGridHiddenChip(it) {
   const r = (it && it.row) || {};
-  if (isSkippedSlot(it)) return true;
-  if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;
+  if (isDeadChip(it)) return true;
+  if (r.slot_key === 'shop-serial-0100') return true;
   return false;
 }
 function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }
@@ -602,7 +623,7 @@ function renderHeader() {
   for (const r of state.rpcRows) {
     if (r.kind !== 'slot') continue;
     if (isDoneRecordSlot(toItem(r))) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 카운트에서 제외
-    if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) continue;   // 2026-12-28 WK-6: 개별 상품 칸이 있는 날은 묶음 칸을 숨기므로 카운트에서도 제외
+    if (isGridHiddenChip(toItem(r))) continue;   // 2026-12-29 WC-1(§2): 숨긴 칸(죽은 칩·쇼핑 묶음)은 완료·누락 카운트에서도 제외
     if (r.state === 'done') done += 1;
     if (r.state === 'missed' || r.state === 'failed') missed += 1;
   }
