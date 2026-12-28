@@ -14,7 +14,7 @@
   · reached() 는 mp4_reviews 생성분만 센다 — 실행 중인 슬롯 스스로를 '진행 중'으로 세지 않기 위함(가드용).
 
 쓰는 곳
-  · worker/mw_shop_queue.py — 쇼핑 2채널 01:00~05:00 직렬 큐 (shortfall · SHOP_CHANNELS)
+  · worker/mw_shop_queue.py — 쇼핑 2채널 01:00~05:00 직렬 큐 (shop_shortfall · SHOP_CHANNELS — 2026-12-29 SD 당일 publishAt 상한 차감)
   · worker/mw_routine_handlers.py — handle_news 일일 목표 가드 · handle_news_backfill (18:30 미달 보충)
   · worker/mw_a1_producer.py — run_production detail.daily_target_guard (제작 직전 목표 도달 확인)
 """
@@ -69,6 +69,48 @@ def made_counts(db, run_date: str) -> dict:
     for r in rows or []:
         if isinstance(r, dict) and r.get("channel"):
             out[str(r["channel"])] = int(r.get("n") or 0)
+    return out
+
+
+def carried_in_counts(db, run_date: str) -> dict:
+    """2026-12-29 SD — 어제 이전 생성분 중 오늘(KST) publishAt 공개로 밀려 있는 편수(채널별).
+
+    대표님 03:38 "리밋 제도가 없으니 3편이 대기하는 문제가 내부적으로 있는것 같네요":
+    전날 밤 지연·수동 추가분이 오늘 공개 칸을 차지하면, 새벽 직렬 제작이 그만큼(또는 2편이면 전부) 줄여야
+    '대기 3편' 도미노가 안 생긴다.
+    기준: mp4_reviews.status in ('pending','approved') · upload_status not in ('failed','skipped')
+          · meta.publish_at 의 KST 날짜 == run_date · run_date < 오늘(어제 이전 생성분만 — 오늘 만든 편은 made_counts 가 센다)
+    """
+    day = str(run_date or "")[:10]
+    rows = _rows(db, "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+                     " select channel, count(*)::int as n from public.mp4_reviews"
+                     " where channel in ('comma','commafinds')"
+                     " and status in ('pending','approved')"
+                     " and coalesce(upload_status,'') not in ('failed','skipped')"
+                     " and coalesce(meta->>'publish_at','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'"
+                     " and ((meta->>'publish_at')::timestamptz at time zone 'Asia/Seoul')::date = " + lit(day) + "::date"
+                     " and run_date < " + lit(day) + "::date"
+                     " group by channel) x")
+    out: dict = {}
+    for r in rows or []:
+        if isinstance(r, dict) and r.get("channel"):
+            out[str(r["channel"])] = int(r.get("n") or 0)
+    return out
+
+
+def shop_shortfall(db, run_date: str, channels=None, exclude_slot_key: str = "") -> dict:
+    """2026-12-29 SD — 쇼핑 2채널 미달 편수(당일 publishAt 공개 상한 반영).
+
+    오늘 공개 칸(정규 2개 = 채널 일일 목표 2편)을 이미 오늘 publishAt 으로 잡힌 전날 지연분
+    (carried_in_counts)이 차지하면 그만큼 만들 편수에서 차감한다 → 2편이 이미 차 있으면 0(생성 스킵).
+    채널을 주면 그 채널만(순서 유지) 돌려준다(기본 SHOP_CHANNELS)."""
+    chans = tuple(channels) if channels else SHOP_CHANNELS
+    st = daily_status(db, run_date, chans, exclude_slot_key)
+    carried = carried_in_counts(db, run_date)
+    out: dict = {}
+    for ch in chans:
+        base = int((st.get(ch) or {}).get("short") or 0)
+        out[ch] = max(0, base - int(carried.get(ch) or 0))
     return out
 
 
