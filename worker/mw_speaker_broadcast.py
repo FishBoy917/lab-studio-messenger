@@ -7,6 +7,9 @@
      · 결함이 보이면 방송 없이 즉시 status='discarded' 반려(사유 기록) — 검수 이중 안전망 ②
   ② 날씨 변화·출동 잔소리 방송 (30분 · 08~21시) — Open-Meteo 양촌 날씨 변화 → 볼륨 75 방송
   ③ 점심·저녁 출근 준비 알림 (매일 11:25 · 17:25) — 양촌 날씨·휴무 → 재실이면 음성 + 사내 메신저 1~2줄
+  · 안내방송 뒤 자동 정지 (2026-12-29 강병호 님 지시) — 송출 성공 뒤 8~15초 기다렸다가
+    playbackStatus == "playing" + 재생 앱이 음악 앱(FLO 등)이면 mediaPlayback.stop 1회
+    (거부·미정지면 pause 1회). 볼륨(audioVolume)·음소거(audioMute)는 절대 보내지 않는다.
 
 경계(피클 잔류):
   * 외출 중(presence != present) 승인건 60분 경과 '전화' 는 피클 담당 — 이 모듈은 외출 중에는 승인건을 건드리지 않는다.
@@ -247,7 +250,185 @@ def st_speak(text: str, volume: int, token: str | None = None) -> tuple[bool, st
     ok = bool(results) and all(
         str(r.get("status") or "").upper() in ("ACCEPTED", "SUCCESS", "COMPLETED") for r in results)
     detail = "; ".join(str(r.get("status") or r.get("error") or "") for r in results)[:200]
+    if ok:
+        # 2026-12-29 강병호 님: 안내방송이 끝난 뒤 스피커가 직전 곡(FLO)을 이어 재생하지 않도록 정지 후처리 예약.
+        schedule_stop_after_announcement(text, token=token, reason="speaker_broadcast")
     return ok, detail
+
+
+# ---------------------------------------------------------------- 안내방송 직후 재생 정지 (2026-12-29)
+#   강병호 님 지시: "iot 건으로 안내방송 즉후 재생 중단도 걸어줘요"
+#   · speechSynthesis.speak 뒤 스피커가 직전 곡을 repeat=one 으로 이어 재생하는 일이 있어,
+#     방송이 끝날 만큼(글자 수 비례 8~15초) 기다렸다가 playbackStatus == "playing" 이고
+#     재생 앱이 음악 앱(FLO 등)이면 mediaPlayback.stop 1회, 거부·미정지면 pause 1회를 보낸다.
+#   · 볼륨(audioVolume)·음소거(audioMute)는 절대 보내지 않는다. 방송 자체를 끊지 않도록 충분히 기다린다.
+POST_STOP_MIN_SECONDS = 8.0
+POST_STOP_PER_CHAR_SECONDS = 0.18
+POST_STOP_EXTRA_SECONDS = 4.0
+POST_STOP_MAX_SECONDS = 15.0
+POST_STOP_POLL_SECONDS = 2.0
+POST_STOP_POLLS = 4
+MUSIC_APP_NAMES = (
+    "FLO", "MELON", "멜론", "GENIE", "지니", "VIBE", "SPOTIFY", "YOUTUBE",
+    "SAMSUNG MUSIC", "APPLE MUSIC", "BUGS", "벅스",
+)
+_POST_STOP_LOCK = threading.Lock()
+_POST_STOP_STATE: dict = {"thread": None, "deadline": 0.0, "text": "", "reason": "", "token": ""}
+_POST_STOP_EVENT = threading.Event()
+
+
+def post_stop_delay(text: str) -> float:
+    """안내방송 문장 길이로 예상 발화 시간을 잡아 정지 확인까지의 대기(초)를 정한다 (8~15초)."""
+    raw = len(str(text or "")) * POST_STOP_PER_CHAR_SECONDS + POST_STOP_EXTRA_SECONDS
+    return max(POST_STOP_MIN_SECONDS, min(POST_STOP_MAX_SECONDS, raw))
+
+
+def st_playback(token: str | None = None) -> dict:
+    """지금 재생 상태와 재생 앱 이름만 읽는다 (볼륨·음소거는 읽지 않는다)."""
+    token = (token or "").strip() or smartthings_token()
+    if not token:
+        return {"ok": False, "error": "SMARTTHINGS_API_TOKEN 없음"}
+    try:
+        data = _http_json(f"{ST_BASE}/v1/devices/{SPEAKER_DEVICE_ID}/status",
+                          {"Authorization": f"Bearer {token}"})
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(error).__name__}: {str(error)[:120]}"}
+    main = ((data or {}).get("components") or {}).get("main") or {}
+    playback = ((main.get("mediaPlayback") or {}).get("playbackStatus") or {}).get("value")
+    app = ((main.get("samsungim.networkAudioTrackData") or {}).get("appName") or {}).get("value")
+    return {"ok": True, "playback": playback, "app": app}
+
+
+def _is_music_app(app) -> bool:
+    """재생 앱 이름이 음악 앱인지 — 안내방송(빅스비) 중에는 걸리지 않게."""
+    name = str(app or "").strip().upper()
+    if not name:
+        return False
+    return any(token in name for token in MUSIC_APP_NAMES)
+
+
+def st_playback_command(command: str, token: str | None = None) -> tuple[bool, str]:
+    """mediaPlayback stop/pause 1회 — 볼륨(audioVolume)·음소거(audioMute)는 절대 보내지 않는다."""
+    token = (token or "").strip() or smartthings_token()
+    if not token:
+        return False, "SMARTTHINGS_API_TOKEN 없음"
+    payload = {"commands": [
+        {"component": "main", "capability": "mediaPlayback", "command": command, "arguments": []},
+    ]}
+    try:
+        body = _http_json(f"{ST_BASE}/v1/devices/{SPEAKER_DEVICE_ID}/commands",
+                          {"Authorization": f"Bearer {token}"}, payload, timeout=20)
+    except Exception as error:  # noqa: BLE001
+        return False, f"{type(error).__name__}: {str(error)[:120]}"
+    results = (body or {}).get("results") or []
+    ok = bool(results) and all(
+        str(r.get("status") or "").upper() in ("ACCEPTED", "SUCCESS", "COMPLETED") for r in results)
+    detail = "; ".join(str(r.get("status") or r.get("error") or "") for r in results)[:200]
+    return ok, detail
+
+
+def stop_after_announcement(text: str = "", wait_seconds: float | None = None,
+                            token: str | None = None, reason: str = "") -> dict:
+    """안내방송이 끝난 뒤 스피커가 음악을 이어 재생하고 있으면 1회 정지한다 (블로킹 · 볼륨 불변).
+
+    1) 글자 수 비례로 8~15초 기다린다 (방송 자체를 끊지 않는다).
+    2) playbackStatus == "playing" 이고 재생 앱이 음악 앱(FLO 등)일 때까지 최대 4번(2초 간격) 확인한다.
+    3) 맞으면 mediaPlayback.stop 1회 → 거부·미정지면 pause 1회.
+    """
+    if wait_seconds is None:
+        delay = post_stop_delay(text)
+        if delay > 0:
+            time.sleep(delay)
+    snap: dict = {}
+    for index in range(POST_STOP_POLLS):
+        if index:
+            time.sleep(POST_STOP_POLL_SECONDS)
+        snap = st_playback(token)
+        if snap.get("ok") and snap.get("playback") == "playing" and _is_music_app(snap.get("app")):
+            break
+    else:
+        log("INFO", "안내방송 직후 정지 — 재생 중인 음악 없음(%s · %s) · 건너뜀"
+            % (snap.get("playback") if snap.get("ok") else snap.get("error"), snap.get("app")))
+        return {"ok": True, "skipped": True, "reason": "no_music_playing",
+                "playback": snap.get("playback") if snap.get("ok") else None,
+                "app": snap.get("app") if snap.get("ok") else None, "scope": reason}
+    attempts: list[dict] = []
+    sent = None
+    ok = False
+    for command in ("stop", "pause"):
+        res_ok, detail = st_playback_command(command, token)
+        attempts.append({"command": command, "ok": bool(res_ok), "detail": detail})
+        if res_ok:
+            ok, sent = True, f"mediaPlayback:{command}"
+            break
+    after: dict = {}
+    if ok:
+        time.sleep(2.0)
+        after = st_playback(token)
+        if after.get("ok") and after.get("playback") == "playing":
+            res_ok, detail = st_playback_command("pause", token)
+            attempts.append({"command": "pause", "ok": bool(res_ok), "detail": detail})
+            if res_ok:
+                sent = "mediaPlayback:pause"
+            time.sleep(2.0)
+            after = st_playback(token)
+    if not after:
+        after = st_playback(token)
+    playback_after = after.get("playback") if after.get("ok") else None
+    if ok:
+        log("INFO", f"안내방송 직후 정지 완료 — {sent} · 앱 {snap.get('app')} · 재생 상태 {playback_after} ({reason})")
+    else:
+        log("WARN", f"안내방송 직후 정지 실패 — {attempts} ({reason})")
+    return {"ok": ok, "sent": sent, "attempts": attempts, "app_before": snap.get("app"),
+            "playback_before": snap.get("playback"), "playback_after": playback_after,
+            "app_after": after.get("app") if after.get("ok") else None, "scope": reason}
+
+
+def _post_stop_loop() -> None:
+    """예약된 안내방송 직후 정지 — 예약 시각까지 기다렸다가 1회 실행한다(예약이 밀리면 다시 계산)."""
+    while True:
+        with _POST_STOP_LOCK:
+            deadline = float(_POST_STOP_STATE.get("deadline") or 0.0)
+            text = str(_POST_STOP_STATE.get("text") or "")
+            reason = str(_POST_STOP_STATE.get("reason") or "")
+            token = str(_POST_STOP_STATE.get("token") or "")
+        remaining = deadline - time.time()
+        if remaining > 0:
+            _POST_STOP_EVENT.wait(min(remaining, 1.0))
+            _POST_STOP_EVENT.clear()
+            continue
+        with _POST_STOP_LOCK:
+            if float(_POST_STOP_STATE.get("deadline") or 0.0) > time.time() + 0.05:
+                continue  # 기다리는 사이 새 예약이 들어왔다 — 그 시각까지 더 기다린다
+            _POST_STOP_STATE["thread"] = None
+        try:
+            stop_after_announcement(text=text, wait_seconds=0.0, token=token, reason=reason)
+        except Exception as error:  # noqa: BLE001 — 예약된 정지는 방송을 되돌리지 않는다
+            log("WARN", f"안내방송 직후 정지 예외: {str(error)[:160]}")
+        return
+
+
+def schedule_stop_after_announcement(text: str = "", token: str | None = None, reason: str = "") -> bool:
+    """안내방송 송출이 끝난 직후 재생 정지 후처리를 백그라운드로 예약한다(호출자는 기다리지 않는다).
+
+    이미 도는 스레드가 있으면 예약 시각만 새 방송 기준으로 미룬다(True=새 스레드 시작 / False=시각 갱신).
+    """
+    delay = post_stop_delay(text)
+    with _POST_STOP_LOCK:
+        _POST_STOP_STATE["deadline"] = time.time() + delay
+        _POST_STOP_STATE["text"] = str(text or "")
+        _POST_STOP_STATE["reason"] = reason
+        _POST_STOP_STATE["token"] = str(token or "")
+        _POST_STOP_EVENT.set()
+        running = _POST_STOP_STATE.get("thread")
+        if running is not None and running.is_alive():
+            log("INFO", f"안내방송 직후 정지 예약 갱신 — {delay:.1f}초 뒤 ({reason or 'announcement'})")
+            return False
+        thread = threading.Thread(target=_post_stop_loop, name="speaker-post-stop", daemon=True)
+        _POST_STOP_STATE["thread"] = thread
+        thread.start()
+    log("INFO", f"안내방송 직후 정지 예약 — {delay:.1f}초 뒤 mediaPlayback.stop ({reason or 'announcement'})")
+    return True
 
 
 # ---------------------------------------------------------------- Wi-Fi 재실 보조 판정 (MAC + ARP · 2026-12-25 WF-1)
