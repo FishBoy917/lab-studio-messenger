@@ -84,9 +84,19 @@ check("WK-6 hasShopProductCell·isGridHiddenChip·gridItems 정의",
       "function hasShopProductCell(dateStr) {" in wk
       and "function isGridHiddenChip(it) {" in wk
       and "function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }" in wk)
-check("WK-6 그리드 숨김 — 완료 기록(mp4_done) + 개별 상품 칸 있는 날 쇼핑 직렬 묶음",
-      "if (isDoneRecordSlot(it)) return true;" in wk
+check("WK-10 그리드 숨김 — 건너뜀(state rest) 과정 칸 + 개별 상품 칸 있는 날 쇼핑 직렬 묶음",
+      "if (isSkippedSlot(it)) return true;" in wk
       and "if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;" in wk)
+# 2026-12-29 WK-10(대표님 12-28 13:12 "0시간대 등대(S) 있어야 하고 1:23 직구(S) 없어야 할 듯 싶은데"):
+#   업로드 완료 기록(mp4_done)은 그리드에 다시 표시 · 건너뜀(state rest) 칸은 숨김 — 번호·카운트 제외(WK-3)는 그대로
+check("WK-10 완료 기록(mp4_done) 그리드 표시 복원 — isGridHiddenChip 에서 isDoneRecordSlot 제거",
+      "if (isDoneRecordSlot(it)) return true;" not in wk and "WK-10" in wk and "00:54 등대(S)" in wk)
+check("WK-10 isGridHiddenChip 반환 순서 — isSkippedSlot → shop-serial 묶음 → false",
+      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isSkippedSlot(it)) return true;\n  if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;\n  return false;\n}" in wk,
+      wk.split("function isGridHiddenChip(it) {", 1)[-1][:200])
+check("WK-3 완료 기록 번호·카운트 제외는 그대로(WK-10 은 표시만 복원)",
+      "if (isDoneRecordSlot(it)) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 번호에서 제외" in wk
+      and "const slots = items.filter((it) => it.row.kind === 'slot' && !isDoneRecordSlot(it));" in wk)
 check("WK-6 renderGrid·renderMobile 그리드 숨김 칸(ghost) 분기",
       wk.count("const items = gridItems(allItems);") == 2
       and "week-cell-ghost" in wk and "week-slot-ghost" in wk
@@ -437,13 +447,13 @@ check("공백 없음 — #N 뒤에 공백 0", all(" " not in _label(r, n, t) for
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=22", "from './week.js?v=22'" in sb)
-check("main schedule-bridge.js v=19", "import './schedule-bridge.js?v=19';" in mj)
-check("index main.js v=82", "./js/main.js?v=82" in idx)
-check("구버전 잔존 0 (week v16~v21)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21)))
-check("구버전 잔존 0 (schedule-bridge v14·v16·v17·v18)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18)))
+check("schedule-bridge week.js v=23", "from './week.js?v=23'" in sb)
+check("main schedule-bridge.js v=20", "import './schedule-bridge.js?v=20';" in mj)
+check("index main.js v=83", "./js/main.js?v=83" in idx)
+check("구버전 잔존 0 (week v16~v22)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22)))
+check("구버전 잔존 0 (schedule-bridge v14·v16·v17·v18·v19)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18, 19)))
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 22/19/82", "./week.js?v=22" in mws and "./schedule-bridge.js?v=19" in mws and "./js/main.js?v=82" in mws)
+check("mp4_wait_slot 캐시 단언 23/20/83", "./week.js?v=23" in mws and "./schedule-bridge.js?v=20" in mws and "./js/main.js?v=83" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
