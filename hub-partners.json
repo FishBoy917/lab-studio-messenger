@@ -1,12 +1,13 @@
 {
   "ok": true,
-  "updated_at": "2026-12-28",
+  "updated_at": "2026-12-29",
   "title": "제휴 추천",
-  "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블에서 지금 챙길 만한 것",
+  "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블 · 알리익스프레스에서 지금 챙길 만한 것",
   "disclosures": [
     "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.",
     "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다.",
-    "이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다."
+    "이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.",
+    "이 포스팅은 알리익스프레스 어필리에이트 활동의 일환으로, 일정액의 수수료를 제공받습니다."
   ],
   "products": [
     {
@@ -62,6 +63,96 @@
       "image": "hub-img/affiliate/coupang-travel-splas-resom-info-card.png",
       "image_alt": "스플라스 리솜 온천 워터파크 입장권 28,100원~ 정보 카드",
       "as_of": "2026-12-28"
+    },
+    {
+      "slug": "partner-ali-helmet-antifog",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "오토바이 헬멧 김서림 방지 필름 2장",
+      "summary": [
+        "겨울 헬멧 안개 방지 필름 2장 세트 (장당 1,520원)",
+        "4.4점(리뷰 238) · 1,000+ 판매 · 2026.12.29 기준"
+      ],
+      "price_text": "3,040원",
+      "orig_text": "3,105원",
+      "off_text": "2%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c4b8TxOR",
+      "image": "hub-img/affiliate/ali-helmet-antifog-info-card.png",
+      "image_alt": "오토바이 헬멧 김서림 방지 필름 2장 3,040원 정보 카드",
+      "as_of": "2026-12-29"
+    },
+    {
+      "slug": "partner-ali-kemimoto-gloves",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "KEMiMOTO CE 겨울 오토바이 장갑 (터치·방수·방풍)",
+      "summary": [
+        "CE 인증 · 터치스크린 · 방수·방풍 · 하드쉘 보호 · M~XXL",
+        "5.0점(리뷰 8) · 72 판매 · 무료배송 1/05~09 · 2026.12.29 기준"
+      ],
+      "price_text": "19,434원",
+      "orig_text": "45,955원",
+      "off_text": "57%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c3O5fXa0",
+      "image": "hub-img/affiliate/ali-kemimoto-gloves-info-card.png",
+      "image_alt": "KEMiMOTO CE 겨울 오토바이 장갑 19,434원 정보 카드",
+      "as_of": "2026-12-29"
+    },
+    {
+      "slug": "partner-ali-maxim-210t",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "맥심 모카골드 커피믹스 210T (동서식품)",
+      "summary": [
+        "3년간 알리에서 11번 반복 구매한 스테디템 · 210스틱",
+        "4.9점(리뷰 10) · 108 판매 · 한국 발송 1/01~03 · 배송비 3,000원"
+      ],
+      "price_text": "31,900원",
+      "orig_text": "",
+      "off_text": "",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c4lWR6bW",
+      "image": "hub-img/affiliate/ali-maxim-210t-info-card.png",
+      "image_alt": "맥심 모카골드 커피믹스 210T 31,900원 정보 카드",
+      "as_of": "2026-12-29"
+    },
+    {
+      "slug": "partner-ali-tissue-30roll",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "굿매너 네이처앤바스룸 3겹 화장지 30m×30롤",
+      "summary": [
+        "천연펄프 100% 3겹 · 30m × 30롤 · 국내 발송 무료배송",
+        "4.7점(리뷰 107) · 600+ 판매 · 12/30~1/05 도착 · 2026.12.29 기준"
+      ],
+      "price_text": "11,700원",
+      "orig_text": "",
+      "off_text": "",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c3PTDH4M",
+      "image": "hub-img/affiliate/ali-tissue-30roll-info-card.png",
+      "image_alt": "굿매너 3겹 화장지 30m×30롤 11,700원 정보 카드",
+      "as_of": "2026-12-29"
+    },
+    {
+      "slug": "partner-ali-tuya-hydroponics",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "투야 와이파이 스마트 수경재배기 SGH01-WH",
+      "summary": [
+        "Tuya 앱으로 LED·자동 펌프 제어 · 220V EU 플러그 선택",
+        "4.6점(리뷰 46) · 325 판매 · 무료배송 1/05~08 · 재고 5개 · 2026.12.29 기준"
+      ],
+      "price_text": "74,600원",
+      "orig_text": "214,614원",
+      "off_text": "65%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c4oQpsZj",
+      "image": "hub-img/affiliate/ali-tuya-hydroponics-info-card.png",
+      "image_alt": "투야 와이파이 스마트 수경재배기 74,600원 정보 카드",
+      "as_of": "2026-12-29"
     }
   ]
 }
