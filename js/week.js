@@ -180,12 +180,21 @@ function shortTitle(t) {
    #week 슬롯 표시 이름: 채널 영상 슬롯(제작·긴급제작·홍보·업로드)에만 (S)/(L)을 붙인다.
    형식은 그 슬롯에 연결된 mp4_reviews.format (없으면 기본 shorts). `(홍보)` 꼬리 앞에 넣는다. */
 const FMT_CATEGORIES = new Set(['제작', '긴급제작', '홍보', '업로드']);
-function slotReviewId(it) {
+function slotReviewIds(it) {
+  const ids = [];
   const d = (it.plan && it.plan.detail) || {};
-  if (d.mp4_review_id) return String(d.mp4_review_id);
+  if (d.mp4_review_id) ids.push(String(d.mp4_review_id));
   const ev = (it.run && it.run.evidence) || {};
-  return ev.mp4_review_id ? String(ev.mp4_review_id) : '';
+  if (ev.mp4_review_id) { const id0 = String(ev.mp4_review_id); if (!ids.includes(id0)) ids.push(id0); }
+  // 2026-12-28 WK-9: 쇼핑 직렬 제작(shopq-*)은 evidence.reviews[].mp4_review_id — 보류·폐기 판정에 필요(다건이면 전부)
+  const rv = Array.isArray(ev.reviews) ? ev.reviews : [];
+  for (const x of rv) {
+    const id1 = x && x.mp4_review_id ? String(x.mp4_review_id) : '';
+    if (id1 && !ids.includes(id1)) ids.push(id1);
+  }
+  return ids;
 }
+function slotReviewId(it) { return slotReviewIds(it)[0] || ''; }
 function slotFmtTag(it) {
   const r = (it && it.row) || {};
   const d = (it && it.plan && it.plan.detail) || {};
@@ -214,6 +223,21 @@ function isDoneRecordSlot(it) {
   const d = (it && it.plan && it.plan.detail) || {};
   return d.role === 'mp4_done' || (String(r.slot_key || '').startsWith('mp4-wait-') && r.category === '제작');
 }
+/* 2026-12-28 WK-9: 편 번호(#N)는 실제 실행·승인된 편만 — 건너뜀(state rest) 과 보류(제작 결과가 결재 대기 pending·보류 hold·폐기 discarded) 칸은
+   번호에서 뺀다. 오늘 내수: 01:45 팬트리(오탐 보류→폐기)·01:23 직구(건너뜀) 제외 → 우산#1 · 폼롤러#2 · 직구 Blackdog#1.
+   업로드 대기(mp4_pending · category 업로드) 칸은 그대로 번호열에 포함한다. */
+function isSkippedSlot(it) {
+  const r = (it && it.row) || {};
+  return String(r.state || '') === 'rest';
+}
+function isHeldProdSlot(it) {
+  const ids = slotReviewIds(it);
+  if (!ids.length) return false;
+  const sts = ids.map((id) => String(state.mp4Map.get(id) || ''));
+  // 2026-12-28 WK-9: 수정 재제작으로 reviews[] 가 다건이면 — 승인된 검수가 하나라도 있으면 보류 아님
+  if (sts.includes('approved')) return false;
+  return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');
+}
 function slotPairKey(it) {
   const r = (it && it.row) || {};
   return String(r.run_date || '').slice(0, 10) + '|' + String(r.slot_key || '');
@@ -236,6 +260,9 @@ function buildPairNoMap() {
       const isWait = r.category === '업로드' && d.role === 'mp4_pending';   // 검수 통과 — 업로드·승인 대기(mp4-wait)
       const isPromo = r.category === '홍보' && d.role === 'promo';
       if (!isProd && !isWait && !isPromo) continue;
+      // 2026-12-28 WK-9: 건너뜀(state rest) 칸은 번호에서 빼고, 제작 칸은 보류(결재 대기·보류·폐기)면 번호에서 뺀다
+      if ((isProd || isWait) && isSkippedSlot(it)) continue;
+      if (isProd && isHeldProdSlot(it)) continue;
       if (!byCh.has(d.channel)) byCh.set(d.channel, { prod: [], wait: [], promo: [] });
       const grp = byCh.get(d.channel);
       if (isProd) grp.prod.push(it);
@@ -436,6 +463,12 @@ async function loadWeek() {
     for (const r0 of rm.values()) {
       const id0 = r0 && r0.evidence && r0.evidence.mp4_review_id ? String(r0.evidence.mp4_review_id) : '';
       if (id0 && !mp4Ids.includes(id0)) mp4Ids.push(id0);
+      // 2026-12-28 WK-9: 쇼핑 직렬 제작(shopq-*)의 evidence.reviews[].mp4_review_id 도 읽는다 — 보류·폐기 판정용
+      const rv0 = r0 && r0.evidence && Array.isArray(r0.evidence.reviews) ? r0.evidence.reviews : [];
+      for (const x0 of rv0) {
+        const id2 = x0 && x0.mp4_review_id ? String(x0.mp4_review_id) : '';
+        if (id2 && !mp4Ids.includes(id2)) mp4Ids.push(id2);
+      }
     }
     // 2026-12-24: 대기·홍보 슬롯(detail.mp4_review_id)의 형식도 읽는다 — 표시 이름 (S)/(L)용
     for (const p0 of state.planMap.values()) {
