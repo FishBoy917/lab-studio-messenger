@@ -1987,6 +1987,15 @@ def _news_instruction(handoff, deadline_dt, task_id=""):
         official_img_line,
         "[기사 요약] " + summary_show,
         "",
+    ]
+    # 2026-12-29 GL-4: 인계 JSON 의 채널 지침(script)을 지시문에 한 줄로 보여 준다 — 없으면 기존 지시문 그대로
+    guidance = str(handoff.get("guidance") or "").strip()
+    if guidance:
+        lines += [
+            "[채널 지침 — 지난 퇴출 영상 평가에서 나온 대본 기준. 아래 채널 규칙과 함께 대본에 반영하세요(글자 수·형식은 아래 채널 규칙을 우선하고, 지침은 내용 기준으로 반영).] " + guidance,
+            "",
+        ]
+    lines += [
         "[채널 규칙 요약]",
         rules,
         "",
