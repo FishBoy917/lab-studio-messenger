@@ -542,12 +542,16 @@ def run_production_meeting(db, job: dict, conf: dict, today: date | None = None)
         except Exception:  # noqa: BLE001 - 기준 상수를 못 읽으면 기본값(3)으로 센다
             pass
         spec_label = bool(pinfo.get("spec_label"))
+        legacy_spec = "spec_label" not in pinfo   # 2026-12-28 CAB-4 v1.2: 라벨 키 없는 구형 스냅샷 — 라벨 유무 미상
         spec_ok = len(specs) >= mins
-        code = "" if spec_ok else ("parse_empty" if (spec_label and not specs) else ("spec_short" if spec_label else "spec_missing"))
+        label_known = spec_label or legacy_spec
+        code = "" if spec_ok else ("parse_empty" if (label_known and not specs) else ("spec_short" if label_known else "spec_missing"))
         if spec_ok:
             src_reason = f"캐비넷 출고 상품 — 실측 스펙 {len(specs)}개(기준 {mins}개) 확인"
         elif code == "parse_empty":
-            src_reason = f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — 원본에 '스펙:' 라벨 있음 · 파싱 오탐 의심(parse_empty)"
+            src_reason = (f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — 구형 스냅샷(spec_label 없음) · 파싱 오탐 의심(parse_empty)"
+                          if legacy_spec else
+                          f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — 원본에 '스펙:' 라벨 있음 · 파싱 오탐 의심(parse_empty)")
         elif code == "spec_short":
             src_reason = f"캐비넷 출고 상품 — 실측 스펙 부족({len(specs)}/{mins}) — '스펙:' 라벨 있음 · 항목 수 확인(spec_short)"
         else:
