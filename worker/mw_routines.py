@@ -637,6 +637,13 @@ def tick(db: DB, now: datetime | None = None) -> int:
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[댓글 봇] 실행 오류: {str(error)[:200]}")
 
+    # 2026-12-28 MCM — Threads·Instagram 댓글 봇(Meta 공식 API) — 60분 폴링 게이트 · 답글은 지터 게이트 1건
+    try:
+        from mw_comment_meta import tick_sns_comment_bot
+        tick_sns_comment_bot(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[Meta 댓글 봇] 실행 오류: {str(error)[:200]}")
+
     # 2026-12-20: SNS 자동 게시 서버 이관 (#9db7cc80)
     try:
         from mw_sns_post import post_pending_sns
