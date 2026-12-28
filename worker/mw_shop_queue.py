@@ -23,7 +23,7 @@ import json
 from datetime import datetime, timedelta
 
 from mw_core import KST, lit, log
-from mw_daily_target import CHANNEL_NAMES, SHOP_CHANNELS, shortfall
+from mw_daily_target import CHANNEL_NAMES, SHOP_CHANNELS, shop_shortfall as shortfall   # 2026-12-29 SD — 당일 publishAt 상한(전날 지연분) 차감
 
 STATE_KEY = "shop_queue.state"
 SHOP_ORDER = ("comma", "commafinds")
