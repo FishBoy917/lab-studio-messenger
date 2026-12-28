@@ -1734,6 +1734,7 @@ def handle_news(ctx: dict) -> dict:
     passed = 0
     handoff_task_id = ""
 
+    news_guidance = ""   # 2026-12-29 GL-3: 뮤즈 뉴스 인계 JSON 에 실린 대본 지침(evidence 기록용)
     if selected and max_per_run >= 1:
         conf = selected["conf"]
         if not _news_handoff_enabled():
@@ -1751,6 +1752,13 @@ def handle_news(ctx: dict) -> dict:
             elif dup_similar is not None:
                 used_fallback = "handoff_dup_similar"   # 최근 7일 queued 주제와 같은 사건(제목 완전 일치 외)
             else:
+                # 2026-12-29 GL-3: 채널 지침(script)을 인계 JSON 에 실어 뮤즈 대본에 전달 — 없으면 "" (기존과 동일)
+                try:
+                    from mw_channel_guidance import hint as _cg_script_hint
+                    news_guidance = _cg_script_hint(db, selected["channel"], ("script",)) or ""
+                except Exception as _cg_err:  # noqa: BLE001 — 지침 조회 실패가 인계를 막지 않는다
+                    news_guidance = ""
+                    log("WARN", f"뉴스 대본 지침 조회 실패({selected['channel']}): {str(_cg_err)[:120]}")
                 handoff = {
                     "slot_key": str(ctx.get("slot_key") or ""),
                     "run_date": run_date,
@@ -1765,6 +1773,7 @@ def handle_news(ctx: dict) -> dict:
                     "deadline_at": "notion_row_sent_at+60",
                     "template_version": 5,
                     "meeting": selected.get("meeting") or {},
+                    "guidance": news_guidance,
                 }
                 try:
                     rows = db.q(
@@ -1817,7 +1826,8 @@ def handle_news(ctx: dict) -> dict:
             "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
                          "meeting": meeting_results, "selected": (selected or {}).get("topic", ""),
                          "fallback": used_fallback, "model": model, "items": items,
-                         "handoff_task_id": handoff_task_id}}
+                         "handoff_task_id": handoff_task_id,
+                         "guidance_injected": bool(news_guidance)}}
 
 
 # ================================================================ ⑦ 유튜브 노하우 탐사
