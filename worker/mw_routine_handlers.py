@@ -284,13 +284,34 @@ def _yt_set_private(video_id: str, token: str, status: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 def handle_ledger(ctx: dict) -> dict:
-    """night-ledger-0400 — 6채널 2026년 공개 영상을 YouTube Data API 로 재고 D+3·300회 퇴출을 판정한다.
+    """night-ledger-0400 — 6채널 2026년 공개 영상을 YouTube Data API 로 재고 D+3·퇴출 기준 미만을 판정한다.
     
-    - 퇴출 영상 비공개 전환
+    - 퇴출 영상 비공개 전환 (설정 ledger.auto_private 가 False 면 전환하지 않고 후보만 기록)
     - video_ledger 테이블에 기록
     - 퇴출 건수 1건 이상일 때만 회의·보고서 생성
+    - 2026-12-29 GL-5: 퇴출 기준 조회수·자동 비공개를 관제실 설정(lab_settings ledger.evict_min_views · ledger.auto_private)에서 읽는다 — 없으면 300·True
     """
     db, now, run_date = ctx["db"], ctx["now"], ctx["run_date"]
+    # 2026-12-29 GL-5: 하드코딩 300·자동 비공개를 설정값으로 — 없음·이상값이면 기존 기본값(300·True)
+    try:
+        from mw_settings import get_setting
+        _raw_min_views = get_setting(db, "ledger.evict_min_views", 300)
+        _raw_auto_private = get_setting(db, "ledger.auto_private", True)
+    except Exception as _set_err:  # noqa: BLE001 — 설정 조회 실패는 기본값으로 계속
+        _raw_min_views, _raw_auto_private = 300, True
+        log("WARN", f"퇴출 설정 조회 실패 — 기본값 사용: {str(_set_err)[:120]}")
+    try:
+        evict_min_views = int(_raw_min_views)
+    except (TypeError, ValueError):
+        evict_min_views = 300
+    if evict_min_views <= 0:
+        evict_min_views = 300
+    if isinstance(_raw_auto_private, str):
+        auto_private = _raw_auto_private.strip().lower() not in ("0", "false", "no", "off", "")
+    elif _raw_auto_private is None:
+        auto_private = True
+    else:
+        auto_private = bool(_raw_auto_private)
     key = _yt_key(db)
     channels = _channels(db)
     campaign_start = datetime(2026, 1, 1, tzinfo=KST)
@@ -322,14 +343,14 @@ def handle_ledger(ctx: dict) -> dict:
                 dur_sec = _yt_duration_seconds(details.get("duration") or "")
                 is_long = dur_sec > 180          # 2026-12-25 NY(B): 롱폼(L) — 3분 초과(유튜브 자동 롱폼 분류·sync_youtube_traffic 180초와 같은 기준)
                 if is_long:
-                    # 마크 필수 조건: 04:00 퇴출 룰(D+3 & 300회 미만)을 롱폼에 그대로 쓰면 3일 만에 비공개된다
-                    #   → 롱폼은 D+14(336시간) & 300회 미만일 때만 퇴출 후보(그 전에는 watch)
+                    # 마크 필수 조건: 04:00 퇴출 룰(D+3 & 최소 조회수 미만)을 롱폼에 그대로 쓰면 3일 만에 비공개된다
+                    #   → 롱폼은 D+14(336시간) & 최소 조회수(evict_min_views) 미만일 때만 퇴출 후보(그 전에는 watch)
                     if age_hours >= 336:
-                        verdict = "evict" if views < 300 else "survive"
+                        verdict = "evict" if views < evict_min_views else "survive"
                     else:
                         verdict = "watch"
                 elif age_hours >= 72:
-                    verdict = "evict" if views < 300 else "survive"
+                    verdict = "evict" if views < evict_min_views else "survive"
                 else:
                     verdict = "watch"
                 if status.get("privacyStatus") != "public":
@@ -378,10 +399,12 @@ def handle_ledger(ctx: dict) -> dict:
                 fviews = int(stat.get("viewCount") or 0)
                 if st.get("privacyStatus") != "public":     # ③ 이미 private 면 skip(멱등)
                     rec["error"] = "skip_not_public:" + str(st.get("privacyStatus") or "")
-                elif fviews >= 300:
+                elif fviews >= evict_min_views:
                     rec["error"] = "skip_views_" + str(fviews)
                 elif not pub or (now - pub).total_seconds() / 3600.0 < (336.0 if v.get("format") == "longform" else 72.0):
                     rec["error"] = "skip_age"
+                elif not auto_private:                      # 2026-12-29 GL-5: 자동 비공개 설정 꺼짐 → 전환 없이 후보만 기록
+                    rec["error"] = "skip_auto_private_off"
                 else:
                     _yt_set_private(v["id"], token, st)
                     rec["ok"] = True
@@ -443,7 +466,9 @@ def handle_ledger(ctx: dict) -> dict:
         names = ", ".join(f"{v['channel']} '{v['title'][:20]}'({v['id']}, {v['views']}회)" for v in evict[:5])
         try:
             insert_reply(db, "ruda",
-                         f"🧹 [새벽 영상 정리] D+3(72시간) 경과·300회 미만 퇴출 후보 {len(evict)}편 → 비공개 전환 {len(evicted_ok)}·실패 {len(evicted_fail)} — {names}. "
+                         f"🧹 [새벽 영상 정리] D+3(72시간) 경과·{evict_min_views}회 미만 퇴출 후보 {len(evict)}편 → 비공개 전환 {len(evicted_ok)}·실패 {len(evicted_fail)}"
+                         + ("" if auto_private else " (자동 비공개 꺼짐 — 후보만 기록)")
+                         + f" — {names}. "
                          f"회의·리포트: worker/routines/ledger-report-{run_date}.md", None)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"새벽 정리 알림 저장 실패: {str(error)[:120]}")
@@ -454,6 +479,7 @@ def handle_ledger(ctx: dict) -> dict:
         "status": "done", "note": note, "link": "",
         "evidence": {
             "total": len(videos), "evict": evict[:20], "survive": len(survive), "watch": len(watch),
+            "min_views": evict_min_views, "auto_private": auto_private,
             "missing_pinned": [{"id": v["id"], "channel": v["channel"], "title": v["title"]}
                                for v in missing_pinned[:20]],
             "settings_issues": settings_issues[:20], "path": str(out_path),
