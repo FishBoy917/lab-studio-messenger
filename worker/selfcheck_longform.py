@@ -195,7 +195,10 @@ check("ledger longform eviction D+14 (336h)", "if age_hours >= 336:" in hs and "
 check("ledger fresh recheck longform window", "336.0 if v.get(\"format\") == \"longform\" else 72.0" in hs)
 check("ledger video_ledger format column", "evicted_at, reason, format) values (" in hs and "lit(v.get(\"format\") or \"shorts\")" in hs)
 check("ledger reason d14_under300_longform", "d14_under300_longform" in hs)
-check("shorts D+3 rule intact", "elif age_hours >= 72:" in hs and "verdict = \"evict\" if views < 300 else \"survive\"" in hs)
+check("shorts D+3 rule intact", "elif age_hours >= 72:" in hs and "verdict = \"evict\" if views < evict_min_views else \"survive\"" in hs)
+check("ledger evict settings wired (GL-5)", 'get_setting(db, "ledger.evict_min_views", 300)' in hs
+      and 'get_setting(db, "ledger.auto_private", True)' in hs)
+check("ledger auto_private off guard (GL-5)", "elif not auto_private:" in hs and 'rec["error"] = "skip_auto_private_off"' in hs)
 
 # ---------------------------------------------------------------- 7) SQL 슬롯
 sqlp = ROOT / "sql" / "2026-12-25_1000_nyun_longform_daily.sql"
