@@ -125,19 +125,19 @@ traffic_refs = imports_of("traffic.js")
 check("traffic.js importers 3곳 모두 v=4", len(traffic_refs) == 3 and all(v == 4 for _, v in traffic_refs), str(traffic_refs))
 check("mp4-review.js importer tabs.js v=19", "from './mp4-review.js?v=19'" in read("js/tabs.js"))
 check("progress.js importer tabs.js v=3", "from './progress.js?v=3'" in read("js/tabs.js"))
-check("week.js importer schedule-bridge.js v=19", "from './week.js?v=19'" in read("js/schedule-bridge.js"))
-check("schedule-bridge.js importer main.js v=16", "import './schedule-bridge.js?v=16';" in read("js/main.js"))
+check("week.js importer schedule-bridge.js v=22", "from './week.js?v=22'" in read("js/schedule-bridge.js"))
+check("schedule-bridge.js importer main.js v=19", "import './schedule-bridge.js?v=19';" in read("js/main.js"))
 check("auth.js importer main.js v=4", "import './auth.js?v=4';" in read("js/main.js"))
-check("index.html main.js v=79", './js/main.js?v=79' in read("index.html"))
+check("index.html main.js v=82", './js/main.js?v=82' in read("index.html"))
 alljs = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "js").glob("*.js")))
 check("구버전 잔존 0 (data v64)", "data.js?v=64" not in alljs)
 check("구버전 잔존 0 (traffic v1/v2/v3)", "traffic.js?v=1'" not in alljs and 'traffic.js?v=1"' not in alljs
       and "traffic.js?v=2" not in alljs and "traffic.js?v=3" not in alljs)
 check("구버전 잔존 0 (mp4-review v13)", "mp4-review.js?v=13" not in alljs)
 check("구버전 잔존 0 (tabs v11/v12/v13)", "tabs.js?v=11" not in alljs and "tabs.js?v=12" not in alljs and "tabs.js?v=13" not in alljs)
-check("구버전 잔존 0 (week v15/v16/v17/v18)", "week.js?v=15" not in alljs and "week.js?v=16" not in alljs and "week.js?v=17" not in alljs and "week.js?v=18" not in alljs)
-check("구버전 잔존 0 (schedule-bridge v13/v14/v15)", "schedule-bridge.js?v=13" not in alljs and "schedule-bridge.js?v=14" not in alljs and "schedule-bridge.js?v=15" not in alljs)
-check("구버전 잔존 0 (main v68/v69/v70)", "main.js?v=68" not in read("index.html") and "main.js?v=69" not in read("index.html") and "main.js?v=70" not in read("index.html"))
+check("구버전 잔존 0 (week v15~v21)", all(("week.js?v=" + str(v)) not in alljs for v in (15, 16, 17, 18, 19, 20, 21)))
+check("구버전 잔존 0 (schedule-bridge v13~v18)", all(("schedule-bridge.js?v=" + str(v)) not in alljs for v in (13, 14, 15, 16, 17, 18)))
+check("구버전 잔존 0 (main v68~v81)", all(("main.js?v=" + str(v)) not in read("index.html") for v in range(68, 82)))
 check("구버전 잔존 0 (mp4-review v14)", "mp4-review.js?v=14" not in alljs)
 check("구버전 잔존 0 (data v65/v66/v67/v68)", "data.js?v=65" not in alljs and "data.js?v=66" not in alljs
       and "data.js?v=67" not in alljs and "data.js?v=68" not in alljs)
@@ -150,7 +150,7 @@ check("구버전 잔존 0 (auth v1/v2/v3)", "auth.js?v=1" not in alljs and "auth
 
 # ---------------------------------------------------------------- 6) SL-16 mp4_wait_slot 캐시 단언
 mws = read("worker/selfcheck_mp4_wait_slot.py")
-check("mp4_wait_slot 단언 19/16/79", './week.js?v=19' in mws and './schedule-bridge.js?v=16' in mws and './js/main.js?v=79' in mws)
+check("mp4_wait_slot 단언 22/19/82", './week.js?v=22' in mws and './schedule-bridge.js?v=19' in mws and './js/main.js?v=82' in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
