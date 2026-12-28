@@ -429,8 +429,16 @@ def _detail_warn(message: str) -> None:
         print(f"WARN: {message}")
 
 
+# 2026-12-28 CAB-1 v1.2: 공백 없는 '/'·가운데점('·')은 '뒤가 라벨일 때'만 구간 경계다 — 값 안의 ABS/PP·냉·온 은 보존.
+_DETAIL_SEG_LABEL_RE = re.compile(
+    r"^\s*(?:스펙|상세\s*스펙|핵심\s*스펙|스펙\s*정보|장점|소구점|핵심\s*포인트|특징|주의사항|주의|단점|유의|"
+    r"고시\s*원산지|원산지|선택\s*옵션|실판매가|일반\s*표시가|제휴|입고검증)\s*(?:[:：(]|\s|$)")
+
+
 def _detail_slash_segments(text: str) -> list[str]:
-    """한 줄 '상세 정보'를 괄호 밖의 공백 포함 슬래시(' / ')로만 자른다 — 공백 없는 슬래시는 값의 일부(2026-12-28 CAB-1 v1.1)."""
+    """한 줄 '상세 정보'를 괄호 밖 구분자로 자른다 (2026-12-28 CAB-1 v1.2).
+    · 구분자: 공백 포함 슬래시(' / ') · 뒤가 라벨인 가운데점(' · 스펙:') · 뒤가 라벨인 공백 없는 슬래시('선택옵션/스펙:').
+    · 값 안의 공백 없는 슬래시(ABS/PP·충전/유선)와 가운데점(냉·온)은 값의 일부로 보존한다."""
     out, buf, depth = [], [], 0
     s = str(text or "")
     for i, ch in enumerate(s):
@@ -440,11 +448,18 @@ def _detail_slash_segments(text: str) -> list[str]:
         elif ch in ")]）":
             depth = max(0, depth - 1)
             buf.append(ch)
-        elif depth == 0 and ch == "/" and ((i > 0 and s[i - 1].isspace()) or (i + 1 < len(s) and s[i + 1].isspace())):
-            out.append("".join(buf))
-            buf = []
         else:
-            buf.append(ch)
+            cut = False
+            if depth == 0 and ch in "/·":
+                if ch == "/" and ((i > 0 and s[i - 1].isspace()) or (i + 1 < len(s) and s[i + 1].isspace())):
+                    cut = True
+                elif _DETAIL_SEG_LABEL_RE.match(s[i + 1:]):
+                    cut = True
+            if cut:
+                out.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
     out.append("".join(buf))
     return out
 
