@@ -690,12 +690,16 @@ def post_due_pinned_comments(db) -> int:
                           " from public.mp4_reviews"
                           " where upload_status = 'uploaded' and coalesce(meta->>'pinned_pending','') = 'true'"
                           "   and coalesce(meta->>'comment_id','') = ''"
+                          "   and coalesce(meta->'link_waiting'->>'status','') <> 'waiting'"   # 2026-12-28 CML — 내수 제휴 링크 대기 중에는 달지 않는다
                           " order by uploaded_at limit 5) x")
     now = datetime.now(KST)
     now_utc = now.astimezone(timezone.utc)
     done = 0
     for row in rows or []:
         meta = row.get("meta") or {}
+        lw_meta = meta.get("link_waiting") if isinstance(meta.get("link_waiting"), dict) else {}
+        if str(lw_meta.get("status") or "") == "waiting":
+            continue        # 2026-12-28 CML — 내수 제휴 링크 대기(루다 호출) 중에는 고정댓글을 달지 않는다
         attempts = int(meta.get("pinned_attempts") or 0)
         if attempts >= 3:
             continue
