@@ -1183,6 +1183,7 @@ def reels_candidate_sql(since: datetime | None = None) -> str:
         "        coalesce(meta,'{}'::jsonb) as meta, " + _REELS_DUE_EXPR + " as due_at"
         " from public.mp4_reviews"
         " where channel in ('comma','commafinds') and upload_status = 'uploaded'"
+        "   and coalesce(meta->'link_waiting'->>'status','') <> 'waiting'"   # 2026-12-28 CML — 내수 제휴 링크 대기 중에는 릴스를 올리지 않는다
         "   and coalesce(meta->>'sns_reels_status','') in ('', 'failed')"
         "   and coalesce((meta->>'sns_reels_attempts')::int, 0) < 3"
         "   and " + _REELS_DUE_EXPR + " between now() - interval '24 hours' and now()"
@@ -1430,6 +1431,9 @@ def tick_instagram_reels(db, now: datetime | None = None) -> int:
     for row in rows[:1]:
         rid = str(row.get("id") or "")
         meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        lw_meta = meta.get("link_waiting") if isinstance(meta.get("link_waiting"), dict) else {}
+        if str(lw_meta.get("status") or "") == "waiting":
+            continue        # 2026-12-28 CML — 내수 제휴 링크 대기(추적 링크 없음) 중에는 릴스를 게시하지 않는다
         due = _parse_dt(row.get("due_at"))
         if not due or atom < due:
             continue
