@@ -2160,6 +2160,8 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         "chart_type": str(job.get("chart_type") or ""),   # 2026-12-22: 눈깜빡 착시 종류 교차 편 중복 검사용
         "format_version": FORMAT_VERSION,
         "guidance_version": int(job.get("guidance_version") or 0),   # 2026-12-23: 대본에 주입한 채널 지침 버전(0=없음)
+        "guidance_injected": bool(job.get("guidance_injected")),   # 2026-12-29 GL-2: 대본 프롬프트에 지침 문자열이 실제로 들어갔는가
+        "meeting_guidance_injected": bool(job.get("meeting_guidance_injected")),   # 2026-12-29 GL-2(v1.1): 쇼핑 제작회의(shop_script_fit_check)에 meeting 지침이 실제로 들어갔는가
         "news_issue": bool(job.get("news_issue")),   # 2026-12-24 N7 — 뉴스 경로(고정댓글 LLM 금지·템플릿 고정 판별)
         "news_source": ({"name": str(job.get("news_source_name") or ""), "date": str(job.get("news_source_date") or ""),
                          "url": str(job.get("article_url") or "")} if job.get("news_issue") else {}),
@@ -2456,6 +2458,9 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         except Exception:  # noqa: BLE001
             _ga, _g = None, ""
         job["guidance_version"] = int((_ga or {}).get("version") or 0)
+        # 2026-12-29 GL-2: 버전만 찍히고 지침 문자열이 비던 혼동 방지 — 대본 프롬프트(compose_script)에
+        #   실제로 들어간 경우만 True. 뉴스·오늘의 한 장은 뮤즈 대본 경로라 여기 대본 프롬프트를 안 쓰므로 False.
+        job["guidance_injected"] = bool(_g) and not job.get("news_issue") and conf["key"] != "gakkeum"
         if _g:
             extra_hint = ((extra_hint + " / ") if extra_hint else "") + _g
     _gkb = _gakkeum_cardnews_blocked(job, conf)
@@ -2480,7 +2485,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     # 2026-12-22: 캐비넷 상품은 대본 뒤 1회 라이트 판정(대본·3초 훅·사진 배치) — 차단은 '편집 문제'(재제작 1회)
     if str(job.get("cabinet_page_id") or "").strip() and not bypass_meeting and int(revision_round or 0) == 0:
         from mw_a1_meeting import shop_script_fit_check
-        fit = shop_script_fit_check(job, conf, script, custom_pre, str(job.get("hook") or ""))
+        fit = shop_script_fit_check(job, conf, script, custom_pre, str(job.get("hook") or ""), db=db)
         if fit.get("result") != "pass":
             _unavail = fit.get("model") == "unavailable"
             _retry = False if _unavail else _cabinet_edit_retry_or_reject(
@@ -2491,6 +2496,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                     "fail_cause": "meeting_unavailable" if _unavail else ("edit_issue" if _retry else "meeting_blocked"),
                     "cabinet_edit_retry": bool(_retry)}
         job["meeting"] = fit
+        job["meeting_guidance_injected"] = bool(fit.get("guidance_injected"))   # 2026-12-29 GL-2(v1.1): 회의 지침 실제 주입 기록
     if conf["key"] == "nyunkkambbak" and job.get("chart_type"):
         script["chart_type"] = job["chart_type"]
     if job.get("news_infographic") and not job.get("news_issue"):
