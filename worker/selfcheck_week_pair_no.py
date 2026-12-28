@@ -78,31 +78,45 @@ check("WK-3 cellSummary — 칸 카운트 제외",
 check("WK-3 renderHeader — 완료·누락 카운트 제외",
       "if (isDoneRecordSlot(toItem(r))) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 카운트에서 제외" in wk)
 # 2026-12-28 B안(WK-4~WK-8): #week 표시 정리 — DB 변경 0 · 화면 표시 규칙만
-check("WK-5 isVideoRow night-ledger-0400(영상 정리) 숨김",
-      "if (r.slot_key === 'night-ledger-0400') return false;" in wk)
-check("WK-6 hasShopProductCell·isGridHiddenChip·gridItems 정의",
-      "function hasShopProductCell(dateStr) {" in wk
+# 2026-12-29 WC-1(고정 계약 · notes/week-display-contract-20261229.md · 대표님 05:36·05:42 지시):
+#   §1 무조건 표시 — 살아 있는 유효 편 · 유효 홍보 · 04:00 영상 정리 · 09/13/18시 뉴스
+#   §2 무조건 숨김 — discarded · skipped · auto_hold · 죽은 완료 칩 · shop-serial-0100 · news-backfill-1830 · 일상 게시물(7)
+check("WC-1 고정 계약 헤더 주석 — notes/week-display-contract-20261229.md",
+      "⛔ 고정 계약 (#week 표시 불변 규칙 — 2026-12-29 대표님 지시 · notes/week-display-contract-20261229.md)" in wk
+      and "§1 무조건 표시 (절대 숨김 금지)" in wk and "§2 무조건 숨김 (절대 노출 금지)" in wk)
+check("WC-1 §1 isVideoRow night-ledger-0400(영상 정리) 무조건 표시 — WK-5 숨김 해제",
+      "if (r.slot_key === 'night-ledger-0400') return false;" not in wk
+      and "04:00 영상 정리(night-ledger-0400)는 정규 운영 슬롯 — 무조건 표시" in wk)
+check("WC-1 §1 뉴스 정규 슬롯(09:00·13:00·18:00) — category 뉴스 표시 유지",
+      "'뉴스'" in wk.split("const VIDEO_CATEGORIES = new Set(", 1)[1].split(");", 1)[0]
+      and "if (r.slot_key === 'news-0900') return false;" not in wk
+      and "if (r.slot_key === 'news-1300') return false;" not in wk
+      and "if (r.slot_key === 'news-1800') return false;" not in wk)
+check("WC-1 §2 isVideoRow news-backfill-1830 숨김", "if (r.slot_key === 'news-backfill-1830') return false;" in wk)
+check("WC-1 §2 isVideoRow 일상 게시물(7) 카테고리 일상 숨김", "if (r.category === '일상') return false;" in wk
+      and "if (r.layer === 'life' || r.kind === 'always') return false;" in wk)
+check("WC-1 §2 isDeadChip 정의 — skipped(state rest·run skipped) · 승인 외 검수(pending·hold·discarded)",
+      "function isDeadChip(it) {" in wk
+      and "if (isSkippedSlot(it)) return true;" in wk
+      and "if (runSt === 'skipped') return true;" in wk
+      and "return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');" in wk
+      and "if (sts.includes('approved')) return false;" in wk)
+check("WC-1 §1·§2 isGridHiddenChip — isDeadChip → shop-serial-0100(무조건) → false",
+      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isDeadChip(it)) return true;\n  if (r.slot_key === 'shop-serial-0100') return true;\n  return false;\n}" in wk,
+      wk.split("function isGridHiddenChip(it) {", 1)[-1][:200])
+check("WC-1 §2 shop-serial-0100 무조건 숨김 — hasShopProductCell 잔존 0 · isDeadChip·gridItems",
+      "hasShopProductCell" not in wk
+      and "function isDeadChip(it) {" in wk
       and "function isGridHiddenChip(it) {" in wk
       and "function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }" in wk)
-check("WK-10 그리드 숨김 — 건너뜀(state rest) 과정 칸 + 개별 상품 칸 있는 날 쇼핑 직렬 묶음",
-      "if (isSkippedSlot(it)) return true;" in wk
-      and "if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;" in wk)
-# 2026-12-29 WK-10(대표님 12-28 13:12 "0시간대 등대(S) 있어야 하고 1:23 직구(S) 없어야 할 듯 싶은데"):
-#   업로드 완료 기록(mp4_done)은 그리드에 다시 표시 · 건너뜀(state rest) 칸은 숨김 — 번호·카운트 제외(WK-3)는 그대로
-check("WK-10 완료 기록(mp4_done) 그리드 표시 복원 — isGridHiddenChip 에서 isDoneRecordSlot 제거",
-      "if (isDoneRecordSlot(it)) return true;" not in wk and "WK-10" in wk and "00:54 등대(S)" in wk)
-check("WK-10 isGridHiddenChip 반환 순서 — isSkippedSlot → shop-serial 묶음 → false",
-      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isSkippedSlot(it)) return true;\n  if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;\n  return false;\n}" in wk,
-      wk.split("function isGridHiddenChip(it) {", 1)[-1][:200])
-check("WK-3 완료 기록 번호·카운트 제외는 그대로(WK-10 은 표시만 복원)",
-      "if (isDoneRecordSlot(it)) continue;   // 2026-12-28 WK-3: 완료 기록 슬롯은 제작 편 번호에서 제외" in wk
-      and "const slots = items.filter((it) => it.row.kind === 'slot' && !isDoneRecordSlot(it));" in wk)
+check("WC-1 §1 완료 기록(mp4_done) 칩은 살아 있으면 표시 — isGridHiddenChip 에 isDoneRecordSlot 없음",
+      "if (isDoneRecordSlot(it)) return true;" not in wk)
+check("WC-1 §2 renderHeader — 숨긴 칸(죽은 칩·쇼핑 묶음) 카운트 제외",
+      "if (isGridHiddenChip(toItem(r))) continue;   // 2026-12-29 WC-1(§2): 숨긴 칸(죽은 칩·쇼핑 묶음)은 완료·누락 카운트에서도 제외" in wk)
 check("WK-6 renderGrid·renderMobile 그리드 숨김 칸(ghost) 분기",
       wk.count("const items = gridItems(allItems);") == 2
       and "week-cell-ghost" in wk and "week-slot-ghost" in wk
       and "if (!items.length && allItems.length) {" in wk)
-check("WK-6 renderHeader 묶음 칸 카운트 제외",
-      "if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) continue;" in wk)
 check("WK-6 드로어는 전체 itemsForCell 유지(숨김 칸은 드로어에만)",
       "const items = hour == null ? itemsForAlways(dateStr) : itemsForCell(dateStr, hour);" in wk)
 # 2026-12-28 WB-5 (뮤즈 TASK-352 필수 보완 2): 숨긴 칸은 칸 머리 카운트(cellSummary)에도 세어지지 않는다
@@ -443,17 +457,102 @@ for raw, n, tag, want in CASES:
     check(f"표기 {raw!r} #{n} ({tag}) → {want!r}", got == want, got)
 check("공백 없음 — #N 뒤에 공백 0", all(" " not in _label(r, n, t) for r, n, t, _ in CASES if n))
 
+# ---------------------------------------------------------------- 3-B) 고정 계약 §1·§2 판정 (파이썬 재현 · 2026-12-29 실제 모양)
+DEAD_REVIEW = ("pending", "hold", "discarded")
+
+
+def contract_video_row(r):
+    """week.js isVideoRow 와 같은 규칙 (2026-12-29 WC-1)."""
+    if not r:
+        return False
+    if r.get("kind") == "rest" or r.get("category") == "여유":
+        return False
+    if r.get("layer") == "life" or r.get("kind") == "always":
+        return False
+    if r.get("slot_key") == "longform-nyun-daily":
+        return False
+    if r.get("slot_key") == "news-backfill-1830":
+        return False
+    if r.get("category") == "일상":
+        return False
+    if str(r.get("slot_key") or "").startswith("emg-"):
+        return False
+    if re.match(r"^\[(재제작|교체)\]", str(r.get("title") or "")):
+        return False
+    return r.get("category") in ("제작", "긴급제작", "정리", "공개", "홍보", "업로드", "뉴스")
+
+
+def contract_hidden_chip(row, review_ids, review_status):
+    """week.js isDeadChip + isGridHiddenChip 과 같은 규칙 — True=#week 숨김."""
+    if str(row.get("state") or "") == "rest" or str(row.get("run_status") or "") == "skipped":
+        return True
+    if row.get("slot_key") == "shop-serial-0100":
+        return True
+    ids = [str(x) for x in review_ids if x]
+    if ids:
+        sts = [str(review_status.get(i) or "") for i in ids]
+        if "approved" not in sts and any(x in DEAD_REVIEW for x in sts):
+            return True
+    return False
+
+
+def _row(slot_key, category, state="done", run_status="done", channel=""):
+    return {"slot_key": slot_key, "category": category, "state": state, "run_status": run_status,
+            "detail": {"channel": channel} if channel else {}}
+
+
+# 2026-12-29 실제 모양 — 01:23 숯불 그릴(폐기)·01:26 완료 칩(폐기)·01:00 건너뜀(수건)·04:00 영상 정리·뉴스 09/13/18
+_r1229 = {
+    "r_grill": (_row("shopq-20261229-02", "제작", "done", "done", "commafinds"), ["rev-grill"], {"rev-grill": "discarded"}),
+    "r_grill_done": (_row("mp4-wait-8eddac39", "제작", "done", "done", "commafinds"), ["rev-grill"], {"rev-grill": "discarded"}),
+    "r_towel": (_row("shopq-20261229-01", "제작", "rest", "skipped", "comma"), ["rev-towel"], {}),
+    "r_auto_hold": (_row("shopq-20261229-03", "제작", "done", "done", "comma"), ["rev-hold"], {"rev-hold": "pending"}),
+    "r_hold": (_row("shopq-20261229-04", "제작", "done", "done", "commafinds"), ["rev-h"], {"rev-h": "hold"}),
+    "r_alive": (_row("shopq-20261229-05", "제작", "done", "done", "comma"), ["rev-ok"], {"rev-ok": "approved"}),
+    "r_alive_promo": (_row("dyn-promo-638e0f11", "홍보", "done", "done", "comma"), ["rev-ok"], {"rev-ok": "approved"}),
+    "r_dead_promo": (_row("dyn-promo-8eddac39", "홍보", "planned", "planned", "commafinds"), ["rev-grill"], {"rev-grill": "discarded"}),
+    "r_plan": (_row("shopq-20261230-01", "제작", "planned", "planned", "comma"), [], {}),
+    "r_serial": (_row("shop-serial-0100", "제작", "done", "partial"), [], {}),
+    "r_ledger": (_row("night-ledger-0400", "정리", "done", "done"), [], {}),
+    "r_news1": (_row("news-0900", "뉴스", "done", "done"), [], {}),
+    "r_news2": (_row("news-1300", "뉴스", "rest", "skipped"), [], {}),
+}
+check("계약 §2 12-29 01:23 숯불 그릴(폐기) 칩 숨김", contract_hidden_chip(*_r1229["r_grill"]))
+check("계약 §2 12-29 01:26 숯불 그릴 완료 칩(폐기 검수) 숨김", contract_hidden_chip(*_r1229["r_grill_done"]))
+check("계약 §2 건너뜀(수건 01:00 · skipped) 칩 숨김", contract_hidden_chip(*_r1229["r_towel"]))
+check("계약 §2 auto_hold(pending) 칩 숨김", contract_hidden_chip(*_r1229["r_auto_hold"]))
+check("계약 §2 보류(hold) 칩 숨김", contract_hidden_chip(*_r1229["r_hold"]))
+check("계약 §2 폐기 영상의 홍보 칩 숨김", contract_hidden_chip(*_r1229["r_dead_promo"]))
+check("계약 §2 shop-serial-0100 묶음 칸 무조건 숨김", contract_hidden_chip(*_r1229["r_serial"]))
+check("계약 §2 news-backfill-1830 은 isVideoRow 에서 숨김",
+      not contract_video_row({"slot_key": "news-backfill-1830", "category": "뉴스", "layer": "work", "kind": "slot"}))
+check("계약 §2 일상 게시물(7) 일상 카테고리 숨김",
+      not contract_video_row({"slot_key": "sns-daily-1000", "category": "일상", "layer": "work", "kind": "slot"}))
+check("계약 §2 일상 게시물(7) layer=life 숨김",
+      not contract_video_row({"slot_key": "sns-daily-1000", "category": "제작", "layer": "life", "kind": "slot"}))
+check("계약 §1 살아 있는 유효 편(승인) 표시", not contract_hidden_chip(*_r1229["r_alive"]))
+check("계약 §1 유효 영상에 붙은 홍보 표시", not contract_hidden_chip(*_r1229["r_alive_promo"]))
+check("계약 §1 예정(planned) 유효 편 표시", not contract_hidden_chip(*_r1229["r_plan"]))
+check("계약 §1 04:00 영상 정리 표시 — isVideoRow 통과 + 칩 유지",
+      contract_video_row({"slot_key": "night-ledger-0400", "category": "정리", "layer": "work", "kind": "slot"})
+      and not contract_hidden_chip(*_r1229["r_ledger"]))
+check("계약 §1 뉴스 09:00 표시 · 13:00 skipped 숨김 — isVideoRow 통과",
+      contract_video_row({"slot_key": "news-0900", "category": "뉴스", "layer": "work", "kind": "slot"})
+      and contract_video_row({"slot_key": "news-1300", "category": "뉴스", "layer": "work", "kind": "slot"})
+      and contract_video_row({"slot_key": "news-1800", "category": "뉴스", "layer": "work", "kind": "slot"})
+      and not contract_hidden_chip(*_r1229["r_news1"]) and contract_hidden_chip(*_r1229["r_news2"]))
+
 # ---------------------------------------------------------------- 4) 캐시 버프 (5-B)
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=23", "from './week.js?v=23'" in sb)
-check("main schedule-bridge.js v=20", "import './schedule-bridge.js?v=20';" in mj)
-check("index main.js v=83", "./js/main.js?v=83" in idx)
-check("구버전 잔존 0 (week v16~v22)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22)))
-check("구버전 잔존 0 (schedule-bridge v14·v16·v17·v18·v19)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18, 19)))
+check("schedule-bridge week.js v=24", "from './week.js?v=24'" in sb)
+check("main schedule-bridge.js v=21", "import './schedule-bridge.js?v=21';" in mj)
+check("index main.js v=84", "./js/main.js?v=84" in idx)
+check("구버전 잔존 0 (week v16~v23)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22, 23)))
+check("구버전 잔존 0 (schedule-bridge v14·v16~v20)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18, 19, 20)))
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 23/20/83", "./week.js?v=23" in mws and "./schedule-bridge.js?v=20" in mws and "./js/main.js?v=83" in mws)
+check("mp4_wait_slot 캐시 단언 24/21/84", "./week.js?v=24" in mws and "./schedule-bridge.js?v=21" in mws and "./js/main.js?v=84" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
