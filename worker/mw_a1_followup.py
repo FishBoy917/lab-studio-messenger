@@ -1017,21 +1017,36 @@ def _is_shop_row(row: dict) -> bool:
 
 def _mark_stale_auto_hold(db, now_iso: str) -> None:
     """오래된 pending(24시간 초과)은 자동 승인하지 않고 사유만 남긴다 — 스위치를 켜는 순간 옛 backlog 가 한꺼번에 나가지 않게.
-    같은 사유면 다시 쓰지 않는다."""
+    2026-12-28 CAB-4 v1.2: 판정은 사유 문자열이 아니라 코드(stale) 기준 — 같은 코드면 다시 쓰지 않는다.
+    auto_hold.at(최초 보류 시각)은 보존하고 이 전환 시각은 stale_at 에 남긴다."""
     reason = "오래된 대기(24시간 경과) — 대표 승인 몫"
-    db.q("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || "
-         + _jsonb({"auto_hold": {"at": now_iso, "reasons": ["오래된 대기"], "reason": reason}})
-         + " where status = 'pending' and mark_overall = 'pass' and upload_status = ''"
+    db.q("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('auto_hold', "
+         "coalesce(meta->'auto_hold', '{}'::jsonb) || "
+         + _jsonb({"code": "stale", "stale_at": now_iso, "reasons": ["오래된 대기"], "reason": reason})
+         + " || case when coalesce(meta->'auto_hold'->>'at','') = '' then " + _jsonb({"at": now_iso}) + " else '{}'::jsonb end"
+         + ") where status = 'pending' and mark_overall = 'pass' and upload_status = ''"
          + " and created_at <= now() - interval '" + str(AUTO_FRESH_HOURS) + " hours'"
          + " and coalesce(meta->>'manual_check_required','') <> 'true'"
          + " and (reviewed_at is null or coalesce(reviewed_by,'') in ('', '" + AUTO_APPROVER + "'))"
-         + " and coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason))
+         + " and coalesce(meta->'auto_hold'->>'code','') <> 'stale'")
+
+
+def _auto_hold_split(fails: list) -> tuple:
+    """자동 승인 보류 사유를 '원인'과 '일시 조건'으로 나눈다 (2026-12-28 CAB-4 v1.2).
+    '일일 리밋(2편)' 같은 날짜·횟수 조건은 원인이 아니라서 사유 문자열·코드 판정에서 뺀다
+    (하루가 바뀌어 리밋이 풀리면 사유 문자열이 바뀌어 재알림이 나던 churn 방지)."""
+    names = [str(x) for x in (fails or [])]
+    steady = [x for x in names if "일일 리밋" not in x]
+    transient = [x for x in names if "일일 리밋" in x]
+    return steady, transient
 
 
 def _auto_hold_code(fails: list, row: dict | None = None) -> str:
-    """자동 승인 보류 사유 코드 — 알림 dedupe(job+사유 코드) 키. (2026-12-28 CAB-3 v1.1)
+    """자동 승인 보류 사유 코드 — 알림 dedupe(job+사유 코드) 키. (2026-12-28 CAB-3 v1.1 → CAB-4 v1.2)
     '실측 스펙' 은 원본에 '스펙:' 라벨이 있었는지로 parse_empty(파싱 오탐 의심) / spec_missing(기재 부족) /
-    spec_short(라벨은 있으나 항목 부족) 로 나눈다(뮤즈 권장 3)."""
+    spec_short(라벨은 있으나 항목 부족) 로 나눈다(뮤즈 권장 3).
+    · spec_label 키가 없는 구형 스냅샷(CAB-1 v1.1 이전 생성)은 라벨 유무를 알 수 없으므로 기재 부족(spec_missing)으로
+      단정하지 않고 parse_empty(스펙 빈 배열) / spec_short(항목 부족) 로 분류한다."""
     names = [str(x) for x in (fails or [])]
     if any(x == "실측 스펙" for x in names):
         meta = (row or {}).get("meta") if isinstance((row or {}).get("meta"), dict) else {}
@@ -1040,6 +1055,8 @@ def _auto_hold_code(fails: list, row: dict | None = None) -> str:
         pinfo = det.get("product_info") if isinstance(det.get("product_info"), dict) else {}
         raw = pinfo.get("specs") if isinstance(pinfo.get("specs"), list) else []
         specs = [str(x).strip() for x in raw if str(x).strip()]
+        if "spec_label" not in pinfo:      # 구형 스냅샷 — 라벨 유무를 모른다
+            return "spec_short" if specs else "parse_empty"
         if pinfo.get("spec_label"):
             return "spec_short" if specs else "parse_empty"
         return "spec_missing"
@@ -1055,30 +1072,46 @@ def _auto_hold_code(fails: list, row: dict | None = None) -> str:
 
 
 def _mark_auto_hold(db, rid: str, fails: list, now_iso: str, title: str = "", row: dict | None = None) -> None:
-    """자동 승인 보류 사유를 meta.auto_hold 에 남긴다 — 같은 사유(코드)면 다시 쓰지 않는다(20초 tick 쓰기 최소화).
-    2026-12-27 CAB-HOLD-1 → 2026-12-28 CAB-3 v1.1: 새 사유로 처음 기록될 때(또는 사유 코드가 바뀔 때)만
-    로그 WARN 1줄 + 사내 메신저(루다 명의) 1줄. 보류 기록 플래그와 알림 발송 성공 플래그(notify_ok)를 분리해,
-    발송 실패 시 다음 tick에서 재시도하고 성공 후에만 1회로 닫는다(뮤즈 TASK-309 필수 4).
-    · 2026-12-28 이전에 이미 기록된(코드 없는 구형) 같은 사유 보류는 건드리지 않는다."""
-    reason = " · ".join(str(x) for x in fails)[:200]
-    code = _auto_hold_code(fails, row)
-    payload = {"at": now_iso, "reasons": [str(x) for x in fails][:10], "reason": reason, "code": code}
+    """자동 승인 보류 사유를 meta.auto_hold 에 남긴다 — 같은 코드면 다시 쓰지 않는다(20초 tick 쓰기 최소화).
+    2026-12-27 CAB-HOLD-1 → 2026-12-28 CAB-3 v1.1 → CAB-4 v1.2:
+    · 재기록·재알림 판정은 사유 문자열이 아니라 원인 code 기준 — 같은 code 면 일시 조건(transient)만 바뀌어도 다시 쓰지 않는다.
+    · '일일 리밋(2편)' 같은 일시 조건은 사유 문자열(reason·reasons)에서 분리해 auto_hold.transient 에만 남긴다.
+    · auto_hold.at 은 최초 보류 시각 — 같은 행의 보류가 이어지는 동안 덮지 않는다(code 가 바뀌면 code_at 만 갱신).
+    · 새 코드로 처음 기록될 때(또는 코드가 바뀔 때)만 로그 WARN 1줄 + 사내 메신저(루다 명의) 1줄.
+      보류 기록 플래그와 알림 발송 성공 플래그(notify_ok)를 분리해, 발송 실패 시 다음 tick에서 재시도하고
+      성공 후에만 1회로 닫는다(뮤즈 TASK-309 필수 4).
+    · 코드 없는 구형(CAB-3 v1.1 이전) 보류는 사유가 같으면 이미 알림이 나간 행이므로 조용히 코드만 채우고 닫는다(재알림 0).
+      사유가 실제로 달라진 구형 행만 새 보류로 1회 알린다."""
+    steady, transient = _auto_hold_split(fails)
+    cause = steady if steady else [str(x) for x in fails]     # 일시 조건만 걸렸을 때는 그것이 유일한 사유
+    code = _auto_hold_code(cause, row)
+    reason = " · ".join(str(x) for x in cause)[:200]
+    payload = {"reasons": [str(x) for x in cause][:10], "reason": reason, "code": code,
+               "transient": [str(x) for x in transient][:5]}
     reset = {"notify_ok": False, "notified_at": None, "notify_tries": 0}
+    legacy_same = ("case when coalesce(meta->'auto_hold'->>'code','') = ''"
+                   " and coalesce(meta->'auto_hold'->>'reason','') = " + lit(reason)
+                   + " and coalesce(meta->'auto_hold'->>'at','') <> '' then "
+                   + _jsonb({"notify_ok": True, "notify_tries": 0}) + " else " + _jsonb(reset) + " end")
     sql = ("update public.mp4_reviews set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('auto_hold', "
            "coalesce(meta->'auto_hold', '{}'::jsonb) || " + _jsonb(payload)
-           + " || case when coalesce(meta->'auto_hold'->>'reason','') = " + lit(reason)
-           + " and coalesce(meta->'auto_hold'->>'code','') = " + lit(code)
-           + " then '{}'::jsonb else " + _jsonb(reset) + " end)"
+           + " || case when coalesce(meta->'auto_hold'->>'code','') = " + lit(code)
+           + " then '{}'::jsonb else " + _jsonb({"code_at": now_iso}) + " end"
+           + " || case when coalesce(meta->'auto_hold'->>'at','') = ''"
+           + " then " + _jsonb({"at": now_iso}) + " else '{}'::jsonb end"
+           + " || case when coalesce(meta->'auto_hold'->>'code','') = " + lit(code)
+           + " then '{}'::jsonb else " + legacy_same + " end)"
            + " where id = " + lit(rid) + "::uuid and status = 'pending'"
-           + " and (coalesce(meta->'auto_hold'->>'reason','') <> " + lit(reason)
-           + " or (coalesce(meta->'auto_hold'->>'code','') <> '' and coalesce(meta->'auto_hold'->>'code','') <> " + lit(code) + ")"
-           + " or (coalesce(meta->'auto_hold'->>'code','') = " + lit(code)
-           + " and coalesce(meta->'auto_hold'->>'notify_ok','false') <> 'true'))"
-           + " returning id::text as id, coalesce(meta->'auto_hold'->>'notify_tries', '0')::int as notify_tries")
+           + " and (coalesce(meta->'auto_hold'->>'code','') <> " + lit(code)
+           + " or coalesce(meta->'auto_hold'->>'notify_ok','false') <> 'true')"
+           + " returning id::text as id, coalesce(meta->'auto_hold'->>'notify_tries', '0')::int as notify_tries,"
+           + " (coalesce(meta->'auto_hold'->>'notify_ok','false') <> 'true') as notify")
     res = db.q(sql)
     if not (isinstance(res, list) and res):
         return
     first = res[0] if isinstance(res[0], dict) else {}
+    if not first.get("notify", True):
+        return      # 구형 같은 사유 — 조용히 코드만 채우고 닫음(재알림 0)
     tries = int(first.get("notify_tries") or 0)
     if tries == 0:
         log("WARN", f"P2 자동 승인 보류 {rid[:8]} [{code}] — {reason[:120]}")
