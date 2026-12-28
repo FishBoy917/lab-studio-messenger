@@ -527,13 +527,16 @@ function itemsForCell(dateStr, hour) {
 function itemsForAlways(dateStr) {
   return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
 }
-/* 2026-12-28 WK-6: 그리드에선 숨기는 칸(드로어에만 표시) — ① 업로드 완료 기록(mp4_done) ② 쇼핑 직렬 묶음(그 날 개별 상품 칸 shopq-* 이 있으면) */
+/* 2026-12-28 WK-6: 그리드에선 숨기는 칸(드로어에만 표시) — ① 업로드 완료 기록(mp4_done) ② 쇼핑 직렬 묶음(그 날 개별 상품 칸 shopq-* 이 있으면)
+   2026-12-29 WK-10(대표님 12-28 13:12 "0시간대 등대(S) 있어야 하고 1:23 직구(S) 없어야 할 듯 싶은데"):
+   · 건너뜀(state rest / skipped) 과정 칸은 숨긴다 — 01:23 직구(S) 같은 skipped 칸 제거
+   · 업로드 완료 기록(mp4_done — 00:54 등대(S))은 다시 표시한다 — 칸 카운트·편 번호에서 빼는 WK-3 규칙은 그대로 */
 function hasShopProductCell(dateStr) {
   return (state.rpcByDate.get(String(dateStr || '').slice(0, 10)) || []).some((r) => String(r.slot_key || '').startsWith('shopq-'));
 }
 function isGridHiddenChip(it) {
   const r = (it && it.row) || {};
-  if (isDoneRecordSlot(it)) return true;
+  if (isSkippedSlot(it)) return true;
   if (r.slot_key === 'shop-serial-0100' && hasShopProductCell(r.run_date)) return true;
   return false;
 }
