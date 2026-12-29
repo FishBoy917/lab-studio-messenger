@@ -300,8 +300,8 @@ try:
     check("8-1 data.js importers 6곳 v=70 · traffic.js 3곳 v=6 · traffic-util.js 2곳 v=2",
           len(_d) == 6 and all(v == 70 for _, v in _d) and len(_t) == 3 and all(v == 6 for _, v in _t)
           and len(_u) == 2 and all(v == 2 for _, v in _u), f"{_d} {_t} {_u}")
-    check("8-2 index.html main.js v=87 · 옛 버전 잔존 0(v69·traffic v5·traffic-util v1)",
-          "./js/main.js?v=87" in rd("index.html") and "data.js?v=69" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
+    check("8-2 index.html main.js v=88 · 옛 버전 잔존 0(v69·traffic v5·traffic-util v1)",
+          "./js/main.js?v=88" in rd("index.html") and "data.js?v=69" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
           and "traffic.js?v=5" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
           and "traffic-util.js?v=1" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js")))
 finally:
