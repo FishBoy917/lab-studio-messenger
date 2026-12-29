@@ -6,7 +6,7 @@
      · 백엔드(사무실 화면·채팅·get_office)는 그대로 남아 있는지(삭제 금지)
   2) ② 쿠팡 파트너스 카드 — 자동 집계 불가를 정직하게 '수동 확인' 으로 표시(옛 0원·클릭 수 표시 제거)
   3) ③ 알리 제휴 카드 — 자동 집계 값(주문 건수·정산 상태) 표시 · 외부클릭 표시 제거 · 자동 스냅샷끼리만 증감 비교
-  4) ④ SNS 활동 카드 — 자동 게시 성공 기록(sns_logs) 라벨 · 유튜브 고정댓글 · 옛 수동 fallback 0
+  4) ④ SNS 활동 카드 — 스레드=Threads 라이브 실측(미확인/오래됨) · 인스타·유튜브 고정댓글=sns_logs 기록 · 옛 수동 fallback 0
   5) SQL — get_channel_counts() SNS=sns_logs posted 실집계(+ youtube_community 호환 키) · yt_finish_batch 비고 문장 정정
   6) 워커 연결 — mw_partner_stats 상수 · handle_dashboard try/except 연결
 통과 → SELFCHECK OK n/n · exit 0, 실패 → FAIL · exit 1
@@ -65,12 +65,12 @@ check("백엔드 유지 — office.js · chat.js 파일 그대로 · get_office 
       (ROOT / "js/office.js").is_file() and (ROOT / "js/chat.js").is_file()
       and 'supabase.rpc("get_office")' in data_js)
 check("tabs.js tab-office 숨김 토글 그대로(재활성화 시 복원)", '$("tab-office").classList.toggle("hidden", state.tab !== "office");' in tabs)
-check("main.js tabs v22 · data v69 · traffic v5 · auth v4",
-      "import './tabs.js?v=22';" in main_js and "from './data.js?v=69';" in main_js
-      and "import './traffic.js?v=5';" in main_js and "import './auth.js?v=4';" in main_js)
-check("tabs.js traffic v5 import · auth.js tabs v22 · data v69",
-      "import { renderTraffic } from './traffic.js?v=5';" in tabs
-      and "import { setTab } from './tabs.js?v=22';" in auth and "from './data.js?v=69';" in auth)
+check("main.js tabs v22 · data v70 · traffic v6 · auth v4",
+      "import './tabs.js?v=22';" in main_js and "from './data.js?v=70';" in main_js
+      and "import './traffic.js?v=6';" in main_js and "import './auth.js?v=4';" in main_js)
+check("tabs.js traffic v6 import · auth.js tabs v22 · data v70",
+      "import { renderTraffic } from './traffic.js?v=6';" in tabs
+      and "import { setTab } from './tabs.js?v=22';" in auth and "from './data.js?v=70';" in auth)
 
 # ================================================================ 2) ② 쿠팡 파트너스 — 수동 확인(정직 표시)
 check("traffic.js 쿠팡 카드 = '수동 확인'", '$("tr-coupang").textContent = "수동 확인";' in traffic)
@@ -97,17 +97,22 @@ check("traffic.js 알리 갱신 시각·클릭 없음 안내 title", "알리 주
 check("traffic.js 주석 — TOP4 3카드 표시 규칙", "2026-12-26 TOP4" in traffic)
 
 # ================================================================ 4) ④ SNS 활동 — sns_logs 실집계 라벨
-check("traffic-util.js SNS 카드 = 자동 게시 N건", 'set("tr-sns", `자동 게시 ${n(sns.total)}건`' in tutil)
-check("traffic-util.js SNS 보조 = 인스타·스레드·유튜브 고정댓글",
-      '`인스타 ${n(sns.instagram)} · 스레드 ${n(sns.threads)} · 유튜브 고정댓글 ${n(sns.youtube_community)}`' in tutil)
+check("traffic-util.js SNS 카드 = SNS 글 N건(스레드 라이브 포함 합계)", 'set("tr-sns", `SNS 글 ${n(snsMain)}건`' in tutil
+      and "const snsMain = liveKnown ? (sns.instagram + sns.threads_live + sns.youtube_community) : sns.total;" in tutil)
+check("traffic-util.js SNS 보조 = 인스타·스레드(라이브)·유튜브 고정댓글",
+      '`인스타 ${n(sns.instagram)} · ${threadsLiveLabel(sns)} · 유튜브 고정댓글 ${n(sns.youtube_community)}`' in tutil)
 check("traffic-util.js '유튜브 커뮤니티' 문구 0 (고정댓글 라벨로 정정)", "유튜브 커뮤니티" not in tutil)
 check("traffic-util.js youtube 키 호환(youtube_community ?? youtube)", "Number(s.youtube_community ?? s.youtube ?? 0)" in tutil)
 check("traffic-util.js 옛 수동 SNS fallback(15건·인스타 2…) 제거 → 0",
-      "sns: { total: 0, instagram: 0, threads: 0, youtube_community: 0, updated_at: null }" in tutil
-      and "total: 15, instagram: 2" not in tutil)
+      "sns: { total: 0, instagram: 0, threads: 0, youtube_community: 0, updated_at: null," in tutil
+      and "threads_live: null" in tutil and "total: 15, instagram: 2" not in tutil)
 check("traffic-util.js 주석 — SNS 는 sns_logs 실집계", "sns_logs 게시 성공 기록을 get_channel_counts() 가 바로 집계한다" in tutil)
-check("traffic-util.js 캐시 버프 — import 하는 두 곳(traffic.js·data.js) 모두 ?v=1 (옛 무버전 잔존 0)",
-      "from './traffic-util.js?v=1';" in traffic and "from './traffic-util.js?v=1';" in data_js
+check("traffic-util.js 스레드 라이브 라벨 — 라이브/오래됨/미확인 (0 으로 덮지 않는다)",
+      'if (sns.threads_live === null) return `스레드 미확인(기록 ${n(sns.threads)})`;' in tutil
+      and 'if (sns.threads_live_state === "ok") return `스레드 ${n(sns.threads_live)}(라이브)`;' in tutil
+      and 'return `스레드 ${n(sns.threads_live)}(라이브 · 오래됨)`;' in tutil)
+check("traffic-util.js 캐시 버프 — import 하는 두 곳(traffic.js·data.js) 모두 ?v=2 (옛 무버전 잔존 0)",
+      "from './traffic-util.js?v=2';" in traffic and "from './traffic-util.js?v=2';" in data_js
       and "from './traffic-util.js';" not in traffic and "from './traffic-util.js';" not in data_js)
 
 # ================================================================ 5) SQL — get_channel_counts() · yt_finish_batch()
