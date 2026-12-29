@@ -63,6 +63,33 @@ const PARTNER_CATS = [
 ];
 const PARTNER_CAT_DEFAULT = "travel";
 
+// 2026-12-30 — 상단 탭에 채널 상품(내수 · 직구) 통합. hub.js 가 공개한 commerce_products
+// (쉼표의자리 ?ch=comma · 쉼표 직구템 ?ch=commafinds)를 같은 탭 바에서 거르고,
+// 카드·상세는 hub.js 렌더러를 그대로 재사용한다. 개수는 실제 조회 결과로 동적 표기.
+const CHANNEL_TABS = [
+  { id: "domestic", label: "🏠 내수", ch: "comma" },
+  { id: "global", label: "🌍 직구", ch: "commafinds" },
+];
+let COMMERCE = null;   // hub.js PRODUCTS (준비되면 배열)
+
+function commerceItems(ch) {
+  if (!Array.isArray(COMMERCE)) return [];
+  const api = window.__hubCommerce;
+  const list = COMMERCE.filter((p) => p && p.channel === ch);
+  return (api && api.sortProducts) ? api.sortProducts(list) : list;
+}
+
+function commerceGroupHtml(tab) {
+  const api = window.__hubCommerce;
+  const m = (api && api.channel && api.channel(tab.ch)) || { name: tab.ch, emoji: "🛍️" };
+  const list = commerceItems(tab.ch);
+  const head = `<h3 class="partner-group-title">${esc(m.emoji ? m.emoji + " " : "")}${esc(m.name || tab.ch)} <span class="st-count">상품 ${list.length}개</span></h3>`;
+  const body = (list.length && api && api.cardHtml)
+    ? `<div class="grid commerce-grid">${list.map((p) => api.cardHtml(p)).join("")}</div>`
+    : `<p class="empty">등록된 상품이 없습니다.</p>`;
+  return `<section class="partner-group commerce-group" data-channel="${esc(tab.ch)}">${head}${body}</section>`;
+}
+
 function partnerCatOf(p) {
   const g = String((p && p.group) || "");
   if (g) {
@@ -77,7 +104,7 @@ function partnerCatFromUrl() {
     c = (new URLSearchParams(location.search).get("cat") || "").toLowerCase();
     if (!c && location.hash) c = (new URLSearchParams(location.hash.replace(/^#/, "")).get("cat") || "").toLowerCase();
   } catch (e) { c = ""; }
-  return PARTNER_CATS.some((x) => x.id === c) ? c : "all";
+  return PARTNER_CATS.some((x) => x.id === c) || CHANNEL_TABS.some((x) => x.id === c) ? c : "all";
 }
 
 function partnerCatToUrl(cat) {
@@ -93,7 +120,8 @@ function partnerTabsHtml(items, active) {
   const counts = { all: items.length };
   PARTNER_CATS.forEach((c) => { counts[c.id] = 0; });
   items.forEach((p) => { counts[partnerCatOf(p)] += 1; });
-  const tabs = [{ id: "all", label: "전체" }].concat(PARTNER_CATS);
+  CHANNEL_TABS.forEach((t) => { counts[t.id] = commerceItems(t.ch).length; });
+  const tabs = [{ id: "all", label: "전체" }].concat(PARTNER_CATS).concat(CHANNEL_TABS);
   return tabs.map((t) => `<button class="partner-tab${t.id === active ? " active" : ""}" type="button" role="tab" aria-selected="${t.id === active ? "true" : "false"}" data-cat="${t.id}">${esc(t.label)} (${counts[t.id]})</button>`).join("");
 }
 
@@ -125,6 +153,11 @@ async function initPartners() {
   const section = $("partnerSection");
   const wrap = $("partnerCards");
   if (!section || !wrap) return;
+  const api = window.__hubCommerce;
+  if (api && api.ready) {
+    try { await api.ready; } catch (e) { /* 상품 로드 실패해도 제휴 추천은 그대로 보여 준다 */ }
+    COMMERCE = (api.products && api.products()) || [];
+  }
   try {
     const res = await fetch("hub-partners.json", { cache: "no-cache" });
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -135,7 +168,11 @@ async function initPartners() {
     const tabsEl = $("partnerTabs");
     let active = partnerCatFromUrl();
     const paint = () => {
-      if (grouped) {
+      const channelTab = CHANNEL_TABS.find((t) => t.id === active);
+      if (channelTab) {
+        wrap.classList.add("partner-groups");
+        wrap.innerHTML = commerceGroupHtml(channelTab);
+      } else if (grouped) {
         wrap.classList.add("partner-groups");
         wrap.innerHTML = partnerGroupsHtml(items, data.group_order, active);
       } else {
@@ -158,8 +195,12 @@ async function initPartners() {
     // 2026-12-29 FC — 노출 비콘(탭당 1회) + 카드 클릭 비콘(이동을 막지 않는다)
     items.forEach((p) => flyerViewOnce(p && p.slug));
     wrap.addEventListener("click", (ev) => {
-      const card = ev.target && ev.target.closest ? ev.target.closest("a.partner-card") : null;
-      if (card) flyerBeacon(card.dataset.slug, "hub_click");
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      const card = t.closest("a.partner-card");
+      if (card) { flyerBeacon(card.dataset.slug, "hub_click"); return; }
+      const ccard = t.closest("button.card[data-slug]");
+      if (ccard && window.__hubCommerce && window.__hubCommerce.openBySlug) window.__hubCommerce.openBySlug(ccard.dataset.slug);
     });
   } catch (e) {
     console.warn("제휴 추천 로드 실패 — 섹션 숨김", e);

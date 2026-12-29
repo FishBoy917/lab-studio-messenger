@@ -271,3 +271,16 @@ button { font: inherit; color: inherit; }
 .partner-tab:active { transform: translateY(2px); border-bottom-width: 1px; box-shadow: none; }
 .partner-tab.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .partner-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 2026-12-30 — 상단 🏠 내수 · 🌍 직구 탭: 채널 상품 카드는 전문몰 그리드처럼 2열(모바일) → 3열 → 4열 */
+.partner .grid.commerce-grid,
+.partner-group .grid.commerce-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 640px) {
+  .partner .grid.commerce-grid,
+  .partner-group .grid.commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 980px) {
+  .partner .grid.commerce-grid,
+  .partner-group .grid.commerce-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.partner-group-title .st-count { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-left: 4px; }

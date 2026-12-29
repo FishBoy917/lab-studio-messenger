@@ -36,6 +36,21 @@ let meta = CHANNELS;
 let openedFromPush = false;
 let gallery = { images: [], index: 0 };
 
+// 2026-12-30 — 상단 탭(hub-partners.js)의 🏠 내수 · 🌍 직구 탭이 같은 상품·카드·상세를 쓰도록 공유(읽기 전용).
+//   ready 는 첫 데이터 로드(PRODUCTS·PARTNERS)가 끝나면 resolve 된다.
+let resolveHubReady;
+window.__hubCommerce = {
+  ready: new Promise((r) => { resolveHubReady = r; }),
+  products: () => PRODUCTS,
+  channel: (ch) => meta[ch] || CHANNELS[ch] || null,
+  sortProducts,
+  cardHtml,
+  openBySlug: (slug) => {
+    const prod = PRODUCTS.find((p) => p.slug === slug);
+    if (prod) openDetail(prod, true);
+  },
+};
+
 async function loadData() {
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_commerce_products`, {
@@ -332,6 +347,8 @@ async function init() {
     const err = $("error");
     err.hidden = false;
     err.textContent = "상품 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+  } finally {
+    if (resolveHubReady) resolveHubReady();
   }
 }
 init();
