@@ -2140,6 +2140,20 @@ def register_pending_slot(db, review_id: str, job: dict, conf: dict | None = Non
     return {"slot_key": wait_key, "title": title, "start_min": mins, "once_date": now.date().isoformat()}
 
 
+def _meeting_record(meeting: dict) -> dict:
+    """2026-12-29 SF-2: 제작회의(쇼핑 대본·훅·사진·시즌 판정 포함) 기록 — mp4_reviews.meta.meeting · schedule_runs.evidence.gate 공용."""
+    m = meeting if isinstance(meeting, dict) else {}
+    chk = m.get("checks") if isinstance(m.get("checks"), dict) else {}
+    sf = chk.get("season_fit") if isinstance(chk.get("season_fit"), dict) else None
+    out = {"result": str(m.get("result") or ""), "model": str(m.get("model") or ""),
+           "stage": str(m.get("stage") or ""), "checked_at": str(m.get("checked_at") or ""),
+           "reasons": [str(r)[:200] for r in (m.get("reasons") or [])][:5],
+           "checks": {k: (v.get("pass") is True) for k, v in chk.items() if isinstance(v, dict) and "pass" in v}}
+    if sf is not None:
+        out["season_fit"] = {"pass": sf.get("pass") is True, "reason": str(sf.get("reason") or "")[:200]}
+    return out
+
+
 def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: Path,
                   video_url: str, verdict: dict, duration: float, sha: str,
                   revision_round: int = 0, parent_id: str = "", revision_note: str = "",
@@ -2172,6 +2186,9 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
             for r in (job.get("images_meta") or []) if isinstance(r, dict)
         ],
     }
+    _mt = job.get("meeting") if isinstance(job.get("meeting"), dict) else {}
+    if _mt:   # 2026-12-29 SF-2: 제작회의(쇼핑 대본 판정 포함) 결과를 meta.meeting 에 남긴다 — season_fit 포함
+        meta["meeting"] = _meeting_record(_mt)
     _cab = cabinet_meta(job)
     if _cab:
         meta["cabinet"] = _cab
@@ -2912,6 +2929,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                     "channel": conf["key"], "channel_name": conf["name"],
                     "duration_sec": round(result.get("duration") or 0, 2),
                     "video_url": result.get("video_url") or "",
+                    "gate": _meeting_record((result.get("job") or {}).get("meeting") or {}),
                 })
                 continue
             if result.get("reason") == "meeting_blocked":
@@ -2927,8 +2945,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 blocked.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
                                 "reasons": reasons, "task_id": task_id,
                                 "cause": "meeting_blocked", "failure_class": "deterministic",
-                                "gate": {"result": meeting.get("result") or "blocked",
-                                         "model": meeting.get("model") or ""}})
+                                "gate": _meeting_record(meeting)})
                 _meeting_alert(db, f"🚫 [제작회의 차단] {conf['name']} · {topic[:60]} — {'; '.join(reasons)[:200]}")
                 if task_id:   # 반려된 소재는 다시 집히지 않게 rejected 로 남긴다
                     db.q(f"update public.tasks set status = 'rejected', updated_at = now() "
@@ -2959,7 +2976,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
         return {"status": "partial" if (skipped or blocked) else "done", "note": note,
                 "link": first.get("video_url") or "",
                 "evidence": {"produced": len(produced), "reviews": produced, "slot_key": slot_key,
-                             "gate": {"result": "pass", "model": ""}, "skipped": skipped + blocked}}
+                             "gate": first.get("gate") or {}, "skipped": skipped + blocked}}
     if transient:
         t = transient[0]
         return {"status": "partial", "link": "",
@@ -3059,7 +3076,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                          f"{item['duration_sec']}초 · review #{str(item['mp4_review_id'])[:8]} · 승인 후 23:00 예약 공개"),
                 "link": item["video_url"],
                 "evidence": {"produced": 1, "reviews": [item], "slot_key": slot_key, "publish_track": "shop23",
-                             "gate": {"result": gate.get("result") or "pass", "model": gate.get("model") or ""}}}
+                             "gate": _meeting_record(gate)}}
     if result.get("reason") == "meeting_blocked":
         meeting = result.get("meeting") or {}
         reasons = [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]
@@ -3069,7 +3086,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     "note": f"제작회의 판정 불가(자동 재시도 대상) — {'; '.join(reasons)[:200]}",
                     "evidence": {"blocked": True, "failure_class": "transient",
                                  "fail_cause": result.get("fail_cause") or "meeting_unavailable",
-                                 "gate": {"result": meeting.get("result") or "blocked", "model": meeting.get("model") or ""},
+                                 "gate": _meeting_record(meeting),
                                  "channel": conf["key"], "channel_name": conf["name"], "topic": topic[:150],
                                  "slot_key": slot_key, "rendered": False, "task_id": task_id, "publish_track": "shop23"}}
         _meeting_alert(db, f"🚫 [제작회의 차단] {conf['name']} · {topic[:60]} — {'; '.join(reasons)[:200]}")
@@ -3088,7 +3105,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                     log("WARN", f"소싱 보완 태스크 회송 실패: {str(error)[:120]}")
         return {"status": "skipped", "note": f"🚫 제작회의 차단 — {'; '.join(reasons)[:400]}", "link": "",
                 "evidence": {"blocked": True, "failure_class": "deterministic", "fail_cause": "meeting_blocked",
-                             "gate": {"result": meeting.get("result") or "blocked", "model": meeting.get("model") or ""},
+                             "gate": _meeting_record(meeting),
                              "channel": conf["key"], "channel_name": conf["name"], "topic": topic[:150],
                              "slot_key": slot_key, "rendered": False, "task_id": task_id, "publish_track": "shop23"}}
     verdict = result.get("verdict") or {}
@@ -3104,7 +3121,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                          "slot_key": slot_key, "mark_failed": True, "publish_track": "shop23",
                          "failure_class": result.get("failure_class") or "deterministic",
                          "fail_cause": result.get("fail_cause") or result.get("reason") or "unknown",
-                         "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
+                         "gate": _meeting_record(gate)}}
 
 
 # ====================================================================== 핸들러 진입점
@@ -3257,7 +3274,7 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                              "slot_key": slot_key, "mark_failed": True,
                              "failure_class": result.get("failure_class") or "deterministic",
                              "fail_cause": result.get("fail_cause") or result.get("reason") or "unknown",
-                             "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
+                             "gate": _meeting_record(gate)}}
 
     verdict = result["verdict"]
     gate = (result.get("job") or {}).get("meeting") or {}
@@ -3268,4 +3285,4 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                          "thumb_url": result.get("thumb_url") or "", "mark_overall": verdict.get("overall"), "mark_model": verdict.get("model"),
                          "duration_sec": round(result["duration"], 2), "channel": result["job"].get("channel"),
                          "slot_key": slot_key, "title": result["title"], "file_path": result["file_path"],
-                         "gate": {"result": gate.get("result") or "", "model": gate.get("model") or ""}}}
+                         "gate": _meeting_record(gate)}}
