@@ -665,6 +665,20 @@ def last_post_age_hours(db) -> float | None:
     return None
 
 
+def flyer_waiting(db) -> bool:
+    """7:3 광고 자리 우선순위(2026-12-29 FP) — 대기 중 전단지(flyer_items ready·queued, 아직 유효)가 있으면 True.
+    신규 전단지 → 복구 대기 → promo 초안 순서 — promo 광고 초안은 이 값이 False 일 때만 만든다(같은 7:3 카운터 공유).
+    확인 실패는 False(초안 생성은 기존 counts['ad']<3 가드가 계속 막는다)."""
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select id from public.flyer_items where status in ('ready','queued') "
+                         "and (valid_until is null or valid_until >= (now() at time zone 'Asia/Seoul')::date) "
+                         "limit 1) t")
+        return bool(rows)
+    except Exception:  # noqa: BLE001 - 확인 실패 → False (기존 counts 가드만으로)
+        return False
+
+
 # ---------------------------------------------------------------- 10:00 · 16:00 홍보 루틴 본체
 def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> dict:
     """promo-1000 / promo-1600 — 초안 생성 → 링크 점검 → sns_logs 기록(초안까지만, 자동 게시 없음).
@@ -678,7 +692,8 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
     hub_ok = bool(hub_check.get("ok")) and int(hub_check.get("status") or 0) == 200
 
     counts = recent_kind_counts(db, ch)
-    allow_ad = counts["ad"] < AD_RATIO_MAX and hub_ok
+    fwaiting = flyer_waiting(db)      # 2026-12-29 FP — 7:3 우선순위(신규 전단지 → 복구 대기 → promo 초안): 대기 전단지 있으면 광고 초안 보류
+    allow_ad = counts["ad"] < AD_RATIO_MAX and hub_ok and not fwaiting
     product = pick_ad_product(db, ch) if allow_ad else None
 
     drafts = generate_daily_drafts(db, 2, ch)
@@ -724,7 +739,7 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
         "evidence": {
             "slot_key": slot_key, "run_date": run_date, "channel": ch,
             "hub_url": hub, "hub_check": hub_check,
-            "ratio_window": counts, "ad_allowed": bool(allow_ad),
+            "ratio_window": counts, "ad_allowed": bool(allow_ad), "flyer_waiting": bool(fwaiting),
             "ad_product": (product or {}).get("slug") if product else "",
             "sns_log_ids": logged_ids, "drafts": evidence_drafts,
             "min_gap_hours": MIN_GAP_HOURS, "last_post_age_hours": last_post_age_hours(db),
