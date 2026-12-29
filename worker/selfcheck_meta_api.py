@@ -1690,6 +1690,27 @@ try:
        and "THREADS_COMMENT_WAIT_TIMEOUT" in src and "THREADS_COMMENT_PUBLISH_TRIES" in src
        and "cannot be found" in src and "reply_status" in src and "replies_check" in src,
        "정적 — 첫 댓글 안정화(컨테이너 준비 대기·같은 컨테이너 publish 재시도·/replies 중복 차단) 배선")
+    # ---------------------------------------------------------------- 2026-12-29 SG — Threads 본문 링크 0: 스킴 없는 맨 도메인까지
+    for bad_domain in ("bitl.bz/NvUUlT", "link.coupang.com/a/jRJlPDIKVU", "s.click.aliexpress.com/e/_c4b8TxOR",
+                       "hub.html", "naver.com", "bit.ly/abc", "ozip.me/FcJvfq9?af", "poery.me/t8hh7izdpg",
+                       "test.co.kr", "a.me", "temp.bz"):
+        ck(M._threads_has_link("소개 " + bad_domain + " 여기요"), "SG 맨 도메인 링크 감지 — " + bad_domain)
+    for ok_text in ("가격·재고는 2026.12.29 기준이니 결제 전에 확인하세요.",
+                    "4.9점 (리뷰 10) · 108 판매 · 1.55kg",
+                    "e.g. U.S. A.M. etc. 참고하세요", "No.1 상품 · ver.2.0",
+                    "2027.01.01 ~ 2027.02.14 운영", "주방정리 팁 좋아요 :)"):
+        ck(not M._threads_has_link(ok_text), "SG 맨 도메인 오탐 0 — " + ok_text[:20])
+    fh_bare = FakeHTTP(h_text)
+    M._http = fh_bare
+    r = M.publish_threads_text("comma", "소개 bitl.bz/NvUUlT")
+    ck(r.get("ok") is False and r.get("blocked") == "body_has_link" and len(fh_bare.calls) == 0,
+       "SG threads 본문 맨 도메인 링크 → blocked(body_has_link) · API 호출 0")
+    r = M.publish_threads_text("comma", "소개 hub.html?ch=comma")
+    ck(r.get("ok") is False and r.get("blocked") == "body_has_link" and len(fh_bare.calls) == 0,
+       "SG threads 본문 hub.html 맨 도메인 링크 → blocked(body_has_link) · API 호출 0")
+    ck("THREADS_BARE_DOMAIN_RE" in src and "def _threads_has_link" in src
+       and "THREADS_BARE_DOMAIN_RE.search(raw)" in src,
+       "SG 정적 — Threads 본문 링크 가드(스킴+맨 도메인) 배선")
 finally:
     M._http = orig_http
     M.upload_cardnews_images = orig_upload
