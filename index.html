@@ -141,6 +141,16 @@
           <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div><em id="tr-ali-count" class="stat-count">-</em></div>
           <div class="stat"><span>SNS 활동</span><strong id="tr-sns">-</strong><em id="tr-sns-sub">-</em><div id="tr-sns-delta" class="delta-line"></div></div>
         </div>
+        <!-- 2026-12-29 FC-5 — ⑤ 전단지 제휴 1칸 (스냅샷 payload.partners.flyer · 데이터 없으면 숨김) -->
+        <div class="stat-grid hidden" id="tr-flyer-grid" role="group" aria-label="전단지 제휴 현황">
+          <div class="stat" id="tr-flyer">
+            <span>전단지 제휴</span>
+            <strong id="tr-flyer-main">-</strong>
+            <em id="tr-flyer-sub">-</em>
+            <em id="tr-flyer-partners" class="stat-count">-</em>
+            <em id="tr-flyer-meta" class="stat-count">-</em>
+          </div>
+        </div>
         <div class="ch-grid" id="tr-channels"></div>
         <details class="tr-note hidden" id="tr-note">
           <summary>집계 기준 · 비고</summary>
@@ -413,7 +423,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=85"></script>
+  <script type="module" src="./js/main.js?v=86"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
