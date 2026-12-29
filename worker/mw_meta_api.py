@@ -4,6 +4,11 @@
 기존 chrome-sns-profile 브라우저 게시(mw_sns_post.post_to_threads)를 Meta 공식 API 로 바꾸는 통합 모듈.
   · Threads  : graph.threads.com/v1.0 — 글(TEXT) · 이미지 캐러셀(2~20장) · 자기 첫 댓글(reply_to_id, 링크+대가성 고지)
   · Instagram: graph.facebook.com/{version} — 이미지 캐러셀(2~10장, Unified Login SUAT · 만료 없음)
+  · 2026-12-29 SEP — 전단지·제휴(flyer·travel) + 빈 값·미지 유형은 Instagram 게시 제외(코드 게이트 · fail-closed):
+    publish_instagram_carousel / publish_instagram_reels(content_type=… 필수) → blocked=instagram_excluded · API 호출 0 ·
+    tick_instagram_reels 후보 SQL 제외. 호출부는 카드뉴스 content_type="info" · 릴스 tick content_type=ctype(product 기본)
+  · 2026-12-29 SEP — Threads 자기 첫 댓글 안정화: 컨테이너 준비(FINISHED) 대기 뒤 publish · 같은 컨테이너 publish 재시도 1회 ·
+    재시도 전 /replies 로 내 댓글 확인(중복 게시 0)
   · Threads 장기 토큰: 60일 만료 → 만료 10일 전(발급·연장 50일 뒤) /refresh_access_token 으로 자동 연장 + 실패/만료 임박 알림
   · 오늘의 한 장 카드뉴스 7장: life_card_01~07.jpg → Supabase Storage 공개 URL → Threads·Instagram 캐러셀 게시
 
@@ -77,6 +82,8 @@ HTTP_TIMEOUT = int(os.environ.get("META_HTTP_TIMEOUT") or 30)
 WAIT_TIMEOUT = int(os.environ.get("META_WAIT_TIMEOUT") or 90)       # 미디어 컨테이너 준비 대기(초)
 WAIT_INTERVAL = float(os.environ.get("META_WAIT_INTERVAL") or 5)   # 상태 재확인 간격(초)
 THREADS_COMMENT_RETRY_SEC = float(os.environ.get("META_FIRST_COMMENT_RETRY_SEC") or 3)   # 첫 댓글 재시도 전 대기(초 · 자체점검은 0)
+THREADS_COMMENT_WAIT_TIMEOUT = int(os.environ.get("META_FIRST_COMMENT_WAIT_TIMEOUT") or 30)   # 2026-12-29 SEP — 첫 댓글 컨테이너 준비(FINISHED) 대기(초 · 자체점검은 1)
+THREADS_COMMENT_PUBLISH_TRIES = 2   # 2026-12-29 SEP — 같은 컨테이너 threads_publish 재시도(준비 지연 'cannot be found' 대응)
 
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_MIN = (5, 15)          # 실패 1회 → 5분 뒤 · 2회 → 15분 뒤 · 3회째는 중단+알림(대기 없음)
@@ -438,6 +445,24 @@ def _unknown_channel_result(channel: str) -> dict:
             "manual": [f"채널 '{channel}' 은 Meta API 토큰 계정 없음(browser 모드이거나 계정 확인 필요)"]}
 
 
+def _instagram_content_blocked(content_type) -> bool:
+    """2026-12-29 SEP — 유형이 Instagram 게시 불허인지 — mw_sns 기준표(허용: product·daily·info 뿐 · fail-closed).
+    전단지·제휴(flyer·travel) + 빈 값·모르는 유형은 막는다. import 실패 시에도 허용 3종 외에는 막는다."""
+    try:
+        from mw_sns import sns_instagram_blocked   # 순환 import 없음(호출 시 1회)
+        return bool(sns_instagram_blocked(content_type))
+    except Exception:  # noqa: BLE001
+        return str(content_type or "").strip().lower() not in ("product", "daily", "info")
+
+
+def _instagram_blocked_result(content_type) -> dict:
+    """Instagram 게시 불허 유형(전단지·제휴 flyer·travel · 빈 값·미지 유형) → API 호출 0 · Threads + hub 로만 게시."""
+    return {"ok": False, "blocked": "instagram_excluded",
+            "error": f"content_type={content_type!r} — Instagram 게시 허용 유형이 아님(product·daily·info 만)",
+            "alert": "[홍보] Instagram 게시 막힘 — 이 유형은 Instagram에 올리지 않습니다(전단지·제휴는 Threads + hub 만).",
+            "manual": ["전단지·제휴 게시물은 Threads(본문 링크 0 · 첫 댓글 링크) + hub.html 로만 게시"]}
+
+
 # ---------------------------------------------------------------- Threads 게시
 def _threads_publish_call(acc: dict, token: str, container_id: str) -> dict:
     res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads_publish",
@@ -474,7 +499,9 @@ def _threads_body_link_blocked() -> dict:
 
 
 def _threads_first_comment_call(acc: dict, token: str, media_id: str, text: str) -> dict:
-    """Threads 자기 첫 댓글 — 본문 media_id 를 reply_to_id 로 단 TEXT 컨테이너 → threads_publish."""
+    """Threads 자기 첫 댓글 — 본문 media_id 를 reply_to_id 로 단 TEXT 컨테이너 → 준비(FINISHED) 확인 → threads_publish.
+    2026-12-29 SEP — 컨테이너 직후 publish 하면 'The media with id … cannot be found.'(준비 전) 가 나므로
+    _wait_container 로 준비를 확인한 뒤 게시하고, 같은 컨테이너 publish 를 1회 더 시도한다(새 컨테이너 중복 생성 0)."""
     res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
                 data={"media_type": "TEXT", "text": text, "reply_to_id": media_id, "access_token": token})
     if not res["ok"]:
@@ -482,7 +509,43 @@ def _threads_first_comment_call(acc: dict, token: str, media_id: str, text: str)
     container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
     if not container_id:
         return {"ok": False, "error": "no_reply_container_id"}
-    return _threads_publish(acc, token, container_id, media="TEXT")
+    wait = _wait_container("threads", container_id, token, timeout=THREADS_COMMENT_WAIT_TIMEOUT)
+    if not wait.get("ok"):
+        return {"ok": False, "status": wait.get("status"), "container_id": container_id,
+                "error": "reply_status: " + str(wait.get("error") or "")}
+    out: dict = {}
+    for attempt in range(1, THREADS_COMMENT_PUBLISH_TRIES + 1):
+        out = _threads_publish_call(acc, token, container_id)
+        if out.get("ok"):
+            return out
+        if attempt < THREADS_COMMENT_PUBLISH_TRIES and "cannot be found" in str(out.get("error") or "").lower():
+            # 'cannot be found' = 준비 전이라 게시 자체가 안 된 응답 → 같은 컨테이너 publish 만 1회 더(중복 게시 위험 0).
+            # 다른 오류(응답 유실 가능)는 여기서 재시도하지 않고, _attach_threads_first_comment 가 /replies 확인 뒤 다음 시도.
+            time.sleep(max(0.0, THREADS_COMMENT_RETRY_SEC))
+            continue
+        break
+    out["container_id"] = container_id
+    return out
+
+
+def _threads_own_reply(acc: dict, token: str, media_id: str, text: str) -> dict | None:
+    """본문에 이미 내가 같은 문구로 단 댓글이 있는지 /replies 로 확인 — 재시도 중복 게시 방지(2026-12-29 SEP)."""
+    res = _http("GET", f"{THREADS_API}/{media_id}/replies",
+                params={"fields": "id,text,username,permalink", "access_token": token})
+    if not res.get("ok"):
+        return None
+    data = (res.get("json") or {}).get("data") if isinstance(res.get("json"), dict) else None
+    handle = str(acc.get("handle") or "").strip().lower()
+    # Threads 는 해시태그를 토픽으로 바꿔 '#' 를 떼고 돌려준다(#광고 → 광고) — 공백·# 무시하고 비교
+    norm = lambda v: re.sub(r"[\s#]+", "", str(v or ""))
+    want = norm(text)
+    for item in (data if isinstance(data, list) else []):
+        if not isinstance(item, dict):
+            continue
+        if (handle and str(item.get("username") or "").strip().lower() == handle
+                and want and norm(item.get("text")) == want):
+            return {"media_id": str(item.get("id") or ""), "url": str(item.get("permalink") or ""), "recovered": "replies"}
+    return None
 
 
 def _attach_threads_first_comment(acc: dict, token: str, out: dict, first_comment: str) -> dict:
@@ -509,10 +572,17 @@ def _attach_threads_first_comment(acc: dict, token: str, out: dict, first_commen
             break
         if attempt < THREADS_FIRST_COMMENT_ATTEMPTS:
             time.sleep(max(0.0, THREADS_COMMENT_RETRY_SEC))
+            found = _threads_own_reply(acc, token, media_id, note)   # 앞 시도가 실제 게시됐는데 응답만 유실된 경우
+            if found:
+                res = {"ok": True, "media_id": str(found.get("media_id") or ""),
+                       "url": str(found.get("url") or ""), "verified": "replies_check"}
+                break
     info: dict = {"ok": bool(res.get("ok")), "text": note, "attempts": attempt}
     if res.get("ok"):
         info["media_id"] = str(res.get("media_id") or "")
         info["url"] = str(res.get("url") or "")
+        if res.get("verified"):
+            info["verified"] = str(res.get("verified"))
     else:
         info["error"] = str(res.get("error") or "failed")[:200]
         log("WARN", f"[Threads] 자기 첫 댓글 실패(시도 {attempt}회) — 본문 media_id {media_id[:24]} · "
@@ -602,8 +672,13 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str], fir
 
 
 # ---------------------------------------------------------------- Instagram 게시 (Unified Login · graph.facebook.com)
-def publish_instagram_carousel(channel: str, caption: str, image_urls: list[str]) -> dict:
-    """Instagram 이미지 캐러셀(2~10장) — 항목 컨테이너들 → CAROUSEL 컨테이너 → media_publish."""
+def publish_instagram_carousel(channel: str, caption: str, image_urls: list[str],
+                               content_type: str = "") -> dict:
+    """Instagram 이미지 캐러셀(2~10장) — 항목 컨테이너들 → CAROUSEL 컨테이너 → media_publish.
+    2026-12-29 SEP — content_type 필수(기본값 없음 · fail-closed): 허용 유형 product·daily·info 외(전단지·제휴
+    flyer·travel · 빈 값 · 모르는 유형)는 blocked(instagram_excluded) · API 호출 0."""
+    if _instagram_content_blocked(content_type):
+        return _instagram_blocked_result(content_type)
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -647,11 +722,16 @@ def publish_instagram_carousel(channel: str, caption: str, image_urls: list[str]
 
 
 def publish_instagram_reels(channel: str, caption: str, video_url: str,
-                            container_id: str = "", on_container=None) -> dict:
+                            container_id: str = "", on_container=None,
+                            content_type: str = "") -> dict:
     """Instagram 릴스(REELS) — 영상 컨테이너 → status_code FINISHED 폴링 → media_publish.
     파일 업로드가 아니라 Meta 가 가져가는 공개 HTTPS URL(video_url)만 받는다(mp4_reviews.video_url = Storage 공개 URL).
     container_id 를 주면 새 컨테이너를 만들지 않고 그 컨테이너를 다시 쓴다(게시 직전에 끊긴 재시도 — 이중 게시 방지).
-    on_container(container_id) 는 media_publish **직전**에 불린다 — 호출부가 재시도용으로 container_id 를 먼저 기록한다."""
+    on_container(container_id) 는 media_publish **직전**에 불린다 — 호출부가 재시도용으로 container_id 를 먼저 기록한다.
+    2026-12-29 SEP — content_type 필수(기본값 없음 · fail-closed): 허용 유형 product·daily·info 외(전단지·제휴
+    flyer·travel · 빈 값 · 모르는 유형)는 blocked(instagram_excluded) · API 호출 0."""
+    if _instagram_content_blocked(content_type):
+        return _instagram_blocked_result(content_type)
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -1071,7 +1151,7 @@ def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict
     if ig_prev.get("ok"):
         instagram = ig_prev
     else:
-        instagram = publish_instagram_carousel("gakkeum", caption, images)
+        instagram = publish_instagram_carousel("gakkeum", caption, images, content_type="info")
         if instagram.get("ok") and db is not None:
             _patch_meta(db, rid, {"sns_carousel_instagram": instagram})
     # 2026-12-25 AZ — 같은 카드뉴스 7장을 @alzzajikgu(쉼표 직구템) Threads·Instagram 에도 함께 게시한다
@@ -1087,7 +1167,7 @@ def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict
     if finds_ig_prev.get("ok"):
         instagram_finds = finds_ig_prev
     else:
-        instagram_finds = publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL, caption, images)
+        instagram_finds = publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL, caption, images, content_type="info")
         if instagram_finds.get("ok") and db is not None:
             _patch_meta(db, rid, {"sns_carousel_instagram_finds": instagram_finds})
 
@@ -1259,6 +1339,7 @@ def reels_candidate_sql(since: datetime | None = None) -> str:
         " from public.mp4_reviews"
         " where channel in ('comma','commafinds') and upload_status = 'uploaded'"
         "   and coalesce(meta->'link_waiting'->>'status','') <> 'waiting'"   # 2026-12-28 CML — 내수 제휴 링크 대기 중에는 릴스를 올리지 않는다
+        "   and coalesce(meta->>'content_type','') not in ('flyer','travel')"   # 2026-12-29 SEP — 전단지·제휴 유형은 Instagram 제외
         "   and coalesce(meta->>'sns_reels_status','') in ('', 'failed')"
         "   and coalesce((meta->>'sns_reels_attempts')::int, 0) < 3"
         "   and " + _REELS_DUE_EXPR + " between now() - interval '24 hours' and now()"
@@ -1506,6 +1587,15 @@ def tick_instagram_reels(db, now: datetime | None = None) -> int:
     for row in rows[:1]:
         rid = str(row.get("id") or "")
         meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        # mp4_reviews 의 comma·commafinds 업로드 영상은 전부 소싱 상품 영상(product) — content_type 미기재 기존 행은 product 로 해석
+        ctype = str(meta.get("content_type") or "product").strip()
+        if _instagram_content_blocked(ctype):
+            # 2026-12-29 SEP — 전단지·제휴(flyer·travel) 유형은 Instagram 게시 제외(후보 SQL 제외 + 여기 2차 방어)
+            _patch_meta(db, rid, {"sns_reels_status": "blocked_instagram_excluded",
+                                  "sns_reels_error": "instagram_excluded_flyer",
+                                  "sns_reels_claim_at": None, "sns_reels_next_at": None})
+            log("WARN", f"[쇼핑 릴스] Instagram 제외 유형({ctype}) — 게시 건너뜀 {rid[:8]}")
+            continue
         lw_meta = meta.get("link_waiting") if isinstance(meta.get("link_waiting"), dict) else {}
         if str(lw_meta.get("status") or "") == "waiting":
             continue        # 2026-12-28 CML — 내수 제휴 링크 대기(추적 링크 없음) 중에는 릴스를 게시하지 않는다
@@ -1554,7 +1644,7 @@ def tick_instagram_reels(db, now: datetime | None = None) -> int:
         else:
             try:
                 res = publish_instagram_reels(
-                    ch, caption, video_url, container_id=prev_cid,
+                    ch, caption, video_url, container_id=prev_cid, content_type=ctype,
                     on_container=lambda cid: _patch_meta(db, rid, {"sns_reels_container_id": cid}))
             except Exception as error:  # noqa: BLE001 - 예외도 실패로 기록해 점유가 남지 않게 한다
                 res = {"ok": False, "blocked": False, "error": f"{type(error).__name__}: {str(error)[:200]}",
