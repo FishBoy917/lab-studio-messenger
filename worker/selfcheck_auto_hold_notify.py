@@ -261,10 +261,76 @@ def test_stale_and_sql_contract():
           and "'stale'" in stale and "stale_at" in stale)
 
 
+def test_link_keys():
+    """LK-1 (2026-12-29): `_link_keys` 중복 오탐 수정 — 전체 호스트 + 기사 식별 쿼리 보존 · 추적 파라미터만 제거."""
+    def keys(link):
+        return F._link_keys({"meta": {"link": link}})
+
+    dt = keys("https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725")
+    ep = keys("https://www.elderlypress.co.kr/news/articleView.html?idxno=57420")
+    check("LK 오탐 — digitaltoday idxno=725725 vs elderlypress idxno=57420 불일치(12-27 기초연금 vs 12-29 알뜰폰)",
+          bool(dt) and bool(ep) and not (dt & ep), repr((dt, ep)))
+    check("LK 키 형식 — 전체 호스트 + 소문자 경로 + 식별 쿼리",
+          dt == {"digitaltoday.co.kr/news/articleview.html?idxno=725725"}
+          and ep == {"elderlypress.co.kr/news/articleview.html?idxno=57420"}, repr((dt, ep)))
+    check("LK 오탐 0 — 'co.kr/news/articleview.html' 만 남는 끝 2라벨 방식 폐기",
+          all(not k.startswith("co.kr/") for k in (dt | ep)))
+    check("LK 같은 신문사 다른 idxno 불일치",
+          keys("https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725")
+          .isdisjoint(keys("https://www.digitaltoday.co.kr/news/articleView.html?idxno=725726")))
+    same_a = keys("https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725")
+    same_b = keys("https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725"
+                  "&utm_source=threads&utm_medium=social&fbclid=abc&gclid=xyz&ref=home")
+    check("LK 같은 기사 + 추적 파라미터(utm_*·fbclid·gclid·ref) 변형은 같은 키(중복 차단 유지)",
+          same_a == same_b, repr((same_a, same_b)))
+    check("LK 모바일(m.)·데스크톱(www.) 같은 기사 = 같은 키",
+          keys("https://m.digitaltoday.co.kr/news/articleView.html?idxno=725725") == same_a)
+    check("LK 스킴 없음·대문자 호스트·끝 슬래시·프래그먼트 = 같은 키",
+          keys("DIGITALTODAY.CO.KR/news/articleView.html/?idxno=725725#comments") == same_a)
+    check("LK 쿼리 순서 무관 = 같은 키",
+          keys("https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725&article_id=9")
+          == keys("https://www.digitaltoday.co.kr/news/articleView.html?article_id=9&idxno=725725"))
+    check("LK 식별 쿼리 보존 — idxno·article_id·aid·oid·sid·no·id·seq 값이 다르면 다른 키",
+          keys("https://news.example.com/view?article_id=1") == {"news.example.com/view?article_id=1"}
+          and keys("https://news.example.com/view?article_id=2") == {"news.example.com/view?article_id=2"}
+          and keys("https://news.example.com/view?aid=1&oid=2&sid=3&no=4&id=5&seq=6")
+          == {"news.example.com/view?aid=1&id=5&no=4&oid=2&seq=6&sid=3"})
+    check("LK 추적 전용 쿼리만 다른 링크 = 식별 쿼리 없는 링크와 같은 키",
+          keys("https://a.com/news/1?utm_source=x&fbclid=y&ref=z") == keys("https://a.com/news/1")
+          == {"a.com/news/1"})
+    check("LK .co.uk 등 멀티파트 TLD — 다른 기사 불일치 · 같은 기사(www/m) 일치",
+          keys("https://www.bbc.co.uk/news/articles/c1?at_medium=RSS")
+          .isdisjoint(keys("https://www.bbc.co.uk/news/articles/c2"))
+          and keys("https://m.bbc.co.uk/news/articles/c1") == keys("https://bbc.co.uk/news/articles/c1"))
+    check("LK 경로가 다르면 다른 키(같은 호스트)",
+          keys("https://www.example.com/news/a.html").isdisjoint(keys("https://www.example.com/news/b.html")))
+    check("LK 링크 없음·빈 값 → 빈 집합", F._link_keys({}) == set() and F._link_keys({"meta": {"link": "  "}}) == set())
+    check("LK meta.link 밖 cabinet.detail.link·row.link 도 읽는다",
+          F._link_keys({"meta": {"cabinet": {"detail": {
+              "link": "https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725"}}}}) == same_a
+          and F._link_keys({"link": "https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725"}) == same_a)
+    check("LK 제휴 추적 링크 — 스킴 없이도 읽고 다른 코드는 불일치",
+          keys("link.coupang.com/a/jRJlPDIKVU") == {"link.coupang.com/a/jrjlpdikvu"}
+          and keys("link.coupang.com/a/jRJlPDIKVU").isdisjoint(keys("link.coupang.com/a/jQes9M5Y84")))
+    check("LK _auto_dup_reason — 다른 언론사 링크 행끼리 dup 사유 없음",
+          F._auto_dup_reason({"links": ep, "titles": set(), "slots": set(), "topics": []},
+                             {"n": 0, "links": set(), "titles": set(), "slots": set(), "topics": []},
+                             {"title": "알뜰폰 감면 90%, 내 요금은?", "slot_key": "muse-news-x",
+                              "meta": {"link": "https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725"}},
+                             "2026-12-29") == "")
+    check("LK 식별 쿼리 보존 — cid 는 추적이 아니라 기사·콘텐츠 식별자(값이 다르면 다른 키)",
+          keys("https://news.example.com/view?cid=111") == {"news.example.com/view?cid=111"}
+          and keys("https://news.example.com/view?cid=111").isdisjoint(keys("https://news.example.com/view?cid=222"))
+          and "cid" not in F._LINK_TRACK_PARAMS)
+    src = inspect.getsource(F._link_keys)
+    check("LK 정적 — 끝 2라벨(parts[-2:]) 제거 · _LINK_TRACK_PARAMS·parse_qsl 사용",
+          "parts[-2:]" not in src and "_LINK_TRACK_PARAMS" in src and "parse_qsl" in src)
+
+
 def main():
     global total
     for fn in (test_codes, test_split, test_first_notify_once, test_transient_only, test_failure_retry,
-               test_legacy_and_job_key, test_stale_and_sql_contract):
+               test_legacy_and_job_key, test_stale_and_sql_contract, test_link_keys):
         try:
             fn()
         except Exception as error:  # noqa: BLE001
