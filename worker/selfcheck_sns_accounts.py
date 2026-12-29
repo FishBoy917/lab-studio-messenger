@@ -5,6 +5,7 @@ DB·네트워크·외부패키지 없음: mw_sns 의 DB 호출과 모델·링크
 [홍보 후속] 초안 제한(Threads 계정 있는 채널만, gakkeum daily 링크 없음)을 확인한다.
 통과 → SELFCHECK OK · exit 0, 실패 → 목록 출력 · exit 1
 """
+import inspect
 import os
 import sys
 from pathlib import Path
@@ -329,6 +330,82 @@ try:
           len(wsqls) == 1 and "first_comment" in wsqls[0] and "👉 https://example.com/hub" in wsqls[0]
           and wsqls[0].index("👉 https://example.com/hub") < wsqls[0].index("'https://example.com/hub', 200"),
           (wsqls[0][:300] if wsqls else "no sql"))
+
+    # ------------------------------------------------ 2026-12-29 SEP — SNS 채널 분리(유형별 플랫폼 기준표 · 전단지 IG 제외)
+    check("sns_content_type 별칭 — 내수·직구→product · 일상→daily · 정보→info · 전단지/제휴전단지→flyer · 쿠팡 트래블→travel",
+          S.sns_content_type("내수") == "product" and S.sns_content_type("직구") == "product"
+          and S.sns_content_type("전단지") == "flyer" and S.sns_content_type("제휴전단지") == "flyer"
+          and S.sns_content_type("쿠팡 트래블") == "travel" and S.sns_content_type("일상") == "daily"
+          and S.sns_content_type("정보") == "info" and S.sns_content_type("flyer") == "flyer"
+          and S.sns_content_type("상품영상") == "product",
+          str([S.sns_content_type(x) for x in ("내수", "직구", "전단지", "제휴전단지", "쿠팡 트래블", "일상", "정보", "상품영상")]))
+    check("모호한 별칭 없음 — '제휴'·'영상'·'글'·'상품'은 별칭 아님(상품·전단지 구분 모호 → 기준 키 그대로)",
+          S.sns_content_type("제휴") == "제휴" and S.sns_content_type("영상") == "영상"
+          and S.sns_content_type("글") == "글" and S.sns_content_type("상품") == "상품"
+          and "제휴" not in S.SNS_CONTENT_TYPE_ALIASES and "영상" not in S.SNS_CONTENT_TYPE_ALIASES,
+          str([S.sns_content_type(x) for x in ("제휴", "영상", "글", "상품")]))
+    check("sns_platforms_for — 상품= youtube·instagram·threads·hub · 일상/정보= instagram·threads·blog · 전단지(flyer/travel)= threads·hub",
+          S.sns_platforms_for("product") == ("youtube", "instagram", "threads", "hub")
+          and S.sns_platforms_for("daily") == ("instagram", "threads", "blog")
+          and S.sns_platforms_for("info") == ("instagram", "threads", "blog")
+          and S.sns_platforms_for("flyer") == ("threads", "hub") and S.sns_platforms_for("travel") == ("threads", "hub"))
+    check("전단지 유형은 IG target 불가 — sns_platform_allowed(flyer/travel, instagram) False · threads·hub True",
+          S.sns_platform_allowed("flyer", "instagram") is False and S.sns_platform_allowed("travel", "instagram") is False
+          and S.sns_platform_allowed("flyer", "threads") is True and S.sns_platform_allowed("flyer", "hub") is True
+          and S.sns_platform_allowed("travel", "threads") is True and S.sns_platform_allowed("travel", "hub") is True
+          and S.sns_platform_allowed("product", "instagram") is True and S.sns_platform_allowed("daily", "instagram") is True
+          and S.sns_platform_allowed("info", "instagram") is True and S.sns_platform_allowed("product", "youtube") is True
+          and S.sns_platform_allowed("daily", "blog") is True and S.sns_platform_allowed("daily", "youtube") is False)
+    check("제휴 상품(내수·직구 상품 영상=product)은 차단되지 않음 — sns_instagram_blocked(내수·직구·product) False",
+          S.sns_instagram_blocked("내수") is False and S.sns_instagram_blocked("직구") is False
+          and S.sns_instagram_blocked("product") is False and S.sns_platform_allowed("내수", "instagram") is True
+          and S.sns_platform_allowed("직구", "instagram") is True)
+    check("모르는 유형은 빈 허용목록(fail-closed) — sns_platforms_for('무엇'·'제휴'·'') == ()",
+          S.sns_platforms_for("무엇") == () and S.sns_platforms_for("제휴") == () and S.sns_platforms_for("") == ()
+          and S.sns_platform_allowed("무엇", "threads") is False and S.sns_platform_allowed("무엇", "instagram") is False)
+    check("sns_instagram_blocked fail-closed — 전단지·flyer·travel·빈 값·모르는 유형 True · product·daily·info False",
+          S.sns_instagram_blocked("flyer") is True and S.sns_instagram_blocked("travel") is True
+          and S.sns_instagram_blocked("전단지") is True and S.sns_instagram_blocked("") is True
+          and S.sns_instagram_blocked("무엇") is True and S.sns_instagram_blocked("제휴") is True
+          and S.sns_instagram_blocked("product") is False and S.sns_instagram_blocked("daily") is False
+          and S.sns_instagram_blocked("info") is False)
+    check("SNS_INSTAGRAM_BLOCKED_TYPES = ('flyer','travel') · SNS_PLATFORMS['flyer'] == ('threads','hub') 상수 고정",
+          S.SNS_INSTAGRAM_BLOCKED_TYPES == ("flyer", "travel") and S.SNS_PLATFORMS.get("flyer") == ("threads", "hub")
+          and S.SNS_PLATFORMS.get("travel") == ("threads", "hub"))
+
+    class FlyerDB:
+        def __init__(self, existing=None):
+            self.existing = existing or []
+            self.sqls = []
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if sql.lstrip().lower().startswith("select"):
+                return self.existing
+            return [{"id": "log-f1"}]
+
+    fdb = FlyerDB()
+    fl_id = S.log_flyer_post(fdb, channel="commafinds", topic="양주눈꽃축제 눈썰매장", body="본문",
+                             first_comment="👉 https://link.coupang.com/a/x\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고",
+                             link_url="https://link.coupang.com/a/x",
+                             posted_url="https://www.threads.com/@alzzajikgu/post/X")
+    insql = [q for q in fdb.sqls if q.lstrip().lower().startswith("insert")]
+    check("log_flyer_post — 중복 조회 뒤 INSERT(source='flyer'·platform='threads'·kind='ad'·status='posted'·evidence.content_type='flyer')",
+          fl_id == "log-f1" and len(insql) == 1 and "select id::text as id from public.sns_logs where source = 'flyer'" in fdb.sqls[0]
+          and "posted_url = 'https://www.threads.com/@alzzajikgu/post/X'" in fdb.sqls[0]
+          and "'flyer'" in insql[0] and "'threads'" in insql[0] and "'ad'" in insql[0]
+          and "'posted'" in insql[0] and "'commafinds'" in insql[0] and "\"content_type\": \"flyer\"" in insql[0],
+          (insql[0][:300] if insql else "no insert"))
+    fdb_dup = FlyerDB(existing=[{"id": "log-old"}])
+    fl_dup = S.log_flyer_post(fdb_dup, posted_url="https://www.threads.com/@alzzajikgu/post/X")
+    check("log_flyer_post 같은 posted_url 이 이미 있으면 기존 행 id 반환 · INSERT 0(광고 2건으로 안 셈)",
+          fl_dup == "log-old" and len(fdb_dup.sqls) == 1 and fdb_dup.sqls[0].lstrip().lower().startswith("select"))
+    dbx = FakeQ(rows=[{"kind": "ad"}, {"kind": "daily"}])
+    cx = S.recent_kind_counts(dbx, "commafinds")
+    check("전단지 기록(기본 채널 commafinds = @alzzajikgu)이 그 계정 7:3 창(channel in ('commafinds'))에 광고 1건으로 들어간다",
+          S.account_channels("commafinds") == ("commafinds",) and cx == {"daily": 1, "ad": 1, "total": 2}
+          and "channel in ('commafinds')" in dbx.sqls[0] and "kind in ('daily','ad')" in dbx.sqls[0]
+          and "source" not in inspect.getsource(S.recent_kind_counts))
 
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
