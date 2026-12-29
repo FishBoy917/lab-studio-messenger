@@ -52,11 +52,60 @@ function partnerCardHtml(p) {
   </a>`;
 }
 
+// 2026-12-30 — 카테고리 탭(전체 · 🛒 일상생활 · 🛵 라이더 · 🎟️ 여행·전시 · 👀 재미템).
+// 그룹명(hub-partners.json 의 group)으로 분류하고, group 이 없는 신규 전단지(예: 설악워터피아)는
+// 여행·전시(기본)에 넣어 어떤 탭에서도 빠지지 않게 한다. ?cat=living 같은 주소와 연동.
+const PARTNER_CATS = [
+  { id: "living", label: "🛒 일상생활", re: /생활|살림|🛒/ },
+  { id: "rider", label: "🛵 라이더", re: /라이더|🛵/ },
+  { id: "travel", label: "🎟️ 여행·전시", re: /전시|여행|숙소|티켓|🎟/ },
+  { id: "fun", label: "👀 재미템", re: /눈깜빡|재미|👁/ },
+];
+const PARTNER_CAT_DEFAULT = "travel";
+
+function partnerCatOf(p) {
+  const g = String((p && p.group) || "");
+  if (g) {
+    for (const c of PARTNER_CATS) if (c.re.test(g)) return c.id;
+  }
+  return PARTNER_CAT_DEFAULT;
+}
+
+function partnerCatFromUrl() {
+  let c = "";
+  try {
+    c = (new URLSearchParams(location.search).get("cat") || "").toLowerCase();
+    if (!c && location.hash) c = (new URLSearchParams(location.hash.replace(/^#/, "")).get("cat") || "").toLowerCase();
+  } catch (e) { c = ""; }
+  return PARTNER_CATS.some((x) => x.id === c) ? c : "all";
+}
+
+function partnerCatToUrl(cat) {
+  try {
+    const url = new URL(location.href);
+    if (cat === "all") url.searchParams.delete("cat");
+    else url.searchParams.set("cat", cat);
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  } catch (e) { /* 주소 연동이 안 되는 곳에서도 탭은 그대로 동작 */ }
+}
+
+function partnerTabsHtml(items, active) {
+  const counts = { all: items.length };
+  PARTNER_CATS.forEach((c) => { counts[c.id] = 0; });
+  items.forEach((p) => { counts[partnerCatOf(p)] += 1; });
+  const tabs = [{ id: "all", label: "전체" }].concat(PARTNER_CATS);
+  return tabs.map((t) => `<button class="partner-tab${t.id === active ? " active" : ""}" type="button" role="tab" aria-selected="${t.id === active ? "true" : "false"}" data-cat="${t.id}">${esc(t.label)} (${counts[t.id]})</button>`).join("");
+}
+
 // 2026-12-30 — 그룹 표시(products[].group · group_order 순서). group 이 하나도 없으면 기존처럼 한 줄 목록 그대로.
-function partnerGroupsHtml(items, order) {
+// cat 을 주면 그 카테고리 상품만 렌더한다(기본 전체).
+function partnerGroupsHtml(items, order, cat) {
+  const active = cat && cat !== "all" ? cat : "";
+  const list = active ? items.filter((p) => partnerCatOf(p) === active) : items;
+  const defaultTitle = (PARTNER_CATS.find((c) => c.id === PARTNER_CAT_DEFAULT) || {}).label || "";
   const keys = [];
   const byKey = new Map();
-  items.forEach((p) => {
+  list.forEach((p) => {
     const key = (p && p.group) || "";
     if (!byKey.has(key)) { byKey.set(key, []); keys.push(key); }
     byKey.get(key).push(p);
@@ -66,7 +115,10 @@ function partnerGroupsHtml(items, order) {
     return i < 0 ? 999 : i;
   };
   keys.sort((a, b) => rank(a) - rank(b));
-  return keys.map((k) => `<section class="partner-group"${k ? ` data-group="${esc(k)}"` : ""}>${k ? `<h3 class="partner-group-title">${esc(k)}</h3>` : ""}<div class="grid">${byKey.get(k).map(partnerCardHtml).join("")}</div></section>`).join("");
+  return keys.map((k) => {
+    const title = k || (active ? defaultTitle : "");
+    return `<section class="partner-group"${k ? ` data-group="${esc(k)}"` : ""}>${title ? `<h3 class="partner-group-title">${esc(title)}</h3>` : ""}<div class="grid">${byKey.get(k).map(partnerCardHtml).join("")}</div></section>`;
+  }).join("");
 }
 
 async function initPartners() {
@@ -79,12 +131,27 @@ async function initPartners() {
     const data = await res.json();
     const items = Array.isArray(data.products) ? data.products : [];
     if (!items.length) return;
-    if (items.some((p) => p && p.group)) {
-      wrap.classList.add("partner-groups");
-      wrap.innerHTML = partnerGroupsHtml(items, data.group_order);
-    } else {
-      wrap.innerHTML = items.map(partnerCardHtml).join("");
-    }
+    const grouped = items.some((p) => p && p.group);
+    const tabsEl = $("partnerTabs");
+    let active = partnerCatFromUrl();
+    const paint = () => {
+      if (grouped) {
+        wrap.classList.add("partner-groups");
+        wrap.innerHTML = partnerGroupsHtml(items, data.group_order, active);
+      } else {
+        const list = active === "all" ? items : items.filter((p) => partnerCatOf(p) === active);
+        wrap.innerHTML = list.map(partnerCardHtml).join("");
+      }
+      if (tabsEl) {
+        tabsEl.innerHTML = partnerTabsHtml(items, active);
+        tabsEl.querySelectorAll("[data-cat]").forEach((el) => el.addEventListener("click", () => {
+          active = el.dataset.cat;
+          partnerCatToUrl(active);
+          paint();
+        }));
+      }
+    };
+    paint();
     const disc = $("partnerDisc");
     if (disc) disc.innerHTML = (data.disclosures || []).map((t) => "※ " + esc(t)).join("<br>");
     section.hidden = false;
