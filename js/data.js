@@ -6,11 +6,11 @@ import { $, state, supabase, kstDayStartIso, shortWhen } from './core.js';
 import { renderStats, renderDayStats, renderOffice } from './office.js?v=1';
 import { renderThreads, renderChat, renderDeliveries } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
-import { renderTraffic } from './traffic.js?v=5';
+import { renderTraffic } from './traffic.js?v=6';
 import { renderDev } from './dev.js?v=2';
 import { isGemMessage } from './gems.js?v=1';
 import { loadIotCommands } from './iot-controls.js?v=4';
-import { pickBaseRow } from './traffic-util.js?v=1';
+import { pickBaseRow, renderChannelCounts } from './traffic-util.js?v=2';
 
 /* ---------- 최상단 3상태 배지 공통 상태 ---------- */
 // 실시간 연결 상태: state.liveKind ('on' 정상 / 'err' 오류 / 'off' 연결 중·끊김)
@@ -134,7 +134,11 @@ export function subscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_commands" }, () => loadIotCommands())
     .on("postgres_changes", { event: "*", schema: "public", table: "iot_seasonal_switches" }, scheduleRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleRefresh)
-    .on("postgres_changes", { event: "*", schema: "public", table: "channel_counts" }, scheduleRefresh)
+    // 2026-12-30 SNS-LIVE — 관제실 카운터(get_channel_counts)가 읽는 표 3개를 구독한다(옛 channel_counts 표는 더 이상 읽지 않는다).
+    // 표가 실시간 출판(supabase_realtime)에 들어 있어야 push 가 온다 — sql/2026-12-30_0210_sns_live_counts.sql.
+    .on("postgres_changes", { event: "*", schema: "public", table: "sns_logs" }, scheduleCountsRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "commerce_products" }, scheduleCountsRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "sns_live_counts" }, scheduleCountsRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "lab_settings" }, scheduleRefresh)
     .subscribe((status) => {
       if (status === "SUBSCRIBED") {
@@ -172,6 +176,29 @@ document.addEventListener("visibilitychange", () => {
   if (Date.now() - lastAutoRefreshAt < 5000) return;
   state.refreshTimer = setTimeout(() => refreshAll(), 150);
 });
+
+// 2026-12-30 SNS-LIVE — 관제실 카운터 자동 갱신: sns_logs·commerce_products·sns_live_counts 가 바뀌면
+// get_channel_counts() 한 번만 다시 읽어 카운터(tr-sns·tr-*-count)만 다시 그린다(전체 refreshAll 아님).
+// 같은 순간 여러 행이 바뀌어도 COUNTS_REFRESH_GAP_MS(5초)에 1번으로 묶는다(429 폭주 방지 · 백그라운드 탭은 건너뜀).
+const COUNTS_REFRESH_GAP_MS = 5000;
+let lastCountsRefreshAt = 0;
+let countsTimer = null;
+
+export function scheduleCountsRefresh() {
+  if (document.hidden) return;
+  clearTimeout(countsTimer);
+  const wait = Math.max(150, COUNTS_REFRESH_GAP_MS - (Date.now() - lastCountsRefreshAt));
+  countsTimer = setTimeout(async () => {
+    if (document.hidden) return;
+    lastCountsRefreshAt = Date.now();
+    try {
+      const { data, error } = await supabase.rpc("get_channel_counts");
+      if (error || !data) return;      // 실패하면 직전 값 유지 — 다음 이벤트·새로고침 때 다시 읽는다
+      state.counts = data;
+      renderChannelCounts();
+    } catch (e) { /* 다음 이벤트·새로고침 때 다시 읽는다 */ }
+  }, wait);
+}
 
 /* ---------- 데이터 ---------- */
 export async function refreshAll() {
