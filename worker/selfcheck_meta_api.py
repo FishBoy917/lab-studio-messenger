@@ -18,6 +18,7 @@ td = Path(tempfile.mkdtemp())
 os.environ["LAB_META_STATE_DIR"] = str(td / "state")
 os.environ["LAB_VIDEO_ROOT"] = str(td / "videos")
 os.environ["META_FIRST_COMMENT_RETRY_SEC"] = "0"   # 2026-12-29 TF — 첫 댓글 재시도 대기 0(자체점검)
+os.environ["META_FIRST_COMMENT_WAIT_TIMEOUT"] = "1"   # 2026-12-29 SEP — 첫 댓글 컨테이너 준비 대기 1초(자체점검)
 for _k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "SNS_REELS_ENABLED", "SNS_REELS_SINCE", "META_GRAPH_VERSION"):
     os.environ.pop(_k, None)
 os.environ["THREADS_TOKEN_COMMA_SEAT"] = "tok-comma"
@@ -276,6 +277,8 @@ try:
             if data.get("creation_id") == "rc1":
                 return {"ok": True, "status": 200, "json": {"id": "mrc1"}, "error": ""}
             return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/rc1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
         if method == "GET" and url.endswith("/m1"):
             return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
         if method == "GET" and url.endswith("/mrc1"):
@@ -312,6 +315,10 @@ try:
             if data.get("creation_id") == "rc1":
                 return {"ok": True, "status": 200, "json": {"id": "mrc1"}, "error": ""}
             return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1/replies"):
+            return {"ok": True, "status": 200, "json": {"data": []}, "error": ""}
+        if method == "GET" and url.endswith("/rc1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
         if method == "GET" and url.endswith("/m1"):
             return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
         if method == "GET" and url.endswith("/mrc1"):
@@ -336,6 +343,8 @@ try:
             return {"ok": True, "status": 200, "json": {"id": "c1"}, "error": ""}
         if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
             return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1/replies"):
+            return {"ok": True, "status": 200, "json": {"data": []}, "error": ""}
         if method == "GET" and url.endswith("/m1"):
             return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
         return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
@@ -501,6 +510,8 @@ try:
             return {"ok": True, "status": 200, "json": {"id": "cm1"}, "error": ""}
         if method == "GET" and url.endswith("/cm1"):
             return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/CAR"}, "error": ""}
+        if method == "GET" and url.endswith("/crc1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
         if method == "GET" and url.endswith("/cmrc1"):
             return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/CAR/1"}, "error": ""}
         return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
@@ -545,7 +556,7 @@ try:
 
     fh = FakeHTTP(h_ig)
     M._http = fh
-    r = M.publish_instagram_carousel("gakkeum", "인스타 캡션", IMGS)
+    r = M.publish_instagram_carousel("gakkeum", "인스타 캡션", IMGS, content_type="info")
     ck(r.get("ok") and r.get("url") == "https://www.instagram.com/p/XYZ/" and r.get("media_id") == "im1",
        "instagram 캐러셀 성공")
     ck(igc["poll"] == 2, "instagram status_code 우선 — IN_PROGRESS→FINISHED(status 설명 문장 무시)")
@@ -554,10 +565,10 @@ try:
        "instagram 캐러셀 children·caption")
     ck(any(c["url"].endswith("/media_publish") and c["data"].get("creation_id") == "ip1" for c in fh.calls),
        "instagram media_publish creation_id")
-    r = M.publish_instagram_carousel("comma", "x", [f"u{i}" for i in range(11)])
+    r = M.publish_instagram_carousel("comma", "x", [f"u{i}" for i in range(11)], content_type="daily")
     ck(r.get("ok") is False and "carousel_count" in str(r.get("error")), "instagram 캐러셀 10장 초과 거부")
     os.environ.pop("INSTAGRAM_TOKEN_COMMA_SEAT", None)
-    r = M.publish_instagram_carousel("comma", "x", IMGS)
+    r = M.publish_instagram_carousel("comma", "x", IMGS, content_type="daily")
     ck(r.get("ok") is False and r.get("blocked") == "missing_token" and r.get("error") == "INSTAGRAM_TOKEN_COMMA_SEAT",
        "instagram 토큰 없음 blocked")
     os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = "ig-comma"
@@ -1094,7 +1105,7 @@ try:
 
     fh = FakeHTTP(h_reels)
     M._http = fh
-    r = M.publish_instagram_reels("comma", "캡션 본문", "https://x.supabase.co/v.mp4")
+    r = M.publish_instagram_reels("comma", "캡션 본문", "https://x.supabase.co/v.mp4", content_type="product")
     ck(r.get("ok") is True and r.get("media_id") == "rm1" and r.get("url") == "https://www.instagram.com/reel/RX1/",
        "릴스 게시 — media_id·permalink")
     ck(rl["calls"] and rl["calls"][0].get("media_type") == "REELS" and rl["calls"][0].get("video_url") == "https://x.supabase.co/v.mp4"
@@ -1119,21 +1130,21 @@ try:
         return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
 
     M._http = FakeHTTP(h_finds)
-    rf = M.publish_instagram_reels("commafinds", "캡션", "https://x.supabase.co/f.mp4")
+    rf = M.publish_instagram_reels("commafinds", "캡션", "https://x.supabase.co/f.mp4", content_type="product")
     ck(rf.get("ok") is True and "17841455884859740" in seen["url"] and seen["tok"] == "ig-finds",
        "릴스 — @alzzajikgu 계정(17841455884859740)·토큰(ig-finds)")
 
     # ERROR 상태 → 실패 · video_url/캡션/토큰 없음 → blocked
     M._http = FakeHTTP(lambda i, m, u, p_, d: ({"ok": True, "status": 200, "json": {"id": "ec1"}, "error": ""} if m == "POST"
                        else {"ok": True, "status": 200, "json": {"status_code": "ERROR", "status": "ERROR: bad video"}, "error": ""}))
-    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/v.mp4")
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/v.mp4", content_type="product")
     ck(r.get("ok") is False and "ERROR" in str(r.get("error")), "릴스 — status_code ERROR 실패")
-    r = M.publish_instagram_reels("comma", "캡션", "")
+    r = M.publish_instagram_reels("comma", "캡션", "", content_type="product")
     ck(r.get("ok") is False and r.get("blocked") == "missing_video_url", "릴스 — video_url 없음 blocked")
-    r = M.publish_instagram_reels("comma", "", "https://x.supabase.co/v.mp4")
+    r = M.publish_instagram_reels("comma", "", "https://x.supabase.co/v.mp4", content_type="product")
     ck(r.get("ok") is False and r.get("blocked") == "empty_caption", "릴스 — 캡션 없음 blocked")
     os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = ""
-    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/v.mp4")
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/v.mp4", content_type="product")
     ck(r.get("ok") is False and r.get("blocked") == "missing_token" and r.get("error") == "INSTAGRAM_TOKEN_COMMA_SEAT",
        "릴스 — 토큰 없음 blocked")
     os.environ["INSTAGRAM_TOKEN_COMMA_SEAT"] = "ig-comma"
@@ -1547,6 +1558,138 @@ try:
        cap_c.split("\n\n")[0].startswith("※ 쿠팡 파트너스") and "http" not in cap_c and "www." not in cap_c
        and cap_c.index("수수료를 받습니다") < cap_c.index("#쉼표의자리")
        and "parts = [disclosure, title, REELS_HUB_NOTE]" in src and "parts.append(disclosure)" not in src)
+
+    # ---------------------------------------------------------------- 11) 2026-12-29 SEP — SNS 채널 분리(전단지 Instagram 제외 코드 게이트) + 첫 댓글 재시도 안정화
+    fc_succ_get = [i for i, c in enumerate(fh_fc.calls) if c["method"] == "GET" and c["url"].endswith("/rc1")]
+    fc_succ_pub = [i for i, c in enumerate(fh_fc.calls) if c["method"] == "POST"
+                   and c["url"].endswith("/threads_publish") and c["data"].get("creation_id") == "rc1"]
+    ck(bool(fc_succ_get) and bool(fc_succ_pub) and fc_succ_get[0] < fc_succ_pub[0],
+       "threads 첫 댓글 — 컨테이너 준비(FINISHED) 확인 뒤 threads_publish(준비 전 publish 경합 차단)")
+
+    # 'cannot be found'(준비 전) → 새 컨테이너 없이 같은 컨테이너 publish 재시도 1회 성공
+    sep = {"reply": 0, "pub": 0}
+
+    def h_fc_sep(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("reply_to_id") == "m1":
+                sep["reply"] += 1
+                return {"ok": True, "status": 200, "json": {"id": "rc9"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "c1"}, "error": ""}
+        if method == "GET" and url.endswith("/rc9"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            if data.get("creation_id") == "rc9":
+                sep["pub"] += 1
+                if sep["pub"] == 1:
+                    return {"ok": False, "status": 400, "json": {},
+                            "error": "The media with id 17902952325457990 cannot be found."}
+                return {"ok": True, "status": 200, "json": {"id": "mrc9"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
+        if method == "GET" and url.endswith("/mrc9"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC/9"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_fc_sep)
+    r = M.publish_threads_text("comma", "본문", FC_TEXT)
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is True
+       and r["first_comment"].get("media_id") == "mrc9" and r["first_comment"].get("attempts") == 1
+       and sep["reply"] == 1 and sep["pub"] == 2,
+       "threads 첫 댓글 'cannot be found' → 같은 컨테이너 publish 재시도 1회 성공 · 새 컨테이너 0")
+
+    # 응답 유실 시 — 재시도 전 /replies 확인으로 이미 달린 내 댓글을 채택(중복 게시 0 · # 해시태그 제거 차이 흡수)
+    dup = {"reply": 0}
+
+    def h_fc_dup(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("reply_to_id") == "m1":
+                dup["reply"] += 1
+                return {"ok": True, "status": 200, "json": {"id": "rcd1"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "c1"}, "error": ""}
+        if method == "GET" and url.endswith("/rcd1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            if data.get("creation_id") == "rcd1":
+                dup["pub"] = dup.get("pub", 0) + 1
+                return {"ok": False, "status": 500, "json": {}, "error": "network reset (response lost)"}
+            return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1/replies"):
+            return {"ok": True, "status": 200, "json": {"data": [
+                {"id": "mrd1", "username": "comma.seat", "text": FC_TEXT.replace("#광고", "광고"),
+                 "permalink": "https://www.threads.com/@comma.seat/post/ABC/1"}]}, "error": ""}
+        if method == "GET" and url.endswith("/m1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_fc_dup)
+    r = M.publish_threads_text("comma", "본문", FC_TEXT)
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is True
+       and r["first_comment"].get("media_id") == "mrd1" and r["first_comment"].get("verified") == "replies_check"
+       and r["first_comment"].get("attempts") == 1 and dup["reply"] == 1 and dup.get("pub") == 1,
+       "threads 첫 댓글 응답 유실 — 'cannot be found' 아님 → 같은 컨테이너 재시도 0 · /replies 확인으로 중복 게시 0")
+
+    # SNS 채널 분리 코드 게이트 — 전단지(flyer)·여행(travel) 유형은 Instagram 절대 제외(API 호출 0)
+    fh_gate = FakeHTTP(lambda i, m, u, p_, d: {"ok": True, "status": 200, "json": {"id": "g1"}, "error": ""})
+    M._http = fh_gate
+    r = M.publish_instagram_carousel("comma", "캡션", IMGS, content_type="flyer")
+    ck(r.get("ok") is False and r.get("blocked") == "instagram_excluded" and len(fh_gate.calls) == 0
+       and "Instagram" in str(r.get("alert")), "Instagram 캐러셀 — 전단지(flyer) 유형 blocked · API 호출 0")
+    r = M.publish_instagram_carousel("comma", "캡션", IMGS, content_type="travel")
+    ck(r.get("ok") is False and r.get("blocked") == "instagram_excluded" and len(fh_gate.calls) == 0,
+       "Instagram 캐러셀 — 여행(travel) 유형 blocked · API 호출 0")
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/a.mp4", content_type="flyer")
+    ck(r.get("ok") is False and r.get("blocked") == "instagram_excluded" and len(fh_gate.calls) == 0,
+       "Instagram 릴스 — 전단지(flyer) 유형 blocked · API 호출 0")
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/a.mp4", content_type="travel")
+    ck(r.get("ok") is False and r.get("blocked") == "instagram_excluded" and len(fh_gate.calls) == 0,
+       "Instagram 릴스 — 여행(travel) 유형 blocked · API 호출 0")
+    # fail-closed — 유형을 빠뜨린 호출(기본값 "") · 모르는 유형은 막는다(새 호출부가 유형을 안 넘기면 게시 0)
+    r = M.publish_instagram_carousel("comma", "캡션", IMGS)
+    ck(r.get("ok") is False and r.get("blocked") == "instagram_excluded" and len(fh_gate.calls) == 0,
+       "Instagram 캐러셀 — content_type 빠뜨림(기본값 '') → blocked · API 호출 0 (fail-closed)")
+    r = M.publish_instagram_reels("comma", "캡션", "https://x.supabase.co/a.mp4")
+    ck(r.get("ok") is False and r.get("blocked") == "instagram_excluded" and len(fh_gate.calls) == 0,
+       "Instagram 릴스 — content_type 빠뜨림(기본값 '') → blocked · API 호출 0 (fail-closed)")
+    ck(M._instagram_content_blocked("daily") is False and M._instagram_content_blocked("info") is False
+       and M._instagram_content_blocked("product") is False and M._instagram_content_blocked("전단지") is True
+       and M._instagram_content_blocked("") is True and M._instagram_content_blocked("무엇") is True
+       and M._instagram_content_blocked("제휴") is True
+       and M._instagram_content_blocked("내수") is False and M._instagram_content_blocked("직구") is False,
+       "Instagram 게이트 fail-closed — product·daily·info(별칭 내수·직구 포함)만 통과 · 빈 값·모르는 유형·제휴전단지 차단")
+
+    # 릴스 tick 2차 방어 — content_type=flyer 행은 후보 SQL 제외 + tick 에서도 게시하지 않는다
+    ck("meta->>'content_type','') not in ('flyer','travel')" in M.reels_candidate_sql(None),
+       "릴스 후보 SQL — content_type flyer/travel 제외")
+    reset_state()
+    os.environ["SNS_PUBLISH_MODE"] = "api"
+    os.environ["SNS_REELS_ENABLED"] = "1"
+    rrow_flyer = json.loads(json.dumps(rrow))
+    rrow_flyer["meta"] = {"publish_at_utc": "2027-02-14T07:00:00Z", "content_type": "flyer"}
+    fh_flyer = FakeHTTP(h_tick)
+    M._http = fh_flyer
+    db_flyer = FakeDB(reels_rows=[rrow_flyer])
+    n = M.tick_instagram_reels(db_flyer, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ps_f = patches(db_flyer)
+    blk_f = [p for p in ps_f if p.get("sns_reels_status") == "blocked_instagram_excluded"]
+    ck(n == 0 and len(blk_f) == 1 and blk_f[0].get("sns_reels_error") == "instagram_excluded_flyer"
+       and len(fh_flyer.calls) == 0,
+       "릴스 tick — content_type=flyer 행은 Instagram 게시 0 · blocked_instagram_excluded 기록")
+
+    ck("def _instagram_content_blocked" in src and "def _instagram_blocked_result" in src
+       and '"blocked": "instagram_excluded"' in src
+       and 'content_type: str = ""' in src and 'content_type: str = "daily"' not in src
+       and 'content_type: str = "product"' not in src and "content_type=ctype" in src
+       and "blocked_instagram_excluded" in src,
+       "정적 — Instagram 게이트(fail-closed 기본값 ''·blocked·tick 2차 방어) 배선")
+    ck("정적 — Instagram 호출부 전수 content_type 전달(카드뉴스 info ×2 · 릴스 tick ctype)",
+       'publish_instagram_carousel("gakkeum", caption, images, content_type="info")' in src
+       and 'publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL, caption, images, content_type="info")' in src
+       and "content_type=ctype" in src)
+    ck("def _threads_own_reply" in src and "def _threads_first_comment_call" in src
+       and "THREADS_COMMENT_WAIT_TIMEOUT" in src and "THREADS_COMMENT_PUBLISH_TRIES" in src
+       and "cannot be found" in src and "reply_status" in src and "replies_check" in src,
+       "정적 — 첫 댓글 안정화(컨테이너 준비 대기·같은 컨테이너 publish 재시도·/replies 중복 차단) 배선")
 finally:
     M._http = orig_http
     M.upload_cardnews_images = orig_upload
