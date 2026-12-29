@@ -1054,9 +1054,31 @@ def test_review_fixes():
           and a["details"][0]["reason"] == "already_answered", {"would": a.get("would")})
 
 
+# ---------------------------------------------------------------- 정책 게이트 (2026-12-29)
+def test_policy_gate():
+    """제휴 정책 게이트 정적 단언 — 타인 댓글봇(mw_comment_meta·mw_comment_bot)은 제휴 링크·#광고 0건.
+    notes/affiliate-platform-policy-gate-20261229.md §2."""
+    import inspect
+    src_meta = inspect.getsource(M)
+    src_bot = inspect.getsource(C)
+    check("정책 게이트 댓글봇: https 제휴 링크 → contact_or_link 차단",
+          M.validate_reply_meta("comma", "주방정리", "여기서 보세요 https://link.coupang.com/a/abc", []) == "contact_or_link")
+    check("정책 게이트 댓글봇: 알리 추적 링크 → contact_or_link 차단",
+          M.validate_reply_meta("comma", "주방정리", "여기요 https://s.click.aliexpress.com/e/_abc", []) == "contact_or_link")
+    check("정책 게이트 댓글봇: #광고 해시태그 → hashtag 차단(Threads·Instagram 댓글 링크·광고 0)",
+          M.validate_reply_meta("comma", "주방정리", "주방정리 팁 #광고 좋아요", []) == "hashtag")
+    check("정책 게이트 댓글봇: 쿠팡 파트너스·제휴 문구 → sales_word 차단",
+          M.validate_reply_meta("comma", "주방정리", "주방정리 쿠팡 파트너스 링크예요", []) == "sales_word")
+    check("정책 게이트 댓글봇 소스 정적: HASHTAG_RE('#\\S')·SALES_RE(파트너스·제휴)·URL_RE·'링크·이메일·전화번호 금지' · '#광고' 생성 0",
+          'HASHTAG_RE = re.compile(r"#\\S")' in src_meta and "SALES_RE" in src_meta and "contact_or_link" in src_bot
+          and "링크·이메일·전화번호 금지" in src_bot and "#광고" not in src_meta and "#광고" not in src_bot
+          and 'URL_RE = re.compile(r"https?://|www\\."' in src_bot)
+
+
 # ---------------------------------------------------------------- 실행
 def main():
     test_classify()
+    test_policy_gate()
     test_validate()
     test_collect_threads()
     test_collect_instagram()
