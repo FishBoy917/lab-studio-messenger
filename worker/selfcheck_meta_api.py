@@ -68,6 +68,8 @@ class FakeDB:
 
     def q(self, sql):
         self.sqls.append(sql)
+        if "from public.lab_settings" in sql:
+            return [{"rows": []}]      # 2026-12-30 PPAUSE — 상품 제휴 중지 스위치 기본(행 없음 → active)
         if "from public.mp4_reviews" in sql and "as due_at" in sql:
             if "channel in ('comma','commafinds')" in sql:
                 return [{"rows": self.reels_rows}]
