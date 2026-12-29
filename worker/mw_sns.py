@@ -21,6 +21,9 @@
      대가성 고지 문구는 본문 첫 줄(더보기 전) 고정 + 첫 댓글에도 같은 문구.
      generate_ad_draft·[홍보 후속] 초안은 body(링크 0) + first_comment 로 분리 저장하고,
      게시는 mw_meta_api 가 reply_to_id(본문 media_id)로 단다. 외부 댓글봇 답글엔 링크 0건 유지.
+  8) 2026-12-29 SEP — SNS 채널 분리 운영(대표 확정): SNS_PLATFORMS 기준표로 유형별 허용 플랫폼을 정한다
+     (product → youtube·instagram·threads·hub · daily/info → instagram·threads·blog · flyer/travel → threads·hub = Instagram 절대 제외).
+     sns_instagram_blocked() 를 mw_meta_api 의 Instagram 게시 함수들이 코드 게이트로 막는다(fail-closed). log_flyer_post() 는 전단지 기록.
 
 안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 mw_sns_post (AI 1차 검수 → 대표 #mp4 결재 승인 → 게시) 로만 한다(직접 게시 없음).
 게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
@@ -114,6 +117,53 @@ def first_comment_text(link: str, platform: str) -> str:
     if not url:
         return ""
     return ("👉 " + url + "\n" + ad_disclosure(platform).strip() + "\n#광고").strip()
+
+
+# ---------------------------------------------------------------- 2026-12-29 SEP — SNS 채널 분리 운영
+# 대표님 확정(2026-12-29 10:53) · notes/affiliate-platform-policy-gate-20261229.md §4 — 유형(content_type)별
+# 게시 허용 플랫폼의 유일한 기준표(정책 표 그대로: SNS 플랫폼 + hub + blog 포함).
+#   · product (소싱/상품 영상 · 내수·직구) → youtube · instagram(릴스) · threads · hub
+#   · daily / info (일상·정보 글)          → instagram · threads · blog
+#   · flyer / travel (전단지 제휴)          → threads · hub  (Instagram 절대 제외 — 코드 게이트가 이 표로 막는다)
+# 별칭은 한글 표기용 최소한만 둔다. "제휴"·"영상"·"글"·"상품" 같은 넓은 말은 상품·전단지 어느 쪽인지 모호해
+# 별칭으로 두지 않는다(프로그램 호출은 기준 키 product·daily·info·flyer·travel 을 그대로 넘긴다).
+SNS_PLATFORMS = {
+    "product": ("youtube", "instagram", "threads", "hub"),
+    "daily": ("instagram", "threads", "blog"),
+    "info": ("instagram", "threads", "blog"),
+    "flyer": ("threads", "hub"),
+    "travel": ("threads", "hub"),
+}
+SNS_INSTAGRAM_BLOCKED_TYPES = ("flyer", "travel")
+SNS_CONTENT_TYPE_ALIASES = {
+    "내수": "product", "직구": "product", "상품영상": "product", "상품 영상": "product", "reels": "product",
+    "일상": "daily", "정보": "info",
+    "전단지": "flyer", "제휴전단지": "flyer", "애드픽": "flyer", "adpick": "flyer",
+    "여행": "travel", "쿠팡트래블": "travel", "쿠팡 트래블": "travel", "coupang_travel": "travel",
+}
+
+
+def sns_content_type(value) -> str:
+    """유형 문자열 → 기준 키(product | daily | info | flyer | travel). 모르는 값은 소문자 원문 그대로(허용 목록 없음)."""
+    v = str(value or "").strip().lower().replace("-", "_")
+    return SNS_CONTENT_TYPE_ALIASES.get(v, v)
+
+
+def sns_platforms_for(content_type) -> tuple[str, ...]:
+    """유형별 게시 허용 플랫폼 — 기준표에 없는 유형(빈 값 포함)은 빈 튜플(막힘 · fail-closed)."""
+    return tuple(SNS_PLATFORMS.get(sns_content_type(content_type), ()))
+
+
+def sns_platform_allowed(content_type, platform) -> bool:
+    """이 유형을 이 플랫폼에 게시해도 되는가 — 전단지·제휴(flyer·travel)는 instagram 불가."""
+    return str(platform or "").strip().lower() in sns_platforms_for(content_type)
+
+
+def sns_instagram_blocked(content_type) -> bool:
+    """Instagram 게시 불허 — 기준표에 instagram 이 없는 유형은 모두 True (flyer·travel + 빈 값·모르는 유형 · fail-closed).
+    product(내수·직구 상품 영상)·daily·info 만 False. 코드 게이트(mw_meta_api)가 이 함수로 막는다."""
+    return not sns_platform_allowed(content_type, "instagram")
+
 
 def sns_account_channels() -> tuple[str, ...]:
     """Threads 계정이 매핑된 채널 — Meta 계정 매핑(mw_meta_api.CHANNEL_ACCOUNT)이 있는 채널만 SNS 글이 게시된다."""
@@ -566,6 +616,25 @@ def write_log(db, *, source="routine", slot_key="", channel="", platform="thread
     )
     rows = db.q(sql)
     return str(rows[0]["id"]) if isinstance(rows, list) and rows else ""
+
+
+def log_flyer_post(db, *, channel="commafinds", topic="", body="", first_comment="", link_url="",
+                   posted_url="", evidence=None) -> str:
+    """2026-12-29 SEP — 전단지 제휴(Threads 전용) 게시 기록 — kind='ad' · source='flyer' · evidence.content_type='flyer'.
+    같은 posted_url 이 이미 있으면 기존 행 id 를 돌려준다(중복 기록 0 · 광고 2건으로 세지 않음).
+    기본 channel commafinds = @alzzajikgu 계정(account_channels('commafinds') == ('commafinds',)) →
+    recent_kind_counts(Threads 7:3)가 이 행을 그 계정의 광고 1건으로 센다."""
+    url = str(posted_url or "").strip()[:500]
+    if url:
+        rows = db.q("select id::text as id from public.sns_logs where source = 'flyer' and kind = 'ad' "
+                    "and posted_url = " + lit(url) + " limit 1")
+        if isinstance(rows, list) and rows and rows[0].get("id"):
+            return str(rows[0]["id"])
+    ev = dict(evidence or {})
+    ev["content_type"] = "flyer"
+    return write_log(db, source="flyer", slot_key="", channel=channel, platform="threads", kind="ad",
+                     topic=topic, body=body, first_comment=first_comment, link_url=link_url,
+                     link_status=None, link_ok=None, status="posted", posted_url=url, evidence=ev)
 
 
 def recent_kind_counts(db, channel: str | None = None) -> dict:
