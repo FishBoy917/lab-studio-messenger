@@ -7,6 +7,7 @@
   <title>Lab Studio · 통합 관제실</title>
   <link rel="stylesheet" href="css/base.css?v=2">
   <link rel="stylesheet" href="css/styles.css?v=20">
+  <link rel="stylesheet" href="css/flyer.css?v=1">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -46,6 +47,7 @@
     <nav class="tabs" role="tablist" aria-label="Lab Studio 화면">
       <button id="tab-btn-office" class="tab" type="button" role="tab" aria-selected="false" data-tab="office" hidden data-feature="office">🏢 사무실</button>
       <button id="tab-btn-traffic" class="tab" type="button" role="tab" aria-selected="false" data-tab="traffic">📊 채널 트래픽<span class="n" id="tab-traffic-badge"></span></button>
+      <button id="tab-btn-flyer" class="tab" type="button" role="tab" aria-selected="false" data-tab="flyer">🧾 전단지</button>
       <button id="tab-btn-week" class="tab" type="button" role="tab" aria-selected="false" data-tab="week">🗓️ 주간 시간표</button>
       <button id="tab-btn-mp4" class="tab" type="button" role="tab" aria-selected="false" data-tab="mp4">🎬 MP4 결재<span class="n" id="tab-mp4-badge"></span></button>
       <button id="tab-btn-progress" class="tab" type="button" role="tab" aria-selected="false" data-tab="progress" hidden data-feature="progress">📋 진행현황<span class="n" id="tab-progress-badge"></span></button>
@@ -155,6 +157,43 @@
         <details class="tr-note hidden" id="tr-note">
           <summary>집계 기준 · 비고</summary>
           <p id="tr-note-body"></p>
+        </details>
+      </div>
+    </section>
+    <!-- 🧾 전단지 탭 (2026-12-30 FL — 별도 최상위 탭 · 스냅샷 payload.partners.flyer.recent + lab_settings flyer.ab_report) -->
+    <section id="tab-flyer" class="tabpane hidden">
+      <div class="page page-flyer">
+        <div class="page-bar">
+          <h2>🧾 전단지 제휴</h2>
+          <span class="badge">스레드 · 자체 허브</span>
+          <span class="meta" id="flyer-headmeta"></span>
+        </div>
+        <div class="stat-grid" id="flyer-summary" role="group" aria-label="전단지 제휴 요약">
+          <div class="stat"><span>누적 게시</span><strong id="flyer-sum-posts">-</strong><em id="flyer-sum-posts-sub">-</em></div>
+          <div class="stat"><span>조회</span><strong id="flyer-sum-views">-</strong><em>스레드 게시물 조회수</em></div>
+          <div class="stat"><span>허브 클릭</span><strong id="flyer-sum-hub">-</strong><em>우리 쪽 기록(참고치)</em></div>
+          <div class="stat"><span>제휴사 클릭</span><strong id="flyer-sum-clicks">-</strong><em>제휴사 화면 확인값</em></div>
+          <div class="stat"><span>수익</span><strong id="flyer-sum-revenue">-</strong><em>제휴사 화면 확인값</em></div>
+        </div>
+        <div class="card flyer-ab" id="flyer-ab">
+          <h3>제휴사 비교 <span class="meta" id="flyer-ab-meta"></span></h3>
+          <div id="flyer-ab-body" class="flyer-ab-body"></div>
+        </div>
+        <div class="flyer-recent hidden" id="flyer-recent">
+          <div class="flyer-recent-head">
+            <strong>최근 전단지</strong>
+            <span class="meta" id="flyer-recent-meta"></span>
+          </div>
+          <div class="flyer-cards" id="flyer-cards"></div>
+          <p class="flyer-empty hidden" id="flyer-empty">아직 자동으로 등록된 전단지는 없어요 — 지금은 손으로 올린 전단지만 보여요.</p>
+        </div>
+        <div class="flyer-none hidden" id="flyer-none">
+          <strong>아직 전단지 제휴 결과가 없어요.</strong>
+          <span>첫 전단지가 등록·게시되면 여기에 요약과 최근 목록이 보여요.</span>
+        </div>
+        <details class="tr-note" id="flyer-note">
+          <summary>집계 기준 · 비고</summary>
+          <p id="flyer-note-body"></p>
         </details>
       </div>
     </section>
@@ -423,7 +462,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=87"></script>
+  <script type="module" src="./js/main.js?v=88"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
