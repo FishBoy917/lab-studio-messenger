@@ -259,7 +259,7 @@ try:
     mj = (HERE.parent / "js" / "main.js").read_text(encoding="utf-8")
     check("main bridge v=22", "./schedule-bridge.js?v=22" in mj)
     idx = (HERE.parent / "index.html").read_text(encoding="utf-8")
-    check("index main v=85", "./js/main.js?v=85" in idx)
+    check("index main v=86", "./js/main.js?v=86" in idx)
 except Exception as exc:  # noqa: BLE001
     fails.append("EXCEPTION: " + type(exc).__name__ + ": " + str(exc))
 
