@@ -486,9 +486,21 @@ def _threads_publish(acc: dict, token: str, container_id: str, media: str = "CAR
     return _threads_publish_call(acc, token, container_id)
 
 
+# 2026-12-29 SG — 스킴 없는 '맨 도메인'까지 잡는 링크 정규식. 오탐 방지: 일반 문장 속 마침표·영문 약어(e.g. U.S. A.M. etc.)와
+#   수치(1.5kg · 2026.12.29 · 4.9점)는 잡지 않는다. 앞뒤에 단어문자·이메일/경로 기호(@ . _ / -)가 붙은 조각도 제외.
+#   잡는 예: bitl.bz/NvUUlT · link.coupang.com/a/… · s.click.aliexpress.com/e/… · hub.html · naver.com · bit.ly/…
+#            ozip.me/… · poery.me/… · *.com · *.kr · *.co.kr · *.me · *.bz
+THREADS_BARE_DOMAIN_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:com|net|org|kr|me|bz|ly|io|shop|html|app|xyz|info|top|site|online|store|pub|link|cc|tv|gl|to)"
+    r"(?:[/?#][^\s]*)?", re.I)
+
+
 def _threads_has_link(text: str) -> bool:
-    """본문(캡션)에 외부 링크(URL)가 있는지 — Threads 본문 링크 0 규칙(2026-12-29 TF)."""
-    return bool(re.search(r"https?://|www\.", str(text or ""), re.I))
+    """본문(캡션)에 외부 링크(URL)가 있는지 — Threads 본문 링크 0 규칙(2026-12-29 TF).
+    2026-12-29 SG — http(s)://·www. 외에 스킴 없는 맨 도메인(bitl.bz · hub.html · naver.com …)까지 잡는다."""
+    raw = str(text or "")
+    return bool(re.search(r"https?://|www\.", raw, re.I) or THREADS_BARE_DOMAIN_RE.search(raw))
 
 
 def _threads_body_link_blocked() -> dict:
