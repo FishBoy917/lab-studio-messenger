@@ -555,7 +555,7 @@ try:
           "\n    _meta_tick(db, now)          # 오늘의 한 장 카드뉴스 캐러셀" in sns_src)
     check("mw_sns_post: 승인(approved) 글 게시는 스위치와 무관(수동 게이트 없음)",
           "(B) 대표 승인(approved) 게시 단계 — 수동 승인·자동 승인 모두 스위치와 무관하게 게시\n"
-          "        rows = db.q(approved_sql(run_date))" in sns_src)
+          "        rows = db.q(approved_sql(run_date, exclude_product=product_paused))" in sns_src)
     check("mw_sns_post: 자동 모드(ON)에서만 _auto_approve_pending_sns · OFF 면 _revert_auto_approved_sns",
           'if sns_state == "on":' in sns_src and "_auto_approve_pending_sns(db, run_date, now)" in sns_src
           and 'elif sns_state == "off":' in sns_src and "_revert_auto_approved_sns(db, now)" in sns_src)
@@ -564,7 +564,7 @@ try:
           and "validate_draft(row)" in sns_src and 'lc.get("ok") is False' in sns_src)
     check("mw_sns_post: pending_sql — status='pending' · platform='threads' · 오늘 창",
           "where status='pending' and platform='threads' and kind in ('daily','ad')" in sns_src
-          and "def pending_sql(run_date: str) -> str:" in sns_src)
+          and "def pending_sql(run_date: str, exclude_product: bool = False) -> str:" in sns_src)
     check("mw_sns_post: 자동 승인 claim 은 pending 조건부 · auto_approved·auto_approved_at·auto_approved_by 기록",
           "set status='approved'" in sns_src and "where id={lit(row['id'])} and status='pending' returning id::text as id" in sns_src
           and "'auto_approved': True" in sns_src and "'auto_approved_at'" in sns_src and "'auto_approved_by'" in sns_src)
@@ -575,7 +575,7 @@ try:
           "auto_reverted_at" in sns_src and "where status='approved' and coalesce(evidence->>'auto_approved','') = 'true'" in sns_src
           and "coalesce(evidence->'post'->>'at','') = ''" in sns_src)
     check("mw_sns_post: APPROVAL_GATE=0 즉시 게시 경로에는 스위치 게이트 없음(승인 단계 없음)",
-          "    if not _gap_ok(db, now):\n        return 0\n    rows = db.q(candidate_sql(run_date))" in sns_src)
+          "    if not _gap_ok(db, now):\n        return 0\n    rows = db.q(candidate_sql(run_date, exclude_product=product_paused))" in sns_src)
     rh = rd("worker/mw_routine_handlers.py")
     check("뉴스 키 보존 — handle_news 가 news.max_per_run · news.channels 를 그대로 읽는다",
           'get_setting(db, "news.max_per_run"' in rh and 'get_setting(db, "news.channels"' in rh)
