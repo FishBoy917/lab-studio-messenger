@@ -45,6 +45,7 @@ def _validate_ok(w):
     try:
         import mw_sns_post as P
         ok, _reason = P.validate_draft({"kind": w.get("kind"), "body": w.get("body") or "",
+                                        "first_comment": w.get("first_comment") or "",
                                         "link_url": w.get("link_url") or ""})
         return bool(ok)
     except Exception:  # noqa: BLE001
@@ -140,7 +141,8 @@ try:
                                       or [{"url": urls[0], "status": 200, "ok": True, "note": "ok"}])
         S.write_log = lambda db_, **kw: (written.append(kw) or "log-1234")
         S.generate_ad_draft = lambda db_, product, ch=None: {
-            "body": "상품 소개 본문입니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n👉 https://example.com/hub",
+            "body": "※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n상품 소개 본문입니다.",
+            "first_comment": "👉 https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고",
             "model": "groq:test", "topic": product.get("title"), "link": "https://example.com/hub"}
 
         # (a) 계정 없는 채널 — 초안을 만들지 않고 task 에 표시만 남긴다(다음 tick 에 다시 조회되지 않게)
@@ -185,9 +187,13 @@ try:
         db_cm = FakeQ(rows=[task_cm])
         n = S.process_promo_followups(db_cm)
         w = written[0] if written else {}
-        check("followup 쇼핑 comma 기존대로 ad 초안 + 링크",
+        check("followup 쇼핑 comma: 본문 링크 0 + 첫 줄 대가성 고지 + first_comment 에 링크·대가성 고지(2026-12-29 TF)",
               n == 1 and w.get("kind") == "ad" and bool(w.get("link_url")) and w.get("link_ok") is True
-              and "👉" in str(w.get("body") or ""))
+              and "👉" not in str(w.get("body") or "") and "http" not in str(w.get("body") or "")
+              and str(w.get("body") or "").startswith("※ 쿠팡 파트너스")
+              and "👉 https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma" in str(w.get("first_comment") or "")
+              and "수수료를 받습니다" in str(w.get("first_comment") or "")
+              and _validate_ok(w))
 
         # (d) 2026-12-25 SHP — 직구(commafinds) 후속: 알리 상품에 '쿠팡 파트너스' 문구 금지
         written.clear()
@@ -207,6 +213,13 @@ try:
               "알리익스프레스 어필리에이트" in body and "쿠팡 파트너스" not in body and "수수료를 받습니다" in body,
               body[-90:])
         check("followup commafinds(알리) 템플릿 validate_draft 통과", _validate_ok(w))
+        check("followup commafinds(알리) 템플릿: 본문 링크 0 · 첫 줄 대가성 고지 · first_comment 에 알리 어필리에이트 고지 + 허브 링크 + #광고",
+              "http" not in body and "👉" not in body
+              and body.startswith("※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.\n\n")
+              and "알리익스프레스 어필리에이트" in str(w.get("first_comment") or "")
+              and "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=commafinds" in str(w.get("first_comment") or "")
+              and "#광고" in str(w.get("first_comment") or ""),
+              str(w.get("first_comment") or "")[-120:])
     finally:
         S.check_links, S.write_log, S.generate_ad_draft = orig_cl, orig_wl, orig_gad
 
@@ -218,6 +231,36 @@ try:
           "알리익스프레스 어필리에이트" in S.ad_disclosure("aliexpress") and "쿠팡 파트너스" not in S.ad_disclosure("aliexpress")
           and "쿠팡 파트너스" in S.ad_disclosure("coupang")
           and all("수수료를 받습니다" in S.ad_disclosure(x) for x in ("aliexpress", "coupang", "other")))
+    # 2026-12-29 TF — 오늘의집·텐핑 확정 문구 추가(hub-partners.json disclosures 원문 그대로 · 링크 도메인으로도 인식)
+    check("ad_disclosure: 오늘의집(ohou·ozip.me)·텐핑(tenping·poery.me) 확정 문구 — 일반 폴백 아님",
+          S.ad_disclosure("ohou") == "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다."
+          and S.ad_disclosure("https://ozip.me/FcJvfq9?af") == S.ad_disclosure("ohou")
+          and S.ad_disclosure("tenping") == "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다."
+          and S.ad_disclosure("https://poery.me/t8hh7izdpg") == S.ad_disclosure("tenping")
+          and "오늘의집" not in S.ad_disclosure("other") and "텐핑" not in S.ad_disclosure("other"))
+    check("is_disclosure_line: 고지 줄만 True(판매처 문구·오늘의집·텐핑) · 일반 문장 False",
+          S.is_disclosure_line(S.ad_disclosure("coupang")) and S.is_disclosure_line(S.ad_disclosure("aliexpress"))
+          and S.is_disclosure_line(S.ad_disclosure("ohou")) and S.is_disclosure_line(S.ad_disclosure("tenping"))
+          and not S.is_disclosure_line("3년 동안 알리에서 11번 반복해서 산 맥심 모카골드입니다.")
+          and not S.is_disclosure_line("수수료 관련 문의는 고객센터로"))
+    # 2026-12-29 TF — notes/affiliate-platform-policy-gate-20261229.md 마스터 표: 8개 제휴사 대가성 문구
+    check("ad_disclosure 8개 제휴사 일치 — 쿠팡·알리·오늘의집·텐핑·테무·네이버·애드픽 + 그 외(모두 '수수료' 포함)",
+          "테무 제휴" in S.ad_disclosure("temu") and "네이버 쇼핑 커넥트" in S.ad_disclosure("naver")
+          and "애드픽 쇼핑메이트" in S.ad_disclosure("adpick")
+          and S.ad_disclosure("https://www.temu.com/kr/x") == S.ad_disclosure("temu")
+          and S.ad_disclosure("naver_brand") == S.ad_disclosure("naver")
+          and S.ad_disclosure("https://adpick.co.kr/x") == S.ad_disclosure("adpick")
+          and S.ad_disclosure("ohou") == S.ad_disclosure("https://ozip.me/FcJvfq9?af")
+          and all("수수료" in S.ad_disclosure(k) for k in ("coupang", "aliexpress", "ohou", "tenping", "temu", "naver", "adpick", "other"))
+          and all(S.is_disclosure_line(S.ad_disclosure(k)) for k in ("coupang", "aliexpress", "ohou", "tenping", "temu", "naver", "adpick")),
+          S.ad_disclosure("temu") + " | " + S.ad_disclosure("naver") + " | " + S.ad_disclosure("adpick"))
+    fc_txt = S.first_comment_text("https://example.com/hub?ch=comma", "coupang")
+    check("first_comment_text: 추적 링크 + 판매처 대가성 고지 + #광고 (본문 링크 0 규칙)",
+          fc_txt.split("\n")[0] == "👉 https://example.com/hub?ch=comma"
+          and "쿠팡 파트너스" in fc_txt and "수수료를 받습니다" in fc_txt
+          and fc_txt.split("\n")[-1] == "#광고"
+          and S.first_comment_text("", "coupang") == "" and "쿠팡 파트너스" not in S.first_comment_text("https://x", "aliexpress")
+          and "알리익스프레스 어필리에이트" in S.first_comment_text("https://x", "aliexpress"), fc_txt)
     prompts = []
     orig_gen = S._generate
     try:
@@ -235,6 +278,23 @@ try:
           and "알리익스프레스 어필리에이트" in (d_ali or {}).get("body", "") and "쿠팡 파트너스" not in (d_ali or {}).get("body", "")
           and "쿠팡 파트너스" in pr_cp and "쿠팡 파트너스" in (d_cp or {}).get("body", ""),
           (pr_ali[:80] if pr_ali else "") + " || " + ((d_ali or {}).get("body", "")[-80:]))
+    check("generate_ad_draft: 대가성 고지가 본문 첫 줄(더보기 전) · 링크 0 · first_comment 분리 (2026-12-29 TF)",
+          (d_ali or {}).get("body", "").startswith("※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다.\n\n")
+          and (d_cp or {}).get("body", "").startswith("※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n")
+          and "http" not in (d_ali or {}).get("body", "") and "http" not in (d_cp or {}).get("body", "")
+          and "👉 https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=commafinds" in (d_ali or {}).get("first_comment", "")
+          and "대가성 문구(본문 첫 줄 · 글자 그대로)" in pr_ali and "링크 주소(URL)는 본문에 쓰지 않는다" in pr_ali,
+          ((d_ali or {}).get("body", "")[:70]) + " || " + ((d_ali or {}).get("first_comment", ""))[:60])
+    # 모델이 고지를 맨 끝에 썼어도 첫 줄로 옮긴다(중복 고지 줄 제거)
+    prompts.clear()
+    try:
+        S._generate = lambda persona, prompt: (prompts.append(prompt) or "상품 설명입니다. 정말 좋아요. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.", "groq:test")
+        d_tail = S.generate_ad_draft(FakeQ(), {"title": "브리타 필터", "channel": "comma", "affiliate_platform": "coupang"}, "comma")
+    finally:
+        S._generate = orig_gen
+    check("generate_ad_draft: 모델이 고지를 끝에 써도 첫 줄로 이동·고지 줄 1개만",
+          (d_tail or {}).get("body", "").startswith("※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n상품 설명입니다.")
+          and (d_tail or {}).get("body", "").count("수수료") == 1, ((d_tail or {}).get("body", ""))[:120])
 
     # ------------------------------------------------ 6) write_log — 링크 없음(None) 이 실제 INSERT SQL 에서 null 로 나간다
     wsqls = []
@@ -249,7 +309,8 @@ try:
                          link_url="", link_status=None, link_ok=None, status="draft",
                          evidence={"link_check": {"note": "no_link_daily"}})
     check("write_log 링크 없음 → link_status·link_ok null 리터럴(sns_logs 두 컬럼 nullable)",
-          row_id == "log-9" and len(wsqls) == 1 and ", '', null, null, 'draft', ''" in wsqls[0]
+          row_id == "log-9" and len(wsqls) == 1 and ", '', '', null, null, 'draft', ''" in wsqls[0]
+          and "first_comment" in wsqls[0]
           and "'gakkeum'" in wsqls[0] and "'followup'" in wsqls[0],
           (wsqls[0][:260] if wsqls else "no sql"))
     wsqls.clear()
@@ -259,6 +320,15 @@ try:
     check("write_log 링크 있음 → link_status·link_ok 그대로(200·true)",
           len(wsqls) == 1 and "'https://example.com/hub', 200, true, 'draft'" in wsqls[0],
           (wsqls[0][:260] if wsqls else "no sql"))
+    wsqls.clear()
+    S.write_log(WriteDB(), source="routine", slot_key="promo-1000", channel="comma", platform="threads",
+                kind="ad", topic="상품", body="본문",
+                first_comment="👉 https://example.com/hub\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고",
+                link_url="https://example.com/hub", link_status=200, link_ok=True, status="draft", evidence={})
+    check("write_log first_comment 컬럼 저장 — 본문(링크 0)과 분리 INSERT",
+          len(wsqls) == 1 and "first_comment" in wsqls[0] and "👉 https://example.com/hub" in wsqls[0]
+          and wsqls[0].index("👉 https://example.com/hub") < wsqls[0].index("'https://example.com/hub', 200"),
+          (wsqls[0][:300] if wsqls else "no sql"))
 
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
