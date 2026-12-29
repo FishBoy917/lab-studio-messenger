@@ -628,7 +628,7 @@ try:
                                  ".mp4-sw:disabled {", '[data-theme="dark"] .mp4-sw.on',
                                  ".mp4-sw .mp4-sw-track {", ".mp4-sw.on .mp4-sw-track i {", "width: 42px; height: 24px;")))
     check("캐시 버프: main 86 · tabs 22 · mp4-review 19",
-          "./js/main.js?v=86" in idx and "from './mp4-review.js?v=19'" in tabs
+          "./js/main.js?v=87" in idx and "from './mp4-review.js?v=19'" in tabs
           and "import { setTab } from './tabs.js?v=22';" in rd("js/auth.js")
           and "from'./tabs.js?v=22'" in rd("js/notify.js"))
 
