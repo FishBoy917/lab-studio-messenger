@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 td = Path(tempfile.mkdtemp())
 os.environ["LAB_META_STATE_DIR"] = str(td / "state")
 os.environ["LAB_VIDEO_ROOT"] = str(td / "videos")
+os.environ["META_FIRST_COMMENT_RETRY_SEC"] = "0"   # 2026-12-29 TF — 첫 댓글 재시도 대기 0(자체점검)
 for _k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "SNS_REELS_ENABLED", "SNS_REELS_SINCE", "META_GRAPH_VERSION"):
     os.environ.pop(_k, None)
 os.environ["THREADS_TOKEN_COMMA_SEAT"] = "tok-comma"
@@ -259,6 +260,109 @@ try:
     r = M.publish_threads_text("comma", "   ")
     ck(r.get("ok") is False and r.get("error") == "empty_text", "threads 빈 본문 실패")
 
+    # ---------------------------------------------------------------- 2b) Threads 자기 첫 댓글 (2026-12-29 TF)
+    # 본문 게시 성공 직후 reply_to_id=본문 media_id 로 첫 댓글(링크+대가성 고지) 게시
+    FC_TEXT = "👉 https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고"
+    fcs = {"body": 0, "reply": 0}
+
+    def h_fc(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("reply_to_id") == "m1":
+                fcs["reply"] += 1
+                return {"ok": True, "status": 200, "json": {"id": "rc1"}, "error": ""}
+            fcs["body"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "c1"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            if data.get("creation_id") == "rc1":
+                return {"ok": True, "status": 200, "json": {"id": "mrc1"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
+        if method == "GET" and url.endswith("/mrc1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC/1"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh_fc = FakeHTTP(h_fc)
+    M._http = fh_fc
+    r = M.publish_threads_text("comma", "본문만 있는 글입니다", FC_TEXT)
+    ck(r.get("ok") is True and r.get("media_id") == "m1"
+       and (r.get("first_comment") or {}).get("ok") is True
+       and r["first_comment"].get("media_id") == "mrc1"
+       and r["first_comment"].get("attempts") == 1
+       and r["first_comment"].get("text") == FC_TEXT, "threads 자기 첫 댓글 게시 성공")
+    rep_calls = [c for c in fh_fc.calls if c["method"] == "POST" and c["url"].endswith("/29792375437071670/threads")
+                 and c["data"].get("reply_to_id") == "m1"]
+    ck(len(rep_calls) == 1 and rep_calls[0]["data"].get("media_type") == "TEXT" and rep_calls[0]["data"].get("text") == FC_TEXT,
+       "threads 첫 댓글 컨테이너 파라미터(reply_to_id=본문 media_id · TEXT)")
+    ck(fcs["body"] == 1 and fcs["reply"] == 1, "threads 첫 댓글 — 본문 1회 · 댓글 1회")
+
+    # 첫 댓글 첫 시도 실패 → 1회 재시도 성공(시도 2회) · 본문 게시는 1회뿐
+    fcr = {"attempt": 0, "body": 0}
+
+    def h_fc_retry(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("reply_to_id") == "m1":
+                fcr["attempt"] += 1
+                if fcr["attempt"] == 1:
+                    return {"ok": False, "status": 500, "json": {}, "error": "temporary"}
+                return {"ok": True, "status": 200, "json": {"id": "rc1"}, "error": ""}
+            fcr["body"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "c1"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            if data.get("creation_id") == "rc1":
+                return {"ok": True, "status": 200, "json": {"id": "mrc1"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
+        if method == "GET" and url.endswith("/mrc1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC/1"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_fc_retry)
+    r = M.publish_threads_text("comma", "본문", FC_TEXT)
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is True
+       and r["first_comment"].get("attempts") == 2 and fcr["attempt"] == 2 and fcr["body"] == 1,
+       "threads 첫 댓글 실패 1회 → 재시도 1회 성공 · 본문 재게시 없음")
+
+    # 두 번 모두 실패 → 본문 게시는 성공 유지 · first_comment.ok False · attempts 2 · 본문 재게시 금지
+    fcf = {"reply": 0, "body": 0}
+
+    def h_fc_fail(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("reply_to_id") == "m1":
+                fcf["reply"] += 1
+                return {"ok": False, "status": 500, "json": {}, "error": "reply down"}
+            fcf["body"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "c1"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            return {"ok": True, "status": 200, "json": {"id": "m1"}, "error": ""}
+        if method == "GET" and url.endswith("/m1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/ABC"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_fc_fail)
+    r = M.publish_threads_text("comma", "본문", FC_TEXT)
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is False
+       and r["first_comment"].get("attempts") == 2 and "reply_container" in str(r["first_comment"].get("error"))
+       and fcf["body"] == 1 and fcf["reply"] == 2,
+       "threads 첫 댓글 2회 실패 → 본문만 게시(재게시 0) · 실패 기록")
+
+    # 본문에 외부 링크 → 게시 차단(body_has_link) · API 호출 0
+    fh_link = FakeHTTP(h_text)
+    M._http = fh_link
+    r = M.publish_threads_text("comma", "소개 https://example.com/hub")
+    ck(r.get("ok") is False and r.get("blocked") == "body_has_link" and len(fh_link.calls) == 0,
+       "threads 본문 링크 있으면 blocked(body_has_link) · API 호출 0")
+
+    # 첫 댓글 500자 초과 → 댓글 게시 안 함 · 본문 게시는 유지
+    fh_too = FakeHTTP(h_fc)
+    M._http = fh_too
+    r = M.publish_threads_text("comma", "본문", "가" * 501)
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is False
+       and "text_too_long" in str(r["first_comment"].get("error"))
+       and not any(c["data"].get("reply_to_id") == "m1" for c in fh_too.calls),
+       "threads 첫 댓글 500자 초과 → 댓글 게시 안 함 · 본문 유지")
+
     # ---------------------------------------------------------------- 3) Threads 캐러셀 (준비 상태 폴링 · fail-closed)
     calls = {"n": 0, "st": 0}
 
@@ -373,6 +477,48 @@ try:
     r = M.publish_threads_carousel("comma", "x", IMGS)
     ck(r.get("ok") is False and str(r.get("error", "")).startswith("item:") and "IMAGE_DOWNLOAD_FAILED" in str(r.get("error"))
        and ce["parent"] == 0 and len(r.get("items") or []) == 7, "threads 자식 ERROR → 부모 만들지 않고 즉시 실패")
+
+    # 캐러셀도 본문 게시 뒤 자기 첫 댓글 — reply_to_id = 캐러셀 media_id
+    ccs = {"n": 0, "reply": 0}
+
+    def h_car_fc(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("media_type") == "IMAGE":
+                ccs["n"] += 1
+                return {"ok": True, "status": 200, "json": {"id": f"ci{ccs['n']}"}, "error": ""}
+            if data.get("media_type") == "CAROUSEL":
+                return {"ok": True, "status": 200, "json": {"id": "cp1"}, "error": ""}
+            if data.get("reply_to_id") == "cm1":
+                ccs["reply"] += 1
+                return {"ok": True, "status": 200, "json": {"id": "crc1"}, "error": ""}
+        if method == "GET" and re.match(r".*/ci[0-9]+$", url):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "GET" and url.endswith("/cp1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/threads_publish"):
+            if data.get("creation_id") == "crc1":
+                return {"ok": True, "status": 200, "json": {"id": "cmrc1"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "cm1"}, "error": ""}
+        if method == "GET" and url.endswith("/cm1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/CAR"}, "error": ""}
+        if method == "GET" and url.endswith("/cmrc1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/CAR/1"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh_cf = FakeHTTP(h_car_fc)
+    M._http = fh_cf
+    r = M.publish_threads_carousel("gakkeum", "캡션", IMGS, "👉 https://example.com/hub\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고")
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is True
+       and r["first_comment"].get("media_id") == "cmrc1" and ccs["reply"] == 1
+       and any(c["data"].get("reply_to_id") == "cm1" for c in fh_cf.calls),
+       "threads 캐러셀 게시 뒤 자기 첫 댓글(reply_to_id=캐러셀 media_id)")
+
+    # 캐러셀 본문(캡션) 링크 → 차단 · 항목 업로드 0
+    fh_cl = FakeHTTP(h_car_fc)
+    M._http = fh_cl
+    r = M.publish_threads_carousel("gakkeum", "캡션 https://x.example", IMGS)
+    ck(r.get("ok") is False and r.get("blocked") == "body_has_link" and len(fh_cl.calls) == 0,
+       "threads 캐러셀 캡션 링크 있으면 blocked(body_has_link) · API 호출 0")
 
     # ---------------------------------------------------------------- 4) Instagram 캐러셀 (Unified Login · graph.facebook.com)
     igc = {"n": 0, "poll": 0}
@@ -911,11 +1057,14 @@ try:
     ck(M.reels_enabled() is False, "릴스 — SNS_REELS_ENABLED=0 꺼짐")
     os.environ["SNS_REELS_ENABLED"] = "1"
 
-    # 캡션 — 제목 + 프로필 허브 안내 + 해시태그 ≤3 + 대가성 문구(채널-몰 짝 그대로)
+    # 캡션 — 대가성 문구(맨 첫 줄 · 더보기 전) + 제목 + 프로필 허브 안내 + 해시태그 ≤3 (2026-12-29 TF: 첫 줄 이동)
     cap_c = M.reels_caption({"channel": "comma", "title": "브리타 필터 3개 21,200원"})
-    ck(cap_c.startswith("브리타 필터 3개 21,200원") and "프로필 허브" in cap_c
-       and "쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다" in cap_c
-       and "알리익스프레스" not in cap_c, "릴스 캡션 comma — 제목·프로필 허브·쿠팡 대가성")
+    ck(cap_c.startswith("※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.") and "프로필 허브" in cap_c
+       and "브리타 필터 3개 21,200원" in cap_c
+       and "알리익스프레스" not in cap_c, "릴스 캡션 comma — 첫 줄 대가성 고지·제목·프로필 허브")
+    ck(cap_c.index("수수료를 받습니다") < cap_c.index("브리타 필터") < cap_c.index("프로필 허브") < cap_c.index("#쉼표의자리")
+       and cap_c.split("\n\n")[0].startswith("※"), "릴스 캡션 순서 — 대가성 고지 → 제목 → 프로필 허브 → 해시태그")
+    ck(cap_c[-1] != "다" and not cap_c.rstrip().endswith("수수료를 받습니다."), "릴스 캡션 — 대가성 고지가 맨 끝이 아니다(12-26 회귀 복구)")
     ck(cap_c.count("#") == 3 and "#쉼표의자리" in cap_c, "릴스 캡션 해시태그 3개 상한")
     ck("life.market" not in cap_c and "인포크" not in cap_c and "inpock" not in cap_c, "릴스 캡션 인포크·life.market 금지")
     cap_f = M.reels_caption({"channel": "commafinds", "title": "22,925원 UGREEN 블루투스 5.4 무선 마우스 Mouse"})
@@ -1362,8 +1511,13 @@ try:
        and "os.replace(tmp, path)" in src, "릴스 컨테이너 선점(실패 시 게시 중단)·원자적 쓰기 배선")
     ck("def reels_caption" in src and "REELS_HUB_NOTE" in src and "REELS_BANNED_MARKERS" in src
        and "ad_disclosure(channel_affiliate_platform(ch))" in src, "릴스 캡션(프로필 허브·대가성·금지 문구) 배선")
+    ck("parts = [disclosure, title, REELS_HUB_NOTE]" in src and "parts.append(disclosure)" not in src,
+       "릴스 캡션 대가성 고지 첫 줄(parts=[disclosure, title, hub note, tags]) 배선")
     ck("def tick_instagram_reels" in src and "sns_reels_status" in src and "sns_reels_claim_at" in src
        and "sns_reels_next_at" in src and "_recover_reels_stale_claims" in src, "릴스 tick·점유·백오프 배선")
+    ck("reply_to_id" in src and "def _threads_first_comment_call" in src and "def _attach_threads_first_comment" in src
+       and "THREADS_FIRST_COMMENT_ATTEMPTS = 2" in src and "body_has_link" in src,
+       "Threads 자기 첫 댓글(reply_to_id)·재시도 1회·본문 링크 0 차단 배선")
     ck("lit(\"reels\")" in src and "lit(\"instagram\")" in src and "mp4_review_id" in src,
        "sns_logs platform='instagram' · kind='reels' 기록 배선")
     ck("from mw_sns_post import _gap_ok" in src, "릴스 — 기존 5분 간격(_gap_ok) 재사용 배선")
@@ -1374,13 +1528,25 @@ try:
     import mw_sns_post as P
     psrc = inspect.getsource(P)
     ck("from mw_meta_api import publish_mode, publish_threads_text" in psrc, "mw_sns_post API 분기 import")
-    ck('if publish_mode() == "api":' in psrc and "publish_threads_text(row.get" in psrc, "mw_sns_post api 경로")
+    ck('mode = publish_mode()' in psrc and 'if mode == "api":' in psrc and "publish_threads_text(row.get" in psrc
+       and "publish_threads_text(row.get(\"channel\") or \"comma\", row.get(\"body\") or \"\", fc_note)" in psrc,
+       "mw_sns_post api 경로")
     ck("_meta_tick(db, now)" in psrc and "from mw_meta_api import tick as meta_tick" in psrc, "post_pending_sns tick 배선")
     ck(psrc.find("_meta_tick(db, now)") < psrc.find("if APPROVAL_GATE:"), "tick이 게이트보다 먼저")
     ck("channel={lit(row.get('channel') or '')}" in psrc, "blocked 알림 24시간 중복 방지 채널 구분")
     sh = (HERE / "mw_selfheal.py").read_text(encoding="utf-8")
     ck("from mw_meta_api import tick_token_refresh" in sh and "tick_token_refresh(db, now)" in sh,
        "mw_selfheal 토큰 연장 배선")
+
+    # ---------------------------------------------------------------- 10) 제휴 정책 게이트 정적 단언 (2026-12-29 · notes/affiliate-platform-policy-gate-20261229.md)
+    ck("정책 게이트 Threads: 본문 외부 링크 0(텍스트·캐러셀 body_has_link) + 첫 댓글 reply_to_id 링크 + 고지(본문 첫 줄·첫 댓글)",
+       "def _threads_has_link" in src and "_threads_body_link_blocked()" in src and "body_has_link" in src
+       and '"reply_to_id": media_id' in src and "def _attach_threads_first_comment" in src
+       and "def _threads_first_comment_call" in src)
+    ck("정책 게이트 Instagram: 캡션 첫 줄 대가성 고지(해시태그 위) + 본문 외부 링크 0",
+       cap_c.split("\n\n")[0].startswith("※ 쿠팡 파트너스") and "http" not in cap_c and "www." not in cap_c
+       and cap_c.index("수수료를 받습니다") < cap_c.index("#쉼표의자리")
+       and "parts = [disclosure, title, REELS_HUB_NOTE]" in src and "parts.append(disclosure)" not in src)
 finally:
     M._http = orig_http
     M.upload_cardnews_images = orig_upload
