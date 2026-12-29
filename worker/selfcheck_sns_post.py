@@ -65,7 +65,7 @@ def draft_row(**kw):
     row = {
         "id": "11111111-1111-1111-1111-111111111111",
         "slot_key": "", "channel": "comma", "platform": "threads", "kind": "daily",
-        "topic": "창문 결로", "body": DAILY_BODY, "link_url": "", "source": "routine",
+        "topic": "창문 결로", "body": DAILY_BODY, "first_comment": "", "link_url": "", "source": "routine",
         "evidence": {"run_date": "2026-12-20", "post_tries": 0},
     }
     row.update(kw)
@@ -97,16 +97,38 @@ try:
     check("validate_draft daily 1st person",
           S.validate_draft(daily_row) == (False, "first_person"))
 
-    ad_row = {"kind": "ad", "body": "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다. 링크: https://example.com", "link_url": "https://example.com"}
-    check("validate_draft ad ok", S.validate_draft(ad_row) == (True, ""))
+    # 2026-12-29 TF — ad: 대가성 고지 첫 줄(더보기 전) + 본문 링크 0 / 첫 번째 자기 댓글(first_comment)에 링크 + 대가성 고지
+    AD_LINK = "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma"
+    AD_FC = "👉 " + AD_LINK + "\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고"
+    DISC = "※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다."
+    ad_row = {"kind": "ad", "body": DISC + "\n\n상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다.",
+              "first_comment": AD_FC, "link_url": AD_LINK}
+    check("validate_draft ad ok (고지 첫 줄 + 본문 링크 0 + first_comment 링크·대가성)", S.validate_draft(ad_row) == (True, ""),
+          str(S.validate_draft(ad_row)))
 
-    ad_row["body"] = "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. 자세한 내용은 아래 링크에서 확인하세요."
+    ad_row_link = dict(ad_row, body=ad_row["body"] + " " + AD_LINK)
+    check("validate_draft ad 본문 링크 → body_link",
+          S.validate_draft(ad_row_link) == (False, "body_link"), str(S.validate_draft(ad_row_link)))
+
+    ad_row_tail = dict(ad_row, body="상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. " + DISC)
+    check("validate_draft ad 고지가 맨 끝 → disclosure_not_first",
+          S.validate_draft(ad_row_tail) == (False, "disclosure_not_first"), str(S.validate_draft(ad_row_tail)))
+
+    ad_row["body"] = "상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다. 자세한 내용은 확인하세요."
     check("validate_draft ad no disclosure",
           S.validate_draft(ad_row) == (False, "no_disclosure"))
+    ad_row["body"] = DISC + "\n\n상품 소개입니다. 이 제품은 겨울철 창문 결로 방지에 도움을 줍니다."
+
+    check("validate_draft ad first_comment 없음 → no_first_comment",
+          S.validate_draft(dict(ad_row, first_comment="")) == (False, "no_first_comment"))
+    check("validate_draft ad first_comment 에 link_url 없음 → first_comment_no_link",
+          S.validate_draft(dict(ad_row, first_comment="👉 https://other.example/x\n" + DISC)) == (False, "first_comment_no_link"))
+    check("validate_draft ad first_comment 대가성 문구 없음 → first_comment_no_disclosure",
+          S.validate_draft(dict(ad_row, first_comment="👉 " + AD_LINK)) == (False, "first_comment_no_disclosure"))
 
     # 2026-12-25 SHP — ad 해시태그는 3개까지(4개 이상이면 'hashtags') · daily(2개 이하) 규칙과 분리
-    ad_hash3 = {"kind": "ad", "body": "상품 소개입니다. 겨울철 창문 결로 방지에 도움을 줍니다. ※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다. https://example.com #무선마우스 #직구템 #UGREEN",
-                "link_url": "https://example.com"}
+    ad_hash3 = {"kind": "ad", "body": DISC + "\n\n상품 소개입니다. 겨울철 창문 결로 방지에 도움을 줍니다. #무선마우스 #직구템 #UGREEN",
+                "first_comment": AD_FC, "link_url": AD_LINK}
     ad_hash4 = dict(ad_hash3, body=ad_hash3["body"] + " #마우스")
     check("validate_draft ad: 해시태그 3개 ok · 4개는 hashtags 반려",
           S.validate_draft(ad_hash3) == (True, "") and S.validate_draft(ad_hash4) == (False, "hashtags"),
@@ -203,6 +225,8 @@ try:
               ask[:200])
         check("ai_review_draft 프롬프트: ad 대가성 문구 판매처 일치 점검(알리=알리익스프레스 어필리에이트 · 쿠팡=쿠팡 파트너스)",
               "(g) ad 대가성 문구 판매처 일치:" in ask and "알리익스프레스 어필리에이트" in ask and "쿠팡 파트너스" in ask)
+        check("ai_review_draft 프롬프트: ad 본문 URL 0 · first_comment 에 link_url·대가성 문구 + payload first_comment",
+              "본문에 URL(링크) 0개 · first_comment 에 link_url·대가성 문구 포함" in ask and '"first_comment"' in ask)
 
         S.call_gemini = lambda model, persona, user: (
             "```json\n{\"pass\": false, \"summary\": \"과장\", \"issues\": [\"과장\"]}\n```")
@@ -293,13 +317,14 @@ try:
         check("gate False posted sql", any("status='posted'" in s for s in db_off.sqls))
 
         # 2026-12-25 MA — SNS_PUBLISH_MODE=api: 브라우저 대신 Meta 공식 API(Threads) 로 게시
+        # 2026-12-29 TF — 본문(링크 0) 게시 뒤 첫 번째 자기 댓글(first_comment) 자동 게시
         import mw_meta_api as MA
         orig_mode, orig_api = MA.publish_mode, MA.publish_threads_text
         api_calls = []
         try:
             S.APPROVAL_GATE = True
             MA.publish_mode = lambda: "api"
-            MA.publish_threads_text = lambda channel, body: (api_calls.append((channel, body)) or {
+            MA.publish_threads_text = lambda channel, body, first_comment="": (api_calls.append((channel, body, first_comment)) or {
                 "ok": True, "url": "https://www.threads.com/@comma.seat/post/API1", "media_id": "m1",
                 "container_id": "c1", "method": "meta_api", "verified": "media_id"})
             posted_calls.clear()
@@ -308,7 +333,82 @@ try:
             check("api mode posts via Meta API", n == 1 and len(api_calls) == 1 and len(posted_calls) == 0)
             check("api mode evidence method", any("status='posted'" in s and "meta_api" in s and "m1" in s for s in db_api.sqls))
 
-            MA.publish_threads_text = lambda channel, body: {
+            # 2026-12-29 TF — ad approved 행: first_comment 가 publish_threads_text 로 전달 · evidence.post.first_comment 기록
+            MA.publish_threads_text = lambda channel, body, first_comment="": (api_calls.append((channel, body, first_comment)) or {
+                "ok": True, "url": "https://www.threads.com/@comma.seat/post/API1", "media_id": "m1",
+                "container_id": "c1", "method": "meta_api", "verified": "media_id", "first_comment": {
+                    "ok": True, "media_id": "rc1", "url": "https://www.threads.com/@comma.seat/post/API1/1",
+                    "attempts": 1, "text": AD_FC}})
+            api_calls.clear()
+            db_api_fc = FakeDB(approved=draft_row(status="approved", kind="ad",
+                                                   body="※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n욕실선반 소개입니다.",
+                                                   first_comment=AD_FC, link_url=AD_LINK))
+            n = S.post_pending_sns(db_api_fc, "2026-12-20", datetime.now())
+            check("api mode ad: 본문·first_comment 전달 + evidence.post.first_comment 기록",
+                  n == 1 and bool(api_calls) and api_calls[-1][2] == AD_FC
+                  and any("status='posted'" in s and "first_comment" in s and "rc1" in s for s in db_api_fc.sqls),
+                  str(api_calls)[:200])
+
+            # 첫 댓글 실패(first_comment.ok False) → 본문 게시는 posted 유지 · 루다 알림 1건 · 본문 재게시 0
+            MA.publish_threads_text = lambda channel, body, first_comment="": {
+                "ok": True, "url": "https://www.threads.com/@comma.seat/post/API2", "media_id": "m2",
+                "container_id": "c2", "method": "meta_api", "verified": "media_id",
+                "first_comment": {"ok": False, "attempts": 2, "error": "reply_container: HTTP 500", "text": AD_FC}}
+            replies.clear()
+            db_api_fcf = FakeDB(approved=draft_row(status="approved", kind="ad",
+                                                    body="※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n욕실선반 소개입니다.",
+                                                    first_comment=AD_FC, link_url=AD_LINK))
+            n = S.post_pending_sns(db_api_fcf, "2026-12-20", datetime.now())
+            check("api mode 첫 댓글 실패: 본문 posted 유지 · 알림 1건 · evidence.error 기록",
+                  n == 1 and any("status='posted'" in s for s in db_api_fcf.sqls)
+                  and any("첫 댓글 게시 실패" in t for t in replies)
+                  and any("status='posted'" in s and "reply_container" in s for s in db_api_fcf.sqls),
+                  f"n={n} replies={len(replies)}")
+
+            # 2026-12-29 TF(뮤즈 필수 1) — 게시 직전 최종 가드 3케이스
+            MA.publish_threads_text = lambda channel, body, first_comment="": (api_calls.append((channel, body, first_comment)) or {
+                "ok": True, "url": "https://www.threads.com/@comma.seat/post/API3", "media_id": "m3",
+                "container_id": "c3", "method": "meta_api", "verified": "media_id"})
+            api_calls.clear()
+            db_api_daily_fc = FakeDB(approved=draft_row(status="approved", first_comment=AD_FC))
+            n = S.post_pending_sns(db_api_daily_fc, "2026-12-20", datetime.now())
+            check("TF 가드: daily 행 first_comment 는 전달 0 (광고 행 전용)",
+                  n == 1 and len(api_calls) == 1 and api_calls[-1][2] == "", str(api_calls)[:200])
+
+            api_calls.clear()
+            replies.clear()
+            db_api_nofc = FakeDB(approved=draft_row(status="approved", kind="ad",
+                                                    body="※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n욕실선반 소개입니다.",
+                                                    first_comment="", link_url=AD_LINK))
+            n = S.post_pending_sns(db_api_nofc, "2026-12-20", datetime.now())
+            check("TF 가드: ad 승인 행 first_comment 없음 → 게시 차단(blocked·API 0·알림)",
+                  n == 1 and len(api_calls) == 0
+                  and any("status='blocked'" in s and "first_comment_missing" in s for s in db_api_nofc.sqls)
+                  and any("광고 게시 차단" in t for t in replies), f"n={n} api={len(api_calls)}")
+
+            api_calls.clear()
+            db_api_nolink = FakeDB(approved=draft_row(status="approved", kind="ad",
+                                                      body="※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n욕실선반 소개입니다.",
+                                                      first_comment="👉 https://other.example/x\n※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고",
+                                                      link_url=AD_LINK))
+            n = S.post_pending_sns(db_api_nolink, "2026-12-20", datetime.now())
+            check("TF 가드: ad 승인 행 first_comment 에 link_url 없음 → 게시 차단(first_comment_no_link)",
+                  n == 1 and len(api_calls) == 0
+                  and any("status='blocked'" in s and "first_comment_no_link" in s for s in db_api_nolink.sqls))
+
+            api_calls.clear()
+            posted_calls.clear()
+            MA.publish_mode = lambda: "browser"
+            db_br = FakeDB(approved=draft_row(status="approved", kind="ad",
+                                              body="※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n욕실선반 소개입니다.",
+                                              first_comment=AD_FC, link_url=AD_LINK))
+            n = S.post_pending_sns(db_br, "2026-12-20", datetime.now())
+            check("TF 가드: ad 행 + browser 모드 → 게시 차단(first_comment_requires_api · 게시 0)",
+                  n == 1 and len(api_calls) == 0 and len(posted_calls) == 0
+                  and any("status='blocked'" in s and "first_comment_requires_api" in s for s in db_br.sqls))
+            MA.publish_mode = lambda: "api"
+
+            MA.publish_threads_text = lambda channel, body, first_comment="": {
                 "ok": False, "blocked": "missing_token", "error": "THREADS_TOKEN_COMMA_SEAT",
                 "manual": ["집 서버 .env 에 THREADS_TOKEN_COMMA_SEAT 추가 필요"],
                 "alert": "[홍보] SNS API 게시 막힘 — 토큰 없음(THREADS_TOKEN_COMMA_SEAT). 집 서버 .env 확인이 필요합니다."}
@@ -329,8 +429,9 @@ try:
         S._meta_tick = lambda db_, now_: tick_calls.append(1)
         SW_AUTO = [{"key": "post.switches", "value": {"v": 2, "video": False, "sns": True}}]
         AD_LINK = "https://fishboy917.github.io/lab-studio-messenger/hub.html?ch=comma"
-        AD_BODY = ("못 없이 붙이는 욕실선반, 1개 14,800원이면 끝. " + AD_LINK + " "
-                   "※ 쿠팡 파트너스 활동으로 일정액의 수수료를 받습니다.")
+        AD_BODY = ("※ 쿠팡 파트너스 활동으로 일정액의 수수료를 받습니다.\n\n"
+                   "못 없이 붙이는 욕실선반, 1개 14,800원이면 끝.")
+        AD_FC = "👉 " + AD_LINK + "\n※ 쿠팡 파트너스 활동으로 일정액의 수수료를 받습니다.\n#광고"
 
         def p2_pending(**kw):
             ev = {"run_date": "2026-12-20", "post_tries": 0,
@@ -345,7 +446,7 @@ try:
                   "link_check": {"ok": True, "url": AD_LINK, "status": 200},
                   "pending_at": "2026-12-20T10:00:00+09:00"}
             ev.update(kw.pop("evidence", {}))
-            row = draft_row(status="pending", kind="ad", body=AD_BODY, link_url=AD_LINK, evidence=ev)
+            row = draft_row(status="pending", kind="ad", body=AD_BODY, first_comment=AD_FC, link_url=AD_LINK, evidence=ev)
             row.update(kw)
             return row
 
