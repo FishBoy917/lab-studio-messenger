@@ -1115,7 +1115,8 @@ def test_p4_meeting_cabinet_and_fit():
     # ③ shop_script_fit_check — pass / blocked / unavailable(모델 실패)
     fit_ok = {"result": "pass", "checks": {"script_flow": {"pass": True, "reason": "ok"},
                                            "hook3s": {"pass": True, "reason": "ok"},
-                                           "photo_layout": {"pass": True, "reason": "ok"}}, "reasons": []}
+                                           "photo_layout": {"pass": True, "reason": "ok"},
+                                           "season_fit": {"pass": True, "reason": "ok"}}, "reasons": []}
     fit_blk = {"result": "blocked", "checks": {"script_flow": {"pass": False, "reason": "흐름 어긋남"},
                                                "hook3s": {"pass": True, "reason": ""},
                                                "photo_layout": {"pass": True, "reason": ""}}, "reasons": []}
@@ -1129,7 +1130,7 @@ def test_p4_meeting_cabinet_and_fit():
         f3 = MT.shop_script_fit_check(job, conf, script)
     okC = (f1.get("result") == "pass" and str(f1.get("model") or "").startswith("gemini:")
            and f1.get("stage") == "shop_script"
-           and set((f1.get("checks") or {}).keys()) == {"script_flow", "hook3s", "photo_layout"}
+           and set((f1.get("checks") or {}).keys()) == {"script_flow", "hook3s", "photo_layout", "season_fit"}
            and f2.get("result") == "blocked" and bool(f2.get("reasons")) and "script_flow" in (f2.get("checks") or {})
            and f3.get("result") == "blocked" and f3.get("model") == "unavailable")
     check("P4 shop_script_fit_check pass/blocked/unavailable", okC,
