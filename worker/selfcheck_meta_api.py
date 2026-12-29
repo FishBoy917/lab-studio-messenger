@@ -1711,6 +1711,173 @@ try:
     ck("THREADS_BARE_DOMAIN_RE" in src and "def _threads_has_link" in src
        and "THREADS_BARE_DOMAIN_RE.search(raw)" in src,
        "SG 정적 — Threads 본문 링크 가드(스킴+맨 도메인) 배선")
+
+    # ---------------------------------------------------------------- 13) 2026-12-29 FP — Threads 단일 이미지·영상 · 첫 댓글 복구 · 최근 글
+    M._http = orig_http
+    fpi = {"img": 0, "reply": 0}
+
+    def h_fp_img(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            if data.get("reply_to_id") == "im1":
+                fpi["reply"] += 1
+                return {"ok": True, "status": 200, "json": {"id": "rc_i1"}, "error": ""}
+            if data.get("media_type") == "IMAGE":
+                fpi["img"] += 1
+                return {"ok": True, "status": 200, "json": {"id": "ic_1"}, "error": ""}
+        if method == "GET" and url.endswith("/ic_1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "GET" and url.endswith("/rc_i1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            if data.get("creation_id") == "rc_i1":
+                return {"ok": True, "status": 200, "json": {"id": "rcm_1"}, "error": ""}
+            return {"ok": True, "status": 200, "json": {"id": "im1"}, "error": ""}
+        if method == "GET" and url.endswith("/im1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/IMG"}, "error": ""}
+        if method == "GET" and url.endswith("/rcm_1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/IMG/1"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh_fp = FakeHTTP(h_fp_img)
+    M._http = fh_fp
+    r = M.publish_threads_image("comma", "본문 한 줄", "https://fishboy917.github.io/x/card.png")
+    ck(r.get("ok") is True and r.get("media_id") == "im1" and r.get("media_type") == "image"
+       and r.get("url") == "https://www.threads.com/@comma.seat/post/IMG",
+       "FP threads 단일 이미지 게시 성공(IMAGE 컨테이너 → FINISHED → publish)")
+    c0 = fh_fp.calls[0]
+    ck(c0["data"].get("media_type") == "IMAGE" and c0["data"].get("image_url") == "https://fishboy917.github.io/x/card.png"
+       and c0["data"].get("text") == "본문 한 줄", "FP 단일 이미지 컨테이너 파라미터(image_url·text)")
+    ck(any(c["method"] == "GET" and c["url"].endswith("/ic_1") for c in fh_fp.calls),
+       "FP 단일 이미지 준비(FINISHED) 대기")
+    fh_fp2 = FakeHTTP(h_fp_img)
+    M._http = fh_fp2
+    r = M.publish_threads_image("comma", "본문", "https://x/card.png", FC_TEXT)
+    ck(r.get("ok") is True and (r.get("first_comment") or {}).get("ok") is True
+       and r["first_comment"].get("media_id") == "rcm_1" and fpi["img"] == 2 and fpi["reply"] == 1,
+       "FP 단일 이미지 게시 뒤 자기 첫 댓글(reply_to_id=본문 media_id)")
+    r = M.publish_threads_image("comma", "소개 https://example.com", "https://x/card.png")
+    ck(r.get("ok") is False and r.get("blocked") == "body_has_link", "FP 단일 이미지 본문 링크 → blocked")
+    r = M.publish_threads_image("comma", "가" * 501, "https://x/card.png")
+    ck(r.get("ok") is False and r.get("blocked") == "text_too_long", "FP 단일 이미지 500자 초과 blocked")
+    fh_fp3 = FakeHTTP(h_fp_img)
+    M._http = fh_fp3
+    r = M.publish_threads_image("comma", "본문", "")
+    ck(r.get("ok") is False and r.get("error") == "missing_image_url" and len(fh_fp3.calls) == 0,
+       "FP 단일 이미지 URL 없음 → 실패 · API 호출 0")
+    r = M.publish_threads_image("vector", "본문", "https://x/card.png")
+    ck(r.get("ok") is False and r.get("blocked") == "unknown_channel", "FP 단일 이미지 계정 없는 채널 blocked")
+
+    # 영상 게시 — VIDEO 컨테이너 · 준비 대기
+    def h_fp_vid(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/29792375437071670/threads") and data.get("media_type") == "VIDEO":
+            return {"ok": True, "status": 200, "json": {"id": "vc_1"}, "error": ""}
+        if method == "GET" and url.endswith("/vc_1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads_publish"):
+            return {"ok": True, "status": 200, "json": {"id": "vm_1"}, "error": ""}
+        if method == "GET" and url.endswith("/vm_1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/VID"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh_fpv = FakeHTTP(h_fp_vid)
+    M._http = fh_fpv
+    r = M.publish_threads_video("comma", "영상 본문", "https://fishboy917.github.io/x/v.mp4")
+    ck(r.get("ok") is True and r.get("media_id") == "vm_1" and r.get("media_type") == "video",
+       "FP threads 영상 게시 성공(VIDEO → FINISHED → publish)")
+    ck(fh_fpv.calls[0]["data"].get("media_type") == "VIDEO"
+       and fh_fpv.calls[0]["data"].get("video_url") == "https://fishboy917.github.io/x/v.mp4"
+       and fh_fpv.calls[0]["data"].get("text") == "영상 본문",
+       "FP 영상 컨테이너 파라미터(video_url·text)")
+
+    def h_fp_vid_err(idx, method, url, params, data):
+        if method == "POST" and url.endswith("/threads") and data.get("media_type") == "VIDEO":
+            return {"ok": True, "status": 200, "json": {"id": "vc_2"}, "error": ""}
+        if method == "GET" and url.endswith("/vc_2"):
+            return {"ok": True, "status": 200, "json": {"status": "ERROR", "error_message": "VIDEO_PROCESS_FAILED"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_fp_vid_err)
+    r = M.publish_threads_video("comma", "본문", "https://x/v.mp4")
+    ck(r.get("ok") is False and "status:" in str(r.get("error")), "FP 영상 컨테이너 ERROR → 게시 안 함(fail-closed)")
+    M._http = FakeHTTP(h_fp_vid)
+    r = M.publish_threads_video("comma", "본문", "")
+    ck(r.get("ok") is False and r.get("error") == "missing_video_url", "FP 영상 URL 없음 실패")
+
+    # threads_first_comment — 이미 있으면 채택(중복 0), 없으면 1회 게시(본문 재게시 없음)
+    def h_fp_fc_exist(idx, method, url, params, data):
+        if method == "GET" and url.endswith("/mm1/replies"):
+            return {"ok": True, "status": 200, "json": {"data": [
+                {"id": "ex1", "username": "comma.seat", "text": FC_TEXT.replace("#광고", "광고"),
+                 "permalink": "https://www.threads.com/@comma.seat/post/MM/1"}]}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh_fce = FakeHTTP(h_fp_fc_exist)
+    M._http = fh_fce
+    r = M.threads_first_comment("comma", "mm1", FC_TEXT)
+    ck(r.get("ok") is True and r.get("already") is True and r.get("media_id") == "ex1"
+       and not any(c["method"] == "POST" for c in fh_fce.calls),
+       "FP threads_first_comment — /replies 에 이미 있으면 채택(게시 0)")
+
+    fcx = {"post": 0}
+
+    def h_fp_fc_new(idx, method, url, params, data):
+        if method == "GET" and url.endswith("/mm2/replies"):
+            return {"ok": True, "status": 200, "json": {"data": []}, "error": ""}
+        if method == "POST" and url.endswith("/29792375437071670/threads") and data.get("reply_to_id") == "mm2":
+            fcx["post"] += 1
+            return {"ok": True, "status": 200, "json": {"id": "fcx_c1"}, "error": ""}
+        if method == "GET" and url.endswith("/fcx_c1"):
+            return {"ok": True, "status": 200, "json": {"status": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/threads_publish") and data.get("creation_id") == "fcx_c1":
+            return {"ok": True, "status": 200, "json": {"id": "fcx_m1"}, "error": ""}
+        if method == "GET" and url.endswith("/fcx_m1"):
+            return {"ok": True, "status": 200, "json": {"permalink": "https://www.threads.com/@comma.seat/post/MM2/1"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    fh_fcn = FakeHTTP(h_fp_fc_new)
+    M._http = fh_fcn
+    r = M.threads_first_comment("comma", "mm2", FC_TEXT)
+    ck(r.get("ok") is True and r.get("already") is False and r.get("media_id") == "fcx_m1" and fcx["post"] == 1,
+       "FP threads_first_comment — 없으면 reply_to_id 1회 게시(already=False)")
+
+    # threads_find_own_reply — 읽기만(게시 0)
+    M._http = FakeHTTP(h_fp_fc_exist)
+    r = M.threads_find_own_reply("comma", "mm1", FC_TEXT)
+    ck(r.get("ok") is True and r.get("found") is True and r.get("media_id") == "ex1",
+       "FP threads_find_own_reply — 내 첫 댓글 찾음")
+    M._http = FakeHTTP(h_fp_fc_new)
+    r = M.threads_find_own_reply("comma", "mm2", FC_TEXT)
+    ck(r.get("ok") is True and r.get("found") is False and fcx["post"] == 1,
+       "FP threads_find_own_reply — 없음(found=False) · 게시 0")
+    M._http = FakeHTTP(lambda i, m, u, p, d: {"ok": False, "status": 500, "json": {}, "error": "down"})
+    r = M.threads_find_own_reply("comma", "mm2", FC_TEXT)
+    ck(r.get("ok") is False and r.get("found") is False, "FP threads_find_own_reply — 확인 실패 ok=False")
+
+    # threads_recent_posts — /me/threads
+    def h_fp_recent(idx, method, url, params, data):
+        if method == "GET" and url.endswith("/me/threads"):
+            return {"ok": True, "status": 200, "json": {"data": [
+                {"id": "p1", "text": "글 하나", "permalink": "https://www.threads.com/@comma.seat/post/P1", "timestamp": "2026-12-29T01:00:00+0000"},
+                {"id": "p2", "text": "글 둘", "permalink": "https://www.threads.com/@comma.seat/post/P2", "timestamp": "2026-12-29T02:00:00+0000"}]}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_fp_recent)
+    r = M.threads_recent_posts("comma", limit=5)
+    ck(r.get("ok") is True and len(r.get("posts") or []) == 2
+       and r["posts"][0].get("permalink") == "https://www.threads.com/@comma.seat/post/P1",
+       "FP threads_recent_posts — 최근 글 2건 파싱")
+    M._http = FakeHTTP(lambda i, m, u, p, d: {"ok": False, "status": 429, "json": {}, "error": "rate limited"})
+    r = M.threads_recent_posts("comma")
+    ck(r.get("ok") is False and r.get("posts") == [], "FP threads_recent_posts — 오류 → ok=False posts=[]")
+
+    ck("def publish_threads_image" in src and "def publish_threads_video" in src and "THREADS_VIDEO_WAIT_TIMEOUT" in src,
+       "FP 정적 — 단일 미디어 2함수 · 영상 대기 상수 배선")
+    ck('"media_type": "IMAGE", "image_url": url, "text": body' in src
+       and '"media_type": "VIDEO", "video_url": url, "text": body' in src,
+       "FP 정적 — 컨테이너 파라미터(IMAGE·VIDEO + text)")
+    ck("def threads_first_comment" in src and "def threads_find_own_reply" in src and "def threads_recent_posts" in src
+       and "/me/threads" in src and "already" in src,
+       "FP 정적 — 첫 댓글 복구(중복 확인) · 최근 글 조회(/me/threads) 배선")
 finally:
     M._http = orig_http
     M.upload_cardnews_images = orig_upload
