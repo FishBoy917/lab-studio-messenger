@@ -67,11 +67,11 @@ check("tabs.js progress 모듈 import v=3 (progress.js 내용 변경 버프)", "
 check("tabs.js TABS progress 조건부(숨김 플래그 · mp4 뒤)", '"mp4", ...(TAB_FLAGS.progress ? ["progress"] : []),' in tabs and 'progress: false' in tabs)
 check("tabs.js tab-progress hidden 토글", '$("tab-progress")?.classList.toggle("hidden", state.tab !== "progress");' in tabs)
 check("tabs.js progress 탭에서 renderProgress() 호출", 'if (state.tab === "progress") renderProgress();' in tabs)
-check("tabs.js 기존 탭 순서 보존(office·traffic·week·mp4)", '"office", "traffic", "week", "mp4"' in tabs)
-check("tabs.js importers 5곳 모두 v=22 (최종 캐시 1:1)",
-      "import { setTab } from './tabs.js?v=22';" in auth and "import { setTab } from './tabs.js?v=22';" in gems_js
-      and "import { setTab } from './tabs.js?v=22';" in week_js and "import './tabs.js?v=22';" in main_js
-      and "from'./tabs.js?v=22'" in notify_js)
+check("tabs.js 기존 탭 순서 보존(office·traffic·flyer·week·mp4 — 2026-12-30 전단지 탭 추가)", '"office", "traffic", "flyer", "week", "mp4"' in tabs)
+check("tabs.js importers 5곳 모두 v=23 (최종 캐시 1:1)",
+      "import { setTab } from './tabs.js?v=23';" in auth and "import { setTab } from './tabs.js?v=23';" in gems_js
+      and "import { setTab } from './tabs.js?v=23';" in week_js and "import './tabs.js?v=23';" in main_js
+      and "from'./tabs.js?v=23'" in notify_js)
 check("main.js auth.js?v=4 (auth.js 내용 변경 버프)", "import './auth.js?v=4';" in main_js)
 check("구버전 잔존 0 (tabs v15/v16/v17/v18/v19/v20/v21 · auth v1/v2/v3 · main v72/v73/v74/v75/v76/v77/v78)",
       "tabs.js?v=15" not in (auth + main_js + gems_js + week_js + notify_js + tabs)
@@ -84,11 +84,11 @@ check("구버전 잔존 0 (tabs v15/v16/v17/v18/v19/v20/v21 · auth v1/v2/v3 · 
       and "auth.js?v=1" not in main_js and "auth.js?v=2" not in main_js and "auth.js?v=3" not in main_js
       and "main.js?v=72" not in idx and "main.js?v=73" not in idx and "main.js?v=74" not in idx and "main.js?v=75" not in idx and "main.js?v=76" not in idx and "main.js?v=77" not in idx and "main.js?v=78" not in idx)
 check("기존 selfcheck 5종 버프 단언 갱신(22 · 79)",
-      'tabs.js importers 5곳 모두 v=22' in read("worker/selfcheck_sl_format.py")
+      'tabs.js importers 5곳 모두 v=23' in read("worker/selfcheck_sl_format.py")
       and './js/main.js?v=79' in read("worker/selfcheck_sl_format.py")
       and './js/main.js?v=79' in read("worker/selfcheck_mp4_wait_slot.py")
       and './js/main.js?v=79' in read("worker/selfcheck_week_pair_no.py")
-      and 'tabs.js importers 5곳 모두 v=22' in read("worker/selfcheck_egress_light.py"))
+      and 'tabs.js importers 5곳 모두 v=23' in read("worker/selfcheck_egress_light.py"))
 
 # ---------------------------------------------------------------- 3) progress.js
 check("progress.js RPC 이름", "supabase.rpc('get_pipeline_progress'" in js and "p_limit: LIMIT" in js)
