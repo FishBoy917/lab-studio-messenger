@@ -31,6 +31,7 @@ export function renderTraffic() {
     if (noBase) { noBase.textContent = ""; noBase.classList.add("hidden"); }
     $("tr-eval")?.classList.add("hidden");
     $("tr-note")?.classList.add("hidden");
+    $("tr-flyer-grid")?.classList.add("hidden");
     root.replaceChildren();
     const empty = document.createElement("div");
     empty.className = "iot-empty";
@@ -122,6 +123,10 @@ export function renderTraffic() {
     $("tr-ali-delta")?.replaceChildren();
   }
 
+  // 2026-12-29 FC-4 — ⑤ 전단지 제휴 1칸: 스냅샷 payload.partners.flyer (데이터 없으면 숨김 · 미확인은 미확인)
+  const flyer = partners.flyer || null;
+  renderFlyerStat(flyer);
+
   const captured = payload.captured_at || snap?.captured_at;
   const headEl = $("tr-headmeta");
   if (headEl) headEl.textContent = captured ? `${shortWhen(captured)} 기준${payload.source ? ` · ${String(payload.source || "").replace(/\s*·?\s*Supabase\s*스케줄\s*\(30분\)/g, "").trim()}` : ""}` : "";
@@ -129,11 +134,15 @@ export function renderTraffic() {
   // 상단 평가 박스 — 긴 note는 아래 '집계 기준·비고'로 접어 중복을 없앤다.
   renderTrafficEval(snap, payload, channels, base, baseViews);
   const noteText = String(payload.note || "").replace(/[^.]*30분[^.]*\.?/g, " ").replace(/\s+/g, " ").trim();
+  const flyerNote = hasFlyerData(flyer)
+    ? `전단지 제휴 — 조회는 스레드 게시물 조회수(최신 값) · 허브 클릭은 우리 쪽 기록(참고치) · 제휴사 클릭·수익은 제휴사 화면 확인값 · 모르는 값은 미확인${flyer?.updated_at ? ` · 기준 ${shortWhen(flyer.updated_at)}` : ""}`
+    : "";
+  const mergedNote = [noteText, flyerNote].filter(Boolean).join(" ");
   const noteEl = $("tr-note");
   const noteBody = $("tr-note-body");
   if (noteEl && noteBody) {
-    noteBody.textContent = noteText;
-    noteEl.classList.toggle("hidden", !noteText);
+    noteBody.textContent = mergedNote;
+    noteEl.classList.toggle("hidden", !mergedNote);
     noteEl.open = false;
   }
   $("tab-traffic-badge").textContent = "";
@@ -229,6 +238,49 @@ export function renderTraffic() {
     root.append(card);
   }
 }
+
+// ---------------------------------------------------------------- ⑤ 전단지 제휴 1칸 (2026-12-29 FC-4)
+// 스냅샷 payload.partners.flyer — 게시 수·조회(스레드)·허브 클릭·제휴사 클릭·수익 · 모르는 값은 "미확인"(0 아님)
+const FLYER_PARTNER_LABEL = { coupang_travel: "쿠팡트래블", adpick: "애드픽", ohou: "오늘의집", tenping: "텐핑" };
+
+function flyerValue(v) { return v === null || v === undefined ? "미확인" : Number(v).toLocaleString("ko-KR"); }
+function flyerWon(v) { return v === null || v === undefined ? "미확인" : `${Number(v).toLocaleString("ko-KR")}원`; }
+function hasFlyerData(fl) {
+  return !!fl && (Number(fl.posts || 0) > 0
+    || (fl.views !== null && fl.views !== undefined)
+    || (fl.hub_clicks !== null && fl.hub_clicks !== undefined)
+    || (fl.partner_clicks !== null && fl.partner_clicks !== undefined)
+    || (fl.est_revenue_krw !== null && fl.est_revenue_krw !== undefined));
+}
+
+function renderFlyerStat(fl) {
+  const box = $("tr-flyer");
+  const grid = $("tr-flyer-grid");
+  if (!box) return;
+  if (!hasFlyerData(fl)) { box.classList.add("hidden"); grid?.classList.add("hidden"); return; }
+  $("tr-flyer-main").textContent = `게시 ${Number(fl.posts || 0).toLocaleString("ko-KR")}건`;
+  $("tr-flyer-sub").textContent =
+    `조회 ${flyerValue(fl.views)} · 허브 클릭 ${flyerValue(fl.hub_clicks)} · 제휴사 클릭 ${flyerValue(fl.partner_clicks)} · 수익 ${flyerWon(fl.est_revenue_krw)}`;
+  const partnersEl = $("tr-flyer-partners");
+  if (partnersEl) {
+    partnersEl.replaceChildren();
+    const by = fl.by_partner && typeof fl.by_partner === "object" ? fl.by_partner : {};
+    Object.keys(by).forEach((key, i) => {
+      const p = by[key] || {};
+      const label = FLYER_PARTNER_LABEL[key] || "제휴사";
+      if (i) partnersEl.append(document.createElement("br"));
+      partnersEl.append(document.createTextNode(
+        `${label} ${Number(p.posts || 0).toLocaleString("ko-KR")}건 · 조회 ${flyerValue(p.views)} · 클릭 ${flyerValue(p.clicks)}`));
+    });
+    partnersEl.classList.toggle("hidden", Object.keys(by).length === 0);
+  }
+  const meta = $("tr-flyer-meta");
+  if (meta) meta.textContent = `${fl.updated_at ? `기준 ${shortWhen(fl.updated_at)} · ` : ""}조회는 스레드 게시물 · 클릭은 허브와 제휴사 화면 확인값`;
+  box.title = "전단지 제휴 성과예요 — 조회는 스레드 게시물 조회수, 클릭은 허브 클릭 기록과 제휴사 화면 확인값이에요. 못 받은 값은 미확인으로 보여요.";
+  box.classList.remove("hidden");
+  grid?.classList.remove("hidden");
+}
+
 let trRefreshing = false;
 async function refreshTrafficLive() {
   const btn = $("tr-refresh");
