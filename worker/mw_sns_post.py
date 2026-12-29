@@ -9,6 +9,9 @@
    · 2026-12-26 P2: 스위치 post.switches.sns — OFF(수동·기본)=승인 글만 게시 · ON(자동)=검수 PASS pending 자동 승인·게시
    · 2026-12-29 TF: Threads 본문 링크 0(validate_draft 'body_link' 반려) → 첫 번째 자기 댓글(first_comment)에
      추적 링크 + 대가성 고지. _finish_post 가 publish_threads_text(..., row['first_comment']) 로 게시·기록한다.
+   · 2026-12-30 PPAUSE: 스위치 lab_settings 'sns.product_pause' {"v":1,"paused":true} — 일반 상품 제휴(내수·직구)
+     광고 행(kind='ad' · 전단지·여행 아님)만 후보 SQL(draft·pending·approved)과 _finish_post·--post CLI 에서 뺀다.
+     daily(일상·정보) · 전단지 광고(source='flyer' · content_type flyer/travel)는 그대로 게시된다. 못 읽으면 중지(fail-closed).
 
 연결:
 - mw_routines.tick() → post_pending_sns() 매 tick 호출
@@ -408,34 +411,72 @@ def post_to_threads(text: str, channel: str = "comma") -> dict:
             return {"ok": False, "error": "deadline_exceeded"}
 
 # ---------------------------------------------------------------- 후보 쿼리
-def candidate_sql(run_date: str) -> str:
-    """게시 후보 조회 SQL — selfcheck 검증용."""
+# 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 게시 일시 중지(lab_settings 'sns.product_pause')
+#   중지 중에는 상품 광고(kind='ad' · 전단지·여행 아님) 행만 후보 SQL 에서 뻔다.
+#   daily(일상·정보) · 전단지 광고(source='flyer' · content_type flyer/travel) · 그 밖의 행은 그대로 통과한다.
+#   스위치를 못 읽으면 중지(fail-closed) — 게시하지 않는다.
+def product_sns_paused_guard(db) -> bool:
+    """2026-12-30 PPAUSE — mw_settings.product_sns_paused 래퍼. 못 읽으면 True(중지 · fail-closed)."""
+    try:
+        from mw_settings import product_sns_paused
+        return bool(product_sns_paused(db))
+    except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 상품 광고 게시 보류
+        log("WARN", f"[상품 제휴 중지 스위치] 확인 실패 — 상품 광고 게시 보류: {str(error)[:120]}")
+        return True
+
+
+def product_pause_sql() -> str:
+    """2026-12-30 PPAUSE — 후보 SQL 에 붙는 상품 광고 제외 조건(아니면 "")."""
+    return ("and not (kind = 'ad' and coalesce(source,'') <> 'flyer' "
+            "and coalesce(evidence->>'content_type','') not in ('flyer','travel')) ")
+
+
+def is_product_ad_row(row: dict) -> bool:
+    """2026-12-30 PPAUSE — 일반 상품 제휴 광고 행인가 — kind='ad' 이고 전단지·여행이 아닌 것.
+    전단지(source='flyer' 또는 evidence.content_type 이 flyer/travel) · 일상(daily)은 False."""
+    r = row or {}
+    if str(r.get("kind") or "") != "ad":
+        return False
+    if str(r.get("source") or "") == "flyer":
+        return False
+    ev = r.get("evidence") if isinstance(r.get("evidence"), dict) else {}
+    return str(ev.get("content_type") or "") not in ("flyer", "travel")
+
+
+def candidate_sql(run_date: str, exclude_product: bool = False) -> str:
+    """게시 후보 조회 SQL — selfcheck 검증용.
+    2026-12-30 PPAUSE — exclude_product=True(일반 상품 제휴 SNS 일시 중지)면 상품 광고 행을 후보에서 뻔다."""
     return (f"select id::text, slot_key, channel, platform, kind, topic, body, coalesce(first_comment,'') as first_comment, link_url, source, "
             f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
             f"where status='draft' and platform='threads' and kind in ('daily','ad') "
             f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
             f"or (source='followup' and (created_at at time zone 'Asia/Seoul')::date = {lit(run_date)}::date) ) "
             f"and coalesce((evidence->>'post_tries')::int, 0) < 3 "
+            + (product_pause_sql() if exclude_product else "") +
             f"order by created_at asc limit 1")
 
 
-def approved_sql(run_date: str) -> str:
-    """대표 승인(approved) 게시 대기 후보 조회 SQL."""
+def approved_sql(run_date: str, exclude_product: bool = False) -> str:
+    """대표 승인(approved) 게시 대기 후보 조회 SQL.
+    2026-12-30 PPAUSE — exclude_product=True 면 상품 광고 행을 후보에서 뻔다(일상·전단지는 그대로)."""
     return (f"select id::text, slot_key, channel, platform, kind, topic, body, coalesce(first_comment,'') as first_comment, link_url, source, "
             f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
             f"where status='approved' and platform='threads' and kind in ('daily','ad') "
             f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
             f"or (source='followup' and (created_at at time zone 'Asia/Seoul')::date = {lit(run_date)}::date) ) "
+            + (product_pause_sql() if exclude_product else "") +
             f"order by created_at asc limit 1")
 
 
-def pending_sql(run_date: str) -> str:
-    """2026-12-26 P2 — 자동 게시 후보: 대표 승인 대기(pending) threads 글(오늘 것만 — approved_sql 과 같은 창)."""
+def pending_sql(run_date: str, exclude_product: bool = False) -> str:
+    """2026-12-26 P2 — 자동 게시 후보: 대표 승인 대기(pending) threads 글(오늘 것만 — approved_sql 과 같은 창).
+    2026-12-30 PPAUSE — exclude_product=True 면 상품 광고 행을 후보에서 뻔다."""
     return (f"select id::text, slot_key, channel, platform, kind, topic, body, coalesce(first_comment,'') as first_comment, link_url, source, "
             f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
             f"where status='pending' and platform='threads' and kind in ('daily','ad') "
             f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
             f"or (source='followup' and (created_at at time zone 'Asia/Seoul')::date = {lit(run_date)}::date) ) "
+            + (product_pause_sql() if exclude_product else "") +
             f"order by created_at asc limit 10")
 
 
@@ -524,6 +565,10 @@ def _finish_post(db, row: dict, now: datetime) -> int:
     from mw_meta_api import publish_mode, publish_threads_text
     mode = publish_mode()
     kind = str(row.get("kind") or "")
+    # 2026-12-30 PPAUSE — 최종 가드: 일반 상품 제휴 SNS 일시 중지 중에는 상품 광고 행을 게시하지 않는다(일상·전단지·전단지 광고는 그대로)
+    if is_product_ad_row(row) and product_sns_paused_guard(db):
+        log("INFO", f"[홍보] 일반 상품 제휴 SNS 일시 중지 — 게시 보류: {str(row.get('topic') or '')[:60]}")
+        return 0
     fc_note = str(row.get("first_comment") or "").strip()
     if kind != "ad":
         fc_note = ""                 # 2026-12-29 TF — 첫 댓글(링크 + 대가성 고지)은 광고(ad) 행에만 단다
@@ -657,7 +702,7 @@ def _auto_approve_pending_sns(db, run_date: str, now: datetime) -> int:
     """SNS 자동 게시 스위치 ON(자동) — AI 검수 pass + issues 0 + 정책 검증 PASS 인 pending 1건을 approved 로 올린다.
     조건 미달·최근 14일 같은 주제(중복)·링크 확인 실패는 pending 그대로 두고 evidence.auto_hold 에 사유만 남긴다."""
     try:
-        rows = db.q(pending_sql(run_date))
+        rows = db.q(pending_sql(run_date, exclude_product=product_sns_paused_guard(db)))
     except Exception as error:  # noqa: BLE001 - 조회 실패면 이번 tick 자동 승인 없음(수동 흐름은 그대로)
         log("WARN", f"[SNS 자동 승인] pending 조회 실패: {str(error)[:140]}")
         return 0
@@ -713,10 +758,11 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
     except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 못 읽음 → 수동과 같게(자동 승인 안 함)
         log("WARN", f"[SNS 게시 스위치] 확인 실패 — 자동 승인 없이 진행: {str(error)[:120]}")
         sns_state = "unknown"
+    product_paused = product_sns_paused_guard(db)   # 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 일시 중지(상품 광고만 후보 제외 · daily·전단지 그대로)
     _meta_tick(db, now)          # 오늘의 한 장 카드뉴스 캐러셀 — 승인된 영상의 부속 게시물 · 스위치와 무관
     if APPROVAL_GATE:
         # (A) AI 1차 검수 단계 — draft 후보 1건
-        rows = db.q(candidate_sql(run_date))
+        rows = db.q(candidate_sql(run_date, exclude_product=product_paused))
         row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
         if row:
             valid, reason = validate_draft(row)
@@ -755,7 +801,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
                 log("WARN", f"[SNS 자동 승인 되돌림] 오류: {str(error)[:140]}")
 
         # (B) 대표 승인(approved) 게시 단계 — 수동 승인·자동 승인 모두 스위치와 무관하게 게시
-        rows = db.q(approved_sql(run_date))
+        rows = db.q(approved_sql(run_date, exclude_product=product_paused))
         row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
         if not row:
             return 0
@@ -766,7 +812,7 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
     # APPROVAL_GATE=0 — AI 검수 통과 후 즉시 게시 (기존 즉시 게시 흐름 + AI 검수 · 승인 단계가 없어 스위치 범위 밖)
     if not _gap_ok(db, now):
         return 0
-    rows = db.q(candidate_sql(run_date))
+    rows = db.q(candidate_sql(run_date, exclude_product=product_paused))
     row = rows[0] if isinstance(rows, list) and rows and rows[0] else None
     if not row:
         return 0
@@ -807,6 +853,22 @@ def cli_post_guard(row: dict) -> tuple[bool, str]:
     return True, ""
 
 
+def cli_product_pause_blocked(db, row: dict) -> bool:
+    """2026-12-30 PPAUSE — --post CLI 가드: 일반 상품 제휴 SNS 일시 중지 중 상품 광고(kind='ad' · 전단지·여행 아님)면 True(게시 금지).
+    스위치를 못 읽으면 True(fail-closed) · 전단지 광고(source='flyer' · content_type flyer/travel)는 허용."""
+    if str(row.get("kind") or "") != "ad":
+        return False
+    if not product_sns_paused_guard(db):
+        return False
+    try:
+        rows = db.q("select coalesce(source,'') as source, coalesce(evidence->>'content_type','') as ct "
+                    f"from public.sns_logs where id = {lit(row.get('id') or '')} limit 1")
+        meta = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+    except Exception:  # noqa: BLE001 - 확인 실패 → 게시하지 않는다(fail-closed)
+        return True
+    return not (str(meta.get("source") or "") == "flyer" or str(meta.get("ct") or "") in ("flyer", "travel"))
+
+
 def main(argv=None):
     """CLI: --dry(후보 검사만) 또는 --post <id>(직접 게시)."""
     parser = argparse.ArgumentParser(description="홍보팀 SNS 자동 게시 도구")
@@ -844,6 +906,9 @@ def main(argv=None):
         ok_cli, why_cli = cli_post_guard(row[0])
         if not ok_cli:
             print(json.dumps({"ok": False, "blocked": why_cli, "error": "blocked:" + why_cli}, ensure_ascii=False))
+            return 1
+        if cli_product_pause_blocked(db, row[0]):
+            print(json.dumps({"ok": False, "blocked": "product_paused", "error": "blocked:product_paused"}, ensure_ascii=False))
             return 1
         if str(row[0].get("kind") or "") == "ad":
             # 광고는 본문 링크 0 + 첫 댓글(추적 링크·대가성 고지) — API 경로로만 게시한다(cli_post_guard 가 api 모드 확인)
