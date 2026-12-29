@@ -343,7 +343,9 @@ check("b8 SHOP_MEETING_PROMPT 시즌 적합 ④ season_fit 1줄 + [지금] 날�
       and "now_text=_now_text()" in inspect.getsource(MT.shop_script_fit_check)
       and "[지금] 2026-12-29 06:00 KST" in _fmt)
 _pvsrc = inspect.getsource(MT._parse_shop_verdict)
-check("b8 checks 키 3개 유지", all(k in _pvsrc for k in ("script_flow", "hook3s", "photo_layout")))
+# 2026-12-29 SF-1: season_fit 하드 파싱 게이트 — checks 4키(season_fit 포함)
+check("b8 checks 키 4개 — script_flow·hook3s·photo_layout·season_fit",
+      all(k in _pvsrc for k in ("script_flow", "hook3s", "photo_layout", "season_fit")))
 
 # ====================================================================== 회귀 0 (비쉼표 4채널)
 check("회귀 channel_audit_template(vector) '쉼표' 없음", "쉼표" not in C.channel_audit_template("vector"))
