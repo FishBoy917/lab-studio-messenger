@@ -580,6 +580,15 @@ def handle_dashboard(ctx: dict) -> dict:
         log("WARN", f"알리 제휴 동기화 건너뜀 — 기존 값 유지: {str(error)[:160]}")
         ali_sync = {"ok": False, "reason": type(error).__name__, "kept_previous": True}
 
+    # 2026-12-29 FC-3 — ⑤ 전단지 제휴 성과 동기화(인사이트 D+1/3/7 · 허브 델타 · 스냅샷 partners.flyer · A/B 사본).
+    # 실패해도 예외를 삼키고 기존 값 유지 — 대시보드·스냅샷 수집은 그대로 진행한다.
+    try:
+        from mw_flyer_stats import sync_flyer, brief_line as flyer_brief_line
+        flyer_sync = sync_flyer(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"전단지 제휴 성과 동기화 건너뜀 — 기존 값 유지: {str(error)[:160]}")
+        flyer_sync = {"ok": False, "reason": type(error).__name__}
+
     iot = db.q("select updated_at::text as updated_at from public.iot_snapshots order by updated_at desc limit 1")
     iot_at = _ts_kst((iot[0].get("updated_at") if isinstance(iot, list) and iot else "") or "")
     iot_age = int((now - iot_at).total_seconds() / 60) if iot_at else None
@@ -598,6 +607,9 @@ def handle_dashboard(ctx: dict) -> dict:
         note += f" · 알리 자동 ${float(_ali.get('est_usd') or 0):.2f}({int(_ali.get('orders') or 0)}건)"
     else:
         note += " · 알리 자동 갱신 실패(기존 값 유지)"
+    _flyer_line = flyer_brief_line(flyer_sync.get("snapshot") or {}) if flyer_sync.get("ok") else ""
+    if _flyer_line:
+        note += " · " + _flyer_line
 
     return {
         "status": "done", "note": note, "link": "",
@@ -609,7 +621,14 @@ def handle_dashboard(ctx: dict) -> dict:
                      "ali_sync": {"ok": bool(ali_sync.get("ok")), "reason": ali_sync.get("reason", ""),
                                   "aliexpress": ali_sync.get("aliexpress") or {},
                                   "snapshot_id": ali_sync.get("snapshot_id", ""),
-                                  "pages": ali_sync.get("pages", 0)}},
+                                  "pages": ali_sync.get("pages", 0)},
+                     "flyer_sync": {"ok": bool(flyer_sync.get("ok")), "reason": flyer_sync.get("reason", ""),
+                                    "warnings": flyer_sync.get("warnings") or [],
+                                    "snapshot": flyer_sync.get("snapshot") or {},
+                                    "snapshot_write": flyer_sync.get("snapshot_write") or {},
+                                    "threads": len(flyer_sync.get("threads") or []),
+                                    "hub_events": len(flyer_sync.get("hub_events") or []),
+                                    "ab": flyer_sync.get("ab") or {}}},
     }
 
 
