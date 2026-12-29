@@ -265,8 +265,30 @@ try:
     S.clear_cache()
     dbl = AutoDB(pending=[vrow(1)], switches=v2(True, False), used=[used_link])
     n = F._auto_approve_pending(dbl)
-    check("중복 — 같은 링크(www·쿼리·# 차이 정규화) → 자동 승인 0 + auto_hold 사유",
+    check("중복 — 같은 링크(www·추적쿼리(utm_·utm)·# 차이 정규화) → 자동 승인 0 + auto_hold 사유",
           n == 0 and not claims(dbl) and any("같은 링크로 이미 승인·업로드" in s for s in holds(dbl)), f"n={n}")
+    # 2026-12-29 LK: 링크 중복 키 = 전체 호스트 + 기사 식별 쿼리 보존(추적 파라미터만 제거) — 다른 .co.kr 언론사 오탐 회귀
+    used_dt = {"id": "u1b", "channel": "lighthouse", "slot_key": "other-slot", "title": "다른 제목",
+               "link": "https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725", "cab_link": "", "topic": ""}
+    lk_topic = "알뜰폰 전파사용료 감면 90% 확대"
+    S.clear_cache()
+    db_lk_same = AutoDB(
+        pending=[vrow(1, meta={"link": "https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725&utm_source=news",
+                               "topic": lk_topic})],
+        switches=v2(True, False), used=[used_dt])
+    check("LK 같은 기사(같은 idxno + utm_source 차이) → 중복 자동 승인 0",
+          F._auto_approve_pending(db_lk_same) == 0 and not claims(db_lk_same)
+          and any("같은 링크로 이미 승인·업로드" in s for s in holds(db_lk_same)))
+    used_ep = {"id": "u1c", "channel": "lighthouse", "slot_key": "other-slot", "title": "다른 제목",
+               "link": "https://www.elderlypress.co.kr/news/articleView.html?idxno=57420", "cab_link": "", "topic": ""}
+    S.clear_cache()
+    db_lk_other = AutoDB(
+        pending=[vrow(1, meta={"link": "https://www.digitaltoday.co.kr/news/articleView.html?idxno=725725",
+                               "topic": lk_topic})],
+        switches=v2(True, False), used=[used_ep])
+    check("LK 다른 .co.kr 언론사·다른 idxno → 중복 아님 · 자동 승인 1 (오탐 회귀)",
+          F._auto_approve_pending(db_lk_other) == 1 and bool(claims(db_lk_other))
+          and not any("같은 링크로 이미 승인·업로드" in s for s in holds(db_lk_other)))
     used_title = {"id": "u2", "channel": "lighthouse", "slot_key": "other-slot", "title": "  에너지바우처   최대 70만 원, 31일 마감 ",
                   "link": "https://other.example/kr/1", "cab_link": "", "topic": ""}
     S.clear_cache()
