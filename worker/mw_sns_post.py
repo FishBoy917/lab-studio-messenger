@@ -152,6 +152,13 @@ def classify_page(url: str, text: str) -> str:
     return "ok"
 
 # ---------------------------------------------------------------- 초안 검증
+def _body_has_link(text: str) -> bool:
+    """본문(캡션)에 외부 링크가 있는지 — 2026-12-29 SG: http(s)://·www. 외에 스킴 없는 맨 도메인(bitl.bz · hub.html ·
+    naver.com · *.co.kr …)까지 잡는다(mw_meta_api._threads_has_link 와 같은 규칙 · 오탐 방지 포함)."""
+    from mw_meta_api import _threads_has_link
+    return bool(_threads_has_link(text))
+
+
 def _has_ad_disclosure(text: str) -> bool:
     """대가성 고지 문구가 있는지 — '수수료' + 판매처·제휴 표시(파트너스·어필리에이트·큐레이터·소문내기·제휴·대가)."""
     s = str(text or "")
@@ -171,7 +178,7 @@ def validate_draft(row: dict) -> tuple[bool, str]:
     
     # 일상(daily) 추가 검사
     if kind == "daily":
-        if "http://" in body or "https://" in body:
+        if _body_has_link(body):   # 2026-12-29 SG — www.·맨 도메인까지(기존 http(s):// 만 검사)
             return False, "url"
         if re.search(r"(제가|저는|저도)[^.]{0,25}(해봤|써봤|먹어봤|사봤|좋았|만족)", body) or "덕분에" in body:
             return False, "first_person"
@@ -184,7 +191,7 @@ def validate_draft(row: dict) -> tuple[bool, str]:
     
     # 광고(ad) 추가 검사 — 2026-12-29 TF: 본문 링크 0 · 대가성 고지 첫 줄 → 첫 번째 자기 댓글(first_comment)에 추적 링크 + 대가성 고지
     elif kind == "ad":
-        if re.search(r"https?://|www\.", body, re.I):
+        if _body_has_link(body):   # 2026-12-29 SG — 맨 도메인까지 본문 링크 0
             return False, "body_link"
         if not _has_ad_disclosure(body):
             return False, "no_disclosure"
@@ -314,7 +321,10 @@ def _confirm_post_result(page, ctx, channel: str, text: str) -> dict:
 
 
 def post_to_threads(text: str, channel: str = "comma") -> dict:
-    """Playwright로 Threads에 게시 시도 — 결과 dict."""
+    """Playwright로 Threads에 게시 시도 — 결과 dict.
+    2026-12-29 SG — browser 대체 경로도 본문 링크 0 가드: 링크(맨 도메인 포함)가 있으면 브라우저를 열지 않고 blocked."""
+    if _body_has_link(text):
+        return {"ok": False, "blocked": "body_has_link", "error": "body_has_link"}
     if not os.path.isdir(PROFILE_DIR):
         return {"ok": False, "blocked": "needs_login"}
     
@@ -735,6 +745,21 @@ def post_pending_sns(db, run_date: str, now: datetime) -> int:
     return _finish_post(db, row, now)
 
 # ---------------------------------------------------------------- CLI
+def cli_post_guard(row: dict) -> tuple[bool, str]:
+    """2026-12-29 SG — --post CLI 가드: validate_draft(본문 링크 0·고지 첫 줄·first_comment) + 본문 링크 0 재확인.
+    광고(ad)는 첫 댓글 게시가 필요해 API 모드에서만 허용한다(아니면 first_comment_requires_api)."""
+    valid, reason = validate_draft(row)
+    if not valid:
+        return False, reason
+    if _body_has_link(row.get("body") or ""):
+        return False, "body_has_link"
+    if str(row.get("kind") or "") == "ad":
+        from mw_meta_api import publish_mode
+        if publish_mode() != "api":
+            return False, "first_comment_requires_api"
+    return True, ""
+
+
 def main(argv=None):
     """CLI: --dry(후보 검사만) 또는 --post <id>(직접 게시)."""
     parser = argparse.ArgumentParser(description="홍보팀 SNS 자동 게시 도구")
@@ -763,11 +788,23 @@ def main(argv=None):
         return 0
     
     if args.post:
-        row = db.q(f"select id::text, body, channel from public.sns_logs where id = {lit(args.post)} limit 1")
+        row = db.q(f"select id::text, body, channel, kind, link_url, first_comment, topic from public.sns_logs "
+                   f"where id = {lit(args.post)} limit 1")
         if not row:
             print(json.dumps({"ok": False, "error": "not_found"}, ensure_ascii=False))
             return 1
-        result = post_to_threads(row[0]["body"], row[0].get("channel") or "comma")
+        # 2026-12-29 SG — CLI 직접 게시도 validate_draft(본문 링크 0 포함)·링크 검사 가드 통과 필수(실패 = 게시 0)
+        ok_cli, why_cli = cli_post_guard(row[0])
+        if not ok_cli:
+            print(json.dumps({"ok": False, "blocked": why_cli, "error": "blocked:" + why_cli}, ensure_ascii=False))
+            return 1
+        if str(row[0].get("kind") or "") == "ad":
+            # 광고는 본문 링크 0 + 첫 댓글(추적 링크·대가성 고지) — API 경로로만 게시한다(cli_post_guard 가 api 모드 확인)
+            from mw_meta_api import publish_threads_text
+            result = publish_threads_text(row[0].get("channel") or "comma", row[0].get("body") or "",
+                                          row[0].get("first_comment") or "")
+        else:
+            result = post_to_threads(row[0]["body"], row[0].get("channel") or "comma")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result.get("ok") else 1
     
