@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "updated_at": "2026-12-30",
+  "lang": "en",
+  "title": "Featured finds",
+  "subtitle": "Hand-picked by BlinkIt · optical illusions you can actually hold",
+  "disclosures": [
+    "As an AliExpress Affiliate, we may earn from qualifying purchases. #ad"
+  ],
+  "products": [
+    {
+      "slug": "partner-ali-infinity-cube",
+      "platform": "aliexpress",
+      "platform_label": "AliExpress",
+      "title": "Infinity Cube Fidget Toy (SENGSO) — Black / White",
+      "summary": [
+        "Folds endlessly in your hand — a palm-sized optical illusion you can hold · ABS plastic",
+        "★ 4.7 (56 reviews) · 500+ sold · Ships Jan 5–9 · 7 left · Measured Dec 30, 2026"
+      ],
+      "price_text": "~$1.6",
+      "orig_text": "~$3.1",
+      "off_text": "49% OFF",
+      "price_note": "2,260 KRW (was 4,515 KRW) — shown in US$ for reference; AliExpress charges in your local currency.",
+      "cta": "View on AliExpress",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c45jDntY",
+      "image": "hub-img/affiliate/ali-infinity-cube-official-1.jpg",
+      "image_alt": "SENGSO Infinity Cube fidget toy in white and black — official product photo",
+      "as_of": "2026-12-30",
+      "group": "Optical illusion toys"
+    }
+  ],
+  "coming_soon": "More cool gadgets coming soon 👀"
+}
