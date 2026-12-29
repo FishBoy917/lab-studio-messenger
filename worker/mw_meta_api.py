@@ -2,7 +2,7 @@
 """mw_meta_api.py — Meta 공식 API(Threads·Instagram Unified Login) SNS 게시 (2026-12-25 MA)
 
 기존 chrome-sns-profile 브라우저 게시(mw_sns_post.post_to_threads)를 Meta 공식 API 로 바꾸는 통합 모듈.
-  · Threads  : graph.threads.com/v1.0 — 글(TEXT) · 이미지 캐러셀(2~20장)
+  · Threads  : graph.threads.com/v1.0 — 글(TEXT) · 이미지 캐러셀(2~20장) · 자기 첫 댓글(reply_to_id, 링크+대가성 고지)
   · Instagram: graph.facebook.com/{version} — 이미지 캐러셀(2~10장, Unified Login SUAT · 만료 없음)
   · Threads 장기 토큰: 60일 만료 → 만료 10일 전(발급·연장 50일 뒤) /refresh_access_token 으로 자동 연장 + 실패/만료 임박 알림
   · 오늘의 한 장 카드뉴스 7장: life_card_01~07.jpg → Supabase Storage 공개 URL → Threads·Instagram 캐러셀 게시
@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 import urllib.error
@@ -62,6 +63,7 @@ CHANNEL_ACCOUNT = {"comma": "comma", "commafinds": "commafinds", "gakkeum": "com
 CAROUSEL_FINDS_CHANNEL = "commafinds"
 
 THREADS_TEXT_LIMIT = 500
+THREADS_FIRST_COMMENT_ATTEMPTS = 2   # 2026-12-29 TF — 자기 첫 댓글: 실패 시 1회만 재시도(총 2회) · 본문 재게시 금지
 THREADS_CAROUSEL_MAX = 20
 INSTAGRAM_CAROUSEL_MAX = 10      # 2026-12-24 리뉴얼 협의안 §1-8: 인스타 API 문서에 2~10장 오류 코드가 있어 10장으로 제한
 CAROUSEL_MIN = 2
@@ -74,6 +76,7 @@ TOKEN_URGENT_DAYS = 3            # 만료 3일 전 재알림
 HTTP_TIMEOUT = int(os.environ.get("META_HTTP_TIMEOUT") or 30)
 WAIT_TIMEOUT = int(os.environ.get("META_WAIT_TIMEOUT") or 90)       # 미디어 컨테이너 준비 대기(초)
 WAIT_INTERVAL = float(os.environ.get("META_WAIT_INTERVAL") or 5)   # 상태 재확인 간격(초)
+THREADS_COMMENT_RETRY_SEC = float(os.environ.get("META_FIRST_COMMENT_RETRY_SEC") or 3)   # 첫 댓글 재시도 전 대기(초 · 자체점검은 0)
 
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_MIN = (5, 15)          # 실패 1회 → 5분 뒤 · 2회 → 15분 뒤 · 3회째는 중단+알림(대기 없음)
@@ -458,8 +461,70 @@ def _threads_publish(acc: dict, token: str, container_id: str, media: str = "CAR
     return _threads_publish_call(acc, token, container_id)
 
 
-def publish_threads_text(channel: str, text: str) -> dict:
-    """Threads 글(TEXT) 게시 — 500자를 넘으면 잘라내지 않고 blocked(text_too_long)로 알린다."""
+def _threads_has_link(text: str) -> bool:
+    """본문(캡션)에 외부 링크(URL)가 있는지 — Threads 본문 링크 0 규칙(2026-12-29 TF)."""
+    return bool(re.search(r"https?://|www\.", str(text or ""), re.I))
+
+
+def _threads_body_link_blocked() -> dict:
+    """본문 링크 발견 → 게시하지 않음(링크·대가성 고지는 첫 번째 자기 댓글로 분리)."""
+    return {"ok": False, "blocked": "body_has_link",
+            "alert": "[홍보] Threads 자동 게시 막힘 — 본문에 외부 링크가 있습니다. 링크는 첫 번째 댓글로 분리해야 합니다.",
+            "manual": ["sns_logs 본문에서 링크를 빼고 first_comment 로 옮겨 다시 승인해 주세요"]}
+
+
+def _threads_first_comment_call(acc: dict, token: str, media_id: str, text: str) -> dict:
+    """Threads 자기 첫 댓글 — 본문 media_id 를 reply_to_id 로 단 TEXT 컨테이너 → threads_publish."""
+    res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
+                data={"media_type": "TEXT", "text": text, "reply_to_id": media_id, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "reply_container: " + res["error"]}
+    container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not container_id:
+        return {"ok": False, "error": "no_reply_container_id"}
+    return _threads_publish(acc, token, container_id, media="TEXT")
+
+
+def _attach_threads_first_comment(acc: dict, token: str, out: dict, first_comment: str) -> dict:
+    """본문 게시 성공 직후 자기 첫 댓글(추적 링크 + 대가성 고지) 게시 — 실패 1회 재시도 후 기록.
+    댓글 게시가 실패해도 out['ok'](본문 게시)는 유지하고 본문을 절대 다시 게시하지 않는다."""
+    note = str(first_comment or "").strip()
+    if not note or not out.get("ok"):
+        return out
+    media_id = str(out.get("media_id") or "")
+    if not media_id:
+        out["first_comment"] = {"ok": False, "text": note[:THREADS_TEXT_LIMIT], "attempts": 0, "error": "no_media_id"}
+        log("WARN", "[Threads] 자기 첫 댓글 건너뜀 — 본문 media_id 없음")
+        return out
+    if len(note) > THREADS_TEXT_LIMIT:
+        out["first_comment"] = {"ok": False, "text": note[:THREADS_TEXT_LIMIT], "attempts": 0,
+                                "error": f"text_too_long ({len(note)})"}
+        log("WARN", f"[Threads] 자기 첫 댓글 {len(note)}자 > {THREADS_TEXT_LIMIT}자 — 게시 건너뜀(본문 게시는 유지)")
+        return out
+    res: dict = {}
+    attempt = 0
+    for attempt in range(1, THREADS_FIRST_COMMENT_ATTEMPTS + 1):
+        res = _threads_first_comment_call(acc, token, media_id, note)
+        if res.get("ok"):
+            break
+        if attempt < THREADS_FIRST_COMMENT_ATTEMPTS:
+            time.sleep(max(0.0, THREADS_COMMENT_RETRY_SEC))
+    info: dict = {"ok": bool(res.get("ok")), "text": note, "attempts": attempt}
+    if res.get("ok"):
+        info["media_id"] = str(res.get("media_id") or "")
+        info["url"] = str(res.get("url") or "")
+    else:
+        info["error"] = str(res.get("error") or "failed")[:200]
+        log("WARN", f"[Threads] 자기 첫 댓글 실패(시도 {attempt}회) — 본문 media_id {media_id[:24]} · "
+                    f"본문 재게시 금지 · {info['error'][:120]}")
+    out["first_comment"] = info
+    return out
+
+
+def publish_threads_text(channel: str, text: str, first_comment: str = "") -> dict:
+    """Threads 글(TEXT) 게시 — 500자를 넘으면 잘라내지 않고 blocked(text_too_long)로 알린다.
+    2026-12-29 TF — 본문에 외부 링크가 있으면 blocked(body_has_link). 본문 게시 뒤 first_comment 가 있으면
+    reply_to_id=본문 media_id 로 자기 첫 댓글(추적 링크 + 대가성 고지)을 게시(실패 1회 재시도 · 본문 재게시 금지)."""
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -470,6 +535,8 @@ def publish_threads_text(channel: str, text: str) -> dict:
     body = str(text or "").strip()
     if not body:
         return {"ok": False, "error": "empty_text"}
+    if _threads_has_link(body):
+        return _threads_body_link_blocked()
     if len(body) > THREADS_TEXT_LIMIT:
         return {"ok": False, "blocked": "text_too_long", "error": f"len {len(body)}",
                 "alert": f"[홍보] Threads 자동 게시 막힘 — 승인된 본문이 {THREADS_TEXT_LIMIT}자를 넘어 API 로 게시할 수 없습니다({len(body)}자). 본문을 줄여 다시 승인해 주세요.",
@@ -481,11 +548,15 @@ def publish_threads_text(channel: str, text: str) -> dict:
     container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
     if not container_id:
         return {"ok": False, "error": "no_container_id"}
-    return _threads_publish(acc, token, container_id, media="TEXT")
+    out = _threads_publish(acc, token, container_id, media="TEXT")
+    if out.get("ok"):
+        _attach_threads_first_comment(acc, token, out, first_comment)
+    return out
 
 
-def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> dict:
-    """Threads 이미지 캐러셀(2~20장) — 항목 컨테이너들 → 항목 준비 대기 → CAROUSEL 컨테이너 → 준비 대기 → 공개."""
+def publish_threads_carousel(channel: str, text: str, image_urls: list[str], first_comment: str = "") -> dict:
+    """Threads 이미지 캐러셀(2~20장) — 항목 컨테이너들 → 항목 준비 대기 → CAROUSEL 컨테이너 → 준비 대기 → 공개.
+    2026-12-29 TF — 본문(캡션) 외부 링크 0(있으면 body_has_link 차단) · 게시 뒤 first_comment 가 있으면 자기 첫 댓글 게시."""
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -496,6 +567,9 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> 
     urls = [str(u).strip() for u in (image_urls or []) if str(u).strip()]
     if len(urls) < CAROUSEL_MIN or len(urls) > THREADS_CAROUSEL_MAX:
         return {"ok": False, "error": f"carousel_count ({len(urls)})"}
+    body = str(text or "").strip()[:THREADS_TEXT_LIMIT]
+    if _threads_has_link(body):
+        return _threads_body_link_blocked()
     children: list[str] = []
     for url in urls:
         res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
@@ -513,7 +587,6 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> 
         if not w.get("ok"):
             return {"ok": False, "status": w.get("status"),
                     "error": "item: " + str(w.get("error") or ""), "items": children}
-    body = str(text or "").strip()[:THREADS_TEXT_LIMIT]
     res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
                 data={"media_type": "CAROUSEL", "children": ",".join(children), "text": body, "access_token": token})
     if not res["ok"]:
@@ -523,6 +596,8 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str]) -> 
         return {"ok": False, "error": "no_carousel_id"}
     out = _threads_publish(acc, token, parent, media="CAROUSEL")
     out["items"] = children
+    if out.get("ok"):
+        _attach_threads_first_comment(acc, token, out, first_comment)
     return out
 
 
@@ -1290,7 +1365,7 @@ def _recover_reels_logs(db, atom: datetime) -> int:
 
 
 def reels_caption(row: dict) -> str:
-    """인스타 릴스 캡션 — 제목 + 프로필 허브 안내 + 채널 해시태그(최대 3개) + 대가성 문구(채널-몰 짝 그대로).
+    """인스타 릴스 캡션 — 대가성 문구(맨 첫 줄 · 더보기 전) + 제목 + 프로필 허브 안내 + 채널 해시태그(최대 3개).
     대가성 문구가 비거나 인포크·life.market 문구가 들어가면 빈 문자열(게시 차단 — fail-closed)."""
     ch = str(row.get("channel") or "").strip()
     conf = CHANNEL_CONFIG.get(ch) or {}
@@ -1302,10 +1377,10 @@ def reels_caption(row: dict) -> str:
     if not disclosure:
         return ""        # 대가성 문구가 없으면 광고 게시 금지(fail-closed)
     tags = " ".join(str(t).strip() for t in (conf.get("hashtags") or [])[:REELS_HASHTAG_MAX] if str(t).strip())
-    parts = [title, REELS_HUB_NOTE]
+    # 2026-12-29 TF — 대가성 고지 첫 줄(더보기 전): [disclosure, title, hub note, tags] (12-26 회귀 복구)
+    parts = [disclosure, title, REELS_HUB_NOTE]
     if tags:
         parts.append(tags)
-    parts.append(disclosure)
     caption = "\n\n".join(parts).strip()[:REELS_CAPTION_LIMIT]
     low = caption.lower()
     if any(marker in low for marker in REELS_BANNED_MARKERS):
