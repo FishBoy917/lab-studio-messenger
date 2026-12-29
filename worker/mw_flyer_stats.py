@@ -478,18 +478,22 @@ def _manual_totals(manual_rows: list, partner: str) -> dict:
 
 
 def _post_totals(db, now) -> dict:
-    """제휴사별 게시 수·최근 7일 게시 수 (posted_url 이 있는 행만 — 실제 게시물)."""
+    """제휴사별 게시 수·최근 7일·오늘 게시 수 (posted_url 이 있는 행만 — 실제 게시물)."""
     since = (now - timedelta(days=7)).isoformat(timespec="seconds")
+    today = now.date().isoformat()
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                      "select partner, count(*) filter (where coalesce(posted_url,'') <> '')::int as posts, "
                      "count(*) filter (where coalesce(posted_url,'') <> '' and posted_at is not null "
-                     "and posted_at >= " + lit(since) + "::timestamptz)::int as posted_7d "
+                     "and posted_at >= " + lit(since) + "::timestamptz)::int as posted_7d, "
+                     "count(*) filter (where coalesce(posted_url,'') <> '' and posted_at is not null "
+                     "and (posted_at at time zone 'Asia/Seoul')::date = " + lit(today) + "::date)::int as posted_today "
                      "from public.flyer_items group by partner) t")
-    out = {p: {"posts": 0, "posted_7d": 0} for p in PARTNERS}
+    out = {p: {"posts": 0, "posted_7d": 0, "posted_today": 0} for p in PARTNERS}
     for row in rows:
         partner = str(row.get("partner") or "")
         if partner in out:
-            out[partner] = {"posts": int(row.get("posts") or 0), "posted_7d": int(row.get("posted_7d") or 0)}
+            out[partner] = {"posts": int(row.get("posts") or 0), "posted_7d": int(row.get("posted_7d") or 0),
+                            "posted_today": int(row.get("posted_today") or 0)}
     return out
 
 
@@ -519,13 +523,25 @@ def _manual_rows(db) -> list:
                      "from public.flyer_stats_daily where source = 'manual_console' order by stat_date, collected_at) t")
 
 
-def build_snapshot(db, now=None) -> dict:
-    """관제실 `payload.partners.flyer` — 못 받은 값은 None(null · 0 아님)."""
+def build_snapshot(db, now=None, repo_root=None, legacy=None) -> dict:
+    """관제실 `payload.partners.flyer` — 못 받은 값은 None(null · 0 아님).
+    2026-12-30 FL — 최근 전단지 목록(recent) + 수동 등록 여행 전단지(레거시) 게시 수 합산(중복 0)."""
     now = _as_kst(now)
     posts = _post_totals(db, now)
     insights = _latest_insights(db)
     hub = _hub_totals(db)
     manual = _manual_rows(db)
+    legacy_p: dict = {}
+    legacy_items: list = []
+    try:
+        from mw_flyer_recent import legacy_counts, legacy_manual_flyers
+        if legacy is None:
+            legacy = legacy_manual_flyers(db, now, repo_root=repo_root)
+        legacy_items = list(legacy or [])
+        legacy_p = legacy_counts(legacy_items, now)
+    except Exception as error:  # noqa: BLE001 — 최근 목록 실패가 스냅샷 전체를 막지 않는다
+        log("WARN", f"전단지 최근 목록 건너뜀 — 수동 게시 전단지 빼고 계속: {str(error)[:160]}")
+        legacy_items, legacy_p = [], {}
 
     views_p: dict = {}
     for row in insights:
@@ -543,8 +559,18 @@ def build_snapshot(db, now=None) -> dict:
     manual_p = {p: _manual_totals(manual, p) for p in PARTNERS}
 
     by_partner: dict = {}
+    total_posts = 0
+    total_7d = 0
+    total_today = 0
     for partner in PARTNERS:
-        n_posts = int((posts.get(partner) or {}).get("posts") or 0)
+        auto = posts.get(partner) or {}
+        leg = legacy_p.get(partner) or {}
+        n_posts = int(auto.get("posts") or 0) + int(leg.get("posts") or 0)
+        n_7d = int(auto.get("posted_7d") or 0) + int(leg.get("posted_7d") or 0)
+        n_today = int(auto.get("posted_today") or 0) + int(leg.get("posted_today") or 0)
+        total_posts += n_posts
+        total_7d += n_7d
+        total_today += n_today
         m = manual_p.get(partner) or {}
         has_any = (n_posts > 0 or partner in views_p or partner in hub_clicks_p
                    or m.get("partner_clicks") is not None or m.get("revenue_krw") is not None
@@ -560,24 +586,36 @@ def build_snapshot(db, now=None) -> dict:
             "revenue_krw": m.get("revenue_krw"),
         }
 
+    recent: list = []
+    try:
+        from mw_flyer_recent import recent_flyers
+        recent = recent_flyers(db, now, repo_root=repo_root, legacy=legacy_items)
+    except Exception as error:  # noqa: BLE001 — 목록 실패해도 숫자 요약은 그대로 기록
+        log("WARN", f"전단지 최근 목록 건너뜀 — 숫자 요약만 유지: {str(error)[:160]}")
+        recent = []
+
     return {
-        "posts": sum(int((posts.get(p) or {}).get("posts") or 0) for p in PARTNERS),
-        "posted_7d": sum(int((posts.get(p) or {}).get("posted_7d") or 0) for p in PARTNERS),
+        "posts": total_posts,
+        "posted_7d": total_7d,
+        "posted_today": total_today,
         "views": _sum_known(views_p.get(p) for p in PARTNERS),
         "hub_clicks": _sum_known(hub_clicks_p.get(p) for p in PARTNERS),
         "partner_clicks": _sum_known(manual_p[p].get("partner_clicks") for p in PARTNERS),
         "est_revenue_krw": _sum_known(manual_p[p].get("revenue_krw") for p in PARTNERS),
         "by_partner": by_partner,
+        "recent": recent,
         "updated_at": now.isoformat(timespec="seconds"),
         "source": SNAPSHOT_SOURCE,
     }
 
 
 def snapshot_has_data(flyer: dict) -> bool:
-    """관제실 1칸을 보여 줄지 — 게시 0 + 모든 수치 모름이면 숨김."""
+    """관제실 1칸을 보여 줄지 — 게시 0 + 모든 수치 모름 + 최근 목록 0이면 숨김."""
     if not isinstance(flyer, dict):
         return False
     if int(flyer.get("posts") or 0) > 0:
+        return True
+    if isinstance(flyer.get("recent"), list) and flyer.get("recent"):
         return True
     return any(flyer.get(key) is not None for key in ("views", "hub_clicks", "partner_clicks", "est_revenue_krw"))
 
@@ -706,9 +744,10 @@ def save_ab_report(db, report: dict) -> bool:
 
 
 # ================================================================ 오케스트레이션 — handle_dashboard 1줄 호출
-def sync_flyer(db, now=None, fetch=None) -> dict:
+def sync_flyer(db, now=None, fetch=None, repo_root=None) -> dict:
     """전단지 성과 동기화 1회 — 인사이트(D+1/3/7) → 허브 델타(어제·오늘) → 스냅샷 partners.flyer → A/B 사본.
-    각 단계는 따로 예외를 삼킨다(관제실 대시보드는 계속 돈다). 실패한 단계는 warnings 에 남긴다."""
+    각 단계는 따로 예외를 삼킨다(관제실 대시보드는 계속 돈다). 실패한 단계는 warnings 에 남긴다.
+    2026-12-30 FL — repo_root(기본 저장소 루트)의 hub-partners.json 에서 수동 등록 전단지도 최근 목록에 넣는다."""
     now = _as_kst(now)
     out: dict = {"ok": True, "threads": [], "hub_events": [], "snapshot": {}, "snapshot_write": {},
                  "ab": {}, "warnings": []}
@@ -723,7 +762,7 @@ def sync_flyer(db, now=None, fetch=None) -> dict:
         out["ok"] = False
         out["warnings"].append("hub_events:" + type(error).__name__ + ":" + str(error)[:120])
     try:
-        payload = build_snapshot(db, now)
+        payload = build_snapshot(db, now, repo_root=repo_root)
         out["snapshot"] = payload
         write = write_snapshot_payload(db, payload, now)
         out["snapshot_write"] = write
