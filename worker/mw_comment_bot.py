@@ -64,6 +64,15 @@ THANKS_RE = re.compile(
 HANGUL_RE = re.compile(r"[가-힣]")
 LATIN_RE = re.compile(r"[A-Za-z]")
 URL_RE = re.compile(r"https?://|www\.", re.I)
+# 2026-12-29 SG — 스킴 없는 맨 도메인(bitl.bz · link.coupang.com · hub.html · naver.com · *.co.kr …)까지 링크로 본다.
+#   오탐 방지: 일반 문장 속 마침표·영문 약어(e.g. U.S. A.M. etc.)·수치(1.5kg · 2026.12.29)는 잡지 않는다.
+BARE_DOMAIN_RE = re.compile(
+    r"(?<![A-Za-z0-9@._/-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:com|net|org|kr|me|bz|ly|io|shop|html|app|xyz|info|top|site|online|store|pub|link|cc|tv|gl|to)"
+    r"(?:[/?#][^\s]*)?", re.I)
+# 2026-12-29 SG — 답글 하드 가드: 메신저 유도(카톡·텔레그램·오픈채팅) · 평문 홍보어(광고·홍보·대가성·쿠팡·무료배송·이벤트)
+MESSENGER_RE = re.compile(r"카톡|카카오톡|텔레그램|오픈채팅")
+PROMO_WORD_RE = re.compile(r"광고|홍보|대가성|쿠팡|무료\s*배송|이벤트")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 PHONE_RE = re.compile(r"01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}")
 BANNED_RE = re.compile(r"수익\s*보장|수익\s*보증|원금\s*보장|100\s*%|최고|무조건|보장합니다")
@@ -458,10 +467,12 @@ def validate_reply(channel: str, comment_text: str, reply: str) -> str:
         return "too_short"
     if len(text) > MAX_REPLY_CHARS:
         return "too_long"
-    if URL_RE.search(text) or EMAIL_RE.search(text) or PHONE_RE.search(text):
+    if URL_RE.search(text) or BARE_DOMAIN_RE.search(text) or EMAIL_RE.search(text) or PHONE_RE.search(text):
         return "contact_or_link"
     if BANNED_RE.search(text):
         return "banned_phrase"
+    if MESSENGER_RE.search(text):
+        return "messenger"
     want = _lang_of(comment_text)
     if want == "ko":
         if not HANGUL_RE.search(text) or len(HANGUL_RE.findall(text)) < len(LATIN_RE.findall(text)):
