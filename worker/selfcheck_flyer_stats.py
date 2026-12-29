@@ -297,7 +297,7 @@ MANUAL = row_ins([
 ])
 db = FakeDB([("group by partner) t", POSTS), ("source = 'threads_insights'", INSIGHTS),
              ("source = 'hub_events'", HUBTOT), ("source = 'manual_console'", MANUAL)])
-snap = S.build_snapshot(db, NOW)
+snap = S.build_snapshot(db, NOW, repo_root=str(HERE))
 check("F1 합계 — 게시 3 · 최근7일 2 · 조회 200 · 허브클릭 5 · 제휴사클릭 14 · 수익 3,000",
       snap["posts"] == 3 and snap["posted_7d"] == 2 and snap["views"] == 200 and snap["hub_clicks"] == 5
       and snap["partner_clicks"] == 14 and snap["est_revenue_krw"] == 3000, snap)
@@ -314,7 +314,7 @@ check("F5 자료 없는 제휴사(오늘의집·텐핑)는 by_partner 에 넣지
 
 # 빈 상태 — 전부 null/0 정직
 db = FakeDB([])
-empty = S.build_snapshot(db, NOW)
+empty = S.build_snapshot(db, NOW, repo_root=str(HERE))
 check("F6 빈 상태 — posts 0 · views/hub_clicks/partner_clicks/est_revenue null · by_partner {}",
       empty["posts"] == 0 and empty["views"] is None and empty["hub_clicks"] is None
       and empty["partner_clicks"] is None and empty["est_revenue_krw"] is None and empty["by_partner"] == {}, empty)
@@ -324,23 +324,23 @@ db = FakeDB([("source = 'manual_console'", row_ins([
     {"flyer_id": None, "partner": "coupang_travel", "stat_date": "2026-12-28", "metrics": {"partner_clicks": 7, "cumulative": True}},
     {"flyer_id": None, "partner": "coupang_travel", "stat_date": "2026-12-29", "metrics": {"partner_clicks": 12, "cumulative": True}},
 ]))])
-s2 = S.build_snapshot(db, NOW)
+s2 = S.build_snapshot(db, NOW, repo_root=str(HERE))
 check("F7 cumulative 는 최신 행 1개(12) — 합(19) 아님", s2["partner_clicks"] == 12, s2.get("partner_clicks"))
 db = FakeDB([("source = 'manual_console'", row_ins([
     {"flyer_id": None, "partner": "adpick", "stat_date": "2026-12-28", "metrics": {"partner_clicks": 3, "cumulative": False}},
     {"flyer_id": None, "partner": "adpick", "stat_date": "2026-12-29", "metrics": {"partner_clicks": 4, "cumulative": False}},
 ]))])
-s3 = S.build_snapshot(db, NOW)
+s3 = S.build_snapshot(db, NOW, repo_root=str(HERE))
 check("F8 비누적(cumulative false)은 합 — 3+4=7", s3["partner_clicks"] == 7, s3.get("partner_clicks"))
 db = FakeDB([("source = 'manual_console'", row_ins([
     {"flyer_id": None, "partner": "coupang_travel", "stat_date": "2026-12-29", "metrics": {"partner_clicks": 10, "cumulative": True}},
     {"flyer_id": "fidX", "partner": "coupang_travel", "stat_date": "2026-12-29", "metrics": {"partner_clicks": 4, "cumulative": True}},
 ]))])
-s4 = S.build_snapshot(db, NOW)
+s4 = S.build_snapshot(db, NOW, repo_root=str(HERE))
 check("F9 제휴사 단위 + 건별(flyer_id) 합 = 14 (설계 §3-4)", s4["partner_clicks"] == 14, s4.get("partner_clicks"))
 db = FakeDB([("source = 'threads_insights'", row_ins([
     {"flyer_id": "a", "partner": "coupang_travel", "stat_date": "2026-12-29", "metrics": {"likes": 3}}]))])
-s5 = S.build_snapshot(db, NOW)
+s5 = S.build_snapshot(db, NOW, repo_root=str(HERE))
 check("F10 인사이트에 views 키가 없으면 views null(0 아님) · 알려진 수치가 없는 제휴사는 by_partner 제외",
       s5["views"] is None and s5["by_partner"] == {}, s5)
 
@@ -482,25 +482,25 @@ def sync_rules(db_readback=True):
 
 
 _fetch_calls = []
-out = S.sync_flyer(FakeDB(sync_rules()), NOW, fetch=lambda mid: _fetch_calls.append(mid) or {"ok": True, "metrics": {"views": 120}, "error": ""})
+out = S.sync_flyer(FakeDB(sync_rules()), NOW, fetch=lambda mid: _fetch_calls.append(mid) or {"ok": True, "metrics": {"views": 120}, "error": ""}, repo_root=str(HERE))
 check("I4 sync_flyer — ok True · threads 1건 · hub_events 3건 · snapshot posts 3 · snapshot_write ok · ab 있음 · warnings []",
       out["ok"] is True and len(out["threads"]) == 1 and len(out["hub_events"]) == 3
       and out["snapshot"].get("posts") == 3 and out["snapshot_write"].get("ok") is True
       and out["ab"].get("sequence") is not None and out["warnings"] == [], out.get("warnings"))
 # lab_settings 사본 두 개(traffic.flyer_summary · flyer.ab_report)
 db = FakeDB(sync_rules())
-out = S.sync_flyer(db, NOW, fetch=lambda mid: {"ok": True, "metrics": {"views": 120}, "error": ""})
+out = S.sync_flyer(db, NOW, fetch=lambda mid: {"ok": True, "metrics": {"views": 120}, "error": ""}, repo_root=str(HERE))
 ls = db.find("insert into public.lab_settings")
 check("I5 lab_settings 사본 2개 — traffic.flyer_summary · flyer.ab_report",
       any("'traffic.flyer_summary'" in s for s in ls) and any("'flyer.ab_report'" in s for s in ls), [s[:120] for s in ls])
 # 실패 격리 — threads 단계 예외 → 나머지 계속
 db = FakeDB(sync_rules(), boom_needle="where coalesce(posted_media_id")
-out = S.sync_flyer(db, NOW, fetch=lambda mid: {"ok": True, "metrics": {"views": 1}, "error": ""})
+out = S.sync_flyer(db, NOW, fetch=lambda mid: {"ok": True, "metrics": {"views": 1}, "error": ""}, repo_root=str(HERE))
 check("I6 한 단계 예외 격리 — ok False · warnings 에 threads · 스냅샷은 그대로 기록",
       out["ok"] is False and any(w.startswith("threads:") for w in out["warnings"])
       and out["snapshot"].get("posts") == 3 and out["snapshot_write"].get("ok") is True, out.get("warnings"))
 # 되읽기 불일치 → ok False · 경고
-out = S.sync_flyer(FakeDB(sync_rules(db_readback=False)), NOW, fetch=lambda mid: {"ok": True, "metrics": {"views": 1}, "error": ""})
+out = S.sync_flyer(FakeDB(sync_rules(db_readback=False)), NOW, fetch=lambda mid: {"ok": True, "metrics": {"views": 1}, "error": ""}, repo_root=str(HERE))
 check("I7 스냅샷 되읽기 불일치 → ok False · warnings snapshot", out["ok"] is False
       and any(w.startswith("snapshot:") for w in out["warnings"]), out.get("warnings"))
 
@@ -517,10 +517,11 @@ check("J1 index.html 전단지 제휴 1칸 — tr-flyer-grid(기본 hidden) · t
       'class="stat-grid hidden" id="tr-flyer-grid"' in IDX and 'id="tr-flyer"' in IDX
       and 'id="tr-flyer-main"' in IDX and 'id="tr-flyer-sub"' in IDX
       and 'id="tr-flyer-partners"' in IDX and 'id="tr-flyer-meta"' in IDX)
-check("J2 새 탭 0 — 탭 버튼 8개 그대로 · tab-btn-flyer 없음 · tabpane 추가 없음",
-      IDX.count('class="tab"') == 8 and 'tab-btn-flyer' not in IDX and 'id="tab-flyer"' not in IDX)
-check("J3 index.html main.js v=87 · traffic v6 import 3곳(main·tabs·data)",
-      './js/main.js?v=87' in IDX and "import './traffic.js?v=6';" in MAIN
+check("J2 2026-12-30 FL — 새 최상위 탭 1개(🧾 전단지) 추가 · 탭 버튼 9개 · tab-btn-flyer · tab-flyer · 트래픽 1칸(tr-flyer-grid) 유지",
+      IDX.count('class="tab"') == 9 and 'id="tab-btn-flyer"' in IDX and 'id="tab-flyer"' in IDX
+      and 'id="tr-flyer-grid"' in IDX)
+check("J3 index.html main.js v=88 · traffic v6 import 3곳(main·tabs·data)",
+      './js/main.js?v=88' in IDX and "import './traffic.js?v=6';" in MAIN
       and "from './traffic.js?v=6';" in TABS and "from './traffic.js?v=6';" in DATA)
 check("J4 traffic.js — payload partners.flyer 읽기 · 데이터 없으면 숨김",
       "const flyer = partners.flyer || null;" in TRAFFIC and "function hasFlyerData(" in TRAFFIC
