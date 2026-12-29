@@ -7,6 +7,8 @@
 3) post_pending_sns() - mw_routines.tick()에서 호출되는 주 게시 루프
 4) AI 1차 검수 + 대표 승인 게이트 (임시 안정화 기간)
    · 2026-12-26 P2: 스위치 post.switches.sns — OFF(수동·기본)=승인 글만 게시 · ON(자동)=검수 PASS pending 자동 승인·게시
+   · 2026-12-29 TF: Threads 본문 링크 0(validate_draft 'body_link' 반려) → 첫 번째 자기 댓글(first_comment)에
+     추적 링크 + 대가성 고지. _finish_post 가 publish_threads_text(..., row['first_comment']) 로 게시·기록한다.
 
 연결:
 - mw_routines.tick() → post_pending_sns() 매 tick 호출
@@ -95,6 +97,7 @@ def ai_review_draft(row: dict) -> dict | None:
         "kind": row.get("kind") or "",
         "topic": row.get("topic") or "",
         "body": row.get("body") or "",
+        "first_comment": row.get("first_comment") or "",
         "link_url": row.get("link_url") or "",
         "channel": row.get("channel") or "",
     }
@@ -103,7 +106,7 @@ def ai_review_draft(row: dict) -> dict | None:
         "(a) 허위·과장·효과 보장·근거 없는 수치 없음\n"
         "(b) 1인칭 체험담('제가 해봤어요'·'덕분에') 없음\n"
         "(c) 존댓말·담백한 톤 유지\n"
-        "(d) daily 는 가격·상품명·URL·구매 유도 없음 / ad 는 '수수료를 받습니다' 대가성 문구 포함 + 본문에 link_url 포함\n"
+        "(d) daily 는 가격·상품명·URL·구매 유도 없음 / ad 는 대가성 문구가 본문 첫 줄('수수료' 포함) + 본문에 URL(링크) 0개 · first_comment 에 link_url·대가성 문구 포함\n"
         "(e) 해시태그 개수: 초안 kind 에 맞는 상한(daily 2개 · ad 3개)만 적용한다. 상한을 넘을 때만 fail (예: ad 초안의 해시태그 3개는 통과). "
         "daily 기준을 ad 에 적용하지 않는다.\n"
         "(f) topic·body 모순 없음\n"
@@ -149,6 +152,13 @@ def classify_page(url: str, text: str) -> str:
     return "ok"
 
 # ---------------------------------------------------------------- 초안 검증
+def _has_ad_disclosure(text: str) -> bool:
+    """대가성 고지 문구가 있는지 — '수수료' + 판매처·제휴 표시(파트너스·어필리에이트·큐레이터·소문내기·제휴·대가)."""
+    s = str(text or "")
+    return "수수료" in s and any(m in s for m in ("파트너스", "어필리에이트", "큐레이터", "소문내기", "제휴", "대가",
+                                                    "커넥트", "쇼핑메이트"))
+
+
 def validate_draft(row: dict) -> tuple[bool, str]:
     """SNS 초안 유효성 검사 — (ok: bool, reason: str)."""
     body = str(row.get("body") or "")
@@ -172,12 +182,23 @@ def validate_draft(row: dict) -> tuple[bool, str]:
         if len(re.findall(r"#\w+", body)) >= 3:
             return False, "hashtags"
     
-    # 광고(ad) 추가 검사        
+    # 광고(ad) 추가 검사 — 2026-12-29 TF: 본문 링크 0 · 대가성 고지 첫 줄 → 첫 번째 자기 댓글(first_comment)에 추적 링크 + 대가성 고지
     elif kind == "ad":
-        if "수수료를 받습니다" not in body:
+        if re.search(r"https?://|www\.", body, re.I):
+            return False, "body_link"
+        if not _has_ad_disclosure(body):
             return False, "no_disclosure"
-        if not link or link not in body:
-            return False, "no_link"
+        first_line = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+        # 2026-12-29 TF — 대가성 고지는 본문 첫 줄(더보기 전)에 — 고지 줄이 맨 앞에서 시작해야 한다
+        if not _has_ad_disclosure(first_line) or not first_line.startswith(("※", "이 포스팅은", "본 포스팅은")):
+            return False, "disclosure_not_first"
+        note = str(row.get("first_comment") or "")
+        if not note:
+            return False, "no_first_comment"
+        if not link or link not in note:
+            return False, "first_comment_no_link"
+        if not _has_ad_disclosure(note):
+            return False, "first_comment_no_disclosure"
         if len(re.findall(r"#\w+", body)) >= 4:   # 2026-12-25 SHP — AD_PERSONA '해시태그 최대 3개' 코드 가드
             return False, "hashtags"
     
@@ -378,7 +399,7 @@ def post_to_threads(text: str, channel: str = "comma") -> dict:
 # ---------------------------------------------------------------- 후보 쿼리
 def candidate_sql(run_date: str) -> str:
     """게시 후보 조회 SQL — selfcheck 검증용."""
-    return (f"select id::text, slot_key, channel, platform, kind, topic, body, link_url, source, "
+    return (f"select id::text, slot_key, channel, platform, kind, topic, body, coalesce(first_comment,'') as first_comment, link_url, source, "
             f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
             f"where status='draft' and platform='threads' and kind in ('daily','ad') "
             f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
@@ -389,7 +410,7 @@ def candidate_sql(run_date: str) -> str:
 
 def approved_sql(run_date: str) -> str:
     """대표 승인(approved) 게시 대기 후보 조회 SQL."""
-    return (f"select id::text, slot_key, channel, platform, kind, topic, body, link_url, source, "
+    return (f"select id::text, slot_key, channel, platform, kind, topic, body, coalesce(first_comment,'') as first_comment, link_url, source, "
             f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
             f"where status='approved' and platform='threads' and kind in ('daily','ad') "
             f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
@@ -399,7 +420,7 @@ def approved_sql(run_date: str) -> str:
 
 def pending_sql(run_date: str) -> str:
     """2026-12-26 P2 — 자동 게시 후보: 대표 승인 대기(pending) threads 글(오늘 것만 — approved_sql 과 같은 창)."""
-    return (f"select id::text, slot_key, channel, platform, kind, topic, body, link_url, source, "
+    return (f"select id::text, slot_key, channel, platform, kind, topic, body, coalesce(first_comment,'') as first_comment, link_url, source, "
             f"coalesce(evidence,'{{}}'::jsonb) as evidence from public.sns_logs "
             f"where status='pending' and platform='threads' and kind in ('daily','ad') "
             f"and ( (source='routine' and evidence->>'run_date' = {lit(run_date)}) "
@@ -455,8 +476,36 @@ def _review_failure(db, row: dict, now: datetime) -> int:
 
 def _finish_post(db, row: dict, now: datetime) -> int:
     from mw_meta_api import publish_mode, publish_threads_text
-    if publish_mode() == "api":      # 2026-12-25 MA — 브라우저(chrome-sns-profile) → Meta 공식 API(Threads)
-        result = publish_threads_text(row.get("channel") or "comma", row.get("body") or "")
+    mode = publish_mode()
+    kind = str(row.get("kind") or "")
+    fc_note = str(row.get("first_comment") or "").strip()
+    if kind != "ad":
+        fc_note = ""                 # 2026-12-29 TF — 첫 댓글(링크 + 대가성 고지)은 광고(ad) 행에만 단다
+    if kind == "ad":
+        # 2026-12-29 TF — 게시 직전 최종 가드(validate_draft 를 거치지 않은 승인·수동 행 포함):
+        #   첫 댓글에 링크·대가성 고지가 없거나 API 모드가 아니면 본문도 게시하지 않는다(blocked · API 호출 0)
+        link_url = str(row.get("link_url") or "").strip()
+        why = ""
+        if not fc_note:
+            why = "first_comment_missing"
+        elif not link_url or link_url not in fc_note:
+            why = "first_comment_no_link"
+        elif not _has_ad_disclosure(fc_note):
+            why = "first_comment_no_disclosure"
+        elif mode != "api":
+            why = "first_comment_requires_api"
+        if why:
+            try:
+                insert_reply(db, "ruda", f"[홍보] Threads 광고 게시 차단 — {str(row.get('topic') or '')[:80]} · {why}", None)
+            except Exception:  # noqa: BLE001 - 알림 실패가 차단 기록을 막지 않는다
+                pass
+            db.q(f"update public.sns_logs set status='blocked', evidence=coalesce(evidence,'{{}}'::jsonb) || "
+                 f"{_jsonb({'blocked': why, 'blocked_at': now.isoformat()})} where id={lit(row['id'])}")
+            log("WARN", f"[홍보] Threads 광고 게시 차단 {why} — {str(row.get('topic') or '')[:60]}")
+            return 1
+    if mode == "api":      # 2026-12-25 MA — 브라우저(chrome-sns-profile) → Meta 공식 API(Threads)
+        # 2026-12-29 TF — 본문(링크 0) 게시 뒤 첫 번째 자기 댓글(first_comment: 추적 링크 + 대가성 고지) 자동 게시
+        result = publish_threads_text(row.get("channel") or "comma", row.get("body") or "", fc_note)
         result.setdefault("method", "meta_api")
     else:
         result = post_to_threads(row["body"], row.get("channel") or "comma")
@@ -469,6 +518,18 @@ def _finish_post(db, row: dict, now: datetime) -> int:
         for key in ("media_id", "container_id"):
             if result.get(key):
                 post_ev[key] = result[key]
+        fc = result.get("first_comment") if isinstance(result.get("first_comment"), dict) else None
+        if fc:
+            post_ev["first_comment"] = {k: fc.get(k) for k in ("ok", "media_id", "url", "attempts", "error", "text")
+                                        if fc.get(k) is not None}
+            if not fc.get("ok"):
+                log("WARN", f"[홍보] Threads 첫 댓글 게시 실패 — 본문은 게시됨(재게시 금지): "
+                            f"{str(row.get('topic') or '')[:60]} · {str(fc.get('error') or '')[:120]}")
+                try:
+                    insert_reply(db, "ruda", f"[홍보] Threads 첫 댓글 게시 실패 — {str(row.get('topic') or '')[:80]} · "
+                                             f"본문은 게시됨(재게시 금지) · {str(fc.get('error') or '')[:120]}", None)
+                except Exception:  # noqa: BLE001 - 알림 실패가 게시 기록을 막지 않는다
+                    pass
         db.q(f"update public.sns_logs set status='posted', posted_url={lit(result['url'])}, "
              f"evidence=evidence || {_jsonb({'post': post_ev})} "
              f"where id={lit(row['id'])}")
