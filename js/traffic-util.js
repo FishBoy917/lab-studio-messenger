@@ -252,12 +252,15 @@ export function renderTrafficEval(snap, payload, channels, base, baseViews) {
   box.classList.remove("hidden");
 }
 
-// 제휴 상품 수 · SNS 게시 수 — 화면이 읽는 값이 비어 있으면 깨지지 않게 0 으로 채운다.
+// 제휴 상품 수 · SNS 활동 — 화면이 읽는 값이 비어 있으면 깨지지 않게 0 으로 채운다.
 // (상품 수는 자체 허브 commerce_products 활성 상품 기준으로 get_channel_counts() 가 자동 집계 ·
 //  2026-12-26 TOP4 부터 SNS 는 sns_logs 게시 성공 기록을 get_channel_counts() 가 바로 집계한다 — 옛 수동 channel_counts 아님)
+// 2026-12-30 SNS-LIVE — 스레드 숫자만 예외: 우리 기록 누적(threads)이 아니라 Threads API 라이브 실측(threads_live).
+//  라이브 실측이 없으면 0 으로 덮지 않고 '스레드 미확인', 최신 확인이 실패했거나 오래됐으면 '오래됨'으로 보여 준다.
 export const COUNT_FALLBACK = {
   products: { coupang: 23, aliexpress: 10, updated_at: null },
-  sns: { total: 0, instagram: 0, threads: 0, youtube_community: 0, updated_at: null }
+  sns: { total: 0, instagram: 0, threads: 0, youtube_community: 0, updated_at: null,
+         threads_live: null, threads_live_state: "unknown", threads_live_at: null, threads_live_accounts: [] }
 };
 
 export function channelCounts() {
@@ -268,10 +271,26 @@ export function channelCounts() {
   const products = (real(p.coupang) || real(p.aliexpress))
     ? { coupang: Number(p.coupang || 0), aliexpress: Number(p.aliexpress || 0), updated_at: p.updated_at || null }
     : COUNT_FALLBACK.products;
+  const liveRaw = s.threads_live;
+  const liveKnown = !(liveRaw === null || liveRaw === undefined || liveRaw === "") && Number.isFinite(Number(liveRaw));
+  const rawLiveState = String(s.threads_live_state || "unknown");
+  const liveState = liveKnown ? (rawLiveState === "ok" ? "ok" : "stale") : (rawLiveState === "partial" ? "partial" : "unknown");
   const sns = Number.isFinite(Number(s.total))
-    ? { total: Number(s.total), instagram: Number(s.instagram || 0), threads: Number(s.threads || 0), youtube_community: Number(s.youtube_community ?? s.youtube ?? 0), updated_at: s.updated_at || null }
+    ? { total: Number(s.total), instagram: Number(s.instagram || 0), threads: Number(s.threads || 0), youtube_community: Number(s.youtube_community ?? s.youtube ?? 0), updated_at: s.updated_at || null,
+        threads_live: liveKnown ? Number(liveRaw) : null,
+        threads_live_state: liveState,
+        threads_live_at: s.threads_live_at || null,
+        threads_live_accounts: Array.isArray(s.threads_live_accounts) ? s.threads_live_accounts : [] }
     : COUNT_FALLBACK.sns;
   return { products, sns };
+}
+
+// 스레드 라이브 실측 문구 — 값이 없으면 0 이 아니라 '미확인', 최신 확인이 실패했거나 오래됐으면 '오래됨'.
+export function threadsLiveLabel(sns) {
+  const n = (v) => Number(v || 0).toLocaleString("ko-KR");
+  if (sns.threads_live === null) return `스레드 미확인(기록 ${n(sns.threads)})`;
+  if (sns.threads_live_state === "ok") return `스레드 ${n(sns.threads_live)}(라이브)`;
+  return `스레드 ${n(sns.threads_live)}(라이브 · 오래됨)`;
 }
 
 export function renderChannelCounts() {
@@ -286,10 +305,22 @@ export function renderChannelCounts() {
   };
   set("tr-coupang-count", `등록 ${n(products.coupang)}개`, `자체 허브 등록 상품 (쿠팡) ${when(products.updated_at)}`);
   set("tr-ali-count", `등록 ${n(products.aliexpress)}개`, `자체 허브 등록 상품 (알리) ${when(products.updated_at)}`);
-  // 2026-12-26 TOP4 — ④ SNS 활동: 자동 게시 성공 기록(sns_logs posted)을 그대로 센다(옛 수동 누적 48건 아님).
-  // 유튜브 기록은 커뮤니티 글이 아니라 영상 고정댓글이라 라벨을 '유튜브 고정댓글' 로 맞춘다.
-  set("tr-sns", `자동 게시 ${n(sns.total)}건`, `자동 게시 성공 기록 자동 집계 ${when(sns.updated_at)} · 인스타·스레드·유튜브 고정댓글`);
-  set("tr-sns-sub", `인스타 ${n(sns.instagram)} · 스레드 ${n(sns.threads)} · 유튜브 고정댓글 ${n(sns.youtube_community)}`,
-    `자동 게시 성공 기록 자동 집계 ${when(sns.updated_at)}`);
+  // 2026-12-30 SNS-LIVE — ④ SNS 활동: 인스타·유튜브 고정댓글은 자동 게시 성공 기록(sns_logs posted),
+  // 스레드는 지금 살아있는 글 수(Threads 실측) — 합계 = 인스타 + 스레드 라이브 + 유튜브 고정댓글.
+  // 라이브 실측이 없으면(미확인) 합계는 기록 합계(total)로 두고, 0 으로 덮지 않는다.
+  const liveKnown = sns.threads_live !== null;
+  const snsMain = liveKnown ? (sns.instagram + sns.threads_live + sns.youtube_community) : sns.total;
+  const liveAt = sns.threads_live_at ? `${kstLabel(sns.threads_live_at)} 실측` : "실측 기록 없음";
+  const liveAccounts = sns.threads_live_accounts.map((a) => `@${a.handle || a.account} ${n(a.count)}`).join(" · ");
+  const liveNote = sns.threads_live_state === "ok"
+    ? `Threads 라이브 ${liveAt}${liveAccounts ? ` (${liveAccounts})` : ""}`
+    : (sns.threads_live_state === "partial"
+      ? `Threads 라이브 한 계정만 확인됨 — 두 계정 모두 확인되기 전에는 합계를 라이브로 보여주지 않아요${liveAccounts ? ` (${liveAccounts})` : ""}`
+      : (liveKnown
+        ? `Threads 라이브 마지막 실측 ${liveAt} — 최신 확인 실패·오래됨, 지난 실측값 유지${liveAccounts ? ` (${liveAccounts})` : ""}`
+        : "Threads 라이브 실측 기록 없음 — 아직 확인하지 못했어요"));
+  set("tr-sns", `SNS 글 ${n(snsMain)}건`,
+    `SNS 활동 합계 — 인스타·유튜브 고정댓글은 자동 게시 성공 기록(${when(sns.updated_at)}) · 스레드는 지금 살아있는 글 수(Threads 실측) · ${liveNote}`);
+  set("tr-sns-sub", `인스타 ${n(sns.instagram)} · ${threadsLiveLabel(sns)} · 유튜브 고정댓글 ${n(sns.youtube_community)}`, liveNote);
 }
 
