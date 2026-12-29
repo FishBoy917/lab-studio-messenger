@@ -134,6 +134,37 @@ try:
           S.validate_draft(ad_hash3) == (True, "") and S.validate_draft(ad_hash4) == (False, "hashtags"),
           f"{S.validate_draft(ad_hash3)} / {S.validate_draft(ad_hash4)}")
 
+    # 2026-12-29 SG — 맨 도메인 링크까지 본문 링크 0 · browser fallback · --post CLI 가드
+    for bad in ("bitl.bz/NvUUlT", "link.coupang.com/a/x", "s.click.aliexpress.com/e/_c4", "hub.html",
+                "naver.com", "bit.ly/abc", "ozip.me/FcJvfq9?af", "poery.me/t8hh7izdpg", "test.co.kr"):
+        check("validate_draft ad 맨 도메인 링크 → body_link — " + bad,
+              S.validate_draft(dict(ad_row, body=ad_row["body"] + " " + bad)) == (False, "body_link"))
+    check("validate_draft daily 맨 도메인 링크 → url",
+          S.validate_draft({"kind": "daily", "body": DAILY_BODY + " naver.com 참고"}) == (False, "url"))
+    check("validate_draft 일상 문장 속 마침표·영문 약어·수치 오탐 0",
+          S.validate_draft({"kind": "daily", "body": DAILY_BODY + " 2026.12.29 기준 1.5kg e.g. U.S. 확인"}) == (True, ""),
+          str(S.validate_draft({"kind": "daily", "body": DAILY_BODY + " 2026.12.29 기준 1.5kg e.g. U.S. 확인"})))
+    check("post_to_threads browser fallback — 맨 도메인 링크 → blocked(body_has_link) · 브라우저 0",
+          S.post_to_threads("본문 link.coupang.com/a/x 소개", "comma") == {"ok": False, "blocked": "body_has_link",
+                                                                           "error": "body_has_link"})
+    os.environ["SNS_PUBLISH_MODE"] = "api"
+    check("cli_post_guard ad 유효(api) → 통과", S.cli_post_guard(ad_row) == (True, ""), str(S.cli_post_guard(ad_row)))
+    check("cli_post_guard ad 맨 도메인 링크 → body_link",
+          S.cli_post_guard(dict(ad_row, body=ad_row["body"] + " bitl.bz/x")) == (False, "body_link"))
+    check("cli_post_guard ad first_comment 없음 → no_first_comment",
+          S.cli_post_guard(dict(ad_row, first_comment="")) == (False, "no_first_comment"))
+    check("cli_post_guard daily 맨 도메인 링크 → url",
+          S.cli_post_guard({"kind": "daily", "body": DAILY_BODY + " naver.com"}) == (False, "url"))
+    check("cli_post_guard daily 유효 → 통과", S.cli_post_guard({"kind": "daily", "body": DAILY_BODY}) == (True, ""))
+    os.environ.pop("SNS_PUBLISH_MODE", None)
+    check("cli_post_guard ad browser 모드 → first_comment_requires_api",
+          S.cli_post_guard(ad_row) == (False, "first_comment_requires_api"))
+    src_sg = inspect.getsource(S)
+    check("정적 — --post CLI 가드 배선(cli_post_guard · first_comment select · body_has_link)",
+          "def cli_post_guard" in src_sg and "ok_cli, why_cli = cli_post_guard(row[0])" in src_sg
+          and "first_comment, topic from public.sns_logs" in src_sg
+          and '"blocked": "body_has_link"' in src_sg and "def _body_has_link" in src_sg)
+
     # candidate_sql / approved_sql 테스트
     sql = S.candidate_sql("2026-12-20")
     check("candidate_sql run_date", "run_date" in sql and "2026-12-20" in sql)
