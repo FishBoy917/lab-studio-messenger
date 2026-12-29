@@ -108,6 +108,7 @@ REELS_HASHTAG_MAX = 3                # 릴스 캡션 해시태그 상한 — 과
 REELS_HUB_NOTE = "상품 정보와 구매 링크는 프로필 허브에서 확인할 수 있어요."
 REELS_BANNED_MARKERS = ("life.market", "인포크", "inpock")   # 인포크 폐기(2026-12-25 IP) — 절대 쓰지 않는다
 REELS_WINDOW = timedelta(hours=24)   # 공개(due) 뒤 이 창을 넘긴 영상은 게시하지 않는다(카드뉴스 캐러셀과 같은 규칙)
+THREADS_VIDEO_WAIT_TIMEOUT = _env_int("META_THREADS_VIDEO_WAIT_TIMEOUT", 240, 30, 600)   # 2026-12-29 FP — Threads 영상 컨테이너 준비(FINISHED) 대기(초 · 30~600 클램프)
 
 
 def _jsonb(value) -> str:
@@ -681,6 +682,164 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str], fir
     if out.get("ok"):
         _attach_threads_first_comment(acc, token, out, first_comment)
     return out
+
+
+# ---------------------------------------------------------------- 2026-12-29 FP — Threads 단일 미디어(이미지 1장·영상 1개)·첫 댓글 복구·최근 글 조회
+def publish_threads_image(channel: str, text: str, image_url: str, first_comment: str = "") -> dict:
+    """Threads 단일 이미지 게시(1장) + 자기 첫 댓글 — 전단지 카드(1080×1350) 1장용.
+    publish_threads_carousel 은 2~20장만 받는다(1장 불가). 규칙은 글 게시와 같다:
+    본문 링크 0(있으면 blocked=body_has_link · API 호출 0) · 500자 · 게시 뒤 first_comment 가 있으면 자기 첫 댓글."""
+    key = account_key(channel)
+    if not key:
+        return _unknown_channel_result(channel)
+    acc = META_ACCOUNTS[key]
+    token = threads_token(channel)
+    if not token:
+        return _missing_token_result(acc["threads_env"])
+    body = str(text or "").strip()
+    if not body:
+        return {"ok": False, "error": "empty_text"}
+    if _threads_has_link(body):
+        return _threads_body_link_blocked()
+    if len(body) > THREADS_TEXT_LIMIT:
+        return {"ok": False, "blocked": "text_too_long", "error": f"len {len(body)}",
+                "alert": f"[홍보] Threads 자동 게시 막힘 — 승인된 본문이 {THREADS_TEXT_LIMIT}자를 넘어 API 로 게시할 수 없습니다({len(body)}자). 본문을 줄여 다시 승인해 주세요.",
+                "manual": [f"승인된 sns_logs 본문이 {THREADS_TEXT_LIMIT}자 초과 — 대표가 줄여 재승인"]}
+    url = str(image_url or "").strip()
+    if not url:
+        return {"ok": False, "error": "missing_image_url"}
+    res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
+                data={"media_type": "IMAGE", "image_url": url, "text": body, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "container: " + res["error"]}
+    container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not container_id:
+        return {"ok": False, "error": "no_container_id"}
+    out = _threads_publish(acc, token, container_id, media="IMAGE")
+    out["media_type"] = "image"
+    if out.get("ok"):
+        _attach_threads_first_comment(acc, token, out, first_comment)
+    return out
+
+
+def publish_threads_video(channel: str, text: str, video_url: str, first_comment: str = "") -> dict:
+    """Threads 영상 게시(1개) + 자기 첫 댓글 — 애드픽 공식 영상 1순위(설계서 §4-2-1).
+    컨테이너(VIDEO) → 준비(FINISHED) 대기(THREADS_VIDEO_WAIT_TIMEOUT) → threads_publish. 본문 링크 0 · 500자 규칙 동일."""
+    key = account_key(channel)
+    if not key:
+        return _unknown_channel_result(channel)
+    acc = META_ACCOUNTS[key]
+    token = threads_token(channel)
+    if not token:
+        return _missing_token_result(acc["threads_env"])
+    body = str(text or "").strip()
+    if not body:
+        return {"ok": False, "error": "empty_text"}
+    if _threads_has_link(body):
+        return _threads_body_link_blocked()
+    if len(body) > THREADS_TEXT_LIMIT:
+        return {"ok": False, "blocked": "text_too_long", "error": f"len {len(body)}",
+                "alert": f"[홍보] Threads 자동 게시 막힘 — 승인된 본문이 {THREADS_TEXT_LIMIT}자를 넘어 API 로 게시할 수 없습니다({len(body)}자). 본문을 줄여 다시 승인해 주세요.",
+                "manual": [f"승인된 sns_logs 본문이 {THREADS_TEXT_LIMIT}자 초과 — 대표가 줄여 재승인"]}
+    url = str(video_url or "").strip()
+    if not url:
+        return {"ok": False, "error": "missing_video_url"}
+    res = _http("POST", f"{THREADS_API}/{acc['threads_user']}/threads",
+                data={"media_type": "VIDEO", "video_url": url, "text": body, "access_token": token})
+    if not res["ok"]:
+        return {"ok": False, "status": res["status"], "error": "container: " + res["error"]}
+    container_id = str((res["json"] or {}).get("id") or "") if isinstance(res["json"], dict) else ""
+    if not container_id:
+        return {"ok": False, "error": "no_container_id"}
+    wait = _wait_container("threads", container_id, token, timeout=THREADS_VIDEO_WAIT_TIMEOUT)
+    if not wait.get("ok"):
+        return {"ok": False, "status": wait.get("status"), "container_id": container_id,
+                "error": "status: " + str(wait.get("error") or "")}
+    out = _threads_publish_call(acc, token, container_id)
+    out["media_type"] = "video"
+    if out.get("ok"):
+        _attach_threads_first_comment(acc, token, out, first_comment)
+    return out
+
+
+def threads_find_own_reply(channel: str, media_id: str, text: str) -> dict:
+    """본문에 이미 내가 같은 문구로 단 첫 댓글이 있는지 /replies 로 읽기만 한다(게시 0 · 중복 확인용).
+    반환 {ok, found, media_id, url} — ok False 면 확인 실패(있음/없음 미확정)."""
+    key = account_key(channel)
+    if not key:
+        return {"ok": False, "found": False, "media_id": "", "url": "", "error": "unknown_channel"}
+    acc = META_ACCOUNTS[key]
+    token = threads_token(channel)
+    if not token:
+        return {"ok": False, "found": False, "media_id": "", "url": "", "error": "missing_token"}
+    mid = str(media_id or "").strip()
+    note = str(text or "").strip()
+    if not mid or not note:
+        return {"ok": False, "found": False, "media_id": "", "url": "", "error": "missing_arg"}
+    res = _http("GET", f"{THREADS_API}/{mid}/replies",
+                params={"fields": "id,text,username,permalink", "access_token": token})
+    if not res.get("ok"):
+        return {"ok": False, "found": False, "media_id": "", "url": "", "error": str(res.get("error") or "replies_failed")[:200]}
+    data = (res.get("json") or {}).get("data") if isinstance(res.get("json"), dict) else None
+    handle = str(acc.get("handle") or "").strip().lower()
+    norm = lambda v: re.sub(r"[\s#]+", "", str(v or ""))
+    want = norm(note)
+    for item in (data if isinstance(data, list) else []):
+        if not isinstance(item, dict):
+            continue
+        if (handle and str(item.get("username") or "").strip().lower() == handle
+                and want and norm(item.get("text")) == want):
+            return {"ok": True, "found": True, "media_id": str(item.get("id") or ""),
+                    "url": str(item.get("permalink") or "")}
+    return {"ok": True, "found": False, "media_id": "", "url": ""}
+
+
+def threads_first_comment(channel: str, media_id: str, text: str) -> dict:
+    """자기 첫 댓글 1회 게시(부분 실패 복구용 · 중복 0) — /replies 먼저 확인 → 있으면 채택 · 없으면 1회 게시.
+    본문을 다시 게시하지 않는다. flyer_tick R-4 와 수동 복구 절차(§5-3)가 부른다."""
+    key = account_key(channel)
+    if not key:
+        return _unknown_channel_result(channel)
+    acc = META_ACCOUNTS[key]
+    token = threads_token(channel)
+    if not token:
+        return _missing_token_result(acc["threads_env"])
+    mid = str(media_id or "").strip()
+    note = str(text or "").strip()
+    if not mid or not note:
+        return {"ok": False, "error": "missing_arg"}
+    if len(note) > THREADS_TEXT_LIMIT:
+        return {"ok": False, "error": f"text_too_long ({len(note)})"}
+    found = _threads_own_reply(acc, token, mid, note)
+    if found:
+        return {"ok": True, "already": True, "media_id": str(found.get("media_id") or ""),
+                "url": str(found.get("url") or ""), "verified": "replies_check"}
+    res = _threads_first_comment_call(acc, token, mid, note)
+    out = {"ok": bool(res.get("ok")), "already": False,
+           "media_id": str(res.get("media_id") or ""), "url": str(res.get("url") or "")}
+    if not out["ok"]:
+        out["error"] = str(res.get("error") or "failed")[:200]
+    return out
+
+
+def threads_recent_posts(channel: str, limit: int = 10) -> dict:
+    """Threads 계정 최근 글 목록(GET /me/threads) — stale 회수의 중복 게시 확인용. 반환 {ok, posts:[{id,text,permalink,timestamp}], error}."""
+    key = account_key(channel)
+    if not key:
+        return {"ok": False, "posts": [], "error": "unknown_channel"}
+    token = threads_token(channel)
+    if not token:
+        return {"ok": False, "posts": [], "error": "missing_token"}
+    n = max(1, min(50, int(limit or 10)))
+    res = _http("GET", f"{THREADS_API}/me/threads",
+                params={"fields": "id,text,permalink,timestamp", "limit": str(n), "access_token": token})
+    if not res.get("ok"):
+        return {"ok": False, "posts": [], "error": str(res.get("error") or "http_error")[:200]}
+    body = res.get("json") if isinstance(res.get("json"), dict) else {}
+    posts = [{"id": str(p.get("id") or ""), "text": str(p.get("text") or ""),
+              "permalink": str(p.get("permalink") or ""), "timestamp": str(p.get("timestamp") or "")}
+             for p in (body.get("data") or []) if isinstance(p, dict) and p.get("id")]
+    return {"ok": True, "posts": posts, "error": ""}
 
 
 # ---------------------------------------------------------------- Instagram 게시 (Unified Login · graph.facebook.com)
