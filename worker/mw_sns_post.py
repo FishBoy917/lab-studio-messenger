@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -484,6 +485,41 @@ def _review_failure(db, row: dict, now: datetime) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- 7:3 광고 게시 lease (2026-12-29 FP)
+AD_SLOT_KEY = "commafinds"          # flyer_ad_slot.key — 전단지(flyer_ad_claim)와 광고(ad) 공용 7:3 lease
+AD_SLOT_TTL_SECONDS = 900           # lease 15분 — 최악 게시 창(영상 대기 최대 600초 + 첫 댓글 대기·재시도)을 덮는다 · flyer_ad_claim 과 같은 값(2026-12-29 v1.1 뮤즈 TASK-429 보완)
+
+
+def _ad_slot_acquire(db) -> str:
+    """광고 게시(kind='ad') 전 7:3 lease 획득 — flyer_ad_slot 1행(key='commafinds' · 최대 15분).
+    단일 SQL(ON CONFLICT ... DO UPDATE ... WHERE expires_at < now())로 원자적 — 살아 있는 lease 가 있으면 '' (다음 tick 에 다시).
+    전단지(flyer_ad_claim)와 같은 lease 를 쓴다: 확인과 게시 사이에 다른 광고가 끼어 3을 넘는 경합 0."""
+    token = str(uuid.uuid4())
+    sql = ("insert into public.flyer_ad_slot (key, holder_token, expires_at, updated_at) values ("
+           + lit(AD_SLOT_KEY) + ", '" + token + "'::uuid, now() + interval '" + str(AD_SLOT_TTL_SECONDS) + " seconds', now()) "
+           "on conflict (key) do update set holder_token = excluded.holder_token, expires_at = excluded.expires_at, updated_at = now() "
+           "where public.flyer_ad_slot.expires_at < now() returning holder_token::text as token")
+    try:
+        rows = db.q(sql)
+    except Exception as error:  # noqa: BLE001 - lease 확인 실패 = 게시하지 않는다(fail-closed)
+        log("WARN", f"[홍보] 7:3 lease 확인 실패 — 이번 tick 광고 게시 보류: {str(error)[:120]}")
+        return ""
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("token"):
+        return str(rows[0]["token"])
+    return ""
+
+
+def _ad_slot_release(db, token: str) -> None:
+    """lease 해제(내 토큰만) — 실패해도 TTL(15분)로 풀린다."""
+    if not token:
+        return
+    tok = str(token).replace("'", "")
+    try:
+        db.q("delete from public.flyer_ad_slot where key = " + lit(AD_SLOT_KEY) + " and holder_token = '" + tok + "'::uuid")
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[홍보] 7:3 lease 해제 실패(TTL 만료 대기): {str(error)[:120]}")
+
+
 def _finish_post(db, row: dict, now: datetime) -> int:
     from mw_meta_api import publish_mode, publish_threads_text
     mode = publish_mode()
@@ -513,13 +549,24 @@ def _finish_post(db, row: dict, now: datetime) -> int:
                  f"{_jsonb({'blocked': why, 'blocked_at': now.isoformat()})} where id={lit(row['id'])}")
             log("WARN", f"[홍보] Threads 광고 게시 차단 {why} — {str(row.get('topic') or '')[:60]}")
             return 1
-    if mode == "api":      # 2026-12-25 MA — 브라우저(chrome-sns-profile) → Meta 공식 API(Threads)
-        # 2026-12-29 TF — 본문(링크 0) 게시 뒤 첫 번째 자기 댓글(first_comment: 추적 링크 + 대가성 고지) 자동 게시
-        result = publish_threads_text(row.get("channel") or "comma", row.get("body") or "", fc_note)
-        result.setdefault("method", "meta_api")
-    else:
-        result = post_to_threads(row["body"], row.get("channel") or "comma")
-        result.setdefault("method", "playwright")
+    ad_slot_token = ""
+    if kind == "ad":
+        # 2026-12-29 FP — 광고 게시 전 7:3 lease(flyer_ad_slot) 획득 — 사용 중이면 이번 tick 은 게시하지 않는다(시도 횟수 안 씀)
+        ad_slot_token = _ad_slot_acquire(db)
+        if not ad_slot_token:
+            log("INFO", f"[홍보] 7:3 lease 사용 중 — 광고 게시 보류(다음 tick): {str(row.get('topic') or '')[:60]}")
+            return 0
+    try:
+        if mode == "api":      # 2026-12-25 MA — 브라우저(chrome-sns-profile) → Meta 공식 API(Threads)
+            # 2026-12-29 TF — 본문(링크 0) 게시 뒤 첫 번째 자기 댓글(first_comment: 추적 링크 + 대가성 고지) 자동 게시
+            result = publish_threads_text(row.get("channel") or "comma", row.get("body") or "", fc_note)
+            result.setdefault("method", "meta_api")
+        else:
+            result = post_to_threads(row["body"], row.get("channel") or "comma")
+            result.setdefault("method", "playwright")
+    finally:
+        if ad_slot_token:
+            _ad_slot_release(db, ad_slot_token)
     tries = int((row.get("evidence") or {}).get("post_tries") or 0) + 1
 
     if result.get("ok"):
