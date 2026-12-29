@@ -34,10 +34,11 @@ import difflib
 import json
 import random
 import re
+import time
 from datetime import datetime, timedelta
 
 import mw_meta_api as MA
-from mw_comment_bot import (_lang_of, classify_llm, classify_rule, notify_held,
+from mw_comment_bot import (_lang_of, PROMO_WORD_RE, classify_llm, classify_rule, notify_held,
                             validate_reply)
 from mw_core import KST, lit, log
 from mw_messages import insert_reply as insert_message
@@ -568,6 +569,10 @@ def validate_reply_meta(account: str, comment_text: str, reply: str, recent: lis
         return "price"
     if SALES_RE.search(text):
         return "sales_word"
+    # 2026-12-29 SG — 평문 홍보어(광고·홍보·대가성·쿠팡·무료배송·이벤트) 하드 차단.
+    #   해시태그(해시태그 광고)·판매 유도어는 위에서 더 구체적인 사유(hashtag·sales_word)로 먼저 잡는다.
+    if PROMO_WORD_RE.search(text):
+        return "promo_word"
     kws = _keyword_grams(comment_text)
     if kws:
         norm = _norm(text)
@@ -798,7 +803,11 @@ def _collect_instagram_candidates(db, acc: dict, token: str):
 
 # ---------------------------------------------------------------- 게시 (답글)
 def _post_threads_reply(acc: dict, token: str, comment_id: str, text: str) -> dict:
-    """Threads 답글 — 컨테이너(TEXT · reply_to_id) → threads_publish (기존 mw_meta_api 재사용)."""
+    """Threads 답글 — 컨테이너(TEXT · reply_to_id) → 준비(FINISHED) 대기 → threads_publish (기존 mw_meta_api 재사용).
+    2026-12-29 SG — ⑴ 컨테이너 직후 publish 하면 'ID가 …인 미디어를 찾을 수 없습니다'(code 24) → _wait_container 로
+      FINISHED 를 확인한 뒤 게시한다(첫 댓글 _threads_first_comment_call 과 같은 순서).
+    ⑵ 'cannot be found' 만 같은 컨테이너 publish 1회 재시도(새 컨테이너 중복 생성 0).
+    ⑶ 그 밖 오류는 응답 유실 가능 → /replies 로 이미 단 우리 답글을 확인(있으면 성공 처리 · 중복 게시 0)."""
     meta = MA.META_ACCOUNTS[acc["key"]]
     user_id = str(meta.get("threads_user") or "")
     res = MA._http("POST", f"{MA.THREADS_API}/{user_id}/threads",
@@ -810,9 +819,26 @@ def _post_threads_reply(acc: dict, token: str, comment_id: str, text: str) -> di
     container_id = str(body.get("id") or "")
     if not container_id:
         return {"ok": False, "status": int(res.get("status") or 0), "code": None, "error": "no_container_id"}
-    out = MA._threads_publish(meta, token, container_id, media="TEXT")
-    if out.get("ok"):
-        return {"ok": True, "id": str(out.get("media_id") or ""), "url": str(out.get("url") or "")}
+    wait = MA._wait_container("threads", container_id, token, timeout=MA.THREADS_COMMENT_WAIT_TIMEOUT)
+    if not wait.get("ok"):
+        return {"ok": False, "status": 0, "code": None, "error": "reply_status: " + str(wait.get("error") or "")}
+    out: dict = {}
+    for attempt in range(1, MA.THREADS_COMMENT_PUBLISH_TRIES + 1):
+        out = MA._threads_publish_call(meta, token, container_id)
+        if out.get("ok"):
+            return {"ok": True, "id": str(out.get("media_id") or ""), "url": str(out.get("url") or "")}
+        err = str(out.get("error") or "publish_failed")
+        if "cannot be found" in err.lower():
+            if attempt < MA.THREADS_COMMENT_PUBLISH_TRIES:
+                time.sleep(max(0.0, MA.THREADS_COMMENT_RETRY_SEC))
+                continue
+        else:
+            ok_rep, replies, _rerr = _threads_comment_replies(token, comment_id)
+            if ok_rep:
+                found = _find_our_reply(acc, replies)
+                if found:
+                    return {"ok": True, "id": str(found[0] or ""), "url": "", "verified": "replies_check"}
+        break
     err = str(out.get("error") or "publish_failed")
     return {"ok": False, "status": int(out.get("status") or 0), "code": _err_parts({"status": 0, "error": err})[1],
             "error": err}
