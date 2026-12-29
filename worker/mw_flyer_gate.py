@@ -55,7 +55,8 @@ MAX_HASHTAGS = 3                  # #광고 포함
 
 # ---------------------------------------------------------------- 제휴사 매트릭스 (4개 전단지 제휴사 · 설계서 §4-3)
 # hosts = source_url · official_media_url 허용 호스트(같은 도메인·그 하위 도메인까지).
-# 애드픽·트립닷컴 이미지 CDN 호스트는 아직 실측 전(설계서 §12-8) — 첫 실전 전 실측해 hosts 에 추가한다.
+# 2026-12-29 FP 실측: 트립닷컴 호텔 상세 갤러리 이미지는 *.tripcdn.com(ak-d·aw-d·dimg04 …) — 원본 URL 200·331,529B 로 실물 확인 → adpick hosts 에 tripcdn.com 추가.
+#   (마이리얼트립·트래블로카 CDN 은 미실측 — gate 가 fail-closed 로 막는다. 첫 사용 전 실측해 hosts 에 넣는다.)
 PARTNERS = {
     "coupang_travel": {
         "partner": "coupang_travel", "platform": "coupang_travel", "malls": ("",),
@@ -75,7 +76,7 @@ PARTNERS = {
         "label": "애드픽", "cta": "제휴몰에서 보기",
         "disclosure_a": "애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다.",
         "disclosure_b": "※ 애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다.",
-        "hosts": ("adpick.co.kr", "trip.com", "myrealtrip.com", "traveloka.com", "bitl.bz"),
+        "hosts": ("adpick.co.kr", "trip.com", "myrealtrip.com", "traveloka.com", "bitl.bz", "tripcdn.com"),
         "banned": ("보유 쿠폰 사용 가능", "보유쿠폰 사용 가능"),
     },
     "ohou": {
