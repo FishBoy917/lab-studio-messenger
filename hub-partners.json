@@ -2,12 +2,13 @@
   "ok": true,
   "updated_at": "2026-12-29",
   "title": "제휴 추천",
-  "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블 · 알리익스프레스에서 지금 챙길 만한 것",
+  "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블 · 애드픽(트립닷컴) · 알리익스프레스에서 지금 챙길 만한 것",
   "disclosures": [
     "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.",
     "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다.",
     "이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.",
-    "이 포스팅은 알리익스프레스 어필리에이트 활동의 일환으로, 일정액의 수수료를 제공받습니다."
+    "이 포스팅은 알리익스프레스 어필리에이트 활동의 일환으로, 일정액의 수수료를 제공받습니다.",
+    "애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다."
   ],
   "products": [
     {
@@ -170,6 +171,24 @@
       "affiliate_url": "https://s.click.aliexpress.com/e/_c4oQpsZj",
       "image": "hub-img/affiliate/ali-tuya-hydroponics-info-card.png",
       "image_alt": "투야 와이파이 스마트 수경재배기 74,600원 정보 카드",
+      "as_of": "2026-12-29"
+    },
+    {
+      "slug": "partner-adpick-trip-grand-josun-busan",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "그랜드 조선 부산 슈페리어 시티뷰 더블 (1박 230,736원)",
+      "summary": [
+        "2027.01.13~14 1박 기준 · 정가 528,000원 → 230,736원 (56% 할인) · 성인 2명",
+        "부산 해운대 · 27㎡ 시티뷰 · 헤븐리 풀 무료 입장 · 무료 취소 1.10 23:59 전"
+      ],
+      "price_text": "230,736원",
+      "orig_text": "528,000원",
+      "off_text": "56%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/NvUUlT",
+      "image": "hub-img/affiliate/adpick-trip-grand-josun-busan-info-card.png",
+      "image_alt": "그랜드 조선 부산 슈페리어 시티뷰 더블 230,736원 정보 카드",
       "as_of": "2026-12-29"
     }
   ]
