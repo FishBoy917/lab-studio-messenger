@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "updated_at": "2026-12-29",
+  "updated_at": "2026-12-30",
   "title": "제휴 추천",
   "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블 · 애드픽(트립닷컴) · 알리익스프레스에서 지금 챙길 만한 것",
   "disclosures": [
@@ -27,7 +27,8 @@
       "affiliate_url": "https://ozip.me/FcJvfq9?af",
       "image": "hub-img/affiliate/ohou-hoodfilter-info-card.png",
       "image_alt": "품격리빙 주방 3중망 렌지 후드필터 9,600원 정보 카드",
-      "as_of": "2026-12-27"
+      "as_of": "2026-12-27",
+      "group": "🛒 생활·살림"
     },
     {
       "slug": "partner-tenping-koreabuild",
@@ -45,7 +46,8 @@
       "affiliate_url": "https://poery.me/t8hh7izdpg",
       "image": "hub-img/affiliate/tenping-koreabuild-info-card.png",
       "image_alt": "2027 코리아빌드위크 무료 사전등록 정보 카드",
-      "as_of": "2026-12-27"
+      "as_of": "2026-12-27",
+      "group": "🎟️ 전시·여행·숙소"
     },
     {
       "slug": "partner-coupang-travel-splas-resom",
@@ -63,7 +65,8 @@
       "affiliate_url": "https://link.coupang.com/a/jQes9M5Y84",
       "image": "hub-img/affiliate/coupang-travel-splas-resom-info-card.png",
       "image_alt": "스플라스 리솜 온천 워터파크 입장권 28,100원~ 정보 카드",
-      "as_of": "2026-12-28"
+      "as_of": "2026-12-28",
+      "group": "🎟️ 전시·여행·숙소"
     },
     {
       "slug": "partner-coupang-travel-yangju-snow-festival",
@@ -81,7 +84,8 @@
       "affiliate_url": "https://link.coupang.com/a/jRJlPDIKVU",
       "image": "hub-img/affiliate/coupang-travel-yangju-snow-festival-info-card.png",
       "image_alt": "2027 양주눈꽃축제 눈썰매장 입장권 13,000원~ 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🎟️ 전시·여행·숙소"
     },
     {
       "slug": "partner-ali-helmet-antifog",
@@ -99,7 +103,8 @@
       "affiliate_url": "https://s.click.aliexpress.com/e/_c4b8TxOR",
       "image": "hub-img/affiliate/ali-helmet-antifog-info-card.png",
       "image_alt": "오토바이 헬멧 김서림 방지 필름 2장 3,040원 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🛵 라이더 용품"
     },
     {
       "slug": "partner-ali-kemimoto-gloves",
@@ -117,7 +122,8 @@
       "affiliate_url": "https://s.click.aliexpress.com/e/_c3O5fXa0",
       "image": "hub-img/affiliate/ali-kemimoto-gloves-info-card.png",
       "image_alt": "KEMiMOTO CE 겨울 오토바이 장갑 19,434원 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🛵 라이더 용품"
     },
     {
       "slug": "partner-ali-maxim-210t",
@@ -135,7 +141,8 @@
       "affiliate_url": "https://s.click.aliexpress.com/e/_c4lWR6bW",
       "image": "hub-img/affiliate/ali-maxim-210t-info-card.png",
       "image_alt": "맥심 모카골드 커피믹스 210T 31,900원 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🛒 생활·살림"
     },
     {
       "slug": "partner-ali-tissue-30roll",
@@ -153,7 +160,8 @@
       "affiliate_url": "https://s.click.aliexpress.com/e/_c3PTDH4M",
       "image": "hub-img/affiliate/ali-tissue-30roll-info-card.png",
       "image_alt": "굿매너 3겹 화장지 30m×30롤 11,700원 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🛒 생활·살림"
     },
     {
       "slug": "partner-ali-tuya-hydroponics",
@@ -171,7 +179,8 @@
       "affiliate_url": "https://s.click.aliexpress.com/e/_c4oQpsZj",
       "image": "hub-img/affiliate/ali-tuya-hydroponics-info-card.png",
       "image_alt": "투야 와이파이 스마트 수경재배기 74,600원 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🛒 생활·살림"
     },
     {
       "slug": "partner-adpick-trip-grand-josun-busan",
@@ -189,7 +198,109 @@
       "affiliate_url": "https://bitl.bz/NvUUlT",
       "image": "hub-img/affiliate/adpick-trip-grand-josun-busan-info-card.png",
       "image_alt": "그랜드 조선 부산 슈페리어 시티뷰 더블 230,736원 정보 카드",
-      "as_of": "2026-12-29"
+      "as_of": "2026-12-29",
+      "group": "🎟️ 전시·여행·숙소"
+    },
+    {
+      "slug": "partner-ali-handlebar-muffs",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "겨울 오토바이 핸들바 커버 토시 (기모 안감·방수·방풍)",
+      "summary": [
+        "두꺼운 기모 안감 · 방수·방풍 PVC · 투명창 핸들 토시 한 쌍",
+        "4.9점(리뷰 113) · 1,000+ 판매 · 재고 5개 · 배송 1/05~09 · 2026.12.30 기준"
+      ],
+      "price_text": "3,760원",
+      "orig_text": "7,518원",
+      "off_text": "49%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c3IgxCVi",
+      "image": "hub-img/affiliate/ali-handlebar-muffs-info-card.png",
+      "image_alt": "겨울 오토바이 핸들바 커버 토시 3,760원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🛵 라이더 용품"
+    },
+    {
+      "slug": "partner-ali-powerbank-solar",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "레노버 솔라 대용량 보조배터리 (30,000/50,000mAh)",
+      "summary": [
+        "3년간 알리에서 3번 재구매한 대용량 보조배터리 계열 · 120W 초고속 · 솔라 패널",
+        "4.9점(리뷰 34) · 106 판매 · 재고 998 · 무료배송 1/10~17 · 2026.12.30 기준"
+      ],
+      "price_text": "19,300원~",
+      "orig_text": "43,864원",
+      "off_text": "56%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c3lH88HK",
+      "image": "hub-img/affiliate/ali-powerbank-solar-info-card.png",
+      "image_alt": "레노버 솔라 대용량 보조배터리 19,300원~ 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🛵 라이더 용품"
+    },
+    {
+      "slug": "partner-ali-phone-mount-shade",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "오토바이 휴대폰 거치대 (방수·햇빛 가리개)",
+      "summary": [
+        "헬멧·바이크 장착 · 방수 · 햇빛·비 가리개 일체형",
+        "4.6점(리뷰 48) · 452 판매 · 재고 6개 · 무료배송 1/03~05 · 2026.12.30 기준"
+      ],
+      "price_text": "13,500원",
+      "orig_text": "",
+      "off_text": "",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c3ZLlego",
+      "image": "hub-img/affiliate/ali-phone-mount-shade-info-card.png",
+      "image_alt": "오토바이 휴대폰 거치대 13,500원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🛵 라이더 용품"
+    },
+    {
+      "slug": "partner-ali-tpms-monitor",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "오토바이 TPMS 타이어 공기압 모니터 (센서 2개)",
+      "summary": [
+        "공기압·온도 실시간 표시 · 경보음 · 센서 2개 세트",
+        "4.9점(리뷰 249) · 1,000+ 판매 · 재고 14 · 무료배송 1/03~05 · 2026.12.30 기준"
+      ],
+      "price_text": "17,800원",
+      "orig_text": "35,570원",
+      "off_text": "49%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c3IJaf88",
+      "image": "hub-img/affiliate/ali-tpms-monitor-info-card.png",
+      "image_alt": "오토바이 TPMS 타이어 공기압 모니터 17,800원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🛵 라이더 용품"
+    },
+    {
+      "slug": "partner-ali-infinity-cube",
+      "platform": "aliexpress",
+      "platform_label": "알리익스프레스",
+      "title": "인피니티 큐브 피젯 토이 (SENGSO·블랙/화이트)",
+      "summary": [
+        "무한대로 접히는 착시 큐브 · 손으로 만지작 스트레스 해소 · ABS",
+        "4.7점(리뷰 56) · 500+ 판매 · 재고 7개 · 배송 1/05~09 · 2026.12.30 기준"
+      ],
+      "price_text": "2,260원",
+      "orig_text": "4,515원",
+      "off_text": "49%",
+      "cta": "알리익스프레스에서 보기",
+      "affiliate_url": "https://s.click.aliexpress.com/e/_c45jDntY",
+      "image": "hub-img/affiliate/ali-infinity-cube-info-card.png",
+      "image_alt": "인피니티 큐브 피젯 토이 2,260원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "👁️ 눈깜빡 · 글로벌 재미템"
     }
+  ],
+  "group_order": [
+    "🛵 라이더 용품",
+    "👁️ 눈깜빡 · 글로벌 재미템",
+    "🛒 생활·살림",
+    "🎟️ 전시·여행·숙소"
   ]
 }

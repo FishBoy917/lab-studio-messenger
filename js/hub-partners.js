@@ -52,6 +52,23 @@ function partnerCardHtml(p) {
   </a>`;
 }
 
+// 2026-12-30 — 그룹 표시(products[].group · group_order 순서). group 이 하나도 없으면 기존처럼 한 줄 목록 그대로.
+function partnerGroupsHtml(items, order) {
+  const keys = [];
+  const byKey = new Map();
+  items.forEach((p) => {
+    const key = (p && p.group) || "";
+    if (!byKey.has(key)) { byKey.set(key, []); keys.push(key); }
+    byKey.get(key).push(p);
+  });
+  const rank = (k) => {
+    const i = Array.isArray(order) ? order.indexOf(k) : -1;
+    return i < 0 ? 999 : i;
+  };
+  keys.sort((a, b) => rank(a) - rank(b));
+  return keys.map((k) => `<section class="partner-group"${k ? ` data-group="${esc(k)}"` : ""}>${k ? `<h3 class="partner-group-title">${esc(k)}</h3>` : ""}<div class="grid">${byKey.get(k).map(partnerCardHtml).join("")}</div></section>`).join("");
+}
+
 async function initPartners() {
   const section = $("partnerSection");
   const wrap = $("partnerCards");
@@ -62,7 +79,12 @@ async function initPartners() {
     const data = await res.json();
     const items = Array.isArray(data.products) ? data.products : [];
     if (!items.length) return;
-    wrap.innerHTML = items.map(partnerCardHtml).join("");
+    if (items.some((p) => p && p.group)) {
+      wrap.classList.add("partner-groups");
+      wrap.innerHTML = partnerGroupsHtml(items, data.group_order);
+    } else {
+      wrap.innerHTML = items.map(partnerCardHtml).join("");
+    }
     const disc = $("partnerDisc");
     if (disc) disc.innerHTML = (data.disclosures || []).map((t) => "※ " + esc(t)).join("<br>");
     section.hidden = false;

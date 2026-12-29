@@ -230,9 +230,9 @@ def fresh_dir(name):
 d1 = fresh_dir("c1")
 ap = H.apply_card_to_hub(d1, FIX_NEW, today="2026-12-29")
 data1 = json.loads((d1 / "hub-partners.json").read_text(encoding="utf-8"))
-check("C1 apply_card_to_hub — products 10→11 · 기존 10건 무수정 · 마지막 = product_entry",
-      ap.get("ok") is True and ap.get("already") is False and ap["count_before"] == 10 and ap["count_after"] == 11
-      and data1["products"][:10] == ORIG_JSON["products"] and data1["products"][-1] == e_new, ap)
+check("C1 apply_card_to_hub — products 15→16 · 기존 15건 무수정 · 마지막 = product_entry",
+      ap.get("ok") is True and ap.get("already") is False and ap["count_before"] == 15 and ap["count_after"] == 16
+      and data1["products"][:15] == ORIG_JSON["products"] and data1["products"][-1] == e_new, ap)
 check("C2 JSON 포맷 보존 — dump_partners 와 바이트 동일 · indent 2 · 끝 줄바꿈 · disclosures 무변경(이미 4곳 다 있음)",
       (d1 / "hub-partners.json").read_text(encoding="utf-8") == H.dump_partners(data1)
       and '\n  "products": [' in (d1 / "hub-partners.json").read_text(encoding="utf-8")
@@ -289,8 +289,8 @@ check("C9 hub.html·disclosures·subtitle 보정 — 빠진 애드픽 고지 줄
 
 rm3 = H.remove_card_from_hub(d3, FIX_ADPICK["hub_slug"], today="2026-12-29")
 data3b = json.loads((d3 / "hub-partners.json").read_text(encoding="utf-8"))
-check("C10 remove_card_from_hub — products 11→10 · 다른 항목·disclosures 그대로 · 원래 products 와 동일",
-      rm3.get("ok") is True and rm3["count_before"] == 11 and rm3["count_after"] == 10
+check("C10 remove_card_from_hub — products 16→15 · 다른 항목·disclosures 그대로 · 원래 products 와 동일",
+      rm3.get("ok") is True and rm3["count_before"] == 16 and rm3["count_after"] == 15
       and data3b["products"] == ORIG_JSON["products"] and data3b["disclosures"] == data3["disclosures"])
 rm_absent = H.remove_card_from_hub(d3, "no-such-slug-xyz", today="2026-12-29")
 check("C11 없는 slug 제거 → ok True · already True · files [] (멱등)",
@@ -413,9 +413,9 @@ rc = H.commit_card(dbc, repo, FIX_NEW, http_get=PAGES, pages_attempts=1, pages_d
 origin_json = json.loads(git_out(origin, "show", "HEAD:hub-partners.json"))
 origin_card_msg = git_out(origin, "log", "-1", "--format=%s").strip()
 origin_card_files = [x for x in git_out(origin, "show", "--name-only", "--format=", "HEAD").splitlines() if x.strip()]
-check("E4 commit_card — products 10→11 커밋(대상 파일만 = hub-partners.json) · 메시지 'feat(hub): 제휴 추천 — 쿠팡트래블 <제목> 추가 (정보 카드·대가성 고지)'",
-      rc.get("ok") is True and rc.get("count_before") == 10 and rc.get("count_after") == 11
-      and len(origin_json["products"]) == 11 and origin_json["products"][-1]["slug"] == FIX_NEW["hub_slug"]
+check("E4 commit_card — products 15→16 커밋(대상 파일만 = hub-partners.json) · 메시지 'feat(hub): 제휴 추천 — 쿠팡트래블 <제목> 추가 (정보 카드·대가성 고지)'",
+      rc.get("ok") is True and rc.get("count_before") == 15 and rc.get("count_after") == 16
+      and len(origin_json["products"]) == 16 and origin_json["products"][-1]["slug"] == FIX_NEW["hub_slug"]
       and origin_card_msg == "feat(hub): 제휴 추천 — 쿠팡트래블 " + FIX_NEW["title"] + " 추가 (정보 카드·대가성 고지)"
       and origin_card_files == ["hub-partners.json"], (origin_card_msg, origin_card_files))
 check("E5 commit_card — store.mark_posted 로 status='posted' · hub_state='committed' · hub_active=true · posted True",
@@ -445,8 +445,8 @@ dbr = FakeDB([], [LOCK], [LOCK], [{"id": FID}], [])
 rr = H.remove_card(dbr, repo, FIX_NEW, http_get=PAGES, pages_attempts=1, pages_delay=0, today="2026-12-29")
 origin_json2 = json.loads(git_out(origin, "show", "HEAD:hub-partners.json"))
 origin_rm_msg = git_out(origin, "log", "-1", "--format=%s").strip()
-check("E9 remove_card — slug 제거 커밋 'feat(hub): 제휴 추천 제거 — <slug>' · origin 10건 · hub_state='removed' · hub_active=false",
-      rr.get("ok") is True and rr.get("removed") is True and len(origin_json2["products"]) == 10
+check("E9 remove_card — slug 제거 커밋 'feat(hub): 제휴 추천 제거 — <slug>' · origin 15건 · hub_state='removed' · hub_active=false",
+      rr.get("ok") is True and rr.get("removed") is True and len(origin_json2["products"]) == 15
       and origin_rm_msg == "feat(hub): 제휴 추천 제거 — " + FIX_NEW["hub_slug"]
       and "hub_state = 'removed'" in dbr.joined and "hub_active = false" in dbr.joined, (origin_rm_msg, rr))
 
