@@ -65,6 +65,24 @@
       "as_of": "2026-12-28"
     },
     {
+      "slug": "partner-coupang-travel-yangju-snow-festival",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "2027 양주눈꽃축제 눈썰매장 입장권 (~2027.02.14)",
+      "summary": [
+        "평일 13,000원 (정가 16,000원) · 주말·공휴일 16,000원 (정가 19,000원)",
+        "경기도 양주 장흥자연휴양림 · 유효기간 2027.01.01~2027.02.14 · 상품평 440개"
+      ],
+      "price_text": "13,000원~",
+      "orig_text": "16,000원",
+      "off_text": "19%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jRJlPDIKVU",
+      "image": "hub-img/affiliate/coupang-travel-yangju-snow-festival-info-card.png",
+      "image_alt": "2027 양주눈꽃축제 눈썰매장 입장권 13,000원~ 정보 카드",
+      "as_of": "2026-12-29"
+    },
+    {
       "slug": "partner-ali-helmet-antifog",
       "platform": "aliexpress",
       "platform_label": "알리익스프레스",
