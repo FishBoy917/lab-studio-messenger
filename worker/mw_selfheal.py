@@ -426,6 +426,13 @@ def run_once(db: DB) -> dict:
         tick_token_refresh(db, now)
     except Exception as error:  # noqa: BLE001 - 토큰 점검이 자기정비 본체를 막지 않는다
         log("WARN", f"[Meta 토큰] 자기정비 점검 오류: {str(error)[:160]}")
+
+    # 2026-12-30 SNS-LIVE — Threads 실제 라이브 글 수 실측(10분 주기 · GET 만 · 0원) → 관제실 'SNS 활동' 카드
+    try:
+        from mw_sns_live import tick_threads_live
+        tick_threads_live(db, now)
+    except Exception as error:  # noqa: BLE001 - 라이브 수 점검이 자기정비 본체를 막지 않는다
+        log("WARN", f"[SNS 라이브] 자기정비 점검 오류: {str(error)[:160]}")
     
     # 리포트 디렉터리 준비
     try:
