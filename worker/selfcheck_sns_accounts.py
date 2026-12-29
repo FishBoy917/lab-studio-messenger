@@ -35,6 +35,8 @@ class FakeQ:
 
     def q(self, sql):
         self.sqls.append(sql)
+        if "from public.lab_settings" in sql:
+            return [{"rows": []}]      # 2026-12-30 PPAUSE — 상품 제휴 중지 스위치 기본(행 없음 → active)
         if "from public.sns_logs" in sql or "from public.tasks where title" in sql:
             return [{"rows": self.rows}]
         if "returning id::text as id" in sql:
