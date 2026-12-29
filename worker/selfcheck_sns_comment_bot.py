@@ -1075,10 +1075,126 @@ def test_policy_gate():
           and 'URL_RE = re.compile(r"https?://|www\\."' in src_bot)
 
 
+# ---------------------------------------------------------------- 2026-12-29 SG — 하드 가드 강화 · Threads 답글 code 24 수정
+def test_sg_guards():
+    """SG — 맨 도메인 링크 · 메신저 유도 · 평문 홍보어 하드 차단(오탐 0) + 댓글봇 Threads 답글 준비 대기·재시도·/replies 중복 차단."""
+    import inspect
+    src_meta = inspect.getsource(M)
+    # 1) 스킴 없는 맨 도메인 링크 → contact_or_link
+    for bad in ("bitl.bz/NvUUlT", "link.coupang.com/a/x", "s.click.aliexpress.com/e/_c4", "hub.html",
+                "naver.com", "bit.ly/abc", "ozip.me/FcJvfq9?af", "poery.me/t8hh7izdpg", "test.co.kr"):
+        check("SG 맨 도메인 링크 차단 — " + bad,
+              M.validate_reply_meta("comma", "주방정리", "주방정리 " + bad + " 참고하세요", []) == "contact_or_link")
+    # 2) 메신저 유도 → messenger
+    for word in ("카톡", "텔레그램", "오픈채팅"):
+        check("SG 메신저 유도 차단 — " + word,
+              M.validate_reply_meta("comma", "주방정리", "주방정리 " + word + " 남겨 주세요", []) == "messenger")
+    # 3) 평문 홍보어 → promo_word
+    for word in ("광고", "홍보", "대가성", "쿠팡", "무료배송", "이벤트"):
+        check("SG 평문 홍보어 차단 — " + word,
+              M.validate_reply_meta("comma", "주방정리", "주방정리 " + word + " 좋아요", []) == "promo_word")
+    # 4) 기존 사유 우선순위 유지 · 일반 문장 속 마침표/영문 약어/수치는 오탐 0
+    check("SG 기존 해시태그 광고 → hashtag 유지",
+          M.validate_reply_meta("comma", "주방정리", "주방정리 팁 #광고 좋아요", []) == "hashtag")
+    check("SG 기존 쿠팡 파트너스 → sales_word 유지",
+          M.validate_reply_meta("comma", "주방정리", "주방정리 쿠팡 파트너스 링크예요", []) == "sales_word")
+    for oktext in ("좋아요 e.g. 참고하세요", "미국 U.S. 기준으로도 좋아요", "오전 A.M. 기준 좋아요",
+                   "1.5kg 이하 상품이에요", "2026.12.29 기준 가격이에요", "No.1 상품 좋아요",
+                   "ver.2.0 업데이트 됐어요", "etc. 그리고 좋아요", "P.S. 참고하세요"):
+        check("SG 오탐 0 — " + oktext, C.validate_reply("comma", "한글 댓글입니다", oktext) == "",
+              C.validate_reply("comma", "한글 댓글입니다", oktext))
+
+    # 5) _post_threads_reply — 컨테이너 준비(FINISHED) 대기 → publish (code 24 수정)
+    acc_t = {"id": "threads:comma", "platform": "threads", "key": "comma", "handle": "comma.seat", "channel": "comma"}
+    FC_NOTE = "감사합니다! 작은 트레이가 도움이 되셨다니 기뻐요 😊"
+
+    def fake_http_ok(method, url, params=None, data=None, timeout=None):
+        if method == "POST" and url.endswith("/29792375437071670/threads"):
+            return {"ok": True, "status": 200, "json": {"id": "rc1"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    flow = {"wait": [], "pub": []}
+
+    def fake_wait_ok(kind, cid, token, timeout=None):
+        flow["wait"].append((kind, cid, timeout))
+        return {"ok": True, "status": "FINISHED"}
+
+    def fake_pub_ok(acc, token, cid):
+        flow["pub"].append(cid)
+        return {"ok": True, "media_id": "r-ok", "url": "https://www.threads.com/@comma.seat/post/R1"}
+
+    with patch.object(M.MA, "_http", side_effect=fake_http_ok), \
+         patch.object(M.MA, "_wait_container", side_effect=fake_wait_ok), \
+         patch.object(M.MA, "_threads_publish_call", side_effect=fake_pub_ok):
+        r = M._post_threads_reply(acc_t, "tok-t-comma", "c-1", FC_NOTE)
+    check("SG 댓글봇 Threads 답글 — 컨테이너 FINISHED 대기 뒤 publish 성공",
+          r.get("ok") is True and r.get("id") == "r-ok" and flow["wait"] == [("threads", "rc1", M.MA.THREADS_COMMENT_WAIT_TIMEOUT)]
+          and flow["pub"] == ["rc1"], (r, flow))
+
+    with patch.object(M.MA, "_http", side_effect=fake_http_ok), \
+         patch.object(M.MA, "_wait_container", return_value={"ok": False, "status": "IN_PROGRESS",
+                                                             "error": "status_wait_timeout (IN_PROGRESS)"}), \
+         patch.object(M.MA, "_threads_publish_call", side_effect=AssertionError("publish must not be called")):
+        r = M._post_threads_reply(acc_t, "tok-t-comma", "c-1", FC_NOTE)
+    check("SG 댓글봇 Threads 답글 — 준비 대기 실패 → publish 0 · reply_status 오류",
+          r.get("ok") is False and "reply_status" in str(r.get("error")), r)
+
+    seq = [{"ok": False, "status": 400, "error": "publish: The media cannot be found."},
+           {"ok": True, "media_id": "r2", "url": "https://www.threads.com/@comma.seat/post/R2"}]
+    pub2 = []
+
+    def fake_pub_cnf(acc, token, cid):
+        pub2.append(cid)
+        return seq[min(len(pub2) - 1, len(seq) - 1)]
+
+    with patch.object(M.MA, "_http", side_effect=fake_http_ok), \
+         patch.object(M.MA, "_wait_container", side_effect=fake_wait_ok), \
+         patch.object(M.MA, "_threads_publish_call", side_effect=fake_pub_cnf), \
+         patch.object(M.MA, "THREADS_COMMENT_RETRY_SEC", 0.0):
+        r = M._post_threads_reply(acc_t, "tok-t-comma", "c-1", FC_NOTE)
+    check("SG 댓글봇 Threads 답글 — cannot be found 1회 재시도(같은 컨테이너) → 성공",
+          r.get("ok") is True and r.get("id") == "r2" and pub2 == ["rc1", "rc1"], (r, pub2))
+
+    with patch.object(M.MA, "_http", side_effect=fake_http_ok), \
+         patch.object(M.MA, "_wait_container", side_effect=fake_wait_ok), \
+         patch.object(M.MA, "_threads_publish_call", return_value={"ok": False, "status": 400,
+                                                                   "error": "publish: media cannot be found."}), \
+         patch.object(M.MA, "THREADS_COMMENT_RETRY_SEC", 0.0), \
+         patch.object(M, "_threads_comment_replies", side_effect=AssertionError("replies must not be checked")):
+        r = M._post_threads_reply(acc_t, "tok-t-comma", "c-1", FC_NOTE)
+    check("SG 댓글봇 Threads 답글 — cannot be found 2회 → 실패(재시도 1회로 끝)",
+          r.get("ok") is False and "cannot be found" in str(r.get("error")), r)
+
+    with patch.object(M.MA, "_http", side_effect=fake_http_ok), \
+         patch.object(M.MA, "_wait_container", side_effect=fake_wait_ok), \
+         patch.object(M.MA, "_threads_publish_call", return_value={"ok": False, "status": 500, "error": "publish: reply down"}), \
+         patch.object(M, "_threads_comment_replies", return_value=(True, [{"id": "r9", "username": "comma.seat",
+                                                                          "is_reply_owned_by_me": True}], None)):
+        r = M._post_threads_reply(acc_t, "tok-t-comma", "c-1", FC_NOTE)
+    check("SG 댓글봇 Threads 답글 — 다른 오류 → /replies 에 이미 단 답글 있으면 성공(replies_check) · 중복 게시 0",
+          r.get("ok") is True and r.get("id") == "r9" and r.get("verified") == "replies_check", r)
+
+    with patch.object(M.MA, "_http", side_effect=fake_http_ok), \
+         patch.object(M.MA, "_wait_container", side_effect=fake_wait_ok), \
+         patch.object(M.MA, "_threads_publish_call", return_value={"ok": False, "status": 500, "error": "publish: reply down"}), \
+         patch.object(M, "_threads_comment_replies", return_value=(True, [], None)):
+        r = M._post_threads_reply(acc_t, "tok-t-comma", "c-1", FC_NOTE)
+    check("SG 댓글봇 Threads 답글 — 다른 오류 + /replies 에 내 답글 없음 → 실패",
+          r.get("ok") is False and "reply down" in str(r.get("error")), r)
+
+    check("SG 정적 — 댓글봇 답글 안정화(_wait_container·THREADS_COMMENT_WAIT_TIMEOUT·cannot be found·replies_check·PROMO_WORD_RE)",
+          'wait = MA._wait_container("threads", container_id, token, timeout=MA.THREADS_COMMENT_WAIT_TIMEOUT)' in src_meta
+          and "MA._threads_publish_call(meta, token, container_id)" in src_meta
+          and "cannot be found" in src_meta and "replies_check" in src_meta
+          and "PROMO_WORD_RE.search(text)" in src_meta,
+          "mw_comment_meta 정적 배선")
+
+
 # ---------------------------------------------------------------- 실행
 def main():
     test_classify()
     test_policy_gate()
+    test_sg_guards()
     test_validate()
     test_collect_threads()
     test_collect_instagram()
