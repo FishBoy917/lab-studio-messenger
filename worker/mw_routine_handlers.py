@@ -2247,6 +2247,25 @@ def handle_news_backfill(ctx: dict) -> dict:
             "evidence": {"need": need, "created": created}}
 
 
+# ================================================================ ⑬ 전단지 제휴 3차 — 게시·만료·재시도(2026-12-29 FP-4)
+def handle_flyer_daily(ctx: dict) -> dict:
+    """flyer-daily-1030 — draft 게이트 → ready → 카드·자산 커밋 → 게시(manual_confirm 스위치 ON 일 때만) → 허브 카드 커밋."""
+    from mw_flyer_publish import run_daily
+    return run_daily(ctx["db"], now=ctx["now"])
+
+
+def handle_flyer_expire(ctx: dict) -> dict:
+    """flyer-expire-0010 — 만료 → expired · 허브 카드 제거 · 상시 재검증 기한(revalidate_due) 처리."""
+    from mw_flyer_publish import run_expire
+    return run_expire(ctx["db"], now=ctx["now"])
+
+
+def handle_flyer_tick(ctx: dict) -> dict:
+    """flyer-tick — 재시도·재개 전담(저널 복구 · pending_remove/pending_card · 첫 댓글 · stale 회수 · ready 잔류 · queued 소진)."""
+    from mw_flyer_publish import run_tick
+    return run_tick(ctx["db"], now=ctx["now"])
+
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -2265,4 +2284,7 @@ HANDLERS = {
     "blog_handoff": handle_blog_handoff,
     "shop_queue": handle_shop_queue,
     "news_backfill": handle_news_backfill,
+    "flyer_daily": handle_flyer_daily,
+    "flyer_expire": handle_flyer_expire,
+    "flyer_tick": handle_flyer_tick,
 }
