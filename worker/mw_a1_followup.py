@@ -833,8 +833,29 @@ def _topic_tokens(text) -> set:
     return {tok for tok in re.findall(r"[가-힣A-Za-z0-9]{2,}", str(text or "").lower()) if tok not in stop}
 
 
+# 2026-12-29 LK: 중복 비교에서 버리는 추적용 파라미터 — 기사 식별 값(idxno·article_id·no·id·aid·oid·sid·seq·cid 등)은 남긴다.
+#   cid 는 일부 CMS 에서 기사·콘텐츠 식별자로 쓰여 추적 목록에서 뺐다(뮤즈 TASK-421 필수 보완).
+_LINK_TRACK_PARAMS = frozenset((
+    "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid",
+    "igshid", "igsh", "mc_cid", "mc_eid", "ref", "ref_src", "ref_url", "referrer", "referer",
+    "source", "from", "share", "si", "feature", "spm", "scm", "pvid", "_ga", "_gl", "ga_source",
+    "camp", "campaign", "medium", "channel", "sns", "trk", "trkcampaign", "tracking_id",
+    "trackingid", "ztrackid", "nclid", "ocid", "cmpid", "ncid", "smid", "guccounter", "s_cid", "sr_share",
+    "icid", "fb_action_ids", "fb_action_types", "fb_ref", "fb_source", "mkt_tok", "_hsenc", "_hsmi",
+    "__twitter_impression", "sc_channel", "sc_campaign", "sc_medium", "sc_content", "sc_outcome",
+    "sc_geo", "sc_country", "ns_mchannel", "ns_source", "ns_campaign", "ns_linkname", "ns_fee",
+    "gad_source", "gad_campaignid", "utm", "amp", "output", "outputtype",
+))
+_LINK_TRACK_PREFIXES = ("utm_", "at_", "pk_", "mtm_", "hsa_", "gad_")
+
+
 def _link_keys(row: dict) -> set:
-    """중복 비교용 링크 키 — 도메인 끝 2라벨 + 경로(쿼리·프래그먼트 제외 · 소문자). 빈 링크는 무시."""
+    """중복 비교용 링크 키 — 전체 호스트(www.·m. 만 제거) + 경로 + 기사 식별 쿼리(정렬·소문자). 빈 링크는 무시.
+    2026-12-29 LK: 호스트 끝 2라벨만 쓰면 digitaltoday.co.kr 과 elderlypress.co.kr 이 둘 다 'co.kr' 로 뭉쳐
+    서로 다른 기사(다른 idxno)까지 '중복 — 같은 링크' 오탐(auto_hold dup)으로 자동 승인 보류되던 버그 수정.
+    · 호스트: 끝 2라벨 대신 전체 호스트 — www.·m.(모바일)만 떼어 같은 기사로 본다.
+    · 쿼리: 추적 파라미터(utm_*·fbclid·gclid·ref 등)만 버리고 idxno·article_id·aid·oid·no·id·seq 같은 식별 값은 보존.
+    · 경로·쿼리 값은 소문자, 파라미터 순서 무관(정렬) · 프래그먼트(#) 제외."""
     import urllib.parse
     meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
     cab = meta.get("cabinet") if isinstance(meta.get("cabinet"), dict) else {}
@@ -849,13 +870,18 @@ def _link_keys(row: dict) -> set:
         except ValueError:
             continue
         host = (u.hostname or "").strip(".").lower()
-        if host.startswith("www."):
-            host = host[4:]
-        parts = host.split(".")
-        host = ".".join(parts[-2:]) if len(parts) >= 2 else host
+        while host.count(".") >= 2 and (host.startswith("www.") or host.startswith("m.")):
+            host = host.split(".", 1)[1]
         path = (u.path or "").rstrip("/").lower()
+        pairs = []
+        for key, val in urllib.parse.parse_qsl(u.query or "", keep_blank_values=False):
+            key = key.strip().lower()
+            if not key or key in _LINK_TRACK_PARAMS or key.startswith(_LINK_TRACK_PREFIXES):
+                continue
+            pairs.append((key, val.strip().lower()))
+        qs = "&".join(k + "=" + v for k, v in sorted(pairs))
         if host:
-            out.add(host + path)
+            out.add(host + path + (("?" + qs) if qs else ""))
     return out
 
 
