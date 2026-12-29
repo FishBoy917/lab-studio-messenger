@@ -30,18 +30,26 @@ def check(name, ok, detail=""):
 
 
 class FakeDB:
-    def __init__(self, rows=None, candidate=None, approved=None, settings=None, pending=None):
+    def __init__(self, rows=None, candidate=None, approved=None, settings=None, pending=None,
+                 lease_busy=False, lease_token="lease-tok-1"):
         self.rows = rows or []
         self.candidate = candidate
         self.approved = approved
         self.settings = settings
         self.pending = pending
         self.sqls = []
+        self.lease_busy = lease_busy       # 2026-12-29 FP — 광고 7:3 lease(flyer_ad_slot) 사용 중 시험
+        self.lease_token = lease_token
 
     def q(self, sql):
         self.sqls.append(sql)
         if "from public.lab_settings" in sql:
             return [{"rows": self.settings or []}]
+        if "public.flyer_ad_slot" in sql:
+            if "insert into public.flyer_ad_slot" in sql:
+                return [] if self.lease_busy else [{"token": self.lease_token}]
+            if sql.startswith("delete from public.flyer_ad_slot"):
+                return []
         if "max((evidence->'post'->>'at')" in sql:
             return [{"last_at": None}]
         if "from public.sns_logs" in sql and "topic =" in sql:
@@ -379,6 +387,26 @@ try:
                   n == 1 and bool(api_calls) and api_calls[-1][2] == AD_FC
                   and any("status='posted'" in s and "first_comment" in s and "rc1" in s for s in db_api_fc.sqls),
                   str(api_calls)[:200])
+            # 2026-12-29 FP — 광고 게시(kind='ad') 전 7:3 lease(flyer_ad_slot) 획득 → 게시 → 해제
+            check("FP ad: 7:3 lease 획득(insert) → 해제(delete) SQL",
+                  any("insert into public.flyer_ad_slot" in x for x in db_api_fc.sqls)
+                  and any("delete from public.flyer_ad_slot" in x for x in db_api_fc.sqls))
+            api_calls.clear()
+            db_api_lb = FakeDB(approved=draft_row(status="approved", kind="ad",
+                                                  body="※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n\n욕실선반 소개입니다.",
+                                                  first_comment=AD_FC, link_url=AD_LINK), lease_busy=True)
+            n = S.post_pending_sns(db_api_lb, "2026-12-20", datetime.now())
+            check("FP ad: lease 사용 중이면 게시 보류(호출 0 · 시도 횟수 안 씀)",
+                  n == 0 and len(api_calls) == 0
+                  and not any(x.startswith("update public.sns_logs") and "post_tries" in x for x in db_api_lb.sqls)
+                  and not any("set status='posted'" in x for x in db_api_lb.sqls),
+                  "n=%s api=%s" % (n, len(api_calls)))
+            import inspect
+            psrc_fp = inspect.getsource(S)
+            check("FP 정적 — _ad_slot_acquire · _ad_slot_release · flyer_ad_slot 공용 lease 배선",
+                  "def _ad_slot_acquire" in psrc_fp and "def _ad_slot_release" in psrc_fp
+                  and 'AD_SLOT_KEY = "commafinds"' in psrc_fp and "public.flyer_ad_slot" in psrc_fp
+                  and "expires_at < now()" in psrc_fp)
 
             # 첫 댓글 실패(first_comment.ok False) → 본문 게시는 posted 유지 · 루다 알림 1건 · 본문 재게시 0
             MA.publish_threads_text = lambda channel, body, first_comment="": {
