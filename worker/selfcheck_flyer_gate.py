@@ -364,6 +364,21 @@ check("O5 GATE_VERSION='FG-1' · POLICY_VERSION='affiliate-policy-20261229'",
 check("O6 GATE_CODES = G-01..G-13 (13개) · evaluate 는 G-01~G-12 반환",
       G.GATE_CODES == tuple(f"G-{i:02d}" for i in range(1, 14)) and len(G.evaluate(FIX_YANGJU, today=TODAY, dup=DUP_OK)["checks"]) == 12)
 
+# ====================================================================== P. 2026-12-29 FP-8 — 애드픽·트립닷컴 공식 갤러리 CDN 실측 호스트
+r = gate(mutate(FIX_JOSUN, official_media_url="https://ak-d.tripcdn.com/images/1mc1912000uei4wk38F3F.jpg"))
+check("P1 애드픽 트립닷컴 공식 갤러리 CDN(ak-d.tripcdn.com · 실측 원본 URL) → G-03 통과",
+      r["checks"]["G-03"]["pass"] is True, r["checks"]["G-03"])
+r = gate(mutate(FIX_JOSUN, official_media_url="https://aw-d.tripcdn.com/images/1mc5i12000uei4p627655.jpg"))
+check("P2 tripcdn.com 하위 호스트(aw-d·dimg04 …)도 허용", r["checks"]["G-03"]["pass"] is True, r["checks"]["G-03"])
+for bad_host in ("https://evil-tripcdn.com/images/x.jpg", "https://tripcdn.com.evil.kr/x.jpg",
+                 "https://ak-d.tripcdn.com.attacker.kr/x.jpg"):
+    r = gate(mutate(FIX_JOSUN, official_media_url=bad_host))
+    check("P3 사칭 호스트 차단 — " + bad_host[:44],
+          failed(r, "G-03") and r["checks"]["G-03"]["reason"] == "media_host_not_allowed", r["checks"]["G-03"])
+check("P4 adpick hosts 에 tripcdn.com 포함 · 다른 제휴사 hosts 무변경(tripcdn 없음)",
+      "tripcdn.com" in G.PARTNERS["adpick"]["hosts"] and "tripcdn.com" not in G.PARTNERS["coupang_travel"]["hosts"]
+      and "tripcdn.com" not in G.PARTNERS["ohou"]["hosts"] and "tripcdn.com" not in G.PARTNERS["tenping"]["hosts"])
+
 if fails:
     print("FAIL · %d / %d" % (len(fails), len(CHECKED)))
     for f in fails:
