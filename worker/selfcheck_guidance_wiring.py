@@ -46,7 +46,7 @@ def check(name, ok, detail=""):
 # ====================================================================== A. GL-1 shop_script_fit_check 지침 주입
 _GOOD_JSON = json.dumps({"result": "pass", "reasons": [], "checks": {
     "script_flow": {"pass": True, "reason": "ok"}, "hook3s": {"pass": True, "reason": "ok"},
-    "photo_layout": {"pass": True, "reason": "ok"}}}, ensure_ascii=False)
+    "photo_layout": {"pass": True, "reason": "ok"}, "season_fit": {"pass": True, "reason": "ok"}}}, ensure_ascii=False)
 _CONF = {"key": "comma", "name": "쉼표의자리", "target": "20~30대 1인가구"}
 _JOB = {"channel": "comma", "topic": "틈새 청소 브러시", "slot_key": "shopq-20261229-01"}
 _SCRIPT = {"scenes": [{"text": "구석구석 안 닿았죠", "tts": "구석구석 손이 안 닿았죠?"}]}
