@@ -1,0 +1,51 @@
+/* =====================================================================
+   flyer.css — 관제실 「🧾 전단지」 탭 전용 스타일 (2026-12-30 FL)
+   - 새 최상위 탭: 요약(stat-grid 재사용) · 제휴사 비교 · 최근 전단지 목록(썸네일·제목·제휴사·상태·3D 버튼)
+   - 색은 기존 토큰만 사용(라이트/다크 자동) · 버튼은 기존 .btn 3D 스타일 재사용(a.btn 보정만 추가)
+   ===================================================================== */
+.page-flyer { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------- ② 제휴사 비교 ---------- */
+.flyer-ab { display: flex; flex-direction: column; gap: 8px; }
+.flyer-ab h3 { margin: 0; font-size: 13px; letter-spacing: -.02em; color: var(--ink); display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.flyer-ab-body { display: flex; flex-direction: column; gap: 6px; }
+.flyer-ab-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 12px; line-height: 1.4; }
+.flyer-ab-name { font-size: 12.5px; font-weight: 800; color: var(--ink); flex: 0 0 auto; }
+.flyer-ab-nums { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.flyer-ab-line { flex: 1 1 100%; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.flyer-ab-empty { margin: 0; font-size: 12px; color: var(--muted); }
+
+/* ---------- ③ 최근 전단지 목록 ---------- */
+.flyer-recent { padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-1); }
+.flyer-recent-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.flyer-recent-head strong { font-size: 13px; letter-spacing: -.02em; color: var(--ink); }
+.flyer-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.flyer-card { display: flex; gap: 10px; align-items: stretch; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.flyer-thumb, .flyer-thumb-empty { width: 78px; flex: 0 0 78px; aspect-ratio: 4 / 5; border-radius: 8px; }
+.flyer-thumb { object-fit: cover; background: var(--tint-2); border: 1px solid var(--line); display: block; }
+.flyer-thumb-empty { display: grid; place-items: center; text-align: center; padding: 4px; font-size: 10.5px; line-height: 1.3; color: var(--muted); background: var(--tint-2); border: 1px dashed var(--line-strong); }
+.flyer-info { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 auto; }
+.flyer-title { font-size: 12.5px; line-height: 1.35; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.flyer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11px; color: var(--muted); }
+.flyer-partner { font-weight: 700; color: var(--ink-2); }
+.flyer-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; border: 1px solid var(--line); background: var(--tint-2); color: var(--ink-2); white-space: nowrap; }
+.flyer-badge.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+.flyer-badge.wait { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+.flyer-badge.warn { background: var(--bad-soft); color: var(--bad); border-color: var(--bad-line); }
+.flyer-badge.off { background: var(--dim-bg); color: var(--dim-ink); }
+.flyer-badge.info { background: var(--brand-soft); color: var(--brand-ink); border-color: var(--brand-line); }
+.flyer-when { font-size: 10.5px; color: var(--muted); }
+.flyer-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 2px; }
+/* a.btn · button.btn 공통 — 기존 .btn 3D 스타일(양각·누름·비활성 평면 회색)을 그대로 입힌다 */
+a.flyer-btn, button.flyer-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; min-height: 28px; padding: 4px 10px; font-size: 11.5px; line-height: 1.1; border-radius: 9px; }
+.flyer-empty { margin: 8px 2px 0; font-size: 11.5px; color: var(--muted); }
+
+/* ---------- ④ 데이터 0건 빈 상태 ---------- */
+.flyer-none { display: flex; flex-direction: column; gap: 4px; padding: 22px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-lg); background: var(--panel); color: var(--muted); font-size: 12.5px; text-align: center; }
+.flyer-none strong { color: var(--ink-2); font-size: 13.5px; }
+
+@media (max-width: 640px) {
+  .flyer-cards { grid-template-columns: 1fr; gap: 8px; }
+  .flyer-recent { padding: 10px 11px; }
+  .flyer-thumb, .flyer-thumb-empty { width: 68px; flex-basis: 68px; }
+}
