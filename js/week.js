@@ -11,6 +11,7 @@
    §1 무조건 표시 (절대 숨김 금지): 살아 있는 유효 영상(내수·직구·눈깜빡·등대·벡터·한장 — 예정·진행·완료·업로드 완료)
       · 유효 영상에 붙은 홍보 슬롯(dyn-promo-*, 연결 영상이 살아 있을 때만) · 04:00 영상 정리(night-ledger-0400) · 09:00·13:00·18:00 뉴스
    §2 무조건 숨김 (절대 노출 금지): discarded(폐기) · skipped(건너뜀) · auto_hold(보류) · 죽은 영상의 완료 칩
+      · 중복 완료 기록 칩(detail.role='mp4_done' — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만! source_slot_key 가 있거나 같은 날 제작 칸이 있으면 숨김 · 원본 제작 칸이 없는 독립 mp4_done 만 표시)
       · shop-serial-0100(묶음) · news-backfill-1830(OFF) · 일상 게시물(7) 스케줄
    §3 채널명 통일(내수·직구·눈깜빡·등대·벡터·한장) · #N 은 살아 있는 유효 편에만
    ===================================================================== */
@@ -554,11 +555,35 @@ function itemsForAlways(dateStr) {
 }
 /* 2026-12-29 WC-1(고정 계약 §1·§2): 그리드·모바일에서 숨기는 칸(드로어에만 표시)
    · §2 무조건 숨김: isDeadChip(폐기·건너뜀·보류·죽은 검수 완료 칩) · shop-serial-0100(개별 내수#N·직구#N 이 이미 보임)
-   · §1 무조건 표시: 살아 있는 유효 편 · 유효 영상에 붙은 홍보 · 04:00 영상 정리 · 09/13/18시 뉴스 · 업로드 완료(mp4_done) 칩 */
+     · 중복 완료 기록 칩(mp4_done) — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만 (isDoneRecordShadowed)
+   · §1 무조건 표시: 살아 있는 유효 편 · 유효 영상에 붙은 홍보 · 04:00 영상 정리 · 09/13/18시 뉴스 · 원본 제작 칸이 없는 독립 mp4_done 칩 */
+/* 2026-12-29 WD-1(고정 계약 §2 · 대표님 08:53 "3개 중 2개만 남기기로 전부터 지시했는데"):
+   완료 기록 칩(detail.role='mp4_done' · mp4-wait-* 제작)은 같은 영상의 제작 칸이 이미 보일 때 중복이다 — 숨긴다.
+   · source_slot_key 가 있는 mp4_done 은 100% 숨김(원본 제작 칸이 번호(#N)·형식(S/L) 표기를 담당)
+   · source_slot_key 가 없어도 같은 날 화면에 같은 mp4_review_id 의 제작 칸(제작·긴급제작 · 살아 있음)이 있으면 숨김
+   · 원본 제작 칸이 화면에 없는 독립 mp4_done (예: 12-28 00:54 등대(S) — 원본 udv8-20261227-lighthouse 는 #week 숨김 슬롯)만 유일한 제작 칸으로 표시 */
+function isDoneRecordShadowed(it) {
+  const r = (it && it.row) || {};
+  const d = (it.plan && it.plan.detail) || {};
+  if (String(d.source_slot_key || '')) return true;
+  const ids = slotReviewIds(it);
+  if (!ids.length) return false;
+  const ds = String(r.run_date || '').slice(0, 10);
+  for (const o of (state.rpcByDate.get(ds) || [])) {
+    if (!o || o.slot_key === r.slot_key) continue;
+    if (!PROD_CATEGORIES.has(o.category) || !isVideoRow(o)) continue;
+    const oit = toItem(o);
+    if (isDeadChip(oit)) continue;
+    const oids = slotReviewIds(oit);
+    if (oids.some((x) => ids.includes(x))) return true;
+  }
+  return false;
+}
 function isGridHiddenChip(it) {
   const r = (it && it.row) || {};
   if (isDeadChip(it)) return true;
   if (r.slot_key === 'shop-serial-0100') return true;
+  if (isDoneRecordSlot(it) && isDoneRecordShadowed(it)) return true;
   return false;
 }
 function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }
