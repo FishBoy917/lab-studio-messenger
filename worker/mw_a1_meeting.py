@@ -637,9 +637,9 @@ SHOP_MEETING_PROMPT = """당신은 Lab Studio 쇼핑 숏츠의 제작 검토자�
 ① script_flow — 4구간(①첫 2초 생활 고충 해결 훅 ②특징/스펙 ③'딱 하나 아쉬운 점' 1문장 ④가격·핵심 정리+구체 질문+구독과 좋아요)으로 이어지고, 각 장면 대본이 사진 순서와 맞는가? (사진이 4장 미만이면 ④구간은 ①구간 대표 사진 재사용 — 순환 배정이라 정상이다.) 공식몰 안내체('~구성되어 있습니다')면 문제.
 ② hook3s — 첫 3초(첫 장면)에 그 상품이 해결하는 구체적 생활 고충·불편을 찌르는 훅이 화면·음성으로 시작되는가? 가격·개수 문구만 있고 고충 훅이 없으면 문제(개수·가격은 ④ 장면 본문 후반에 있으면 정상).
 ③ photo_layout — 사진 배치·구도(상품 전체 보이기)가 영상에 어울리는가?
-④ season_fit — 위 [지금] 날짜의 월·계절에 어울리는 소재·사용 맥락인지 확인한다(예: 겨울이면 방한·발열·실내 맥락, 비시즌 상품을 억지로 연결하지 않는다). 시즌에 맞지 않으면 result="blocked" 와 reasons 에 사유를 적는다.
+④ season_fit — 위 [지금] 날짜의 월·계절에 어울리는 소재·사용 맥락인지 확인한다(예: 겨울이면 방한·발열·실내 맥락, 비시즌 상품을 억지로 연결하지 않는다). 시즌에 맞지 않으면 result="blocked" 와 reasons 에 사유를 적고 checks.season_fit.pass=false 로 적는다.
 ①~③ 셋 다 통과이고 ④ 도 맞을 때만 result="pass". 하나라도 문제 있으면 result="blocked" 와 reasons.
-출력 JSON 하나만: {{"result":"pass"|"blocked","checks":{{"script_flow":{{"pass":true,"reason":".."}},"hook3s":{{"pass":true,"reason":".."}},"photo_layout":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
+출력 JSON 하나만(checks 4키 모두 필수 · season_fit 누락 시 차단): {{"result":"pass"|"blocked","checks":{{"script_flow":{{"pass":true,"reason":".."}},"hook3s":{{"pass":true,"reason":".."}},"photo_layout":{{"pass":true,"reason":".."}},"season_fit":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
 
 
 def _parse_shop_verdict(raw: str) -> dict | None:
@@ -660,9 +660,16 @@ def _parse_shop_verdict(raw: str) -> dict | None:
     for key in ("script_flow", "hook3s", "photo_layout"):
         item = checks.get(key) if isinstance(checks.get(key), dict) else {}
         out_checks[key] = {"pass": item.get("pass") is not False, "reason": str(item.get("reason") or "")[:200]}
+    # 2026-12-29 SF-1: season_fit 하드 파싱 게이트 — checks.season_fit.pass 가 true 일 때만 통과(누락·false → 무조건 blocked)
+    _sf = checks.get("season_fit") if isinstance(checks.get("season_fit"), dict) else None
+    _sf_ok = bool(_sf) and _sf.get("pass") is True
+    out_checks["season_fit"] = {"pass": _sf_ok, "reason": str((_sf or {}).get("reason") or "")[:200]}
     raw_reasons = data.get("reasons")
     reasons = [str(r)[:200] for r in raw_reasons if str(r).strip()] if isinstance(raw_reasons, list) else []
     blocked = result == "blocked" or any(v["pass"] is False for v in out_checks.values())
+    if not _sf_ok and not any(r.startswith("season_fit:") for r in reasons):
+        _sf_why = out_checks["season_fit"]["reason"] or ("시즌 부적합" if _sf else "판정 누락 — 보수적 차단")
+        reasons.append("season_fit: " + _sf_why)
     if blocked and not reasons:
         reasons = [f"{k}: {v['reason']}" if v["reason"] else k for k, v in out_checks.items() if not v["pass"]]
     return {"result": "blocked" if blocked else "pass", "checks": out_checks, "reasons": reasons}
@@ -707,14 +714,26 @@ def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None,
     base = {"channel": channel_key, "channel_name": conf.get("name") or job.get("channel_name") or "",
             "topic": topic, "slot_key": str(job.get("slot_key") or ""), "checked_at": _now_text(),
             "guidance_injected": bool(_cg_text)}
+    def _shop_fit_result(verdict: dict, model_name: str) -> dict:
+        # 2026-12-29 SF-1: 통과·차단 모두 INFO 로그 + 시즌 판정 결과를 함께 남긴다
+        _sf_ok = bool(((verdict.get("checks") or {}).get("season_fit") or {}).get("pass"))
+        if verdict.get("result") == "pass":
+            log("INFO", f"제작회의 통과(대본·훅·사진·시즌): {base['channel_name']} · {base['topic'][:50]} "
+                        f"({model_name}) · season_fit=pass")
+        else:
+            log("INFO", f"제작회의 차단(대본·훅·사진·시즌): {base['channel_name']} · {base['topic'][:50]} — "
+                        f"{' / '.join(str(r) for r in (verdict.get('reasons') or []))[:160]} ({model_name}) · "
+                        f"season_fit={'pass' if _sf_ok else 'fail'}")
+        return {**base, "result": verdict["result"], "reasons": verdict["reasons"],
+                "checks": verdict["checks"], "model": model_name, "stage": "shop_script"}
+
     errors: list[str] = []
     for model in MEETING_MODELS:
         try:
             raw = call_gemini(model, MEETING_PERSONA, prompt)
             verdict = _parse_shop_verdict(raw)
             if verdict:
-                return {**base, "result": verdict["result"], "reasons": verdict["reasons"],
-                        "checks": verdict["checks"], "model": f"gemini:{model}", "stage": "shop_script"}
+                return _shop_fit_result(verdict, f"gemini:{model}")
             errors.append(f"{model}: JSON 판정 없음")
         except Exception as error:  # noqa: BLE001 - 다음 모델로
             errors.append(f"{model}: {str(error)[:120]}")
@@ -723,10 +742,10 @@ def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None,
         raw = call_groq(MEETING_PERSONA, prompt)
         verdict = _parse_shop_verdict(raw)
         if verdict:
-            return {**base, "result": verdict["result"], "reasons": verdict["reasons"],
-                    "checks": verdict["checks"], "model": "groq", "stage": "shop_script"}
+            return _shop_fit_result(verdict, "groq")
         errors.append("groq: JSON 판정 없음")
     except Exception as error:  # noqa: BLE001
         errors.append(f"groq: {str(error)[:120]}")
+    log("INFO", f"제작회의 차단(판정 불가): {base['channel_name']} · {base['topic'][:50]} — {' | '.join(errors)[:160]}")
     return {**base, "result": "blocked", "reasons": ["쇼핑 대본 판정 불가 — " + " | ".join(errors)[:200]],
             "checks": {}, "model": "unavailable", "stage": "shop_script"}
