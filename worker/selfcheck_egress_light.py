@@ -129,7 +129,7 @@ def importers(name):
 _d = importers("data.js")
 check("data.js importers 6곳 모두 v=70", len(_d) == 6 and all(v == 70 for _, v in _d), str(_d))
 _t = importers("tabs.js")
-check("tabs.js importers 5곳 모두 v=22", len(_t) == 5 and all(v == 22 for _, v in _t), str(_t))
+check("tabs.js importers 5곳 모두 v=23", len(_t) == 5 and all(v == 23 for _, v in _t), str(_t))
 _dv = importers("dev.js")
 check("dev.js importers 3곳 모두 v=2", len(_dv) == 3 and all(v == 2 for _, v in _dv), str(_dv))
 _n = importers("notify.js")
