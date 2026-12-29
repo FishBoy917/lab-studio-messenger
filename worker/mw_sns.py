@@ -24,6 +24,11 @@
   8) 2026-12-29 SEP — SNS 채널 분리 운영(대표 확정): SNS_PLATFORMS 기준표로 유형별 허용 플랫폼을 정한다
      (product → youtube·instagram·threads·hub · daily/info → instagram·threads·blog · flyer/travel → threads·hub = Instagram 절대 제외).
      sns_instagram_blocked() 를 mw_meta_api 의 Instagram 게시 함수들이 코드 게이트로 막는다(fail-closed). log_flyer_post() 는 전단지 기록.
+  9) 2026-12-30 PPAUSE — 일반 상품 제휴(내수·직구 상품 promo) SNS 게시 일시 중지 스위치(lab_settings 'sns.product_pause').
+     켜지면(paused) ⑴ run_promo 는 상품 광고 초안을 만들지 않는다(일상 초안 2건은 그대로 — 7:3 유지)
+     ⑵ process_promo_followups 는 상품(쇼핑 2채널) [홍보 후속] 초안을 건너뛴다(task 에 [mw_sns] 건너뜀 표시만).
+     게시 단계 가드·Instagram 릴스 제외는 mw_sns_post · mw_meta_api — 전단지 제휴(flyer/travel) · 일상/정보(daily/info) ·
+     유튜브 쇼츠·고정댓글 · hub.html 등록은 그대로 둔다.
 
 안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 mw_sns_post (AI 1차 검수 → 대표 #mp4 결재 승인 → 게시) 로만 한다(직접 게시 없음).
 게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
@@ -163,6 +168,30 @@ def sns_instagram_blocked(content_type) -> bool:
     """Instagram 게시 불허 — 기준표에 instagram 이 없는 유형은 모두 True (flyer·travel + 빈 값·모르는 유형 · fail-closed).
     product(내수·직구 상품 영상)·daily·info 만 False. 코드 게이트(mw_meta_api)가 이 함수로 막는다."""
     return not sns_platform_allowed(content_type, "instagram")
+
+
+# ---------------------------------------------------------------- 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 일시 중지
+def is_product_ad_row(row: dict) -> bool:
+    """일반 상품 제휴(내수·직구) 광고 행인가 — kind='ad' 이고 전단지·여행이 아닌 것.
+    2026-12-30 PPAUSE — 전단지(source='flyer' 또는 evidence.content_type 이 flyer/travel) · 일상(daily)은 False."""
+    r = row or {}
+    if str(r.get("kind") or "") != "ad":
+        return False
+    if str(r.get("source") or "") == "flyer":
+        return False
+    ev = r.get("evidence") if isinstance(r.get("evidence"), dict) else {}
+    return str(ev.get("content_type") or "") not in ("flyer", "travel")
+
+
+def product_sns_pause_enabled(db) -> bool:
+    """2026-12-30 PPAUSE — 상품 제휴 SNS 일시 중지 스위치(mw_settings.product_sns_paused) 랩퍼.
+    못 읽으면 중지로 본다(fail-closed) — 상품 광고 초안을 만들지 않는다."""
+    try:
+        from mw_settings import product_sns_paused
+        return bool(product_sns_paused(db))
+    except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 상품 광고 초안 보류
+        log("WARN", f"[상품 제휴 중지 스위치] 확인 실패 — 상품 광고 초안 보류: {str(error)[:120]}")
+        return True
 
 
 def sns_account_channels() -> tuple[str, ...]:
@@ -693,7 +722,8 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
 
     counts = recent_kind_counts(db, ch)
     fwaiting = flyer_waiting(db)      # 2026-12-29 FP — 7:3 우선순위(신규 전단지 → 복구 대기 → promo 초안): 대기 전단지 있으면 광고 초안 보류
-    allow_ad = counts["ad"] < AD_RATIO_MAX and hub_ok and not fwaiting
+    product_paused = product_sns_pause_enabled(db)   # 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 일시 중지(상품 광고 초안만 생략 · 일상 초안은 그대로)
+    allow_ad = counts["ad"] < AD_RATIO_MAX and hub_ok and not fwaiting and not product_paused
     product = pick_ad_product(db, ch) if allow_ad else None
 
     drafts = generate_daily_drafts(db, 2, ch)
@@ -733,6 +763,8 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
     note = (f"홍보 초안 {len(drafts)}건" + (f" + 광고 1건" if ad_draft else "") +
             f" · 허브 링크 HTTP {hub_check.get('status')} ({'OK' if hub_ok else '확인 필요'})" +
             f" · sns_logs {len(logged_ids)}건 저장 (초안 — 게시는 루다/대표 확인 후)")
+    if product_paused:
+        note += " · 상품 제휴 SNS 일시 중지 — 상품 광고 초안 생략"
     log("INFO", f"홍보 루틴 {slot_key} — {note}")
     return {
         "status": status, "note": note, "link": hub,
@@ -740,6 +772,7 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
             "slot_key": slot_key, "run_date": run_date, "channel": ch,
             "hub_url": hub, "hub_check": hub_check,
             "ratio_window": counts, "ad_allowed": bool(allow_ad), "flyer_waiting": bool(fwaiting),
+            "product_paused": bool(product_paused),
             "ad_product": (product or {}).get("slug") if product else "",
             "sns_log_ids": logged_ids, "drafts": evidence_drafts,
             "min_gap_hours": MIN_GAP_HOURS, "last_post_age_hours": last_post_age_hours(db),
@@ -777,6 +810,7 @@ def process_promo_followups(db, limit: int = 3) -> int:
                      "and coalesce(description,'') not like '%" + FOLLOWUP_MARKER + "%' "
                      f"order by created_at limit {int(limit)}) t")
     done = 0
+    product_paused = product_sns_pause_enabled(db)   # 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 일시 중지
     for row in rows:
         tid = row["id"]
         title = row.get("title") or ""
@@ -793,6 +827,17 @@ def process_promo_followups(db, limit: int = 3) -> int:
                      + FOLLOWUP_MARKER + "%'")
             except Exception as error:  # noqa: BLE001 - 표시 실패가 다른 채널 처리까지 막지 않는다
                 log("WARN", f"[홍보 후속] 채널 제외 표시 실패 {tid[:8]}: {str(error)[:120]}")
+            continue
+        if ch in SHOPPING_CHANNELS and product_paused:
+            # 2026-12-30 PPAUSE — 일반 상품 제휴(내수·직구) SNS 게시 일시 중지: 상품 [홍보 후속] 초안을 만들지 않고 표시만 남긴다
+            note = (f"\n\n{FOLLOWUP_MARKER} 건너뜀 {datetime.now(KST):%Y-%m-%d %H:%M} — "
+                    "일반 상품 제휴 SNS 게시 일시 중지 중이라 상품 SNS 초안을 만들지 않습니다\n")
+            try:
+                db.q("update public.tasks set description = coalesce(description,'') || " + lit(note) +
+                     ", updated_at = now() where id = " + lit(tid) + "::uuid and coalesce(description,'') not like '%"
+                     + FOLLOWUP_MARKER + "%'")
+            except Exception as error:  # noqa: BLE001 - 표시 실패가 다른 채널 처리까지 막지 않는다
+                log("WARN", f"[홍보 후속] 상품 중지 표시 실패 {tid[:8]}: {str(error)[:120]}")
             continue
         # 설명에 이미 들어 있는 고정댓글 초안을 그대로 안내에 쓴다
         pin = ""
