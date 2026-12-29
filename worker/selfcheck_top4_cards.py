@@ -65,19 +65,20 @@ check("백엔드 유지 — office.js · chat.js 파일 그대로 · get_office 
       (ROOT / "js/office.js").is_file() and (ROOT / "js/chat.js").is_file()
       and 'supabase.rpc("get_office")' in data_js)
 check("tabs.js tab-office 숨김 토글 그대로(재활성화 시 복원)", '$("tab-office").classList.toggle("hidden", state.tab !== "office");' in tabs)
-check("main.js tabs v22 · data v69 · traffic v4 · auth v4",
+check("main.js tabs v22 · data v69 · traffic v5 · auth v4",
       "import './tabs.js?v=22';" in main_js and "from './data.js?v=69';" in main_js
-      and "import './traffic.js?v=4';" in main_js and "import './auth.js?v=4';" in main_js)
-check("tabs.js traffic v4 import · auth.js tabs v22 · data v69",
-      "import { renderTraffic } from './traffic.js?v=4';" in tabs
+      and "import './traffic.js?v=5';" in main_js and "import './auth.js?v=4';" in main_js)
+check("tabs.js traffic v5 import · auth.js tabs v22 · data v69",
+      "import { renderTraffic } from './traffic.js?v=5';" in tabs
       and "import { setTab } from './tabs.js?v=22';" in auth and "from './data.js?v=69';" in auth)
 
 # ================================================================ 2) ② 쿠팡 파트너스 — 수동 확인(정직 표시)
 check("traffic.js 쿠팡 카드 = '수동 확인'", '$("tr-coupang").textContent = "수동 확인";' in traffic)
 check("traffic.js 쿠팡 보조 = 파트너스 API 승인 전 · 자동 집계 아님",
       '$("tr-coupang-sub").textContent = "파트너스 API 승인 전 · 자동 집계 아님";' in traffic)
-check("traffic.js 옛 쿠팡 자동 표시(0원·클릭 수·수익 증감) 제거",
-      "revenue_krw" not in traffic and "cp.clicks" not in traffic and "tr-coupang-delta\", cp" not in traffic)
+check("traffic.js 옛 쿠팡 자동 표시(0원·클릭 수·수익 증감) 제거 — 전단지 제휴(FC-4) 밖 쿠팡 영역에 revenue_krw 0",
+      "revenue_krw" not in traffic.split("(2026-12-29 FC-4")[0] and "cp.clicks" not in traffic
+      and "tr-coupang-delta\", cp" not in traffic)
 check("traffic.js 쿠팡 증감 칩 비움", '$("tr-coupang-delta")?.replaceChildren();' in traffic)
 
 # ================================================================ 3) ③ 알리 제휴 — 자동 집계 값 표시
