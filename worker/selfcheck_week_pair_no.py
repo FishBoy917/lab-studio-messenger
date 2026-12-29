@@ -101,16 +101,32 @@ check("WC-1 §2 isDeadChip 정의 — skipped(state rest·run skipped) · 승인
       and "if (runSt === 'skipped') return true;" in wk
       and "return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');" in wk
       and "if (sts.includes('approved')) return false;" in wk)
-check("WC-1 §1·§2 isGridHiddenChip — isDeadChip → shop-serial-0100(무조건) → false",
-      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isDeadChip(it)) return true;\n  if (r.slot_key === 'shop-serial-0100') return true;\n  return false;\n}" in wk,
-      wk.split("function isGridHiddenChip(it) {", 1)[-1][:200])
+check("WC-1 §1·§2 + WD-1 isGridHiddenChip — isDeadChip → shop-serial-0100(무조건) → 중복 완료 기록(mp4_done) 숨김 → false",
+      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isDeadChip(it)) return true;\n  if (r.slot_key === 'shop-serial-0100') return true;\n  if (isDoneRecordSlot(it) && isDoneRecordShadowed(it)) return true;\n  return false;\n}" in wk,
+      wk.split("function isGridHiddenChip(it) {", 1)[-1][:260])
 check("WC-1 §2 shop-serial-0100 무조건 숨김 — hasShopProductCell 잔존 0 · isDeadChip·gridItems",
       "hasShopProductCell" not in wk
       and "function isDeadChip(it) {" in wk
       and "function isGridHiddenChip(it) {" in wk
       and "function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }" in wk)
-check("WC-1 §1 완료 기록(mp4_done) 칩은 살아 있으면 표시 — isGridHiddenChip 에 isDoneRecordSlot 없음",
-      "if (isDoneRecordSlot(it)) return true;" not in wk)
+# 2026-12-29 WD-1(고정 계약 §2 개정 · 대표님 08:53 "3개 중 2개만 남기기로 전부터 지시했는데"):
+#   한 편당 제작 칸 1칩만 — 중복 완료 기록 칩(detail.role='mp4_done')은 살아 있어도 숨김.
+#   · source_slot_key 가 있는 mp4_done 은 100% 숨김 · source_slot_key 가 없어도 같은 날 제작 칸(제작·긴급제작 · 살아 있음)과
+#     mp4_review_id 가 겹치면 숨김 · 원본 제작 칸이 화면에 없는 독립 mp4_done 만 유일한 제작 칸으로 표시(예: 12-28 00:54 등대(S)).
+check("WD-1 완료 기록(mp4_done) 중복 칩 숨김 — isGridHiddenChip 이 isDoneRecordSlot && isDoneRecordShadowed 를 숨긴다",
+      "if (isDoneRecordSlot(it)) return true;" not in wk
+      and "if (isDoneRecordSlot(it) && isDoneRecordShadowed(it)) return true;" in wk)
+check("WD-1 isDoneRecordShadowed 정의 — source_slot_key 100% 숨김 · 같은 날 제작 칸 mp4_review_id 겹침 숨김 · 독립은 표시",
+      "function isDoneRecordShadowed(it) {" in wk
+      and "if (String(d.source_slot_key || '')) return true;" in wk
+      and "if (!PROD_CATEGORIES.has(o.category) || !isVideoRow(o)) continue;" in wk
+      and "if (isDeadChip(oit)) continue;" in wk
+      and "if (oids.some((x) => ids.includes(x))) return true;" in wk
+      and "for (const o of (state.rpcByDate.get(ds) || [])) {" in wk)
+check("WD-1 고정 계약 헤더 주석 — 중복 완료 기록 칩(mp4_done) 숨김 1줄",
+      "중복 완료 기록 칩(detail.role='mp4_done' — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만!" in wk
+      and "· 중복 완료 기록 칩(mp4_done) — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만 (isDoneRecordShadowed)" in wk)
+check("WD-1 isDoneRecordSlot 정의 유지 — role mp4_done · mp4-wait-* 제작", "function isDoneRecordSlot(it) {" in wk)
 check("WC-1 §2 renderHeader — 숨긴 칸(죽은 칩·쇼핑 묶음) 카운트 제외",
       "if (isGridHiddenChip(toItem(r))) continue;   // 2026-12-29 WC-1(§2): 숨긴 칸(죽은 칩·쇼핑 묶음)은 완료·누락 카운트에서도 제외" in wk)
 check("WK-6 renderGrid·renderMobile 그리드 숨김 칸(ghost) 분기",
@@ -542,17 +558,69 @@ check("계약 §1 뉴스 09:00 표시 · 13:00 skipped 숨김 — isVideoRow 통
       and contract_video_row({"slot_key": "news-1800", "category": "뉴스", "layer": "work", "kind": "slot"})
       and not contract_hidden_chip(*_r1229["r_news1"]) and contract_hidden_chip(*_r1229["r_news2"]))
 
+# ---------------------------------------------------------------- 3-C) WD-1 중복 완료 기록 칩(mp4_done) 숨김 — 파이썬 재현 (2026-12-29 실제 모양)
+def contract_done_shadowed(done_row, day_rows):
+    """week.js isDoneRecordShadowed 와 같은 규칙 — True=완료 기록 칩(mp4_done) 숨김.
+    · source_slot_key 가 있으면 100% 숨김
+    · 없어도 같은 날 화면에 같은 mp4_review_id 의 제작 칸(제작·긴급제작 · 살아 있음 · isVideoRow 통과)이 있으면 숨김
+    · 원본 제작 칸이 없으면 독립 mp4_done → 표시(False)."""
+    d = done_row.get("detail") or {}
+    if str(d.get("source_slot_key") or ""):
+        return True
+    ids = [str(x) for x in (done_row.get("review_ids") or []) if x]
+    if not ids:
+        return False
+    for o in day_rows:
+        if o is done_row or o.get("slot_key") == done_row.get("slot_key"):
+            continue
+        if o.get("category") not in ("제작", "긴급제작"):
+            continue
+        if str(o.get("slot_key") or "").startswith("emg-"):
+            continue
+        if str(o.get("state") or "") == "rest" or str(o.get("run_status") or "") == "skipped":
+            continue
+        if not set(str(x) for x in (o.get("review_ids") or []) if x) & set(ids):
+            continue
+        return True
+    return False
+
+
+_wd = {
+    "prod_blink": {"slot_key": "blink-daily-0330", "category": "제작", "state": "done", "run_status": "done", "detail": {"channel": "nyunkkambbak"}, "review_ids": ["3bcf58d8"]},
+    "done_blink_src": {"slot_key": "mp4-wait-3bcf58d8", "category": "제작", "state": "done", "run_status": "done", "detail": {"role": "mp4_done", "channel": "nyunkkambbak", "source_slot_key": "blink-daily-0330", "mp4_review_id": "3bcf58d8"}, "review_ids": ["3bcf58d8"]},
+    "prod_shop": {"slot_key": "shopq-20261229-03", "category": "제작", "state": "done", "run_status": "done", "detail": {"channel": "comma"}, "review_ids": ["638e0f11"]},
+    "done_shop_nosrc": {"slot_key": "mp4-wait-638e0f11", "category": "제작", "state": "done", "run_status": "done", "detail": {"role": "mp4_done", "channel": "comma", "mp4_review_id": "638e0f11"}, "review_ids": ["638e0f11"]},
+    "done_indep": {"slot_key": "mp4-wait-1c803d87", "category": "제작", "state": "done", "run_status": "done", "detail": {"role": "mp4_done", "channel": "lighthouse", "mp4_review_id": "1c803d87"}, "review_ids": ["1c803d87"]},
+    "udv8_hidden": {"slot_key": "udv8-20261227-lighthouse", "category": "", "state": "done", "run_status": "done", "detail": {"channel": "lighthouse"}, "review_ids": ["1c803d87"]},
+    "prod_emg_hidden": {"slot_key": "emg-20261229-0100", "category": "긴급제작", "state": "done", "run_status": "done", "detail": {"channel": "comma"}, "review_ids": ["aaaa0001"]},
+    "done_emg_nosrc": {"slot_key": "mp4-wait-aaaa0001", "category": "제작", "state": "done", "run_status": "done", "detail": {"role": "mp4_done", "channel": "comma", "mp4_review_id": "aaaa0001"}, "review_ids": ["aaaa0001"]},
+    "prod_rest": {"slot_key": "shopq-20261229-99", "category": "제작", "state": "rest", "run_status": "skipped", "detail": {"channel": "comma"}, "review_ids": ["bbbb0002"]},
+    "done_after_rest": {"slot_key": "mp4-wait-bbbb0002", "category": "제작", "state": "done", "run_status": "done", "detail": {"role": "mp4_done", "channel": "comma", "mp4_review_id": "bbbb0002"}, "review_ids": ["bbbb0002"]},
+}
+check("WD-1 12-29 03:32 눈깜빡(S)(source_slot_key=blink-daily-0330) 완료 기록 칩 숨김 — 제작 칸 1칩만",
+      contract_done_shadowed(_wd["done_blink_src"], [_wd["prod_blink"], _wd["done_blink_src"]]))
+check("WD-1 12-29 01:30 쉼표(S)(source 없음 · shopq-20261229-03 과 같은 리뷰 638e0f11) 완료 기록 칩 숨김",
+      contract_done_shadowed(_wd["done_shop_nosrc"], [_wd["prod_shop"], _wd["done_shop_nosrc"]]))
+check("WD-1 12-28 00:54 등대(S) 독립 mp4_done — 원본 udv8-20261227-lighthouse 는 isVideoRow 제외(category '') → 표시(숨김 아님)",
+      not contract_done_shadowed(_wd["done_indep"], [_wd["done_indep"], _wd["udv8_hidden"]]))
+check("WD-1 emg-* 원본(화면 숨김 슬롯)뿐이면 독립 mp4_done 표시 — 원본 제작 칸이 화면에 없음",
+      not contract_done_shadowed(_wd["done_emg_nosrc"], [_wd["done_emg_nosrc"], _wd["prod_emg_hidden"]]))
+check("WD-1 source_slot_key 없는 mp4_done — 같은 날 제작 칸이 없으면 표시",
+      not contract_done_shadowed(_wd["done_shop_nosrc"], [_wd["done_shop_nosrc"]]))
+check("WD-1 같은 날 제작 칸이 죽은(건너뜀 rest) 칸이면 원본 아님 → 독립 mp4_done 표시",
+      not contract_done_shadowed(_wd["done_after_rest"], [_wd["done_after_rest"], _wd["prod_rest"]]))
+
 # ---------------------------------------------------------------- 4) 캐시 버프 (5-B)
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=24", "from './week.js?v=24'" in sb)
-check("main schedule-bridge.js v=21", "import './schedule-bridge.js?v=21';" in mj)
-check("index main.js v=84", "./js/main.js?v=84" in idx)
-check("구버전 잔존 0 (week v16~v23)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22, 23)))
-check("구버전 잔존 0 (schedule-bridge v14·v16~v20)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18, 19, 20)))
+check("schedule-bridge week.js v=25", "from './week.js?v=25'" in sb)
+check("main schedule-bridge.js v=22", "import './schedule-bridge.js?v=22';" in mj)
+check("index main.js v=85", "./js/main.js?v=85" in idx)
+check("구버전 잔존 0 (week v16~v24)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22, 23, 24)))
+check("구버전 잔존 0 (schedule-bridge v14·v16~v21)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18, 19, 20, 21)))
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 24/21/84", "./week.js?v=24" in mws and "./schedule-bridge.js?v=21" in mws and "./js/main.js?v=84" in mws)
+check("mp4_wait_slot 캐시 단언 25/22/85", "./week.js?v=25" in mws and "./schedule-bridge.js?v=22" in mws and "./js/main.js?v=85" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
