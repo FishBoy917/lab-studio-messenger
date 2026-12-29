@@ -50,7 +50,7 @@ rh = rd("worker/mw_routine_handlers.py")
 # ================================================================ 1) 사무실 탭 숨김 — UI 만, 백엔드 그대로
 check("tabs.js TAB_FLAGS office: false", "const TAB_FLAGS = { office: false, dev: false, gems: false, progress: false };" in tabs)
 check("tabs.js TABS — flag false 탭은 거른다(.filter) · office 포함 5탭 리터럴 유지",
-      '"office", "traffic", "week", "mp4"' in tabs and ".filter((t) => TAB_FLAGS[t] !== false);" in tabs)
+      '"office", "traffic", "flyer", "week", "mp4"' in tabs and ".filter((t) => TAB_FLAGS[t] !== false);" in tabs)
 check("tabs.js 기본 탭 fallback = traffic(사무실 아님)", 'state.tab = TABS.includes(name) ? name : "traffic";' in tabs)
 check("index.html 사무실 탭 버튼 hidden data-feature=office",
       'id="tab-btn-office" class="tab" type="button" role="tab" aria-selected="false" data-tab="office" hidden data-feature="office"' in idx)
@@ -65,12 +65,12 @@ check("백엔드 유지 — office.js · chat.js 파일 그대로 · get_office 
       (ROOT / "js/office.js").is_file() and (ROOT / "js/chat.js").is_file()
       and 'supabase.rpc("get_office")' in data_js)
 check("tabs.js tab-office 숨김 토글 그대로(재활성화 시 복원)", '$("tab-office").classList.toggle("hidden", state.tab !== "office");' in tabs)
-check("main.js tabs v22 · data v70 · traffic v6 · auth v4",
-      "import './tabs.js?v=22';" in main_js and "from './data.js?v=70';" in main_js
+check("main.js tabs v23 · data v70 · traffic v6 · auth v4",
+      "import './tabs.js?v=23';" in main_js and "from './data.js?v=70';" in main_js
       and "import './traffic.js?v=6';" in main_js and "import './auth.js?v=4';" in main_js)
-check("tabs.js traffic v6 import · auth.js tabs v22 · data v70",
+check("tabs.js traffic v6 import · auth.js tabs v23 · data v70",
       "import { renderTraffic } from './traffic.js?v=6';" in tabs
-      and "import { setTab } from './tabs.js?v=22';" in auth and "from './data.js?v=70';" in auth)
+      and "import { setTab } from './tabs.js?v=23';" in auth and "from './data.js?v=70';" in auth)
 
 # ================================================================ 2) ② 쿠팡 파트너스 — 수동 확인(정직 표시)
 check("traffic.js 쿠팡 카드 = '수동 확인'", '$("tr-coupang").textContent = "수동 확인";' in traffic)
