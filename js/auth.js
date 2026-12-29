@@ -4,7 +4,7 @@
    ===================================================================== */
 import { $, state, supabase, initialHash } from './core.js';
 import { setLive, subscribe, refreshAll } from './data.js?v=70';
-import { setTab } from './tabs.js?v=22';
+import { setTab } from './tabs.js?v=23';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { startNotify, stopNotify } from './notify.js?v=3';
 
