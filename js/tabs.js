@@ -7,6 +7,7 @@ import { selectThread } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
 import { loadIotCommands } from './iot-controls.js?v=4';
 import { renderTraffic } from './traffic.js?v=6';
+import { renderFlyerTab } from './flyer.js?v=1';
 import { renderProgress } from './progress.js?v=3';
 import { renderDev } from './dev.js?v=2';
 import { renderMp4Review } from './mp4-review.js?v=19';
@@ -16,11 +17,12 @@ import { renderMp4Review } from './mp4-review.js?v=19';
 // 2026-12-18: "mp4"(🎬 MP4 검수·승인 결재, P2) 탭 추가.
 // 2026-12-20 대표님 지시 — 개발현황·Gems 탭 비활성화(UI 숨김). 2026-12-26 대표님 지시 — 진행현황 탭 숨김(추적·노션 동기화는 그대로). 재활성화하려면 true 로.
 // 2026-12-26 TOP4 대표님 지시 — 사무실 탭 숨김(채팅·사내 메신저 등 백엔드는 그대로 · 기본 첫 화면은 트래픽 탭). 재활성화하려면 true 로.
+// 2026-12-30 FL 대표님 지시 — 전단지 제휴 전용 「🧾 전단지」 탭 추가(트래픽 탭의 전단지 제휴 1칸 요약은 그대로 둔다).
 const TAB_FLAGS = { office: false, dev: false, gems: false, progress: false };
 const TAB_ORDER_ALL = ["office", "traffic", "iot", "week", "mp4", "dev", "gems"];  // 재활성화 시 원래 순서 복원용
 
 // 활성 탭만. 비활성(flag false) office·dev·gems 는 제외하고, iot 는 맨 마지막에 오도록
-const TABS = ["office", "traffic", "week", "mp4", ...(TAB_FLAGS.progress ? ["progress"] : []), ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "iot"].filter((t) => TAB_FLAGS[t] !== false);const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
+const TABS = ["office", "traffic", "flyer", "week", "mp4", ...(TAB_FLAGS.progress ? ["progress"] : []), ...(TAB_FLAGS.dev ? ["dev"] : []), ...(TAB_FLAGS.gems ? ["gems"] : []), "iot"].filter((t) => TAB_FLAGS[t] !== false);const KPI_MAP=[['d-created','all','전체'],['c-pending','pending','대기'],['c-active','in_progress','진행'],['d-closed','closed','종료']];function kpiRows(k){const s=Date.parse(kstDayStartIso());const t=state.tasks.filter((x)=>Date.parse(x.created_at)>=s);if(k==='all')return t;if(k==='closed')return t.filter((x)=>x.status==='completed'||x.status==='rejected');if(k==='in_progress')return t.filter((x)=>x.status==='in_progress');return t.filter((x)=>x.status==='pending'||x.status==='on_hold');}function openKpi(k, label) {
   const rows = kpiRows(k);
   const wrap = document.createElement("div");
   wrap.style.cssText = "position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.55);padding:24px 12px;overflow:auto";
@@ -67,6 +69,7 @@ export function setTab(name, { updateHash = true } = {}) {
   }
   $("tab-office").classList.toggle("hidden", state.tab !== "office");
   $("tab-traffic").classList.toggle("hidden", state.tab !== "traffic");
+  $("tab-flyer")?.classList.toggle("hidden", state.tab !== "flyer");
   $("tab-iot").classList.toggle("hidden", state.tab !== "iot");
   $("tab-week")?.classList.toggle("hidden", state.tab !== "week");
   $("tab-mp4")?.classList.toggle("hidden", state.tab !== "mp4");
@@ -87,6 +90,7 @@ export function setTab(name, { updateHash = true } = {}) {
     if (!state.iotCommands.length) loadIotCommands();
   }
   if (state.tab === "traffic") renderTraffic();
+  if (state.tab === "flyer") renderFlyerTab();
   if (state.tab === "week") {
     if (typeof window.scheduleModule !== 'undefined' && window.scheduleModule.renderSchedule) {
       window.scheduleModule.renderSchedule();
