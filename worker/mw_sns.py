@@ -17,6 +17,10 @@
   4) 실행 이력 public.sns_logs 기록(status='draft').
   5) 7:3 비율(최근 10건 일상 7 : 광고 3) 유지 — 광고 초안은 최근 10건 광고가 3건 미만일 때만 1건.
   6) P2 승인 후 [홍보 후속] task(모아)가 생기면 초안·링크 점검·로그를 붙여 준다(process_promo_followups).
+  7) 2026-12-29 TF — Threads 본문 링크 0 → 첫 번째 자기 댓글(first_comment)에 추적·허브 링크 + 대가성 고지(#광고).
+     대가성 고지 문구는 본문 첫 줄(더보기 전) 고정 + 첫 댓글에도 같은 문구.
+     generate_ad_draft·[홍보 후속] 초안은 body(링크 0) + first_comment 로 분리 저장하고,
+     게시는 mw_meta_api 가 reply_to_id(본문 media_id)로 단다. 외부 댓글봇 답글엔 링크 0건 유지.
 
 안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 mw_sns_post (AI 1차 검수 → 대표 #mp4 결재 승인 → 게시) 로만 한다(직접 게시 없음).
 게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
@@ -57,13 +61,59 @@ def channel_affiliate_platform(channel: str) -> str:
 
 
 def ad_disclosure(platform: str) -> str:
-    """광고 초안 대가성 문구 — 판매처(쿠팡/알리)별로 고른다(알리 상품에 '쿠팡 파트너스' 문구 금지)."""
+    """광고 초안 대가성 문구 — 제휴사별로 고른다(알리 상품에 '쿠팡 파트너스' 문구 금지).
+    2026-12-29 TF — notes/affiliate-platform-policy-gate-20261229.md 마스터 표 8개 제휴사:
+    쿠팡·알리·오늘의집(ohou/ozip.me)·텐핑(tenping/poery.me)·테무(temu)·네이버(naver)·애드픽(adpick) + 그 외 일반 문구."""
     pf = str(platform or "").strip().lower()
     if pf == "aliexpress":
         return "※ 알리익스프레스 어필리에이트 활동의 일환으로 일정액의 수수료를 받습니다."
     if pf == "coupang":
         return "※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다."
+    if pf in ("ohou", "ohouse", "todayhouse") or "ozip.me" in pf:
+        return "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다."
+    if "tenping" in pf or "poery.me" in pf:
+        return "이 포스팅은 텐핑 소문내기 활동의 일환으로, 광고주로부터 경제적 대가(수수료)를 제공받습니다."
+    if "temu" in pf:                                      # 2026-12-29 TF — 제휴사 마스터 표(8개) 일치
+        return "※ 테무 제휴 활동의 일환으로 일정액의 수수료를 제공받습니다."
+    if "naver" in pf:
+        return "※ 네이버 쇼핑 커넥트 활동의 일환으로 일정액의 수수료를 제공받습니다."
+    if "adpick" in pf:
+        return "※ 애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다."
     return "※ 이 게시물에는 제휴 링크가 포함되어 있으며, 구매 시 일정액의 수수료를 받습니다."
+
+
+DISCLOSURE_MARKERS = ("※", "제휴", "파트너스", "어필리에이트", "큐레이터", "소문내기", "대가", "커넥트", "쇼핑메이트")
+
+
+def is_disclosure_line(line: str) -> bool:
+    """대가성 고지 줄인지 — '수수료' + 판매처·제휴 표시가 함께 있는 줄(본문 첫 줄 고정용)."""
+    text = str(line or "")
+    return "수수료" in text and any(m in text for m in DISCLOSURE_MARKERS)
+
+
+def strip_disclosure(line: str) -> str:
+    """고지 문구만 걷어낸 나머지 — '※ …' 앞 문장은 보존, '이 포스팅은 …' 고지로 시작하면 빈 문자열."""
+    text = str(line or "").strip()
+    if not is_disclosure_line(text):
+        return text
+    pos = text.find("※")
+    if pos > 0:
+        return text[:pos].strip()
+    for lead in ("이 포스팅은", "본 포스팅은"):
+        if text.startswith(lead):
+            return ""
+    parts = re.split(r"(?<=[.다])\s+", text)
+    kept = [part for part in parts if not ("수수료" in part and any(m in part for m in DISCLOSURE_MARKERS))]
+    return " ".join(kept).strip()
+
+
+def first_comment_text(link: str, platform: str) -> str:
+    """2026-12-29 TF — Threads 자기 첫 댓글 문구(추적·허브 링크 + 대가성 고지 + #광고).
+    본문(body)에는 링크 0개 — 링크는 이 첫 번째 댓글에만 넣는다."""
+    url = str(link or "").strip()
+    if not url:
+        return ""
+    return ("👉 " + url + "\n" + ad_disclosure(platform).strip() + "\n#광고").strip()
 
 def sns_account_channels() -> tuple[str, ...]:
     """Threads 계정이 매핑된 채널 — Meta 계정 매핑(mw_meta_api.CHANNEL_ACCOUNT)이 있는 채널만 SNS 글이 게시된다."""
@@ -146,8 +196,8 @@ AD_PERSONA = (
     "1) 상품 정보에 주어진 사실만 쓴다(가격·구성·스펙을 지어내지 않는다). "
     "2) 허위 1인칭 체험담 금지 — '제가 써봤는데' 같은 말을 쓰지 않는다. "
     "3) 과장·최상급·효과 보장 금지. "
-    "4) 마지막에 지시에 준 대가성 문구를 글자 그대로 한 줄 넣는다(다른 플랫폼 문구로 바꾸지 않는다 — 쿠팡 파트너스 / 알리익스프레스 어필리에이트). "
-    "5) 링크는 아래에 준 주소 하나만 쓴다. "
+    "4) 맨 첫 줄에 지시에 준 대가성 문구를 글자 그대로 한 줄 넣는다(다른 플랫폼 문구로 바꾸지 않는다 — 쿠팡 파트너스 / 알리익스프레스 어필리에이트). "
+    "5) 링크 주소(URL)는 본문에 쓰지 않는다 — 링크는 첫 번째 댓글에 따로 붙는다. "
     "6) 4~6문장, 해시태그 최대 3개. 결과는 글 본문 하나만 출력한다."
 )
 
@@ -454,7 +504,7 @@ def pick_ad_product(db, channel: str = DEFAULT_CHANNEL) -> dict | None:
 
 
 def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | None:
-    """상품 카드 1개 → 채널 자체 허브 링크 + 대가성 문구가 들어간 짧은 광고 초안."""
+    """상품 카드 1개 → 짧은 광고 초안 — 본문(링크 0 · 대가성 문구) + first_comment(허브 링크 + 대가성 고지)."""
     ch = channel or product.get("channel") or DEFAULT_CHANNEL
     link = link_for(db, ch)
     points = product.get("selling_points") or []
@@ -467,20 +517,33 @@ def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | N
     prompt += "핵심 소구점: " + " / ".join(points[:3]) + "\n"
     if product.get("cautions"):
         prompt += "주의사항: " + " / ".join(product.get("cautions") or [])[:1] + "\n"
-    prompt += (f"링크(그대로 사용): {link}\n"
-               f"대가성 문구(글자 그대로 한 줄): {disclosure}\n"
+    prompt += (f"대가성 문구(본문 첫 줄 · 글자 그대로): {disclosure}\n"
+               "링크 주소(URL)는 본문에 쓰지 않는다 — 링크는 첫 번째 댓글에 따로 붙는다.\n"
                "위 상품을 소개하는 4~6문장 초안을 써라.")
     try:
         body, model = _generate(AD_PERSONA, prompt)
         body = (body or "").strip()
         if not body:
             raise RuntimeError("빈 초안")
-        if link not in body:      # 모델이 링크를 빼먹으면 끝에 붙인다
-            body = body.rstrip() + "\n" + link
-        if "수수료" not in body:
-            body = body.rstrip() + "\n" + disclosure
+        body = re.sub(r"https?://\S+", "", body)          # 2026-12-29 TF — 본문 링크 0(링크는 첫 댓글로 분리)
+        body = re.sub(r"[ \t]+\n", "\n", body).strip()
+        # 2026-12-29 TF — 대가성 고지는 본문 첫 줄(더보기 전) 고정: 모델이 다른 위치·문구로 쓴 고지 줄을 걷어내고 맨 앞에 정확한 문구
+        kept = []
+        for ln in body.split("\n"):
+            if is_disclosure_line(ln):
+                rest_line = strip_disclosure(ln)     # 고지와 같은 줄에 본문이 있으면 본문만 남긴다
+                if rest_line:
+                    kept.append(rest_line)
+            else:
+                kept.append(ln)
+        core = "\n".join(kept).strip()
+        while "\n\n\n" in core:
+            core = core.replace("\n\n\n", "\n\n")
+        body = (disclosure + "\n\n" + core).strip() if core else disclosure
+        platform = str(product.get("affiliate_platform") or "other")
         return {"topic": product.get("title") or "", "body": body[:900], "model": model,
-                "platform": "threads", "link": link}
+                "platform": "threads", "link": link,
+                "first_comment": first_comment_text(link, platform)}
     except Exception as error:  # noqa: BLE001
         log("WARN", f"광고 초안 실패: {str(error)[:160]}")
         return None
@@ -488,14 +551,14 @@ def generate_ad_draft(db, product: dict, channel: str | None = None) -> dict | N
 
 # ---------------------------------------------------------------- 로그
 def write_log(db, *, source="routine", slot_key="", channel="", platform="threads", kind="daily",
-              topic="", body="", link_url="", link_status=None, link_ok=None,
+              topic="", body="", first_comment="", link_url="", link_status=None, link_ok=None,
               status="draft", posted_url="", evidence=None) -> str:
     sql = (
-        "insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, "
+        "insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, first_comment, "
         "link_url, link_status, link_ok, status, posted_url, evidence) values ("
         + ", ".join([
             lit(source), lit(slot_key), lit(channel), lit(platform), lit(kind), lit(topic[:300]),
-            lit(body[:4000]), lit(link_url[:500]),
+            lit(body[:4000]), lit(str(first_comment or "")[:500]), lit(link_url[:500]),
             "null" if link_status is None else str(int(link_status)),
             "null" if link_ok is None else ("true" if link_ok else "false"),
             lit(status), lit(posted_url[:500]), _jsonb(evidence or {}),
@@ -566,8 +629,11 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
         link = ad_draft.get("link") or hub
         checks = check_links([link]) if link != hub else [hub_check]
         c = checks[0]
+        first_comment = (ad_draft.get("first_comment")
+                         or first_comment_text(link, str((product or {}).get("affiliate_platform") or "other")))
         row_id = write_log(db, source="routine", slot_key=slot_key, channel=ch, platform="threads",
                            kind="ad", topic=ad_draft.get("topic", ""), body=ad_draft.get("body", ""),
+                           first_comment=first_comment,
                            link_url=link, link_status=c.get("status"), link_ok=bool(c.get("ok")),
                            status="draft", evidence={"model": ad_draft.get("model"), "link_check": c,
                                                       "product": product.get("slug") if product else "",
@@ -575,6 +641,7 @@ def run_promo(db, slot_key: str, run_date: str, channel: str | None = None) -> d
         logged_ids.append(row_id)
         evidence_drafts.append({"id": row_id[:8], "kind": "ad", "topic": ad_draft.get("topic"),
                                 "model": ad_draft.get("model"), "body": ad_draft.get("body", "")[:160],
+                                "first_comment": first_comment[:160],
                                 "link": link, "link_status": c.get("status"), "link_ok": c.get("ok")})
 
     ok = bool(drafts) and hub_ok
@@ -659,23 +726,27 @@ def process_promo_followups(db, limit: int = 3) -> int:
             hub = link_for(db, ch)
             check = check_links([hub])[0]
             # 2026-12-25 SHP — 채널-몰 짝(국내=쿠팡 · 직구=알리)으로 대가성 문구를 고른다(알리 상품에 쿠팡 파트너스 금지)
-            platform_note = " " + ad_disclosure(channel_affiliate_platform(ch))
-            body = (f"{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.\n"
-                    f"👉 {hub}\n{platform_note}").strip()
+            platform_note = ad_disclosure(channel_affiliate_platform(ch))
+            # 2026-12-29 TF — 본문 링크 0 · 링크 + 대가성 고지는 첫 번째 자기 댓글(first_comment)로 분리
+            body = (f"{platform_note}\n\n{title_core}\n\n영상에서 자세히 다뤘습니다. 채널 전문몰에서 상품·정보 확인하세요.").strip()
+            first_comment = first_comment_text(hub, channel_affiliate_platform(ch))
         else:
             # 2026-12-25 AZ — 비쇼핑(정보) 채널의 일상 후속 글은 daily 규칙상 본문 URL 금지(validate_draft 'url' → skipped_url)
             #   링크 없이 제목과 한 줄 안내만 남긴다
             hub = ""
             check = {"url": "", "status": None, "ok": None, "note": "no_link_daily"}
             body = f"{title_core}\n\n영상에서 자세히 다뤘습니다. 궁금한 점은 댓글로 남겨 주세요."
+            first_comment = ""
         try:
             draft = generate_ad_draft(db, {"title": title_core, "channel": ch, "price": None,
                                             "selling_points": [], "cautions": [],
                                             "affiliate_platform": channel_affiliate_platform(ch)},
                                       ch) if ch in SHOPPING_CHANNELS else None
-            if draft and draft.get("body"):
+            if ch in SHOPPING_CHANNELS and draft and draft.get("body"):
                 body = draft["body"]
                 model = draft.get("model", "")
+                if draft.get("first_comment"):
+                    first_comment = draft["first_comment"]
             else:
                 model = "template"
         except Exception as error:  # noqa: BLE001
@@ -683,12 +754,15 @@ def process_promo_followups(db, limit: int = 3) -> int:
             log("WARN", f"홍보 후속 초안 생성 실패 {tid[:8]}: {str(error)[:120]}")
         log_id = write_log(db, source="followup", slot_key="", channel=ch, platform="threads",
                            kind="ad" if ch in SHOPPING_CHANNELS else "daily", topic=title_core[:200],
-                           body=body, link_url=hub, link_status=check.get("status"), link_ok=check.get("ok"),
+                           body=body, first_comment=first_comment,
+                           link_url=hub, link_status=check.get("status"), link_ok=check.get("ok"),
                            status="draft", evidence={"task_id": tid, "video_id": vid, "model": model,
                                                       "link_check": check})
         link_note = f"허브 링크 HTTP {check.get('status')}" if hub else "링크 없음"
         block = (f"\n\n{FOLLOWUP_MARKER} 자동초안 {datetime.now(KST):%Y-%m-%d %H:%M} · "
                  f"{link_note} · sns_logs #{log_id[:8]}\n{body}\n")
+        if first_comment:
+            block += f"[첫 댓글 초안]\n{first_comment}\n"
         if pin:
             block += f"[고정댓글 초안(참고)]\n{pin[:500]}\n"
         claimed = db.q(
