@@ -519,9 +519,9 @@ check("J1 index.html 전단지 제휴 1칸 — tr-flyer-grid(기본 hidden) · t
       and 'id="tr-flyer-partners"' in IDX and 'id="tr-flyer-meta"' in IDX)
 check("J2 새 탭 0 — 탭 버튼 8개 그대로 · tab-btn-flyer 없음 · tabpane 추가 없음",
       IDX.count('class="tab"') == 8 and 'tab-btn-flyer' not in IDX and 'id="tab-flyer"' not in IDX)
-check("J3 index.html main.js v=86 · traffic v5 import 3곳(main·tabs·data)",
-      './js/main.js?v=86' in IDX and "import './traffic.js?v=5';" in MAIN
-      and "from './traffic.js?v=5';" in TABS and "from './traffic.js?v=5';" in DATA)
+check("J3 index.html main.js v=87 · traffic v6 import 3곳(main·tabs·data)",
+      './js/main.js?v=87' in IDX and "import './traffic.js?v=6';" in MAIN
+      and "from './traffic.js?v=6';" in TABS and "from './traffic.js?v=6';" in DATA)
 check("J4 traffic.js — payload partners.flyer 읽기 · 데이터 없으면 숨김",
       "const flyer = partners.flyer || null;" in TRAFFIC and "function hasFlyerData(" in TRAFFIC
       and "function renderFlyerStat(" in TRAFFIC and 'box.classList.add("hidden")' in TRAFFIC)
