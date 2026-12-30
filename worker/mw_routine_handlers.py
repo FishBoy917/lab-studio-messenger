@@ -562,7 +562,7 @@ def handle_dashboard(ctx: dict) -> dict:
     else:
         line_warn = "이전 스냅샷이 없어 증감 비교 없음"
 
-    line_next = "09·14·20시 대시보드와 트래픽 [새로고침] 때 갱신 · 알리 제휴 수익은 주문 자동 집계 · 상품 수는 자체 허브(활성 상품) 기준 자동 집계"
+    line_next = "유튜브 조회·구독자 10분 자동 갱신 · 전단지 집계 10분 자동 갱신 · 알리 제휴 수익은 주문 자동 집계 · 상품 수는 자체 허브(활성 상품) 기준 자동 집계"
 
     eval_lines = [{"kind": "up", "text": line_up},
                   {"kind": "warn", "text": line_warn},
