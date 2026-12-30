@@ -10,6 +10,8 @@
    규칙: 쉬운 말만(내부 코드·모델명 0) · 모르는 값은 "미확인"(0 아님) · 썸네일은 hub-img/ 상대경로만 ·
          Threads 링크는 threads.com/threads.net 게시물만 · 허브 링크는 hub.html 만 · 버튼 없다고 비활성(회색 평면)
    연결: js/tabs.js(setTab('flyer')→renderFlyerTab) · index.html(#tab-flyer)
+   2026-12-30 LV — 실시간 구독(flyer_items · flyer_events · traffic_snapshots) → 5초 디바운스 뒤
+                      최신 트래픽 스냅샷 1건만 다시 읽어(state 교체) 전단지 탭을 저절로 다시 그린다(수동 새로고침 0)
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
 
@@ -26,12 +28,17 @@ const STATUS_TONE = {
 const RECENT_SHOW_MAX = 20;        // 최근 전단지 최대 표시 건수(스냅샷도 20건까지)
 const AB_STALE_MS = 5 * 60 * 1000; // 제휴사 비교(A/B) 다시 읽기 간격
 const POLL_MS = 30000;             // 탭이 보일 때만 30초마다 다시 그린다(네트워크 0 — state 재사용)
+const FLYER_LIVE_GAP_MS = 5000;    // 2026-12-30 LV — 실시간 구독 푸시가 몰려도 5초에 1번만 다시 읽는다(429 폭주 방지)
 
 let flyerAb = null;
 let flyerAbAt = 0;
 let flyerAbBusy = false;
 let flyerPoll = null;
 let flyerRetry = null;
+let flyerChannel = null;           // 2026-12-30 LV — 실시간 구독 채널(로그인 뒤에 1개만 붙인다)
+let flyerLiveTimer = null;
+let flyerLiveAt = 0;
+let flyerLiveBusy = false;
 
 function flyerInt(v) { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString("ko-KR") : "0"; }
 function flyerNum(v) { return v === null || v === undefined ? "미확인" : Number(v).toLocaleString("ko-KR"); }
@@ -226,6 +233,7 @@ function renderFlyerRecent(recent) {
 /* ---------- 탭 렌더 ---------- */
 export function renderFlyerTab() {
   if (!$("tab-flyer")) return;
+  startFlyerLive();                          // 2026-12-30 LV — 탭을 열면 바로 실시간 구독(로그인 전이면 건너뜀)
   const rows = state.trafficList && state.trafficList.length ? state.trafficList : (state.traffic ? [state.traffic] : []);
   const snap = rows[0] || state.traffic;
   if (!snap || !snap.payload) {
@@ -275,9 +283,59 @@ export function renderFlyerTab() {
   if (!flyerAbFresh()) loadFlyerAb();
 }
 
+/* ---------- 2026-12-30 LV — 실시간 구독 (5초 디바운스) ---------- */
+// flyer_items · flyer_events · traffic_snapshots 가 바뀌면 5초 디바운스 뒤 최신 스냅샷 1건만 다시 읽어
+// state.traffic · state.trafficList 를 갈아 끼우고 전단지 탭을 다시 그린다 — 수동 새로고침 없이 바로 반영.
+// 실패하면 직전 값 유지(다음 푸시·30초 그리기 때 다시). data.js 는 건드리지 않는다(별도 모듈 구독 — 자체점검 F16).
+export function scheduleFlyerLiveRefresh() {
+  if (document.hidden) return;
+  clearTimeout(flyerLiveTimer);
+  const wait = Math.max(150, FLYER_LIVE_GAP_MS - (Date.now() - flyerLiveAt));
+  flyerLiveTimer = setTimeout(refreshFlyerSnapshot, wait);
+}
+
+async function refreshFlyerSnapshot() {
+  if (document.hidden || flyerLiveBusy) return;
+  flyerLiveBusy = true;
+  flyerLiveAt = Date.now();
+  try {
+    const { data, error } = await supabase.from("traffic_snapshots")
+      .select("id,captured_at,payload").order("captured_at", { ascending: false }).limit(1);
+    if (error || !Array.isArray(data) || !data.length) return;   // 실패 — 직전 값 유지
+    const row = data[0];
+    const list = Array.isArray(state.trafficList) ? state.trafficList : [];
+    const hit = list.find((r) => r && r.id === row.id);
+    if (hit) hit.payload = row.payload;                          // 같은 스냅샷이면 payload 만 최신으로
+    else state.trafficList = [row, ...list];                     // 새 스냅샷이면 맨 앞에 넣는다
+    state.traffic = row;
+    if (state.tab === "flyer") renderFlyerTab();
+  } catch (e) { /* 다음 푸시·30초 그리기 때 다시 */ }
+  finally { flyerLiveBusy = false; }
+}
+
+function startFlyerLive() {
+  if (!state.session || flyerChannel) return;   // 로그인 전에는 구독하지 않는다
+  flyerChannel = supabase.channel("flyer-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "flyer_items" }, scheduleFlyerLiveRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "flyer_events" }, scheduleFlyerLiveRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "traffic_snapshots" }, scheduleFlyerLiveRefresh)
+    .subscribe();
+}
+
+function stopFlyerLive() {
+  if (!flyerChannel) return;
+  try { supabase.removeChannel(flyerChannel); } catch (e) { /* 이미 끊겼으면 그냥 둔다 */ }
+  flyerChannel = null;
+}
+
+// 2026-12-30 LV — 백그라운드 탭에 있는 동안 건너뛴 푸시가 있을 수 있어, 탭으로 돌아오면 한 번 다시 읽는다(5초 디바운스).
+document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleFlyerLiveRefresh(); });
+
 export function startFlyerTab() {
   if (flyerPoll) return;
   flyerPoll = setInterval(() => {
+    if (!state.session) { stopFlyerLive(); return; }   // 로그아웃 → 구독 해제
+    startFlyerLive();                                    // 로그인 뒤 첫 30초 안에 구독을 붙인다
     if (state.tab !== "flyer" || document.hidden) return;
     renderFlyerTab();                       // state 는 data.js 실시간 구독이 갱신한다(네트워크 요청 0)
   }, POLL_MS);
