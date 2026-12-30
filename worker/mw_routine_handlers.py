@@ -79,18 +79,50 @@ def _http_get(url: str, timeout: int = 25) -> bytes:
         return resp.read()
 
 
+def _gemini_with_finish(model: str, persona: str, prompt: str, key: str | None = None,
+                        max_tokens: int | None = None) -> tuple[str, str]:
+    """mw_gemini.call_gemini 와 같은 요청 + 응답 finishReason 반환 — 뉴스 판독 0건 사유 로그용."""
+    import mw_gemini as _GM
+    use_key = (key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    if not use_key:
+        raise RuntimeError("GEMINI_API_KEY 없음")
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+           f"?key={use_key}")
+    payload = {
+        "system_instruction": {"parts": [{"text": persona}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.55, "maxOutputTokens": int(max_tokens or 1200)},
+    }
+    data = _GM.http_json(url, payload, {}, timeout=25, retries=2, retry_429=False, retry_delay=0.5)
+    try:
+        cand = data["candidates"][0]
+        text = "".join(part.get("text", "") for part in cand["content"]["parts"])
+    except (KeyError, IndexError):
+        raise RuntimeError(f"gemini 응답 형식 이상: {str(data)[:200]}")
+    if not text.strip():
+        raise RuntimeError("gemini 빈 응답")
+    return text.strip(), str(cand.get("finishReason") or "")
+
+
+_LLM_META: dict = {}   # 마지막 _llm 호출의 finishReason·모델·원문 길이 (판독 0건 사유 로그용)
+
+
 def _llm(persona: str, prompt: str, key: str | None = None, max_tokens: int | None = None) -> tuple[str, str]:
     """Gemini 모델 순차 → Groq 폴백. (본문, 모델 라벨). key=역할별 Gemini 키(마크 판독 등), max_tokens=출력 상한."""
     errors = []
+    _LLM_META.clear()
     for model in GEMINI_MODELS:
         try:
-            return call_gemini(model, persona, prompt, key=key, max_tokens=max_tokens), f"gemini:{model}"
+            text, finish = _gemini_with_finish(model, persona, prompt, key=key, max_tokens=max_tokens)
+            _LLM_META.update({"finish": finish, "model": f"gemini:{model}", "chars": len(text)})
+            return text, f"gemini:{model}"
         except Exception as error:  # noqa: BLE001
             errors.append(f"{model}: {str(error)[:80]}")
     try:
         label = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
         text = call_groq(persona, prompt)
         if text and text.strip():
+            _LLM_META.update({"finish": "", "model": f"groq:{label}", "chars": len(text.strip())})
             return text.strip(), f"groq:{label}"
     except Exception as error:  # noqa: BLE001
         errors.append(f"groq: {str(error)[:80]}")
@@ -1767,6 +1799,11 @@ def handle_news(ctx: dict) -> dict:
     #   덮어써 source.name·URL·keywords·facts 가 늘 빈 값이 됐다 — JSON 파싱이 안 됐을 때(줄 폴백)만 줄 파싱한다.
     if not parsed:
         parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
+    # 2026-12-30 B3: 판독 0건 사유 1줄 로그 — 빈 응답·잘린 JSON·{"picks":[]} 를 1초 만에 구분한다.
+    if not parsed and not urgent_lines:
+        log("INFO", "뉴스 판독 0건 사유 — finishReason=%s · 모델=%s · 원문 %d자 · 앞 160자: %s" % (
+            _LLM_META.get("finish") or "-", model or "-", len(mark_text),
+            " ".join(mark_text[:160].split())))
 
     # ③ 트래픽 확인 + 선정 — 판독 1순위 → 회의 전 중복이면 차순위 → 제작회의 blocked 면 차순위
     #   2026-12-30 ND-4: 첫 통과에서 멈추지 않고 회차당 max_channels 채널까지 인계한다(채널별 1건).
