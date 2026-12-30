@@ -55,7 +55,7 @@ _IMGS = ["/tmp/img1.jpg", "/tmp/img2.jpg"]
 _NOW_FIXED = "2026-12-29 06:00"
 MT._now_text = lambda: _NOW_FIXED
 _BASELINE = MT.SHOP_MEETING_PROMPT.format(
-    channel_name="쉼표의자리", target="20~30대 1인가구", topic="틈새 청소 브러시", hook="(없음)",
+    channel_name="쉼표의자리", target="20~30대 1인가구", topic="틈새 청소 브러시", hook="(없음)", demand="(없음)",
     photo_desc="1번 img1.jpg, 2번 img2.jpg",
     script="1. 구석구석 안 닿았죠 | 구석구석 손이 안 닿았죠?", now_text=_NOW_FIXED)
 
