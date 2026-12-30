@@ -65,27 +65,25 @@ check("백엔드 유지 — office.js · chat.js 파일 그대로 · get_office 
       (ROOT / "js/office.js").is_file() and (ROOT / "js/chat.js").is_file()
       and 'supabase.rpc("get_office")' in data_js)
 check("tabs.js tab-office 숨김 토글 그대로(재활성화 시 복원)", '$("tab-office").classList.toggle("hidden", state.tab !== "office");' in tabs)
-check("main.js tabs v23 · data v70 · traffic v8 · auth v4",
+check("main.js tabs v23 · data v70 · traffic v9 · auth v4",
       "import './tabs.js?v=23';" in main_js and "from './data.js?v=70';" in main_js
-      and "import './traffic.js?v=8';" in main_js and "import './auth.js?v=4';" in main_js)
-check("tabs.js traffic v8 import · auth.js tabs v23 · data v70",
-      "import { renderTraffic } from './traffic.js?v=8';" in tabs
+      and "import './traffic.js?v=9';" in main_js and "import './auth.js?v=4';" in main_js)
+check("tabs.js traffic v9 import · auth.js tabs v23 · data v70",
+      "import { renderTraffic } from './traffic.js?v=9';" in tabs
       and "import { setTab } from './tabs.js?v=23';" in auth and "from './data.js?v=70';" in auth)
 
-# ================================================================ 2) ② 쿠팡 파트너스 — 수동 확인(정직 표시)
-check("traffic.js 쿠팡 카드 = '수동 확인'", '$("tr-coupang").textContent = "수동 확인";' in traffic)
-check("traffic.js 쿠팡 보조 = 파트너스 API 승인 전 · 자동 집계 아님",
-      '$("tr-coupang-sub").textContent = "파트너스 API 승인 전 · 자동 집계 아님";' in traffic)
-check("traffic.js 옛 쿠팡 자동 표시(0원·클릭 수·수익 증감) 제거 — 전단지 제휴(FC-4) 밖 쿠팡 영역에 revenue_krw 0",
-      "revenue_krw" not in traffic.split("(2026-12-29 FC-4")[0] and "cp.clicks" not in traffic
-      and "tr-coupang-delta\", cp" not in traffic)
-check("traffic.js 쿠팡 증감 칩 비움", '$("tr-coupang-delta")?.replaceChildren();' in traffic)
-
-# ================================================================ 3) ③ 알리 제휴 — 자동 집계 값 표시
-check("traffic.js 알리 동기화 판별 = al.updated_at", "const aliSynced = Boolean(al.updated_at);" in traffic)
-check("traffic.js 알리 보조 = 주문 건수 · 정산 전/정산 완료",
-      "`${num(al.orders)}건 · ${aliSettled > 0 ? `정산 완료 $${aliSettled.toFixed(2)}` : \"정산 전\"}`" in traffic)
-check("traffic.js 알리 미동기화 = '자동 집계 대기'", ': "자동 집계 대기";' in traffic)
+# ================================================================ 2) ② 제휴 수익 카드 (2026-12-31 CD1 — TOP4 쿠팡 파트너스 + 알리 제휴 한 장으로 합침)
+check("traffic.js 제휴 수익 카드 — 확정 수익 = 쿠팡 revenue_krw(원) · 0이면 회색, 값 있으면 초록",
+      "const cp = partners.coupang || {};" in traffic and "const confirmed = num(cp.revenue_krw);" in traffic
+      and 'revEl.textContent = `${confirmed.toLocaleString("ko-KR")}원`;' in traffic
+      and 'revEl.classList.toggle("val-ok", confirmed > 0);' in traffic
+      and 'revEl.classList.toggle("val-muted", !(confirmed > 0));' in traffic)
+check("traffic.js 제휴 수익 카드 — 알리 예상·주문·정산은 작은 보조 줄(예상엔 초록 금지)",
+      "const aliSynced = Boolean(al.updated_at);" in traffic
+      and '`예상 $${num(al.est_usd).toFixed(2)} · ${num(al.orders)}건 · ${aliSettled > 0 ? `정산 완료 $${aliSettled.toFixed(2)}` : "정산 전"}`' in traffic
+      and ': "알리 자동 집계 대기";' in traffic)
+check("traffic.js 옛 쿠팡·알리 카드 분리 제거 — tr-coupang·tr-ali·tr-coupang-delta 없음(CD1)",
+      '$("tr-coupang")' not in traffic and '$("tr-ali")' not in traffic and "tr-coupang-delta" not in traffic)
 check("traffic.js 외부클릭 표시 제거(알리 API에 클릭 없음)",
       "external_clicks" not in traffic and "외부클릭" not in traffic)
 check("traffic.js 알리 증감 — 자동 스냅샷끼리만(prevAli.updated_at) · 주문 건수 기준",
@@ -111,21 +109,22 @@ check("traffic-util.js 스레드 라이브 라벨 — 라이브/오래됨/미확
       'if (sns.threads_live === null) return `스레드 미확인(기록 ${n(sns.threads)})`;' in tutil
       and 'if (sns.threads_live_state === "ok") return `스레드 ${n(sns.threads_live)}(라이브)`;' in tutil
       and 'return `스레드 ${n(sns.threads_live)}(라이브 · 오래됨)`;' in tutil)
-check("traffic-util.js 캐시 버프 — import 하는 두 곳(traffic.js·data.js) 모두 ?v=2 (옛 무버전 잔존 0)",
-      "from './traffic-util.js?v=2';" in traffic and "from './traffic-util.js?v=2';" in data_js
+check("traffic-util.js 캐시 버프 — import 하는 두 곳(traffic.js·data.js) 모두 ?v=3 (옛 무버전 잔존 0)",
+      "from './traffic-util.js?v=3';" in traffic and "from './traffic-util.js?v=3';" in data_js
       and "from './traffic-util.js';" not in traffic and "from './traffic-util.js';" not in data_js)
 
-# ================================================================ 4-1) 2026-12-31 CW — 카운터 이름 옆 기준 시점 배지 (트래픽 탭 4장)
-check("CW 트래픽 카드 배지 — 채널 조회 합계·SNS 활동 = ● 실시간(live) · 쿠팡 파트너스·알리 제휴 = 어제(prev)",
+# ================================================================ 4-1) 2026-12-31 CW/CD1 — 카운터 이름 옆 기준 시점 배지 (트래픽 탭 3장)
+TR_GRID = idx.split('class="stat-grid" role="group" aria-label="오늘 현황"')[1].split("stat-legend")[0]
+check("CW/CD1 트래픽 카드 3장 배지 — 채널 조회 합계·SNS 활동 = ● 실시간(live) · 제휴 수익 = 어제(prev) · 쿠팡+알리 1장 합침",
       '<div class="stat"><span>채널 조회 합계<b class="stat-when live" title="유튜브 공개 통계를 10분마다 자동으로 받아요">● 실시간</b></span><strong id="tr-views">' in idx
       and '<div class="stat"><span>SNS 활동<b class="stat-when live" title="게시 성공 기록과 스레드 라이브 실측 — 바뀌면 바로 반영돼요">● 실시간</b></span><strong id="tr-sns">' in idx
-      and '<div class="stat"><span>쿠팡 파트너스<b class="stat-when prev"' in idx
-      and '<div class="stat"><span>알리 제휴<b class="stat-when prev"' in idx
-      and idx.count('<b class="stat-when') == 9)
-check("CW 알리 1~2일 지연 안내 — 알리 제휴 title + 트래픽 범례 + base.css v3(옛 v2 잔존 0)",
+      and '<div class="stat"><span>제휴 수익<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="tr-revenue">' in idx
+      and 'id="tr-coupang"' not in idx and 'id="tr-ali"' not in idx
+      and TR_GRID.count('class="stat"') == 3 and idx.count('<b class="stat-when') == 7)
+check("CW/CD1 알리 1~2일 지연 안내 — 제휴 수익 title + 트래픽 범례 + base.css v4(옛 v3 잔존 0)",
       '알리는 1~2일 늦게 보일 수 있어요' in idx
       and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in idx
-      and 'css/base.css?v=3' in idx and 'css/base.css?v=2' not in idx)
+      and 'css/base.css?v=4' in idx and 'css/base.css?v=3' not in idx)
 
 # ================================================================ 5) SQL — get_channel_counts() · yt_finish_batch()
 check("SQL 파일 존재 · get_channel_counts 재정의", bool(sql) and "create or replace function public.get_channel_counts()" in sql)
