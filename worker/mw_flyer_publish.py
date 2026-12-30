@@ -18,7 +18,9 @@
     본문 맨 끝 줄 제휴 링크 1개 직접 표시**(글당 링크 최대 1개 · 같은 링크 도포 0 · 첫 댓글 없음).
     compose_post() 의 first_comment 는 빈 값이고, 게시 시 mw_meta_api.publish_threads_image/video 에 allow_body_link=True 를 넘긴다.
     기존 방식으로 이미 게시된 글(first_comment_ok=false 부분 실패 행)의 복구 경로(_retry_first_comments)만 그대로 남는다.
-  · 전단지·제휴는 Threads @alzzajikgu(commafinds) 하나뿐 + hub — 다른 플랫폼 게시 호출 0(이 파일에 그 문자열 없음).
+  · 2026-12-30 v1.1 — Threads A @alzzajikgu(commafinds) · B @comma.seat(comma) 두 계정 — 행의 account 를 그대로 쓴다(flyer_items.account CHECK in (commafinds,comma)).
+    run_daily 는 배정(deliver_channel in threads_a·threads_b)된 draft 만 게이트하고 계정당 하루 2건까지 게시한다(flyer_ad_claim RPC 가 계정별로 재확인).
+    hub 외 다른 플랫폼 게시 호출 0(이 파일에 그 문자열 없음).
   · manual_confirm 스위치(lab_settings 'flyer.publish_auto' {"v":1,"auto":true}) — 기본 ON(확인 필요).
     사람이 눈으로 확인한 뒤 스위치를 켜기 전에는 게시하지 않는다(준비까지만: 게이트·카드·자산 커밋 · ready 유지).
   · 추가 비용 0 · LLM 0.
@@ -44,7 +46,9 @@ import mw_flyer_store as STORE
 import mw_meta_api as MA
 import mw_sns as SNS
 
-ACCOUNT = "commafinds"                 # @alzzajikgu 하나뿐 — flyer_items.account CHECK 와 같은 값
+ACCOUNT = "commafinds"                 # 기본 계정 @alzzajikgu — flyer_items.account CHECK ('commafinds','comma')
+ACCOUNTS = ("commafinds", "comma")     # 2026-12-30 v1.1 — Threads A @alzzajikgu · B @comma.seat
+PUBLISH_PER_ACCOUNT = 2                # 2026-12-30 v1.1 — 계정당 하루 2건(claim RPC 가 계정별 상한 2 재확인)
 MAX_BODY = 500                         # Threads 본문 상한
 MAX_HASHTAGS = 3                       # #광고 포함
 PUBLISH_SWITCH_KEY = "flyer.publish_auto"   # lab_settings — {"v":1,"auto":true} 일 때만 자동 게시(없으면 확인 대기)
@@ -66,6 +70,13 @@ def _as_kst(now=None) -> datetime:
     if now.tzinfo is None:
         return now.replace(tzinfo=KST)
     return now.astimezone(KST)
+
+
+def _acct(row) -> str:
+    """행의 Threads 계정 — account in ('commafinds','comma') · 모르면 기본 commafinds(fail-safe).
+    2026-12-30 v1.1 — Threads A @alzzajikgu(commafinds) · B @comma.seat(comma)."""
+    value = str((row or {}).get("account") or "").strip()
+    return value if value in ACCOUNTS else ACCOUNT
 
 
 def _rows(db, sql: str) -> list:
@@ -372,6 +383,7 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
     if not fid:
         return {"ok": False, "stage": "invalid", "reason": "missing_id"}
     item = STORE.get(db, fid) or dict(row or {})
+    acct = _acct(item)                    # 2026-12-30 v1.1 — 행의 계정(Threads A/B)
     post = compose_post(item, today=today)
     dup = _dup_facts(db, item, repo_root)
     rg = G.regate(item, stored_row_hash=str(item.get("row_hash") or ""), today=today, dup=dup, draft=post)
@@ -386,7 +398,7 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
         return {"ok": False, "stage": action, "reason": code, "flyer_id": fid}
     # 이전 본문 실패 뒤 재시도 — "게시됐는지 모르는" 실패(네트워크 타임아웃 등)면 최근 글을 먼저 확인해 중복 게시 0
     if int(item.get("publish_attempts") or 0) > 0:
-        recent = MA.threads_recent_posts(ACCOUNT, limit=20)
+        recent = MA.threads_recent_posts(acct, limit=20)
         if not isinstance(recent, dict) or not recent.get("ok"):
             return {"ok": False, "stage": "claim_failed", "reason": "recent_posts_unavailable", "flyer_id": fid}
         found = _match_recent(recent.get("posts") or [], post["body"])
@@ -428,10 +440,10 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
         slug = str(item.get("hub_slug") or "")
         if str(item.get("official_media_type") or "") == "video":
             url = _pages_url(str(item.get("media_path") or CARD.official_rel(slug, item)))
-            res = MA.publish_threads_video(ACCOUNT, post["body"], url, post["first_comment"], allow_body_link=True)
+            res = MA.publish_threads_video(acct, post["body"], url, post["first_comment"], allow_body_link=True)
         else:
             url = _pages_url(str(item.get("card_path") or CARD.card_rel(slug)))
-            res = MA.publish_threads_image(ACCOUNT, post["body"], url, post["first_comment"], allow_body_link=True)
+            res = MA.publish_threads_image(acct, post["body"], url, post["first_comment"], allow_body_link=True)
         if not isinstance(res, dict):
             res = {"ok": False, "error": "invalid_publish_result"}
         media_id = str(res.get("media_id") or "")
@@ -446,7 +458,7 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
             fc_err = str(fc.get("error") or "")[:200]
             err_note = "" if fc_ok else ("first_comment_failed:" + fc_err)
             evidence = {"flyer_id": fid, "hub_slug": slug, "card_url": url, "media_id": media_id,
-                        "first_comment_media_id": fc_mid, "gate_version": G.GATE_VERSION,
+                        "account": acct, "first_comment_media_id": fc_mid, "gate_version": G.GATE_VERSION,
                         "policy_version": str(item.get("policy_version") or ""), "content_type": "flyer",
                         "link_placement": "body" if body_link_rule else "first_comment",
                         "body_link": str(item.get("tracking_url") or "") if body_link_rule else ""}
@@ -461,7 +473,8 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
                                     link_url=str(item.get("tracking_url") or ""), posted_url=posted_url,
                                     posted_media_id=media_id, first_comment_ok=fc_ok,
                                     first_comment_media_id=fc_mid, evidence=evidence,
-                                    posted_at=now.isoformat(timespec="seconds"), last_error=err_note)
+                                    posted_at=now.isoformat(timespec="seconds"), last_error=err_note,
+                                    channel=acct)
             if not rec.get("ok"):
                 return {"ok": False, "stage": "record_failed", "reason": str(rec.get("reason") or ""),
                         "flyer_id": fid, "posted_url": posted_url, "media_id": media_id, "first_comment_ok": fc_ok}
@@ -511,9 +524,12 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
 
 
 # ---------------------------------------------------------------- ready 후보 (기한 임박 → 먼저 들어온 순)
-def _ready_rows(db, now, limit: int = 10) -> list:
+def _ready_rows(db, now, limit: int = 10, account: str | None = None) -> list:
+    """2026-12-30 v1.1 — Threads 게시 대상은 배정(deliver_channel in threads_a·threads_b)된 ready 만 · account 를 주면 그 계정만."""
     rows = STORE.list_by_status(db, "ready", limit=limit)
-    out = [r for r in rows if _eligible_now(r, now)]
+    out = [r for r in rows if _eligible_now(r, now)
+           and str(r.get("deliver_channel") or "") in STORE.DELIVER_THREADS
+           and (not account or str(r.get("account") or "") == account)]
     out.sort(key=lambda r: (str(r.get("valid_until") or "9999-12-31"),
                             str(r.get("queue_entered_at") or ""), str(r.get("created_at") or "")))
     return out
@@ -521,15 +537,18 @@ def _ready_rows(db, now, limit: int = 10) -> list:
 
 # ================================================================ flyer_daily (10:30)
 def run_daily(db, *, now=None, repo_root=None) -> dict:
-    """flyer-daily-1030 — draft 게이트(G-01~G-12 · dup=DB+hub-partners.json) → ready → 카드·자산 커밋 →
-    (manual_confirm 스위치 ON 일 때만) G-13 재게이트 → claim(7:3·하루 1건) → 게시 → 기록 → 허브 카드 커밋.
+    """flyer-daily-1030 — 배정(deliver_channel in threads_a·threads_b)된 draft 만 게이트(G-01~G-12 · dup=DB+hub-partners.json) → ready →
+    카드·자산 커밋 → (manual_confirm 스위치 ON 일 때만) G-13 재게이트 → claim(계정별 7:3·계정당 2건) → 게시 → 기록 → 허브 카드 커밋.
+    2026-12-30 v1.1 — Threads A @alzzajikgu · B @comma.seat 각각 계정당 최대 2건 · queued(7:3/daily_cap) 나면 그 계정 중단.
     스위치 OFF(기본)면 자산까지 준비하고 게시하지 않는다(ready 유지 · 사람 눈 확인 대기)."""
     now = _as_kst(now)
     today = now.date()
     repo_root = Path(str(repo_root or REPO_ROOT))
     ev = {"date": today.isoformat(), "gate": [], "assets": [], "confirm_mode": None, "publish": []}
-    # 1) draft → 게이트
+    # 1) draft → 게이트 (2026-12-30 v1.1 — Threads 배정 건만 · pinterest/tistory/naver·미배정은 건드리지 않는다)
     for row in STORE.list_by_status(db, "draft", limit=10):
+        if str(row.get("deliver_channel") or "") not in STORE.DELIVER_THREADS:
+            continue
         item = STORE.get(db, row.get("id")) or row
         try:
             post = compose_post(item, today=today)
@@ -540,24 +559,31 @@ def run_daily(db, *, now=None, repo_root=None) -> dict:
                                "ok": bool(report.get("ok")), "reason": str(report.get("blocked_reason") or "")[:120]})
         except Exception as error:  # noqa: BLE001 - 한 행 실패가 다음 행을 막지 않는다
             ev["gate"].append({"flyer_id": item.get("id"), "ok": False, "reason": "exception:" + str(error)[:100]})
-    # 2) ready → 자산 준비 → (스위치 ON) 게시
+    # 2) ready → 자산 준비 → (스위치 ON) 계정 A/B 각각 최대 2건 게시
     auto = auto_publish(db)
     ev["confirm_mode"] = not auto
-    for row in _ready_rows(db, now):
-        item = STORE.get(db, row.get("id")) or row
-        a = ensure_assets(db, item, repo_root, today=today)
-        ev["assets"].append({"flyer_id": item.get("id"), "ok": bool(a.get("ok")),
-                             "skipped": bool(a.get("skipped")), "reason": str(a.get("reason") or "")[:120]})
-        if not a.get("ok"):
-            if a.get("blocked"):
+    for acct in ACCOUNTS:
+        published = 0
+        for row in _ready_rows(db, now, account=acct):
+            if published >= PUBLISH_PER_ACCOUNT:
+                break
+            item = STORE.get(db, row.get("id")) or row
+            a = ensure_assets(db, item, repo_root, today=today)
+            ev["assets"].append({"flyer_id": item.get("id"), "ok": bool(a.get("ok")),
+                                 "skipped": bool(a.get("skipped")), "reason": str(a.get("reason") or "")[:120]})
+            if not a.get("ok"):
+                if a.get("blocked"):
+                    continue
+                break
+            if not auto:
+                continue                  # manual_confirm 대기 — 게시하지 않는다
+            fresh = STORE.get(db, row.get("id")) or item
+            res = publish_ready(db, fresh, now=now, repo_root=repo_root, claimed_by="flyer_daily")
+            ev["publish"].append({k: res.get(k) for k in ("ok", "stage", "reason", "flyer_id", "posted_url", "first_comment_ok")})
+            if res.get("ok") and res.get("stage") in ("posted", "partial"):
+                published += 1            # 계정당 2건까지 계속(claim RPC 가 7:3·상한 2 재확인)
                 continue
-            break
-        if not auto:
-            continue                      # manual_confirm 대기 — 게시하지 않는다
-        fresh = STORE.get(db, row.get("id")) or item
-        res = publish_ready(db, fresh, now=now, repo_root=repo_root, claimed_by="flyer_daily")
-        ev["publish"].append({k: res.get(k) for k in ("ok", "stage", "reason", "flyer_id", "posted_url", "first_comment_ok")})
-        break                             # 한 번에 1건만(하루 1건 상한 · claim RPC 가 재확인)
+            break                         # queued(7:3_wait·daily_cap)·실패 → 그 계정 중단
     note = _note_daily(ev)
     link = next((str(x.get("posted_url") or "") for x in ev["publish"] if x.get("posted_url")), "")
     return {"status": "done", "note": note[:1500], "link": link, "evidence": ev}
@@ -677,7 +703,7 @@ def _retry_first_comments(db, now, repo_root, today, ev, limit: int = 5) -> None
             ev.setdefault("first_comment", []).append({"flyer_id": fid, "ok": False, "reason": "manual_required"})
             continue
         fc_text = G.first_comment_text(row.get("tracking_url"), row.get("partner"))
-        res = MA.threads_first_comment(ACCOUNT, str(row.get("posted_media_id") or ""), fc_text)
+        res = MA.threads_first_comment(_acct(row), str(row.get("posted_media_id") or ""), fc_text)
         if res.get("ok"):
             STORE.set_fields(db, fid, {"first_comment_ok": True,
                                        "first_comment_media_id": str(res.get("media_id") or ""),
@@ -719,7 +745,7 @@ def _recover_partial_records(db, repo_root, today, ev, limit: int = 5) -> None:
     for row in rows:
         fid = row.get("id")
         post = compose_post(row, today=today)
-        log_id = SNS.log_flyer_post(db, channel=ACCOUNT, topic=str(row.get("title") or ""), body=post["body"],
+        log_id = SNS.log_flyer_post(db, channel=_acct(row), topic=str(row.get("title") or ""), body=post["body"],
                                     first_comment=post["first_comment"], link_url=str(row.get("tracking_url") or ""),
                                     posted_url=str(row.get("posted_url") or ""),
                                     evidence={"flyer_id": fid, "hub_slug": row.get("hub_slug") or "",
@@ -763,7 +789,7 @@ def _recover_stale_postings(db, now, repo_root, today, ev) -> None:
     for row in STORE.stale_claims(db, minutes=STALE_CLAIM_MINUTES):
         fid = row.get("id")
         post = compose_post(row, today=today)
-        recent = MA.threads_recent_posts(ACCOUNT, limit=20)
+        recent = MA.threads_recent_posts(_acct(row), limit=20)
         if not isinstance(recent, dict) or not recent.get("ok"):
             ev.setdefault("stale", []).append({"flyer_id": fid, "ok": False, "reason": "recent_posts_unavailable"})
             continue
@@ -789,8 +815,9 @@ def _fill_after_duplicate_recovery(db, now, repo_root, today, fid, ev) -> None:
     if not row:
         return
     post = compose_post(row, today=today)
+    acct = _acct(row)
     if not row.get("sns_log_id"):
-        log_id = SNS.log_flyer_post(db, channel=ACCOUNT, topic=str(row.get("title") or ""), body=post["body"],
+        log_id = SNS.log_flyer_post(db, channel=acct, topic=str(row.get("title") or ""), body=post["body"],
                                     first_comment=post["first_comment"], link_url=str(row.get("tracking_url") or ""),
                                     posted_url=str(row.get("posted_url") or ""),
                                     evidence={"flyer_id": fid, "hub_slug": row.get("hub_slug") or "",
@@ -806,7 +833,7 @@ def _fill_after_duplicate_recovery(db, now, repo_root, today, fid, ev) -> None:
     fc_text = str(post.get("first_comment") or "")
     fields = {}
     if fc_text:
-        found = MA.threads_find_own_reply(ACCOUNT, mid, fc_text) if mid else {"ok": False, "found": False}
+        found = MA.threads_find_own_reply(acct, mid, fc_text) if mid else {"ok": False, "found": False}
         if found.get("found"):
             fields.update({"first_comment_ok": True, "first_comment_media_id": str(found.get("media_id") or ""),
                            "first_comment_next_retry_at": None})
@@ -857,7 +884,7 @@ def _recover_journals(db, now, repo_root, today, ev) -> None:
                                 first_comment_ok=bool(j.get("first_comment_ok")),
                                 first_comment_media_id=str(j.get("first_comment_media_id") or ""),
                                 evidence=j.get("evidence") or {}, posted_at=j.get("published_at") or None,
-                                last_error=str(j.get("last_error") or ""))
+                                last_error=str(j.get("last_error") or ""), channel=_acct(row))
         if rec.get("ok"):
             _journal_done(p)
             ev.setdefault("journal", []).append({"flyer_id": fid, "ok": True})
@@ -880,6 +907,7 @@ def _retry_ready_assets(db, now, repo_root, today, ev) -> None:
     #   (종전에는 assets_committed 만 봐서 다음 날 10:30 daily 전까지 아무 tick 도 집지 않았다).
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                      "select * from public.flyer_items where status = 'ready' and hub_state in ('assets_committed', 'none') "
+                     "and deliver_channel in ('threads_a','threads_b') "
                      "order by valid_until nulls last, queue_entered_at nulls last, created_at limit 5) t")
     for row in rows:
         if not _eligible_now(row, now):
@@ -895,6 +923,7 @@ def _retry_ready_assets(db, now, repo_root, today, ev) -> None:
 def _consume_queue(db, now, repo_root, today, ev) -> None:
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                      "select * from public.flyer_items where status = 'queued' "
+                     "and deliver_channel in ('threads_a','threads_b') "
                      "order by valid_until nulls last, queue_entered_at nulls last, created_at limit 1) t")
     if not rows:
         return
