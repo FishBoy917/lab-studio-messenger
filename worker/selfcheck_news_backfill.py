@@ -226,10 +226,14 @@ ctx = _ctx(datetime(2026, 12, 27, 13, 0, tzinfo=KST), "news-1300")
 ctx["db"] = NEWSDB
 r = H.handle_news(ctx)
 ins = NEWSDB.inserts[0] if NEWSDB.inserts else ""
-check("guard: lighthouse(2/2) skipped -> vector handoff", r["status"] == "done" and len(NEWSDB.inserts) == 1
-      and '"channel": "vector"' in ins and '"channel": "lighthouse"' not in ins, str(r)[:200])
+_insall = "\n".join(NEWSDB.inserts)
+# 2026-12-30 ND-4: 첫 통과에서 멈추지 않고 회차당 최대 2채널(채널별 1건) 인계 — lighthouse(목표 달성) 제외 → vector·gakkeum
+check("guard: lighthouse(2/2) skipped -> vector·gakkeum 2채널 인계(ND-4)", r["status"] == "done" and len(NEWSDB.inserts) == 2
+      and '"channel": "vector"' in ins and '"channel": "gakkeum"' in _insall
+      and '"channel": "lighthouse"' not in _insall, str(r)[:200])
 
 # 3-B) only_channels — backfill 슬롯은 지정한 채널 1개만
+(TMP / "news_topics.json").write_text("{}", encoding="utf-8")   # 2026-12-30 ND-4: 3-A 가 gakkeum 도 인계해 queued 로 남김 → 비우기
 NEWSDB = NewsDB(made=[])
 ctx = _ctx(datetime(2026, 12, 27, 18, 30, tzinfo=KST), "newsbf-20261227-gakkeum-1",
            {"only_channels": ["gakkeum"], "backfill": True, "channel": "gakkeum"})
@@ -275,10 +279,13 @@ class BadMade(NewsDB):
 
 NEWSDB = BadMade(made=[])
 (TMP / "news_seen.json").write_text("{}", encoding="utf-8")   # 앞 시험의 seen 비우기
+(TMP / "news_topics.json").write_text("{}", encoding="utf-8")   # 2026-12-30 ND-4: 앞 시험의 queued 주제 기록 비우기
 ctx = _ctx(datetime(2026, 12, 27, 13, 0, tzinfo=KST), "news-1300")
 ctx["db"] = NEWSDB
 r = H.handle_news(ctx)
-check("guard error -> proceed without guard", r["status"] == "done" and len(NEWSDB.inserts) == 1, str(r)[:200])
+# 2026-12-30 ND-4: 가드 없이 판독 3채널 후보 → 회차 상한 2채널(lighthouse·vector) 인계
+check("guard error -> proceed without guard (상한 2채널)", r["status"] == "done" and len(NEWSDB.inserts) == 2
+      and '"channel": "lighthouse"' in NEWSDB.inserts[0] and '"channel": "vector"' in NEWSDB.inserts[1], str(r)[:200])
 
 # 3-F) 연결 — HANDLERS 등록
 check("HANDLERS news_backfill", H.HANDLERS.get("news_backfill") is H.handle_news_backfill)
