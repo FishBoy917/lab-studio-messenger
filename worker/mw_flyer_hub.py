@@ -50,9 +50,13 @@ HUB_HTML = "hub.html"
 HUB_LOCK_KEY = "f1e5a000-0000-4000-8000-000000000001"   # worker_claims.message_id — 허브 커밋 전용 잠금 행(고정)
 HUB_LOCK_AGENT = "flyer_hub_lock"
 HUB_LOCK_TTL_SECONDS = 600
-PAGES_ATTEMPTS = int(os.environ.get("HUB_PAGES_ATTEMPTS") or "8")
+PAGES_ATTEMPTS = int(os.environ.get("HUB_PAGES_ATTEMPTS") or "20")   # 2026-12-30 FL 버그① — 8(≈40초) → 20(≈100초)
 PAGES_DELAY = float(os.environ.get("HUB_PAGES_DELAY") or "5.0")
 UA = "lab-studio-messenger-worker/1.0 (+https://fishboy917.github.io/lab-studio-messenger/)"
+
+# 2026-12-30 FL 버그③ — worker 가 만드는 전단지 카드는 전시·여행·숙소 그룹 기본(설악워터피아 처럼 group 없는 카드가
+#   전체 탭 맨 끝 제목 없는 섹션으로 튀지 않게 hub-partners.json 기존 group 값과 글자 그대로 같게 넣는다).
+PRODUCT_GROUP_DEFAULT = "🎟️ 전시·여행·숙소"
 
 SUBTITLE_SUFFIX = "에서 지금 챙길 만한 것"
 # 허브 footer 고지 줄에 이미 그 제휴사 이야기가 있는지 보는 키(문구가 정본 A 와 달라 키워드로 본다).
@@ -115,6 +119,7 @@ def product_entry(item: dict) -> dict:
         "image": CARD.card_rel(slug),
         "image_alt": (title + " " + price_text + " 정보 카드").strip(),
         "as_of": str(item.get("as_of") or "").strip()[:10],
+        "group": PRODUCT_GROUP_DEFAULT,
     }
     if item.get("ongoing") is not True and str(item.get("valid_until") or "").strip():
         entry["valid_until"] = str(item.get("valid_until")).strip()[:10]
