@@ -37,7 +37,7 @@ IMAGE_RATIO_TOL = 0.01
 
 SERIES_PREFIX = "쉼표 여행 전단지"
 AD_LABEL = "광고"
-CTA_TEXT = "자세한 정보·링크는 프로필 허브 · 첫 댓글에서 →"
+CTA_TEXT = "자세한 정보·링크는 본문 링크 · 프로필 허브에서 →"
 BASIS_SUFFIX = " 기준, 가격·재고 변동 가능"
 FOOTER_H = 76
 
