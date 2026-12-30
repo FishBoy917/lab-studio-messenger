@@ -516,12 +516,13 @@ DATA = (ROOT / "js" / "data.js").read_text(encoding="utf-8")
 check("J1 2026-12-30 US — 트래픽 탭의 전단지 제휴 1칸 제거(tr-flyer-grid · tr-flyer 없음 · 🧾 전단지 탭으로 일원화)",
       'tr-flyer-grid' not in IDX and 'id="tr-flyer"' not in IDX
       and 'id="tr-flyer-main"' not in IDX and 'id="tr-flyer-partners"' not in IDX)
-check("J2 2026-12-30 FL — 새 최상위 탭 1개(🧾 전단지) 추가 · 탭 버튼 9개 · tab-btn-flyer · tab-flyer · 유튜브 바로가기(id=tr-yt-links)",
+check("J2 2026-12-30 FL/YL — 새 최상위 탭 1개(🧾 전단지) 추가 · 탭 버튼 9개 · tab-btn-flyer · tab-flyer · 트래픽 6줄 막대 없음",
       IDX.count('class="tab"') == 9 and 'id="tab-btn-flyer"' in IDX and 'id="tab-flyer"' in IDX
-      and 'id="tr-yt-links"' in IDX and 'tr-flyer-grid' not in IDX)
-check("J3 index.html main.js v=89 · traffic v7 import 3곳(main·tabs·data)",
-      './js/main.js?v=89' in IDX and "import './traffic.js?v=7';" in MAIN
-      and "from './traffic.js?v=7';" in TABS and "from './traffic.js?v=7';" in DATA)
+      and 'tr-yt-links' not in IDX and 'tr-flyer-grid' not in IDX
+      and 'https://www.youtube.com/channel/${ch.channel_id}' in TRAFFIC)
+check("J3 index.html main.js v=90 · traffic v8 import 3곳(main·tabs·data)",
+      './js/main.js?v=90' in IDX and "import './traffic.js?v=8';" in MAIN
+      and "from './traffic.js?v=8';" in TABS and "from './traffic.js?v=8';" in DATA)
 check("J4 traffic.js — 전단지 제휴 요약 렌더 제거(partners.flyer 읽기 0 · renderFlyerStat/hasFlyerData 없음)",
       "partners.flyer" not in TRAFFIC and "renderFlyerStat" not in TRAFFIC and "hasFlyerData" not in TRAFFIC
       and "FLYER_PARTNER_LABEL" not in TRAFFIC)
