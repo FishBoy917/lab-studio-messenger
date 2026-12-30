@@ -7,7 +7,7 @@
   <title>Lab Studio · 통합 관제실</title>
   <link rel="stylesheet" href="css/base.css?v=2">
   <link rel="stylesheet" href="css/styles.css?v=20">
-  <link rel="stylesheet" href="css/flyer.css?v=1">
+  <link rel="stylesheet" href="css/flyer.css?v=2">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -143,16 +143,16 @@
           <div class="stat"><span>알리 제휴</span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div><em id="tr-ali-count" class="stat-count">-</em></div>
           <div class="stat"><span>SNS 활동</span><strong id="tr-sns">-</strong><em id="tr-sns-sub">-</em><div id="tr-sns-delta" class="delta-line"></div></div>
         </div>
-        <!-- 2026-12-29 FC-5 — ⑤ 전단지 제휴 1칸 (스냅샷 payload.partners.flyer · 데이터 없으면 숨김) -->
-        <div class="stat-grid hidden" id="tr-flyer-grid" role="group" aria-label="전단지 제휴 현황">
-          <div class="stat" id="tr-flyer">
-            <span>전단지 제휴</span>
-            <strong id="tr-flyer-main">-</strong>
-            <em id="tr-flyer-sub">-</em>
-            <em id="tr-flyer-partners" class="stat-count">-</em>
-            <em id="tr-flyer-meta" class="stat-count">-</em>
-          </div>
-        </div>
+        <!-- 2026-12-30 US — 유튜브 6채널 바로가기(3D 링크 버튼 · 채널 주소 고정). 전단지 제휴 요약 카드는 🧾 전단지 탭으로 일원화(트래픽 탭에서 제거) -->
+        <nav class="quick-links" id="tr-yt-links" aria-label="유튜브 채널 바로가기">
+          <span class="quick-links-label">유튜브 채널</span>
+          <a class="btn small quick-link" href="https://www.youtube.com/channel/UCTicoh7kANjvtllDUFQTXPw" target="_blank" rel="noopener noreferrer" title="벡터 라이더 랩 유튜브 채널 열기">벡터</a>
+          <a class="btn small quick-link" href="https://www.youtube.com/channel/UC_wwkLHzkaAxx60A_gKkhWw" target="_blank" rel="noopener noreferrer" title="등대지기 유튜브 채널 열기">등대</a>
+          <a class="btn small quick-link" href="https://www.youtube.com/channel/UCf5tkvHC-PSgkOIvhtiQSZw" target="_blank" rel="noopener noreferrer" title="쉼표의자리 유튜브 채널 열기">쉼표</a>
+          <a class="btn small quick-link" href="https://www.youtube.com/channel/UCmbeAtkv7MmivSkjZ2QqJ6w" target="_blank" rel="noopener noreferrer" title="쉼표 직구템 유튜브 채널 열기">직구</a>
+          <a class="btn small quick-link" href="https://www.youtube.com/channel/UC4cqE3L9TfqJet5bYw94_Pg" target="_blank" rel="noopener noreferrer" title="오늘의 한 장 유튜브 채널 열기">한 장</a>
+          <a class="btn small quick-link" href="https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ" target="_blank" rel="noopener noreferrer" title="눈깜빡 유튜브 채널 열기">눈깜빡</a>
+        </nav>
         <div class="ch-grid" id="tr-channels"></div>
         <details class="tr-note hidden" id="tr-note">
           <summary>집계 기준 · 비고</summary>
@@ -168,6 +168,26 @@
           <span class="badge">스레드 · 자체 허브</span>
           <span class="meta" id="flyer-headmeta"></span>
         </div>
+        <!-- 2026-12-30 US — 전단지 탭 바로가기(3D 링크 버튼): 제휴사 콘솔 4곳 · 배포 채널 7곳 -->
+        <nav class="quick-links" id="flyer-links" aria-label="전단지 바로가기">
+          <div class="quick-links-row">
+            <span class="quick-links-label">제휴사 콘솔</span>
+            <a class="btn small quick-link" href="https://partners.coupang.com/" target="_blank" rel="noopener noreferrer" title="쿠팡 파트너스 콘솔 열기">쿠팡 파트너스</a>
+            <a class="btn small quick-link" href="https://adpick.co.kr/" target="_blank" rel="noopener noreferrer" title="애드픽 콘솔 열기">애드픽</a>
+            <a class="btn small quick-link" href="https://ohou.se/curator/activity" target="_blank" rel="noopener noreferrer" title="오늘의집 큐레이터 활동 화면 열기">오늘의집</a>
+            <a class="btn small quick-link" href="https://tenping.kr/" target="_blank" rel="noopener noreferrer" title="텐핑 콘솔 열기">텐핑</a>
+          </div>
+          <div class="quick-links-row">
+            <span class="quick-links-label">배포 채널</span>
+            <a class="btn small quick-link" href="https://www.threads.com/@alzzajikgu" target="_blank" rel="noopener noreferrer" title="스레드 @alzzajikgu 열기">스레드 @alzzajikgu</a>
+            <a class="btn small quick-link" href="https://www.threads.com/@comma.seat" target="_blank" rel="noopener noreferrer" title="스레드 @comma.seat 열기">스레드 @comma.seat</a>
+            <a class="btn small quick-link" href="hub.html" target="_blank" rel="noopener noreferrer" title="자체 허브(hub.html) 열기">허브</a>
+            <a class="btn small quick-link" href="hub-en.html" target="_blank" rel="noopener noreferrer" title="영문 허브(hub-en.html) 열기">영문 허브</a>
+            <a class="btn small quick-link" href="https://blog.naver.com/kangbh74" target="_blank" rel="noopener noreferrer" title="네이버 블로그 kangbh74 열기">네이버 블로그</a>
+            <a class="btn small quick-link" href="https://commadealnote.tistory.com/" target="_blank" rel="noopener noreferrer" title="티스토리 commadealnote 열기">티스토리</a>
+            <a class="btn small quick-link" href="https://www.pinterest.com/comma_dealnote/" target="_blank" rel="noopener noreferrer" title="핀터레스트 comma_dealnote 열기">핀터레스트</a>
+          </div>
+        </nav>
         <div class="stat-grid" id="flyer-summary" role="group" aria-label="전단지 제휴 요약">
           <div class="stat"><span>누적 게시</span><strong id="flyer-sum-posts">-</strong><em id="flyer-sum-posts-sub">-</em></div>
           <div class="stat"><span>조회</span><strong id="flyer-sum-views">-</strong><em>스레드 게시물 조회수</em></div>
@@ -462,7 +482,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=88"></script>
+  <script type="module" src="./js/main.js?v=89"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
