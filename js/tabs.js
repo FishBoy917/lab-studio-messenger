@@ -6,7 +6,7 @@ import { $, state, kstDayStartIso, statusLabels, easyTitle, supabase } from './c
 import { selectThread } from './chat.js?v=1';
 import { renderIot } from './iot-board.js?v=4';
 import { loadIotCommands } from './iot-controls.js?v=4';
-import { renderTraffic } from './traffic.js?v=7';
+import { renderTraffic } from './traffic.js?v=8';
 import { renderFlyerTab } from './flyer.js?v=2';
 import { renderProgress } from './progress.js?v=3';
 import { renderDev } from './dev.js?v=2';
