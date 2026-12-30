@@ -513,28 +513,26 @@ MAIN = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 TABS = (ROOT / "js" / "tabs.js").read_text(encoding="utf-8")
 DATA = (ROOT / "js" / "data.js").read_text(encoding="utf-8")
 
-check("J1 index.html 전단지 제휴 1칸 — tr-flyer-grid(기본 hidden) · tr-flyer · main/sub/partners/meta",
-      'class="stat-grid hidden" id="tr-flyer-grid"' in IDX and 'id="tr-flyer"' in IDX
-      and 'id="tr-flyer-main"' in IDX and 'id="tr-flyer-sub"' in IDX
-      and 'id="tr-flyer-partners"' in IDX and 'id="tr-flyer-meta"' in IDX)
-check("J2 2026-12-30 FL — 새 최상위 탭 1개(🧾 전단지) 추가 · 탭 버튼 9개 · tab-btn-flyer · tab-flyer · 트래픽 1칸(tr-flyer-grid) 유지",
+check("J1 2026-12-30 US — 트래픽 탭의 전단지 제휴 1칸 제거(tr-flyer-grid · tr-flyer 없음 · 🧾 전단지 탭으로 일원화)",
+      'tr-flyer-grid' not in IDX and 'id="tr-flyer"' not in IDX
+      and 'id="tr-flyer-main"' not in IDX and 'id="tr-flyer-partners"' not in IDX)
+check("J2 2026-12-30 FL — 새 최상위 탭 1개(🧾 전단지) 추가 · 탭 버튼 9개 · tab-btn-flyer · tab-flyer · 유튜브 바로가기(id=tr-yt-links)",
       IDX.count('class="tab"') == 9 and 'id="tab-btn-flyer"' in IDX and 'id="tab-flyer"' in IDX
-      and 'id="tr-flyer-grid"' in IDX)
-check("J3 index.html main.js v=88 · traffic v6 import 3곳(main·tabs·data)",
-      './js/main.js?v=88' in IDX and "import './traffic.js?v=6';" in MAIN
-      and "from './traffic.js?v=6';" in TABS and "from './traffic.js?v=6';" in DATA)
-check("J4 traffic.js — payload partners.flyer 읽기 · 데이터 없으면 숨김",
-      "const flyer = partners.flyer || null;" in TRAFFIC and "function hasFlyerData(" in TRAFFIC
-      and "function renderFlyerStat(" in TRAFFIC and 'box.classList.add("hidden")' in TRAFFIC)
-check("J5 traffic.js — 쉬운 말 · 미확인 표기(0 아님) · 허브 클릭/제휴사 클릭/수익 라벨",
-      '미확인' in TRAFFIC and "조회 ${flyerValue(fl.views)} · 허브 클릭 ${flyerValue(fl.hub_clicks)}" in TRAFFIC
-      and "제휴사 클릭 ${flyerValue(fl.partner_clicks)} · 수익 ${flyerWon(fl.est_revenue_krw)}" in TRAFFIC
-      and "전단지 제휴" in TRAFFIC)
-check("J6 traffic.js — 제휴사별 한 줄(by_partner) · '집계 기준·비고' 비고 1줄",
-      "const by = fl.by_partner" in TRAFFIC and "FLYER_PARTNER_LABEL" in TRAFFIC
-      and "const flyerNote = hasFlyerData(flyer)" in TRAFFIC and "noteBody.textContent = mergedNote;" in TRAFFIC)
+      and 'id="tr-yt-links"' in IDX and 'tr-flyer-grid' not in IDX)
+check("J3 index.html main.js v=89 · traffic v7 import 3곳(main·tabs·data)",
+      './js/main.js?v=89' in IDX and "import './traffic.js?v=7';" in MAIN
+      and "from './traffic.js?v=7';" in TABS and "from './traffic.js?v=7';" in DATA)
+check("J4 traffic.js — 전단지 제휴 요약 렌더 제거(partners.flyer 읽기 0 · renderFlyerStat/hasFlyerData 없음)",
+      "partners.flyer" not in TRAFFIC and "renderFlyerStat" not in TRAFFIC and "hasFlyerData" not in TRAFFIC
+      and "FLYER_PARTNER_LABEL" not in TRAFFIC)
+check("J5 traffic.js — '집계 기준·비고'는 payload.note 한 줄만(전단지 비고 섞임 0)",
+      "noteBody.textContent = noteText;" in TRAFFIC and "flyerNote" not in TRAFFIC
+      and "mergedNote" not in TRAFFIC)
+check("J6 traffic.js — 제휴사 한 줄·전단지 카드 문구 잔존 0(전단지 문구는 🧾 flyer.js 한 곳)",
+      "by_partner" not in TRAFFIC and "tr-flyer" not in TRAFFIC and "전단지 제휴 —" not in TRAFFIC
+      and "renderFlyerStat" not in TRAFFIC)
 check("J7 traffic.js — 내부 코드·모델명 없음(확인용 문자열에 영문 키 없음)", "gpt" not in TRAFFIC.lower()
-      and "openai" not in TRAFFIC.lower() and "coupang_travel" not in TRAFFIC.split("FLYER_PARTNER_LABEL")[0])
+      and "openai" not in TRAFFIC.lower() and "coupang_travel" not in TRAFFIC)
 check("J8 hub-partners.js — record_flyer_event anon RPC · p_slug/p_kind · keepalive",
       "/rest/v1/rpc/record_flyer_event" in HUBJS and "p_kind: kind" in HUBJS and "p_slug: slug" in HUBJS
       and "keepalive: true" in HUBJS and "sb_publishable_" in HUBJS)
