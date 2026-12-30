@@ -520,9 +520,9 @@ check("J2 2026-12-30 FL/YL — 새 최상위 탭 1개(🧾 전단지) 추가 · 
       IDX.count('class="tab"') == 9 and 'id="tab-btn-flyer"' in IDX and 'id="tab-flyer"' in IDX
       and 'tr-yt-links' not in IDX and 'tr-flyer-grid' not in IDX
       and 'https://www.youtube.com/channel/${ch.channel_id}' in TRAFFIC)
-check("J3 index.html main.js v=90 · traffic v8 import 3곳(main·tabs·data)",
-      './js/main.js?v=90' in IDX and "import './traffic.js?v=8';" in MAIN
-      and "from './traffic.js?v=8';" in TABS and "from './traffic.js?v=8';" in DATA)
+check("J3 index.html main.js v=91 · traffic v9 import 3곳(main·tabs·data)",
+      './js/main.js?v=91' in IDX and "import './traffic.js?v=9';" in MAIN
+      and "from './traffic.js?v=9';" in TABS and "from './traffic.js?v=9';" in DATA)
 check("J4 traffic.js — 전단지 제휴 요약 렌더 제거(partners.flyer 읽기 0 · renderFlyerStat/hasFlyerData 없음)",
       "partners.flyer" not in TRAFFIC and "renderFlyerStat" not in TRAFFIC and "hasFlyerData" not in TRAFFIC
       and "FLYER_PARTNER_LABEL" not in TRAFFIC)
