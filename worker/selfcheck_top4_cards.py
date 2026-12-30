@@ -115,6 +115,18 @@ check("traffic-util.js 캐시 버프 — import 하는 두 곳(traffic.js·data.
       "from './traffic-util.js?v=2';" in traffic and "from './traffic-util.js?v=2';" in data_js
       and "from './traffic-util.js';" not in traffic and "from './traffic-util.js';" not in data_js)
 
+# ================================================================ 4-1) 2026-12-31 CW — 카운터 이름 옆 기준 시점 배지 (트래픽 탭 4장)
+check("CW 트래픽 카드 배지 — 채널 조회 합계·SNS 활동 = ● 실시간(live) · 쿠팡 파트너스·알리 제휴 = 어제(prev)",
+      '<div class="stat"><span>채널 조회 합계<b class="stat-when live" title="유튜브 공개 통계를 10분마다 자동으로 받아요">● 실시간</b></span><strong id="tr-views">' in idx
+      and '<div class="stat"><span>SNS 활동<b class="stat-when live" title="게시 성공 기록과 스레드 라이브 실측 — 바뀌면 바로 반영돼요">● 실시간</b></span><strong id="tr-sns">' in idx
+      and '<div class="stat"><span>쿠팡 파트너스<b class="stat-when prev"' in idx
+      and '<div class="stat"><span>알리 제휴<b class="stat-when prev"' in idx
+      and idx.count('<b class="stat-when') == 9)
+check("CW 알리 1~2일 지연 안내 — 알리 제휴 title + 트래픽 범례 + base.css v3(옛 v2 잔존 0)",
+      '알리는 1~2일 늦게 보일 수 있어요' in idx
+      and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in idx
+      and 'css/base.css?v=3' in idx and 'css/base.css?v=2' not in idx)
+
 # ================================================================ 5) SQL — get_channel_counts() · yt_finish_batch()
 check("SQL 파일 존재 · get_channel_counts 재정의", bool(sql) and "create or replace function public.get_channel_counts()" in sql)
 _gc = sql[sql.find("create or replace function public.get_channel_counts()"):] if sql else ""
