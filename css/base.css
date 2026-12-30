@@ -104,7 +104,7 @@ textarea { min-height: 76px; resize: vertical; }
 .btn.ok { background: var(--ok-soft); color: var(--ok); }
 .btn.small { padding: 6px 10px; font-size: 12px; border-radius: 9px; }
 .btn:disabled { opacity: .55; cursor: progress; }
-.meta { font-size: 11.5px; color: var(--muted); }
+.meta { font-size: 12px; color: var(--muted); }
 .error { color: var(--bad); font-size: 13px; white-space: pre-wrap; margin: 12px 0 0; }
 .notice { color: var(--ok); font-size: 13px; margin: 12px 0 0; }
 
@@ -292,18 +292,24 @@ header.top .spacer { flex: 1; }
 .tr-stick { position: sticky; top: 0; z-index: 5; flex: 0 0 auto; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 2px 8px -4px rgba(16, 24, 40, .15); padding: 12px 16px 0; margin: 0 -16px; display: flex; flex-direction: column; gap: 12px; }
 .tr-stick .page-bar { padding: 0; }
 .tr-stick .eval-box { margin: 0 0 12px; }
-.badge { font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--tint-2); color: var(--muted); }
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; }
-.stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 11px 13px; min-width: 0; box-shadow: var(--sh-1); }
-.stat span { display: block; font-size: 11.5px; color: var(--muted); }
-.stat strong { font-size: 19px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.stat em { font-style: normal; font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
-.stat em.stat-count { font-size: 10.5px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
+.badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--tint-2); color: var(--muted); }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; min-width: 0; box-shadow: var(--sh-1); }
+.stat span { display: block; font-size: 12.5px; color: var(--muted); }
+.stat strong { font-size: 27px; line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+/* 2026-12-31 CD1 — 4색 의미 고정: 초록 = 확정·완료, 회색 = 값 없음(미확인), 파랑 = 진행·오늘. 예상 수익엔 초록 금지 */
+.stat strong.val-ok { color: var(--ok); }
+.stat strong.val-muted { color: var(--muted); }
+.stat strong.val-brand { color: var(--brand); }
+.stat em { font-style: normal; font-size: 12px; line-height: 1.45; color: var(--muted); display: block; margin-top: 3px; }
+.stat em.stat-count { font-size: 12px; margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
+/* 알리 예상 수익 줄 — 예상은 초록이 아니라 파랑(info) 작은 글씨 */
+#tr-ali-sub { color: var(--info); font-weight: 600; }
 /* 2026-12-31 CW — 카운터 이름 옆 기준 시점 배지: ● 실시간(초록 점) · 어제(회색 작은 배지) + 아래 범례 한 줄 */
-.stat .stat-when { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--tint-2); color: var(--muted); font-size: 10px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; vertical-align: 1.5px; white-space: nowrap; box-shadow: inset 0 -1px 0 rgba(16, 24, 40, .06); }
+.stat .stat-when { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--tint-2); color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; vertical-align: 1.5px; white-space: nowrap; box-shadow: inset 0 -1px 0 rgba(16, 24, 40, .06); }
 .stat .stat-when.live { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
 .stat .stat-when.prev { border-color: var(--line); background: var(--tint-2); color: var(--muted); }
-.stat-legend { margin: -4px 2px 0; font-size: 10.5px; line-height: 1.45; color: var(--muted); }
+.stat-legend { margin: -4px 2px 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .iot-alert { background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad); border-radius: var(--r-md); padding: 10px 12px; font-size: 12.5px; line-height: 1.5; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; min-width: 0; }
 .card h3 { font-size: 12.5px; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; letter-spacing: -.01em; }
@@ -336,29 +342,29 @@ header.top .spacer { flex: 1; }
 .ch-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; overflow: hidden; }
 .ch-head { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; min-width: 0; }
 .ch-head strong { font-size: 13.5px; letter-spacing: -.01em; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-head > span:not(.delta) { font-size: 10.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-head .delta { font-size: 10.5px; }
-.ch-subs { font-size: 11.5px; color: var(--muted); min-width: 0; }
+.ch-head > span:not(.delta) { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-head .delta { font-size: 12px; }
+.ch-subs { font-size: 12px; color: var(--muted); min-width: 0; }
 .ch-subs b { color: var(--ink); font-size: 16px; margin-left: 3px; }
 .ch-video { display: grid; gap: 5px; min-width: 0; }
-.vrow { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11.5px; min-width: 0; }
+.vrow { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
 .vtitle { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 /* 게시 경과일 배지 — 말줄임(.vtitle)과 상관없이 절대 잘리지 않게 flex-shrink:0 */
-.vage { flex: 0 0 auto; align-self: center; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 15px; padding: 0 4px; border-radius: 6px; color: var(--age-ink); background: var(--age-bg); border: 1px solid var(--age-line); white-space: nowrap; }
+.vage { flex: 0 0 auto; align-self: center; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 16px; padding: 0 5px; border-radius: 6px; color: var(--age-ink); background: var(--age-bg); border: 1px solid var(--age-line); white-space: nowrap; }
 .vage.fresh { color: var(--age-new-ink); background: var(--age-new-bg); border-color: var(--age-new-line); }
 /* 쇼츠/롱폼 구분 배지 — 추적 기준(쇼츠 3편 D+7 · 롱폼 2편 D+15)이 카드에서 바로 보이게 */
-.vkind { flex: 0 0 auto; align-self: center; font-size: 9.5px; font-weight: 700; line-height: 15px; padding: 0 4px; border-radius: 6px; white-space: nowrap; color: var(--kind-ink); background: var(--kind-bg); border: 1px solid var(--kind-line); }
+.vkind { flex: 0 0 auto; align-self: center; font-size: 12px; font-weight: 700; line-height: 16px; padding: 0 5px; border-radius: 6px; white-space: nowrap; color: var(--kind-ink); background: var(--kind-bg); border: 1px solid var(--kind-line); }
 .vkind.long { color: var(--kind-long-ink); background: var(--kind-long-bg); border-color: var(--kind-long-line); }
 .vviews { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }
 .bar { height: 5px; background: var(--track); border-radius: 999px; overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2f5ad7, #6f9bff); }
-.ch-total { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11px; color: var(--muted); border-top: 1px dashed var(--line-soft); padding-top: 7px; min-width: 0; }
+.ch-total { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line-soft); padding-top: 7px; min-width: 0; }
 .ch-total span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-total b { flex: 0 0 auto; white-space: nowrap; color: var(--ink-2); }
 /* 전일 대비 증감 — ▲ / ▼ / — */
 .delta { display: inline-flex; align-items: baseline; gap: 5px; font-variant-numeric: tabular-nums; }
 .delta b { font-size: 12px; font-weight: 700; white-space: nowrap; }
-.delta em { font-style: normal; font-size: 10px; color: var(--muted); white-space: nowrap; }
+.delta em { font-style: normal; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .delta.up b { color: var(--up); }
 .delta.down b { color: var(--down); }
 .delta.flat b { color: var(--muted); }
@@ -366,37 +372,40 @@ header.top .spacer { flex: 1; }
 .ch-delta { margin-left: auto; flex: 0 0 auto; }
 .delta-line { margin-top: 3px; }
 /* 제휴 카드 보조 지표(클릭·수익) 변동 — 주 증감(▲/▼) 옆에 작게 붙는다 */
-.delta-sub { font-style: normal; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: 7px; }
+.delta-sub { font-style: normal; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: 7px; }
 .delta-sub.up { color: var(--up); }
 .delta-sub.down { color: var(--down); }
 /* 비교 기준(전일·직전) — 카드마다 반복하지 않고 상단에 한 번만 */
-.base-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid var(--brand-line-2); border-radius: 999px; padding: 2px 9px; white-space: nowrap; letter-spacing: -.01em; }
+.base-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid var(--brand-line-2); border-radius: 999px; padding: 2px 9px; white-space: nowrap; letter-spacing: -.01em; }
 .base-chip.off { color: var(--muted); background: var(--tint); border-color: var(--line); font-weight: 500; }
-#tr-snap { font: inherit; font-size: 11.5px; padding: 3px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+#tr-snap { font: inherit; font-size: 12px; padding: 3px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 
 /* ===== 📊 채널 운영 평가 — 사무실 '오늘 현황'과 같은 결의 한 줄 평가 =====
    스냅샷 payload.eval_summary(운영 흐름·주의·진행 3줄)를 그대로 읽어 보여 준다. */
 .eval-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--brand); border-radius: var(--r-md); box-shadow: var(--sh-1); min-width: 0; position: relative; }
 .eval-head { padding-right: 96px; }
-#tr-refresh { position: absolute; top: 7px; right: 10px; padding: 3px 10px; font: inherit; font-size: 11.5px; line-height: 1.4; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+#tr-refresh { position: absolute; top: 7px; right: 10px; padding: 3px 10px; font: inherit; font-size: 12px; line-height: 1.4; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
 #tr-refresh:hover { border-color: var(--brand); color: var(--brand-ink); }
 #tr-refresh:disabled { opacity: .55; cursor: progress; }
 .eval-head { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; flex: 0 0 auto; }
 .eval-head b { font-size: 12.5px; letter-spacing: -.01em; }
-.eval-head span { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.eval-head span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .eval-head span.auto { color: var(--muted); opacity: .8; }
 .eval-list { flex: 1 1 300px; display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
 .eval-line { flex: 1 1 210px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 6px; padding: 1px 10px; border-left: 1px solid var(--line-soft); min-width: 0; }
 .eval-line:first-child { border-left: 0; padding-left: 0; }
-.eval-k { font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; white-space: nowrap; letter-spacing: -.01em; }
+.eval-k { font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; letter-spacing: -.01em; }
 .eval-k.up { color: var(--up); background: var(--ok-soft); border: 1px solid var(--ok-line); }
 .eval-k.warn { color: var(--warn); background: var(--warn-soft); border: 1px solid var(--warn-line); }
 .eval-k.next { color: var(--brand-ink); background: var(--brand-soft); border: 1px solid var(--brand-line-2); }
 .eval-k.info { color: var(--muted); background: var(--tint); border: 1px solid var(--line); }
-.eval-t { font-size: 12px; line-height: 1.45; color: var(--ink-2); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
+.eval-t { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
+/* 2026-12-31 CD1 — 평가 줄에서 확정(굵게)과 예상(작게·파랑)을 나눠 보여 준다 · 예상에 초록 금지 */
+.eval-main { font-weight: 700; color: var(--ink); }
+.eval-est { margin-left: 6px; font-size: 12px; font-weight: 700; color: var(--info); white-space: nowrap; }
 /* 카드·스탯 아래 비고 — 평가 박스와 중복되지 않게 접어 둔다 */
-.tr-note { margin: 0; font-size: 11.5px; color: var(--muted); }
-.tr-note > summary { cursor: pointer; font-size: 11.5px; color: var(--muted); list-style: none; }
+.tr-note { margin: 0; font-size: 12px; color: var(--muted); }
+.tr-note > summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; }
 .tr-note > summary::-webkit-details-marker { display: none; }
 .tr-note > summary::before { content: "▸ "; }
 .tr-note[open] > summary::before { content: "▾ "; }
@@ -406,6 +415,6 @@ header.top .spacer { flex: 1; }
   .eval-head { flex: 1 1 100%; justify-content: space-between; }
   .eval-list { flex: 1 1 100%; display: grid; gap: 3px; }
   .eval-line { flex: none; padding: 3px 0; border-left: 0; }
-  .eval-t { font-size: 11.5px; }
+  .eval-t { font-size: 12px; }
 }
 .iot-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 12.5px; }
