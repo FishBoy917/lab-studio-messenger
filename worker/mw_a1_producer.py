@@ -2199,11 +2199,21 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
         meta["cardnews_prepared"] = job["cardnews_prepared"]
     if conf.get("key") in COMMA_FORMAT_CHANNELS:
         meta["comma_format"] = {"style": "comma", "scenes": 4, "pitch": conf.get("pitch") or ""}
+    # 2026-12-30 OPT-2: 뉴스 3채널(등대·벡터·한장)은 topic_key·url_hash 를 채워 부분 인덱스(중복 확인 1방)를 탄다
+    _news_ch = str(conf.get("key") or "") in ("lighthouse", "vector", "gakkeum")
+    _topic_key = _url_hash = None
+    if _news_ch:
+        try:
+            from mw_news_topics_db import topic_key_of as _nk, url_hash_of as _nu
+            _topic_key = _nk(str(job.get("topic") or title or "")) or None
+            _url_hash = _nu(str(job.get("article_url") or "")) or None
+        except Exception:  # noqa: BLE001 — 키 계산 실패가 리뷰 등록을 막지 않는다
+            _topic_key = _url_hash = None
     sql = f"""
     insert into public.mp4_reviews
       (id, channel, channel_name, title, file_path, video_url, thumb_url, duration_sec, size_bytes, file_hash,
        status, mark_overall, mark_summary, mark_result, mark_model, slot_key, run_date, source,
-       revision_round, parent_id, revision_note, meta)
+       revision_round, parent_id, revision_note, meta, topic_key, url_hash)
     values (
       {lit(video_id)}::uuid, {lit(conf['key'])}, {lit(conf['name'])}, {lit(title[:190])},
       {lit(str(mp4))}, {lit(video_url)}, {lit(thumb_url or '')}, {round(float(duration), 2)}, {int(mp4.stat().st_size)},
@@ -2213,7 +2223,8 @@ def insert_review(db, *, video_id: str, job: dict, conf: dict, title: str, mp4: 
       {(lit(job.get('run_date')) + '::date') if job.get('run_date') else 'null'},
       {lit(source or job.get('source') or '')}, {int(revision_round or 0)},
       {(lit(parent_id) + '::uuid') if parent_id else 'null'}, {lit(revision_note or '')},
-      {_jsonb(meta)}
+      {_jsonb(meta)},
+      {lit(_topic_key) if _topic_key else 'null'}, {lit(_url_hash) if _url_hash else 'null'}
     )
     returning id::text as id
     """
