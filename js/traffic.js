@@ -2,6 +2,7 @@
    traffic.js — 📊 채널 트래픽 탭 렌더링
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    2026-12-30 US — 전단지 제휴 요약 1칸(FC-4)은 🧾 전단지 탭으로 일원화해 제거(이 탭은 채널만 보여 준다)
+   2026-12-30 YL — 위 유튜브 6줄 막대(#tr-yt-links) 제거 → 채널 카드 제목 옆 작은 3D 버튼(열기 ↗ · ch.channel_id)
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
 import { refreshAll } from './data.js?v=70';
@@ -151,6 +152,18 @@ export function renderTraffic() {
     const hd = document.createElement("span");
     hd.textContent = ch.handle || "";
     head.append(nm, hd);
+    // 2026-12-30 YL — 채널 카드 제목 옆 작은 3D 바로가기 버튼(↗ · 새 창). 위 6줄 막대(#tr-yt-links)는 없앴다.
+    if (ch.channel_id) {
+      const open = document.createElement("a");
+      open.className = "btn small quick-link ch-open";
+      open.href = `https://www.youtube.com/channel/${ch.channel_id}`;
+      open.target = "_blank";
+      open.rel = "noopener noreferrer";
+      open.textContent = "열기 ↗";
+      open.title = `${ch.name} 유튜브 채널 열기(새 창)`;
+      open.setAttribute("aria-label", `${ch.name} 유튜브 채널 열기(새 창)`);
+      head.append(open);
+    }
     const chip = deltaChip(
       base ? gainedViews(ch, base.row.payload) : null,
       "",
