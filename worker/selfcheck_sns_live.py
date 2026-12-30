@@ -263,7 +263,7 @@ try:
           'const { data, error } = await supabase.rpc("get_channel_counts");' in data
           and "if (error || !data) return;" in data
           and "state.counts = data;\n      renderChannelCounts();" in data
-          and "from './traffic-util.js?v=2';" in data and "renderChannelCounts } from './traffic-util.js?v=2';" in data)
+          and "from './traffic-util.js?v=3';" in data and "renderChannelCounts } from './traffic-util.js?v=3';" in data)
 
     # ================================================================ 7) js/traffic-util.js 라이브 표시
     tutil = rd("js/traffic-util.js")
@@ -297,11 +297,11 @@ try:
     _d = importers("data.js")
     _t = importers("traffic.js")
     _u = importers("traffic-util.js")
-    check("8-1 data.js importers 6곳 v=70 · traffic.js 3곳 v=8 · traffic-util.js 2곳 v=2",
-          len(_d) == 6 and all(v == 70 for _, v in _d) and len(_t) == 3 and all(v == 8 for _, v in _t)
-          and len(_u) == 2 and all(v == 2 for _, v in _u), f"{_d} {_t} {_u}")
-    check("8-2 index.html main.js v=90 · 옛 버전 잔존 0(v69·traffic v5·v6·v7·traffic-util v1)",
-          "./js/main.js?v=90" in rd("index.html") and "data.js?v=69" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
+    check("8-1 data.js importers 6곳 v=70 · traffic.js 3곳 v=9 · traffic-util.js 2곳 v=3",
+          len(_d) == 6 and all(v == 70 for _, v in _d) and len(_t) == 3 and all(v == 9 for _, v in _t)
+          and len(_u) == 2 and all(v == 3 for _, v in _u), f"{_d} {_t} {_u}")
+    check("8-2 index.html main.js v=91 · 옛 버전 잔존 0(v69·traffic v5·v6·v7·traffic-util v1)",
+          "./js/main.js?v=91" in rd("index.html") and "data.js?v=69" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
           and "traffic.js?v=5" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
           and "traffic.js?v=6" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
           and "traffic.js?v=7" not in "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "js").glob("*.js"))
