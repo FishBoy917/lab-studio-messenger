@@ -9,9 +9,14 @@
   G-02 제휴사·도메인·문구 짝          G-09 금지어·표현
   G-03 소재(공식 호스트·영상 1순위)   G-10 대가성 고지 정본 A/B (위치별 원문 일치)
   G-04 리뷰(상품평) 인용 0            G-11 소재 원본성(해시·AI 0·로고 0·크롭 0)
-  G-05 가격·할인율·as_of 신선도       G-12 본문 안전(≤500자·링크 0·해시태그 ≤3·#광고·첫 줄 고지)
+  G-05 가격·할인율·as_of 신선도       G-12 본문 안전(≤500자·맨 끝 링크 1개=추적 링크·해시태그 ≤3·#광고·첫 줄 고지)
   G-06 유효기간(마감선 D-2)·상시 재검증 G-13 게시 직전 재게이트(row_hash 변경 → draft / 마감선·계절·재검증 재확인)
   G-07 계절(season_fit is True)
+
+  2026-12-30 FL — 대표님 결정(`11:46 KST` "본문에 있어야 색깔도 파란색으로 되니 그걸로 진행")으로 전단지 Threads 본문 규칙 전환:
+  본문 링크 0 → **첫 줄 대가성 고지 유지 + 본문 맨 끝 줄 제휴 링크 1개 직접 표시**(글당 링크 최대 1개 · 같은 링크 도배 0 ·
+  첫 댓글 중복 링크 없음 · 첫 댓글 없음). G-12 는 `body_link_problem()` 로 그 규칙만 검사한다.
+  GATE_VERSION FG-2(2026-12-30 FL).
 
   결과: report = {gate_version, policy_version, checked_at, row_hash, ok, blocked_reason, checks:{'G-01':{pass,reason},…}}
 
@@ -29,7 +34,7 @@ from urllib.parse import urlparse
 
 KST = timezone(timedelta(hours=9))
 
-GATE_VERSION = "FG-1"
+GATE_VERSION = "FG-2"   # 2026-12-30 FL — 전단지 본문 맨 끝 제휴 링크 1개 직접 표시(G-12)
 POLICY_VERSION = "affiliate-policy-20261229"
 
 SEASONS = ("winter", "spring", "summer", "autumn")
@@ -192,9 +197,42 @@ def host_allowed(url, hosts) -> bool:
 
 
 def has_link(text) -> bool:
-    """Threads 본문 링크 0 판정 — 스킴(http·www.) + 맨 도메인."""
+    """Threads 본문 링크 유무 — 스킴(http·www.) + 맨 도메인."""
     raw = str(text or "")
     return bool(re.search(r"https?://|www\.", raw, re.I) or _BARE_DOMAIN_RE.search(raw))
+
+
+def body_link_tokens(text) -> list:
+    """본문에서 링크 토큰(스킴 URL · 맨 도메인)을 모두 찾는다 — 2026-12-30 FL 전단지 본문 링크 규칙 판정용.
+    http(s)://·www. 로 시작하는 URL 을 먼저 잡고, 그 안에 겹치는 맨 도메인은 다시 세지 않는다."""
+    raw = str(text or "")
+    spans = []
+    for m in re.finditer(r"https?://[^\s]+|www\.[^\s]+", raw, re.I):
+        spans.append((m.start(), m.end()))
+    for m in _BARE_DOMAIN_RE.finditer(raw):
+        if any(s <= m.start() < e for s, e in spans):
+            continue
+        spans.append((m.start(), m.end()))
+    spans.sort()
+    return [raw[s:e] for s, e in spans]
+
+
+def body_link_problem(body, tracking_url) -> str:
+    """2026-12-30 FL — 전단지 Threads 본문 링크 규칙: **본문 맨 끝 줄에 추적 링크 1개만**.
+    반환 '' 통과 | 'body_link_missing' 링크 0개 | 'too_many_links' 링크 2개 이상(같은 링크 도배 포함) |
+         'body_link_mismatch' 추적 링크가 아닌 다른 링크 | 'body_link_not_last' 맨 끝 줄이 링크가 아님."""
+    tokens = body_link_tokens(body)
+    if not tokens:
+        return "body_link_missing"
+    if len(tokens) > 1:
+        return "too_many_links"
+    url = str(tracking_url or "").strip()
+    if not url or tokens[0] != url:
+        return "body_link_mismatch"
+    lines = [ln.strip() for ln in str(body or "").strip().splitlines() if ln.strip()]
+    if not lines or lines[-1] != url:
+        return "body_link_not_last"
+    return ""
 
 
 def review_quote_used(*texts) -> bool:
@@ -503,6 +541,8 @@ def evaluate(item: dict, *, today: date | None = None, dup: dict | None = None,
                     errs.append("disclosure_text_mismatch")
                 if any(line.strip() in ("AD", "[AD]", "ad", "#AD") for line in lines):
                     errs.append("disclosure_abbrev")
+            # 2026-12-30 FL — 전단지 본문 링크 직접 표시 전환: 새 전단지는 첫 댓글이 없다(first_comment 빈 값 → 검사 생략).
+            #   예전 방식으로 이미 게시된 글의 복구 경로(_retry_first_comments)를 위해 값이 있으면 기존 정본 B 검사는 유지한다.
             first_comment = draft.get("first_comment")
             if first_comment not in (None, ""):
                 expected = "👉 " + str(item.get("tracking_url") or "").strip() + "\n" + canon_b + "\n#광고"
@@ -532,6 +572,7 @@ def evaluate(item: dict, *, today: date | None = None, dup: dict | None = None,
     put("G-11", errs)
 
     # ---- G-12 본문 안전 (Threads 규칙 — 본문 초안이 있을 때 원문 그대로 검사)
+    #   2026-12-30 FL — 본문 링크 0 → 본문 맨 끝 줄 제휴 링크 1개 직접 표시(글당 링크 최대 1개 · 첫 댓글 링크 없음).
     errs = []
     body = (draft or {}).get("body")
     if body in (None, ""):
@@ -540,8 +581,9 @@ def evaluate(item: dict, *, today: date | None = None, dup: dict | None = None,
         body = str(body)
         if len(body) > MAX_BODY_CHARS:
             errs.append("body_too_long")
-        if has_link(body):
-            errs.append("body_has_link")
+        link_problem = body_link_problem(body, item.get("tracking_url"))
+        if link_problem:
+            errs.append(link_problem)
         tags_found = re.findall(r"#[^\s#]+", body)
         if len(tags_found) > MAX_HASHTAGS:
             errs.append("too_many_hashtags")
