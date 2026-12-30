@@ -3,10 +3,12 @@
    연결: data.js(refreshAll→renderTraffic) · tabs.js(setTab('traffic')) · #tr-snap 변경 이벤트
    2026-12-30 US — 전단지 제휴 요약 1칸(FC-4)은 🧾 전단지 탭으로 일원화해 제거(이 탭은 채널만 보여 준다)
    2026-12-30 YL — 위 유튜브 6줄 막대(#tr-yt-links) 제거 → 채널 카드 제목 옆 작은 3D 버튼(열기 ↗ · ch.channel_id)
+   2026-12-31 CD1 — 1차 정리·디자인: 제휴 수익 1장(쿠팡+알리 합침) · 변동 0 칩 숨김 · 롱폼(L) 0 숨김 ·
+                      큰 숫자 27px · 초록/회색/파랑 뜻 고정
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
 import { refreshAll } from './data.js?v=70';
-import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js?v=2';
+import { kstInfo, kstTodayKey, kstLabel, pickBaseRow, channelViews, gainedTotal, deltaChip, gainedViews, publishedAge, viewBand, viewBandBg, num0, renderTrafficEval, renderChannelCounts } from './traffic-util.js?v=3';
 
 
 export function renderTraffic() {
@@ -22,12 +24,9 @@ export function renderTraffic() {
   if (!payload) {
     const headEl = $("tr-headmeta");
     if (headEl) headEl.textContent = "";
-    for (const [id, v] of [["tr-views", "-"], ["tr-coupang", "-"], ["tr-ali", "-"]]) $(id).textContent = v;
+    for (const [id, v] of [["tr-views", "-"], ["tr-revenue", "-"], ["tr-ali-sub", "-"]]) $(id).textContent = v;
     $("tr-views-sub").textContent = "-";
-    $("tr-coupang-sub").textContent = "-";
-    $("tr-ali-sub").textContent = "-";
     $("tr-views-delta")?.replaceChildren();
-    $("tr-coupang-delta")?.replaceChildren();
     $("tr-ali-delta")?.replaceChildren();
     const noBase = $("tr-baseline");
     if (noBase) { noBase.textContent = ""; noBase.classList.add("hidden"); }
@@ -77,20 +76,29 @@ export function renderTraffic() {
 
   const partners = payload.partners || {};
   const al = partners.aliexpress || {};
-  // 2026-12-26 TOP4 — ② 쿠팡 파트너스: 실적(수익·클릭)은 승인 전이라 자동 집계하지 않는다(등록 상품 수만 자동 · renderChannelCounts).
-  $("tr-coupang").textContent = "수동 확인";
-  $("tr-coupang-sub").textContent = "파트너스 API 승인 전 · 자동 집계 아님";
-  $("tr-coupang").title = "쿠팡 파트너스 수익과 클릭 수는 승인 전이라 자동으로 받지 않아요. 파트너스 화면에서 직접 확인해 주세요.";
-  // 2026-12-26 TOP4 — ③ 알리 제휴: 알리 주문 조회 자동 집계(주문 건수·예상 수익·정산 상태). 외부 클릭 수는 API에 없어 표시하지 않는다.
+  const cp = partners.coupang || {};
+  // 2026-12-31 CD1 — 2026-12-26 TOP4의 쿠팡 파트너스 + 알리 제휴 두 카드를 '제휴 수익' 1장으로 합침.
+  //   큰 숫자 = 확정 수익(쿠팡 파트너스 화면 확인값·원 · 0이면 회색, 값 있으면 초록) /
+  //   작은 보조 줄 = 알리 예상 수익·주문 건수·정산 상태(예상 수익엔 초록 금지 → 파랑).
+  const confirmed = num(cp.revenue_krw);
+  const revEl = $("tr-revenue");
+  if (revEl) {
+    revEl.textContent = `${confirmed.toLocaleString("ko-KR")}원`;
+    revEl.classList.toggle("val-ok", confirmed > 0);
+    revEl.classList.toggle("val-muted", !(confirmed > 0));
+    revEl.title = "확정 수익 = 쿠팡 파트너스 화면 확인값(원) · 알리 주문은 정산 전이라 예상으로만 보여요";
+  }
   const aliSynced = Boolean(al.updated_at);
   const aliSettled = num(al.settled_usd);
-  $("tr-ali").textContent = `$${num(al.est_usd).toFixed(2)}`;
-  $("tr-ali-sub").textContent = aliSynced
-    ? `${num(al.orders)}건 · ${aliSettled > 0 ? `정산 완료 $${aliSettled.toFixed(2)}` : "정산 전"}`
-    : "자동 집계 대기";
-  $("tr-ali").title = aliSynced
-    ? `알리 주문 자동 집계 · ${kstLabel(al.updated_at)} 갱신 · 외부 클릭 수는 알리 API에 없어 표시하지 않아요`
-    : "알리 주문 자동 집계는 09·14·20시 대시보드에서 갱신돼요";
+  const aliSubEl = $("tr-ali-sub");
+  if (aliSubEl) {
+    aliSubEl.textContent = aliSynced
+      ? `예상 $${num(al.est_usd).toFixed(2)} · ${num(al.orders)}건 · ${aliSettled > 0 ? `정산 완료 $${aliSettled.toFixed(2)}` : "정산 전"}`
+      : "알리 자동 집계 대기";
+    aliSubEl.title = aliSynced
+      ? `알리 주문 자동 집계 · ${kstLabel(al.updated_at)} 갱신 · 외부 클릭 수는 알리 API에 없어 표시하지 않아요`
+      : "알리 주문 자동 집계는 09·14·20시 대시보드에서 갱신돼요";
+  }
 
   // 제휴 카드 증감 — 기준은 같은 비교 스냅샷(전일 같은 시간대 → 없으면 직전)이고, 알리 자동 집계 스냅샷끼리만 비교한다.
   const prevPartners = base ? (base.row.payload?.partners || null) : null;
@@ -112,8 +120,6 @@ export function renderTraffic() {
     el.replaceChildren(chip);
   };
 
-  // 쿠팡 파트너스 — 실적은 자동 집계 전(수동 확인)이라 증감 칩을 붙이지 않는다.
-  $("tr-coupang-delta")?.replaceChildren();
   // 알리 제휴 — 자동 집계 스냅샷끼리만 주문 건수 증감 + 예상 수익 변동을 붙인다(옛 수동값 스냅샷과는 비교하지 않는다).
   const prevAli = prevPartners?.aliexpress;
   if (aliSynced && prevAli && prevAli.updated_at) {
@@ -164,13 +170,13 @@ export function renderTraffic() {
       open.setAttribute("aria-label", `${ch.name} 유튜브 채널 열기(새 창)`);
       head.append(open);
     }
-    const chip = deltaChip(
-      base ? gainedViews(ch, base.row.payload) : null,
-      "",
-      base ? "신규" : "—"
-    );
-    chip.classList.add("ch-delta");
-    head.append(chip);
+    // 2026-12-31 CD1 — 변동 있을 때만(▲ +1 · ▼ -2 · 신규). 변동이 0인 칩과 비교 없음 칩은 그리지 않는다
+    const gained = base ? gainedViews(ch, base.row.payload) : null;
+    if (base && (gained === null || gained !== 0)) {
+      const chip = deltaChip(gained, "", "신규");
+      chip.classList.add("ch-delta");
+      head.append(chip);
+    }
 
     const subs = document.createElement("div");
     subs.className = "ch-subs";
@@ -230,11 +236,13 @@ export function renderTraffic() {
       const total = document.createElement("div");
       total.className = "ch-total";
       const l = document.createElement("span");
+      // 2026-12-31 CD1 — 롱폼(L) 0 은 숨긴다(1편 이상일 때만 표시) · 합계는 '합계 N회'
       const shortsN = vids.filter((v) => v.kind === "shorts").length;
       const longN = vids.filter((v) => v.kind === "long").length;
-      l.textContent = shortsN + longN
-        ? `쇼츠(S) ${shortsN} · 롱폼(L) ${longN} 합계`
-        : `영상 ${vids.length}편 합계`;
+      const parts = [];
+      if (shortsN > 0) parts.push(`쇼츠(S) ${shortsN}`);
+      if (longN > 0) parts.push(`롱폼(L) ${longN}`);
+      l.textContent = parts.length ? `${parts.join(" · ")} 합계` : `영상 ${vids.length}편 합계`;
       const r = document.createElement("b");
       r.textContent = `${chTotal.toLocaleString("ko-KR")}회`;
       total.append(l, r);
