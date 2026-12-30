@@ -230,7 +230,8 @@ export function renderTrafficEval(snap, payload, channels, base, baseViews) {
   const lines = manual.lines.length ? manual.lines : autoEvalLines(channels, base, baseViews, payload);
   list.replaceChildren();
   if (!lines.length) { box.classList.add("hidden"); if (whenEl) whenEl.textContent = "-"; return; }
-  for (const line of lines.filter(l => !l.text.includes("30분"))) {
+  // 2026-12-31 CD1 — 고정 문구('10분마다 자동 갱신 — YouTube API')는 줄에서 빼고 머리줄로 흡수한다
+  for (const line of lines.filter(l => !l.text.includes("30분") && !l.text.includes("자동 갱신"))) {
     const row = document.createElement("div");
     row.className = "eval-line";
     const k = document.createElement("span");
@@ -238,15 +239,28 @@ export function renderTrafficEval(snap, payload, channels, base, baseViews) {
     k.textContent = EVAL_KIND_LABEL[line.kind] || EVAL_KIND_LABEL.info;
     const t = document.createElement("span");
     t.className = "eval-t";
-    t.textContent = line.text;
+    // 2026-12-31 CD1 — '제휴 확정 수익 0원 — 알리 예상 $16.97(정산 전)' 은 확정(굵게)과 예상(작게·파랑)으로 나눠 보여 준다
+    const m = line.kind === "warn" ? String(line.text).match(/^(.*?)\s+—\s+(.+)$/) : null;
+    if (m && m[2].includes("예상")) {
+      const main = document.createElement("b");
+      main.className = "eval-main";
+      main.textContent = m[1];
+      const est = document.createElement("span");
+      est.className = "eval-est";
+      est.textContent = m[2];
+      t.append(main, est);
+    } else {
+      t.textContent = line.text;
+    }
     row.append(k, t);
     list.append(row);
   }
+  if (!list.children.length) { box.classList.add("hidden"); if (whenEl) whenEl.textContent = "-"; return; }
   if (whenEl) {
     const captured = payload?.captured_at || snap?.captured_at;
     const stamp = captured ? kstLabel(captured) : "";
     const auto = manual.lines.length ? "" : "자동 요약";
-    whenEl.textContent = [stamp ? `${stamp} 기준` : "", auto].filter(Boolean).join(" · ") || "-";
+    whenEl.textContent = [stamp ? `${stamp} 기준` : "", "10분 자동 갱신", auto].filter(Boolean).join(" · ") || "-";
     whenEl.classList.toggle("auto", !manual.lines.length);
   }
   box.classList.remove("hidden");
@@ -303,8 +317,9 @@ export function renderChannelCounts() {
     el.textContent = text;
     el.title = title;
   };
-  set("tr-coupang-count", `등록 ${n(products.coupang)}개`, `자체 허브 등록 상품 (쿠팡) ${when(products.updated_at)}`);
-  set("tr-ali-count", `등록 ${n(products.aliexpress)}개`, `자체 허브 등록 상품 (알리) ${when(products.updated_at)}`);
+  // 2026-12-31 CD1 — 제휴 수익 카드 아래 한 줄: 쿠팡 수동 확인 · 등록 N개 · 마지막 확인 날짜(수동 확인을 잊지 않게 남긴다)
+  set("tr-coupang-count", `쿠팡 수동 확인 · 등록 ${n(products.coupang)}개 · 마지막 확인 ${products.updated_at ? kstLabel(products.updated_at) : "기록 없음"}`,
+    `자체 허브 등록 상품 (쿠팡) ${when(products.updated_at)} — 쿠팡 파트너스 실적은 승인 전이라 파트너스 화면에서 직접 확인해 주세요`);
   // 2026-12-30 SNS-LIVE — ④ SNS 활동: 인스타·유튜브 고정댓글은 자동 게시 성공 기록(sns_logs posted),
   // 스레드는 지금 살아있는 글 수(Threads 실측) — 합계 = 인스타 + 스레드 라이브 + 유튜브 고정댓글.
   // 라이브 실측이 없으면(미확인) 합계는 기록 합계(total)로 두고, 0 으로 덮지 않는다.
@@ -322,5 +337,6 @@ export function renderChannelCounts() {
   set("tr-sns", `SNS 글 ${n(snsMain)}건`,
     `SNS 활동 합계 — 인스타·유튜브 고정댓글은 자동 게시 성공 기록(${when(sns.updated_at)}) · 스레드는 지금 살아있는 글 수(Threads 실측) · ${liveNote}`);
   set("tr-sns-sub", `인스타 ${n(sns.instagram)} · ${threadsLiveLabel(sns)} · 유튜브 고정댓글 ${n(sns.youtube_community)}`, liveNote);
+  $("tr-sns")?.classList.add("val-brand");     // 2026-12-31 CD1 — SNS 활동 숫자는 파랑(진행·오늘)
 }
 
