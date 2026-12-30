@@ -2448,6 +2448,18 @@ def handle_flyer_plan(ctx: dict) -> dict:
     return run_plan(ctx["db"], now=ctx["now"])
 
 
+def handle_flyer_pinterest(ctx: dict) -> dict:
+    """2026-12-30 v1.1 2차 RH-1 — flyer-feed-0750. Pinterest RSS 2.0 feed.xml 갱신(배정 0건이면 변경 0 · 1커밋 · Pages 200)."""
+    from mw_flyer_pinterest import run_pinterest
+    return run_pinterest(ctx["db"], now=ctx["now"])
+
+
+def handle_flyer_tistory(ctx: dict) -> dict:
+    """2026-12-30 v1.1 2차 RH-1 — tistory-1300. 티스토리 1건(집 서버 로컬 Chrome · 비공개 저장 · 세션 없으면 skipped)."""
+    from mw_flyer_tistory import run_tistory
+    return run_tistory(ctx["db"], now=ctx["now"])
+
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -2471,4 +2483,6 @@ HANDLERS = {
     "flyer_tick": handle_flyer_tick,
     "flyer_cleanup": handle_flyer_cleanup,
     "flyer_plan": handle_flyer_plan,
+    "flyer_pinterest": handle_flyer_pinterest,
+    "flyer_tistory": handle_flyer_tistory,
 }
