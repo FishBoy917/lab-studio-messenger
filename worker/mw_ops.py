@@ -119,6 +119,11 @@ def ops_loop(db: DB, interval: float = OPS_LOOP_INTERVAL) -> None:
             run_ops_queue(db, {})
         except Exception as error:  # noqa: BLE001 - 루프는 계속 돈다
             log("WARN", f"lab_ops 루프 오류: {str(error)[:160]}")
+        try:  # 2026-12-30 OPT-2: worker.log WARN/ERROR 요약을 5분마다 worker_log_digest 에 upsert
+            from mw_log_digest import maybe_flush
+            maybe_flush(db)
+        except Exception:  # noqa: BLE001 — 다이제스트 실패가 루프를 막지 않는다
+            pass
         time.sleep(interval)
 
 
