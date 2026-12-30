@@ -887,7 +887,7 @@ def validate_evidence(ev: dict, path: str = "") -> list:
 #   · 벡터 = 딥네이비 배경 + 노란 핵심 숫자 + 골드 테두리(3번째 스타일) · 등대 = 따뜻한 크림 배경 + 갈색 + 흰 코어 카드(4번째 구조 · 1·2 색·글꼴 통합)
 CARD_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 NEWS_FONT_PATHS = (str(CARD_FONT_DIR / "Pretendard-Bold.otf"), r"C:\Windows\Fonts\Pretendard-Bold.otf", r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
-NEWS_TEMPLATE_VERSION = "2026-12-27.v8"   # 2026-12-27 UD v8 — 세로 100% 풀프레임 · 하단 낭독 자막 자리 확보 · 등대 5번 구조(1번 색·글꼴) · 벡터 4번 구조
+NEWS_TEMPLATE_VERSION = "2026-12-30.v9"   # 2026-12-30 LH v9 — 등대 5번 구조 그리드 세이프존(150~1770) · 상단 노치·카드 262 · 하단 요약 박스 제거(낭독 자막 중복) · 출처·푸터 1622·1664 · 벡터 v8 그대로
 NEWS_CARD_THEMES = {
     "lighthouse": {"tag": "등대지기", "label": "등대지기", "acc": (150, 72, 50), "header_txt": (255, 255, 255),
                    "bg": (250, 246, 238), "plate": (238, 232, 220), "card": (255, 253, 248),
@@ -1092,11 +1092,13 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
         return y
 
     # ---- 1) 바깥 노치 + 맨 위 채널 표시 (header)
-    d.rounded_rectangle([486, 12, 594, 46], radius=16, outline=(th["line"] if is_vec else acc), width=3, fill=bg)
-    d.rounded_rectangle([510, 24, 570, 31], radius=4, fill=acc)
+    # 2026-12-30 LH — 등대지기만 Shorts 그리드 2:3 중앙 크롭 세이프존(y 150~1770) 안으로: 노치·eyebrow 12→168(상단 잘림 0). 벡터는 그대로.
+    _hdr = 12 if is_vec else 168
+    d.rounded_rectangle([486, _hdr, 594, _hdr + 34], radius=16, outline=(th["line"] if is_vec else acc), width=3, fill=bg)
+    d.rounded_rectangle([510, _hdr + 12, 570, _hdr + 19], radius=4, fill=acc)
     _eyebrow = f"{tag} · {index}/{total}"
-    _ct(54, _eyebrow, _fit(_eyebrow, 34, 24, 820), acc)
-    mel.append({"role": "header", "rect": [0, 0, W, 112], "fill": list(bg), "anim": "wipe", "text": _eyebrow})
+    _ct(_hdr + 42, _eyebrow, _fit(_eyebrow, 34, 24, 820), acc)
+    mel.append({"role": "header", "rect": [0, 0, W, _hdr + 100], "fill": list(bg), "anim": "wipe", "text": _eyebrow})
 
     if is_vec:
         # ============================================================ 벡터 라이더 랩 — 4번(79.4%) 구조 · 세로 100% 풀프레임
@@ -1211,7 +1213,9 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
                     "fill": list(bg), "anim": "fade", "text": ft_line})
     else:
         # ============================================================ 등대지기 — 5번 구조 + 1번 바탕색/글꼴 · 세로 100% 풀프레임
-        card_top, card_bot = 100, 1000
+        # 2026-12-30 LH — 그리드 2:3 크롭 세이프존(y 150~1770) 대응: 카드 100→262(상단 잘림 0) · 하단 요약 박스 제거
+        #   (바로 아래 검정 낭독 자막 띠와 같은 문구가 2번 중복되던 것 → 낭독 자막 1회만) · 출처·푸터는 낭독 자막 띠 아래로.
+        card_top, card_bot = 262, 1220
         d.rounded_rectangle([64, card_top, 1016, card_bot], radius=40, fill=card, outline=th["line"], width=2)
         cx0, cx1 = 110, 970
         cw = cx1 - cx0
@@ -1298,32 +1302,18 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
                 y += int(h_sz * 1.24)
             mel.append({"role": "bullet", "rect": [max(76, int(hb_[0]) - 8), int(hb_[1]) - 6, min(1004, int(hb_[2]) + 8), min(card_bot, int(hb_[3]) + 6)],
                         "fill": list(card), "anim": "fade_up", "text": hi_txt})
-        # ---- 3) 하단 요약 박스 — 제목 반복 금지 · 실제 핵심 요약 문장 2줄(설명 + 강조)
-        box_x0, box_x1 = 92, 988
-        box_y0, box_y1 = 1026, 1206
-        d.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)
-        b_in_w = box_x1 - box_x0 - 56
-        sum_main = desc_txt or title
-        sum_hi_txt = hi_txt or summary_hi
-        s1_ln, s1 = _one_line(sum_main, 50, 30, b_in_w)
-        tw = d.textlength(s1_ln, font=F(s1))
-        d.text(((W - tw) / 2, box_y0 + 28), s1_ln, font=F(s1), fill=th["box_txt"])
-        s2_ln, s2 = _one_line(sum_hi_txt, 54, 30, b_in_w)
-        tw2 = d.textlength(s2_ln, font=F(s2))
-        d.text(((W - tw2) / 2, box_y0 + 98), s2_ln, font=F(s2), fill=th["box_hi"])
-        mel.append({"role": "box", "rect": [box_x0 - 8, box_y0 - 8, box_x1 + 8, box_y1 + 8], "fill": list(bg),
-                    "anim": "wipe", "text": s1_ln + " " + s2_ln})
-        # ---- 4) 출처·푸터 (자막 자리 1320 위로)
+        # ---- 3) 2026-12-30 LH: 하단 요약 박스 제거 — 바로 아래 검정 낭독 자막 띠와 같은 문구가 2번 보이던 중복 정리(낭독 자막 1회만)
+        # ---- 4) 출처·푸터 — 낭독 자막 띠(하단 1560 · 그라데이션 판 ~1610) 아래 y 1622·1664 로 내려 하단 세이프존(1770)까지 채운다
         src_line = clean_text("출처: " + src_name + " · " + src_date)
         ft_line = f"자체 인포그래픽 · {th['label']} {index}/{total}"
         ssz = _fit(src_line, 34, 24, 880)
         tw = d.textlength(src_line, font=F(ssz))
-        sb = d.textbbox(((W - tw) / 2, 1220), src_line, font=F(ssz))
-        d.text(((W - tw) / 2, 1220), src_line, font=F(ssz), fill=th["source"])
+        sb = d.textbbox(((W - tw) / 2, 1622), src_line, font=F(ssz))
+        d.text(((W - tw) / 2, 1622), src_line, font=F(ssz), fill=th["source"])
         fsz = _fit(ft_line, 30, 22, 880)
         tw = d.textlength(ft_line, font=F(fsz))
-        fb = d.textbbox(((W - tw) / 2, 1264), ft_line, font=F(fsz))
-        d.text(((W - tw) / 2, 1264), ft_line, font=F(fsz), fill=th["footer"])
+        fb = d.textbbox(((W - tw) / 2, 1664), ft_line, font=F(fsz))
+        d.text(((W - tw) / 2, 1664), ft_line, font=F(fsz), fill=th["footer"])
         mel.append({"role": "source", "rect": [int(sb[0]) - 8, int(sb[1]) - 8, int(sb[2]) + 8, int(sb[3]) + 8],
                     "fill": list(bg), "anim": "fade_up", "text": src_line})
         mel.append({"role": "footer", "rect": [int(fb[0]) - 8, int(fb[1]) - 8, int(fb[2]) + 8, int(fb[3]) + 8],
