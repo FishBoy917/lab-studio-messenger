@@ -94,7 +94,11 @@ def sync_deploy_files(db: DB, state: dict) -> str:
             local_stamp = dev_status_stamp(REPO_ROOT / target)
             remote_stamp = dev_status_stamp(blob)
             if local_stamp and remote_stamp and local_stamp >= remote_stamp:
-                log("INFO", f"dev-status.json 은 현장 판({local_stamp})이 더 최신 — 배포 건너뜀")
+                # 2026-12-30 OPT-2: 1분마다 같은 줄이 worker.log 에 쌓이던 반복 로그(26%) 제거 —
+                # 같은 현장 판(local_stamp)을 이미 알린 뒤에는 다시 남기지 않는다(판이 바뀔 때만 1줄).
+                if state.get("deploy_devstatus_skip") != local_stamp:
+                    state["deploy_devstatus_skip"] = local_stamp
+                    log("INFO", f"dev-status.json 은 현장 판({local_stamp})이 더 최신 — 배포 건너뜀")
                 continue
         plan.append((target, blob, row))
     if not plan:
