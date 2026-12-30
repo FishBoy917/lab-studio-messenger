@@ -64,9 +64,11 @@ check("① 하한표 값 = FT-2 합의 하한", L.FIT_BOX["badge_label"] == (46,
       and L.FIT_BOX["head"] == (52, 22) and L.FIT_BOX["pill"] == (30, 20) and L.FIT_BOX["chip"] == (36, 24)
       and L.FIT_BOX["caption"] == (L.CAP_SIZE, L.CAP_MIN) == (84, 54) and L.FIT_BOX["footer"] == (24, 18), str(L.FIT_BOX))
 check("① 축소 단계 FIT_STEP=2", L.FIT_STEP == 2)
-check("① 카드 박스↔자막박스 좌우 정렬 상수(70~1010 · 폭 940)",
-      L.CAP_L == L.CARD_X == 70 and L.CAP_R == L.CARD_X + L.CARD == 1010 and L.CAP_R - L.CAP_L == L.CARD == 940
-      and CAP_W == 884, f"{L.CAP_L}~{L.CAP_R} / card {L.CARD_X}~{L.CARD_X + L.CARD}")
+check("① 2026-12-30 SZ 풀블리드·그리드 세이프존 — 자막 좌우 기준선 = pill 좌우 기준선(44~1036 · 폭 992)",
+      L.CAP_L == L.PILL_X == 44 and L.CAP_R == L.W - 44 == 1036 and L.CAP_R - L.CAP_L == 992
+      and CAP_W == 936 and L.GRID_SAFE_TOP == 150 and L.GRID_SAFE_BOTTOM == 1770
+      and L.BADGE_Y >= L.GRID_SAFE_TOP and L.FOOTER_Y + 28 <= L.GRID_SAFE_BOTTOM
+      and not hasattr(L, "CARD"), f"{L.CAP_L}~{L.CAP_R} / safe {L.GRID_SAFE_TOP}~{L.GRID_SAFE_BOTTOM}")
 
 # ---------------------------------------------------------------- ② 자동 축소(온전히 담기)
 if FONT:
@@ -119,10 +121,10 @@ if FONT:
 if FONT:
     _b = Image.new("RGBA", (1080, 1920))
     L.draw_badge(_b, "가" * 40, "나" * 60, "", FONT)
-    _xs = [x for x in range(1080) if _b.getpixel((x, 144))[3] > 0]
+    _xs = [x for x in range(1080) if _b.getpixel((x, L.BADGE_Y + 52))[3] > 0]   # 2026-12-30 SZ — 배지 캡슐 y=170~274
     check("⑤ 아주 긴 배지 라벨도 캡슐이 화면 안(0~1079)", bool(_xs) and _xs[0] >= 0 and _xs[-1] <= 1079,
           f"{_xs[0] if _xs else None}~{_xs[-1] if _xs else None}")
-    _sx = [x for y in range(210, 250) for x in range(1080) if _b.getpixel((x, y))[3] > 0]
+    _sx = [x for y in range(L.BADGE_Y + 126, L.BADGE_Y + 156) for x in range(1080) if _b.getpixel((x, y))[3] > 0]
     check("⑤ 아주 긴 배지 sub 도 화면 안", bool(_sx) and _sx[0] >= 0 and _sx[-1] <= 1079,
           f"{_sx[0] if _sx else None}~{_sx[-1] if _sx else None}")
     with tempfile.TemporaryDirectory() as td:
@@ -134,16 +136,14 @@ if FONT:
                             {"label": "프로필 링크", "sub": "허브", "chip": "프로필 링크 허브"}, FONT)
         check("⑤ 아주 긴 문구도 comma_frame 렌더 성공(1080×1920)", _fr.size == (1080, 1920) and _fr.mode == "RGB")
         _px = _fr.load()
-        _bx = [x for y in range(1390, 1570) for x in range(1080) if sum(_px[x, y]) > 520]
-        check("⑤ 자막 글자가 노란 자막박스(70~1010) 안에만 있다", bool(_bx) and min(_bx) >= L.CAP_L and max(_bx) <= L.CAP_R,
+        _bx = [x for y in range(1490, 1700, 2) for x in range(1080) if sum(_px[x, y]) > 420]   # 2026-12-30 SZ — 자막대 y 1496~1700
+        check("⑤ 자막 글자가 좌우 기준선(44~1036) 안에만 있다", bool(_bx) and min(_bx) >= L.CAP_L and max(_bx) <= L.CAP_R,
               f"{min(_bx) if _bx else None}~{max(_bx) if _bx else None}")
-        _yl = [x for x in range(1080) if _px[x, 1500][0] > 150 and _px[x, 1500][1] > 120 and _px[x, 1500][2] < 120]  # 2026-12-26 SF — box_top 1426·radius 32 → 직선 구간 y=1500
-        check("⑤ 앰버 자막박스 테두리 좌우 끝 = 카드 박스 좌우 끝(70~1010)",
-              bool(_yl) and min(_yl) == L.CARD_X and max(_yl) == L.CARD_X + L.CARD, f"{min(_yl) if _yl else None}~{max(_yl) if _yl else None}")
-        _ws = [x for x in range(1080) if sum(_px[x, 600]) > 600]
-        check("⑤ 흰 카드 박스가 같은 좌우 폭(테두리 안 74~1006)",
-              bool(_ws) and min(_ws) == L.CARD_X + 4 and max(_ws) == L.CARD_X + L.CARD - 4,
-              f"{min(_ws) if _ws else None}~{max(_ws) if _ws else None}")
+        check("⑤ 흰/크림 자막박스·앰버 테두리 제거 — 옛 자막박스 모서리 자리(70·1010, y1500)가 어둡다",
+              sum(_px[70, 1500]) < 300 and sum(_px[1010, 1500]) < 300,
+              f"{sum(_px[70, 1500])} / {sum(_px[1010, 1500])}")
+        _ws = [x for x in range(1080) if sum(_px[x, 600]) > 700]
+        check("⑤ 흰 카드 제거 — 사진 위 y=600 에 흰(>700) 픽셀 0", not _ws, f"{len(_ws)}px")
 
 # ---------------------------------------------------------------- ⑥ 소스 회귀 — 단일 헬퍼·단일 표
 _src = inspect.getsource(L)
@@ -158,11 +158,15 @@ check("⑥ fallback 절단은 fit_to_box 안에서만", "_fit_cut_words(" in ins
 
 # ---------------------------------------------------------------- ⑦ 기존 동작 유지
 _lc = L.layout_check()
-check("⑦ layout_check 수치 유지(정렬 포함·SF 사진 확대 940×996)", _lc.get("cap_top_min") == 1352 and _lc.get("card_bottom") == 1258
-      and _lc.get("footer") == 1274 and _lc.get("cap_bottom") == 1600 and _lc.get("cap_right") == 1010
-      and _lc.get("cap_l") == 70 and _lc.get("cap_size") == 84 and _lc.get("cap_min") == 54
-      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card")
-      and _lc.get("card_h") == 996 and _lc.get("photo_w") == 920 and _lc.get("photo_h") == 976, str(_lc))
+check("⑦ layout_check 수치 (2026-12-30 SZ — 그리드 세이프존 150~1770 · 풀블리드 사진 1080×1620)",
+      _lc.get("grid_safe_top") == 150 and _lc.get("grid_safe_bottom") == 1770
+      and _lc.get("badge_y") == 170 and _lc.get("badge_bottom") == 274 and _lc.get("sub_bottom") == 324
+      and _lc.get("head_y") == 436 and _lc.get("pill_x") == 44 and _lc.get("pill_y") == 512
+      and _lc.get("chip_y") == 1392 and _lc.get("chip_bottom") == 1468
+      and _lc.get("cap_top_min") == 1496 and _lc.get("cap_bottom") == 1700
+      and _lc.get("cap_l") == 44 and _lc.get("cap_right") == 1036 and _lc.get("cap_size") == 84 and _lc.get("cap_min") == 54
+      and _lc.get("footer") == 1716 and _lc.get("footer_bottom") == 1744
+      and _lc.get("photo_w") == 1080 and _lc.get("photo_h") == 1620 and _lc.get("photo_feather") == 44, str(_lc))
 try:
     L.fit_to_box("확인🔥", CAP_W, FONT or "x", "caption", DR); _r = 0
 except ValueError:
