@@ -86,6 +86,7 @@ MEDIA_REL = "hub-img/affiliate/" + SLUG + "-official-1.jpg"
 def make_row(base=None, **kw):
     row = copy.deepcopy(base or FIX)
     row.update({"status": "ready", "hub_state": "assets_committed", "card_path": CARD_REL, "media_path": MEDIA_REL,
+                "deliver_channel": "threads_a", "assigned_on": "2026-12-29",
                 "claim_token": None, "claimed_at": None, "claimed_by": "", "posted_url": "", "posted_media_id": "",
                 "posted_at": None, "sns_log_id": None, "first_comment_ok": False, "first_comment_attempts": 0,
                 "first_comment_media_id": "", "first_comment_next_retry_at": None, "last_error": "",
@@ -128,13 +129,19 @@ class FakeDB:
                     and r.get("sns_log_id") is None and str(r.get("posted_url") or "")]
         elif "status = 'ready' and hub_state in ('assets_committed', 'none')" in sql:
             rows = [r for r in rows if r.get("status") == "ready" and r.get("hub_state") in ("assets_committed", "none")]
+            if "deliver_channel in ('threads_a','threads_b')" in sql:
+                rows = [r for r in rows if str(r.get("deliver_channel") or "") in ("threads_a", "threads_b")]
         elif "status = 'queued'" in sql:
             rows = [r for r in rows if r.get("status") == "queued"]
+            if "deliver_channel in ('threads_a','threads_b')" in sql:
+                rows = [r for r in rows if str(r.get("deliver_channel") or "") in ("threads_a", "threads_b")]
         return [{"rows": rows[:5]}]
 
 
 class FakeStore:
     """mw_flyer_store 대체 — in-memory 행 + 상태 전이·RPC 응답."""
+
+    DELIVER_THREADS = ("threads_a", "threads_b")
 
     def __init__(self, rows=None):
         self.rows = {str(r["id"]): copy.deepcopy(r) for r in (rows or [])}
@@ -236,8 +243,8 @@ class FakeStore:
 
     def record_post(self, db, *, flyer_id, claim_token, topic="", body="", first_comment="", link_url="",
                     posted_url="", posted_media_id="", first_comment_ok=False, first_comment_media_id="",
-                    evidence=None, posted_at=None, last_error=""):
-        self.calls.append(("record_post", str(flyer_id)))
+                    evidence=None, posted_at=None, last_error="", channel=""):
+        self.calls.append(("record_post", str(flyer_id), str(channel)))
         r = self._row(flyer_id)
         if not r:
             return {"ok": False, "reason": "not_found"}
@@ -776,8 +783,9 @@ ev18 = P.run_tick(db_on, now=NOW, repo_root=REPO)["evidence"]
 check("F18 R-3 tick — ready + hub_state none(자산 실패 잔류) → 자산 재시도 → 게시 → posted",
       st18.rows[FID]["status"] == "posted" and len(ma18.calls) == 1
       and any(c[0] == "commit_assets" for c in hub18.calls) and bool(ev18.get("publish")), ev18.get("publish"))
-check("F19 R-3 SQL — hub_state in ('assets_committed','none') 두 상태를 한 쿼리로 집는다",
-      "status = 'ready' and hub_state in ('assets_committed', 'none')" in (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8"))
+check("F19 R-3 SQL — hub_state in ('assets_committed','none') 두 상태 + v1.1 deliver_channel in ('threads_a','threads_b') 한 쿼리",
+      "status = 'ready' and hub_state in ('assets_committed', 'none')" in (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8")
+      and "and deliver_channel in ('threads_a','threads_b')" in (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8"))
 
 # run_expire — 만료 + 허브 제거
 st15 = FakeStore([make_row(status="posted", hub_state="committed", hub_active=True, posted_url="https://t/1",
@@ -785,6 +793,78 @@ st15 = FakeStore([make_row(status="posted", hub_state="committed", hub_active=Tr
 wire(st15)
 ev15 = P.run_expire(db_off, now=NOW, repo_root=REPO)
 check("F15 run_expire — 만료 0건일 때도 done · note", ev15["status"] == "done" and "만료" in ev15["note"])
+
+# ====================================================================== V. 2026-12-30 v1.1 — 계정 A/B · 배정 건만 게이트 · 계정당 2건
+check("V1 상수 — ACCOUNTS(commafinds·comma) · PUBLISH_PER_ACCOUNT 2 · _acct 모르는 값 → commafinds",
+      P.ACCOUNTS == ("commafinds", "comma") and P.PUBLISH_PER_ACCOUNT == 2
+      and P._acct({"account": "comma"}) == "comma" and P._acct({"account": "commafinds"}) == "commafinds"
+      and P._acct({"account": "weird"}) == "commafinds" and P._acct({}) == "commafinds")
+
+_src = (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8")
+FIX_B = make_row(account="comma", deliver_channel="threads_b", title="테스트 생활 특가", hub_slug="partner-ohou-test-b",
+                 dedupe_key="ohou:테스트생활특가")
+FIX_B["row_hash"] = G.row_hash(FIX_B)
+st_b = FakeStore([FIX_B])
+hub_b, ma_b, _ = wire(st_b)
+res_b = P.publish_ready(db_off, st_b.get(db_off, FID), now=NOW, repo_root=REPO, claimed_by="flyer_daily")
+check("V2 Threads B(account='comma') — publish_threads_image 채널 'comma' · record_post channel 'comma'",
+      res_b.get("stage") == "posted" and ma_b.calls and ma_b.calls[0][1] == "comma"
+      and any(c[0] == "record_post" and c[2] == "comma" for c in st_b.calls), (res_b.get("stage"), ma_b.calls[:1]))
+check("V3 evidence.account = 행 account · 본문 링크 규칙 그대로(allow_body_link=True)",
+      ma_b.calls[0][5] is True and ma_b.calls[0][2] == P.compose_body(FIX_B, today=TODAY))
+
+# run_daily — 배정된 threads_a/threads_b draft 만 게이트 · 미배정(deliver_channel '')·pinterest/tistory/naver 는 건드리지 않는다
+FIX_U = copy.deepcopy(FIX); FIX_U.update({"status": "draft", "row_hash": "", "hub_state": "none", "card_path": "", "media_path": ""})
+st_u = FakeStore([make_row(base=FIX_U, status="draft", hub_state="none", card_path="", media_path="", row_hash="", deliver_channel="")])
+hub_u, ma_u, _ = wire(st_u)
+ev_u = P.run_daily(db_off, now=NOW, repo_root=REPO)["evidence"]
+check("V4 run_daily — 미배정(deliver_channel '') draft 는 게이트 0(건드리지 않음)",
+      st_u.rows[FID]["status"] == "draft" and not any(c[0] == "save_gate" for c in st_u.calls)
+      and ev_u["gate"] == [] and ma_u.calls == [], ev_u.get("gate"))
+for ch in ("pinterest", "tistory", "naver"):
+    st_x = FakeStore([make_row(base=FIX_U, status="draft", hub_state="none", card_path="", media_path="", row_hash="", deliver_channel=ch)])
+    wire(st_x)
+    P.run_daily(db_off, now=NOW, repo_root=REPO)
+    check("V5 run_daily — %s 배정 draft 는 Threads 게이트 0(그대로 draft)" % ch,
+          st_x.rows[FID]["status"] == "draft" and not any(c[0] == "save_gate" for c in st_x.calls))
+st_v6 = FakeStore([make_row(base=dict(FIX_U, account="comma"), status="draft", hub_state="none", card_path="",
+                            media_path="", row_hash="", deliver_channel="threads_b")])
+hub_v6, ma_v6, _ = wire(st_v6)
+ev_v6 = P.run_daily(db_on, now=NOW, repo_root=REPO)["evidence"]
+check("V6 run_daily — 배정 threads_b(account comma) draft 게이트 → ready → 자산 → (스위치 ON) 게시 → posted",
+      st_v6.rows[FID]["status"] == "posted" and ma_v6.calls and ma_v6.calls[0][1] == "comma",
+      (st_v6.rows[FID]["status"], ma_v6.calls[:1]))
+check("V7 run_daily — 계정별 최대 2건(PUBLISH_PER_ACCOUNT) 상수 · 루프 가드",
+      P.PUBLISH_PER_ACCOUNT == 2 and "if published >= PUBLISH_PER_ACCOUNT:" in _src)
+lines = []
+for i in range(3):
+    r = make_row(status="ready", hub_state="assets_committed", deliver_channel="threads_a",
+                 hub_slug="partner-coupang-travel-t%d" % i, id="22222222-2222-4222-8222-22222222222%d" % i)
+    lines.append(r)
+st_c = FakeStore(lines)
+hub_c, ma_c, _ = wire(st_c)
+ev_c = P.run_daily(db_on, now=NOW, repo_root=REPO)["evidence"]
+posted_n = sum(1 for x in ev_c["publish"] if x.get("stage") == "posted")
+check("V8 run_daily(스위치 ON) — threads_a 3건 ready 여도 계정당 2건까지만 게시",
+      posted_n == 2 and len(ma_c.calls) == 2, (posted_n, len(ma_c.calls), [x.get("stage") for x in ev_c["publish"]]))
+st_v9 = FakeStore([make_row()])
+wire(st_v9)
+st_v9.claim_plan[FID] = {"ok": False, "queued": True, "queue_reason": "7_3_wait"}
+ev_v9 = P.run_daily(db_on, now=NOW, repo_root=REPO)["evidence"]
+check("V9 run_daily — queued(claim 거절) 나면 그 계정 중단(게시 0 · publish evidence 1건)",
+      len(ev_v9["publish"]) == 1 and ev_v9["publish"][0]["stage"] == "queued" and P.MA.calls == [],
+      ev_v9.get("publish"))
+check("V10 run_tick — R-3/R-8 SQL 에 deliver_channel in ('threads_a','threads_b') 필터",
+      _src.count("and deliver_channel in ('threads_a','threads_b')") == 2)
+check("V11 run_daily — _ready_rows 가 배정 threads 만 · account 필터",
+      "str(r.get(\"deliver_channel\") or \"\") in STORE.DELIVER_THREADS" in _src
+      and "not account or str(r.get(\"account\") or \"\") == account" in _src)
+check("V12 publish_ready — 계정별 acct 를 Threads API·최근 글 확인·record_post 에 넘긴다",
+      "MA.threads_recent_posts(acct, limit=20)" in _src and "MA.publish_threads_image(acct," in _src
+      and "MA.publish_threads_video(acct," in _src and "channel=acct)" in _src)
+check("V13 R-4/R-5/R-6/R-7 — 행 account 사용(_acct) · ACCOUNT 상수 직접 호출 0",
+      _src.count("_acct(row)") >= 4 and "MA.threads_first_comment(ACCOUNT" not in _src
+      and "SNS.log_flyer_post(db, channel=ACCOUNT" not in _src and "MA.threads_recent_posts(ACCOUNT" not in _src)
 
 # ====================================================================== M. 정적 단언 (소스)
 src = (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8")
@@ -839,9 +919,9 @@ check("M16 lease TTL 15분 — 최악 게시 창(영상 대기 최대 600초 + �
       and "function public.flyer_ad_claim" in sql3
       and '_env_int("META_THREADS_VIDEO_WAIT_TIMEOUT", 240, 30, 600)' in meta_src
       and 900 > 600 + 2 * 30 + 30)
-check("M17 이전 실패 뒤 최근 글 확인이 claim 보다 먼저 (중복 게시 0)",
+check("M17 이전 실패 뒤 최근 글 확인이 claim 보다 먼저 (중복 게시 0 · 2026-12-30 v1.1 계정별 acct)",
       src.index('int(item.get("publish_attempts") or 0) > 0') < src.index("STORE.claim(db, fid")
-      and 'threads_recent_posts(ACCOUNT, limit=20)' in src)
+      and 'threads_recent_posts(acct, limit=20)' in src)
 
 
 # ====================================================================== N. 다른 플랫폼(Instagram) 게이트 — 실제 mw_sns·mw_meta_api
