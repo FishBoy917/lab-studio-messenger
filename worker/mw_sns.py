@@ -260,6 +260,110 @@ TOPIC_POOL = [
     "현관문 소음 줄이는 문풍지 점검",
     "냉동실 성에 제거와 보관 순서",
     "원룸 책상 조명과 눈 피로 관리",
+    "난방비 아끼는 단열 커튼과 창문 봉인",
+    "겨울 전기요금 줄이는 온풍기 사용 습관",
+    "보일러 온도와 외출 모드 설정 점검",
+    "겨울 김서림 방지 — 욕실 거울 안개 줄이기",
+    "전기장판 안전 사용과 접는 법",
+    "겨울 손·발 시림 줄이는 실내 보온 습관",
+    "난방 중 실내 빨래 냄새 잡기",
+    "문풍지·단열시트 붙이는 위치",
+    "겨울철 결로 줄이는 환기 3분 루틴",
+    "가습기 물때와 필터 교체 주기",
+    "주방 서랍 칸막이로 수저 정리",
+    "냉장고 문 포켓 정리와 양념통",
+    "욕실 샴푸·린스 바닥 정리대",
+    "베란다 창고처럼 쓰지 않기 — 정리 순서",
+    "이불·겨울옷 압축팩 보관",
+    "서랍 속 양말·속옷 정리 칸",
+    "책상 서류 보관함과 영수증 정리",
+    "셀프 수납함 라벨 붙이기",
+    "청소기·걸레 보관 자리 만들기",
+    "원룸 베란다 화분 정리대",
+    "문 뒤 후크 활용 수납",
+    "좁은 주방 행주·조리도구 걸이",
+    "배수구 트랩 냄새 역류 막기",
+    "냉장고 김치 냄새 옮지 않게",
+    "화장실 물때·석회 제거 순서",
+    "싱크대 수전 물때 닦이기",
+    "원룸 카펫·매트 먼지 털기",
+    "고무장갑·행주 삶아 쓰기",
+    "전자레인지 내부 냄새 제거",
+    "정수기·커피머신 물때 관리",
+    "창틀 먼지·물때 청소",
+    "현관 매트 털기 주기",
+    "베개·쿠션 먼지 진드기 관리",
+    "변기 물때와 냄새 관리",
+    "자취 한 끼 — 냉장고 재료 소진 순서",
+    "전기밥솥 보온 시간과 밥 냄새",
+    "계란·두부 유통기한과 보관 위치",
+    "냉동밥 소분 보관과 데우기",
+    "컵라면·즉석밥 양 줄이는 한 끼 조합",
+    "양념장 소분해 두기",
+    "냉장고 채소 신선도 유지법",
+    "주방 세제 희석과 사용량",
+    "프라이팬 기름때와 코팅 관리",
+    "도시락 통 냄새 없이 씻기",
+    "수세미 교체 주기와 삶기",
+    "혼밥 식사 준비 5분 루틴",
+    "수경재배 양액 농도와 교체 주기",
+    "수경재배 상추 잎 수확 시기",
+    "베란다 허브 키우기 물 주기",
+    "수경재배 뿌리 썩음 예방",
+    "겨울 실내 식물 냉해 막기",
+    "수경재배 스펀지·정식 포트 관리",
+    "식물 LED 등 빛 시간 조절",
+    "수경재배 물 높이와 산소",
+    "겨울철 오토바이 헬멧 김서림 줄이기",
+    "추위 대비 손난로·핫팩 챙기기",
+    "비 오는 날 배달 가방 방수 포장",
+    "오토바이 시트 젖었을 때 관리",
+    "장갑 젖었을 때 빨리 말리기",
+    "겨울 라이더 보온 레이어 순서",
+    "배달 가방 냄새와 위생 관리",
+    "야간 운행 반사·시야 점검",
+    "추운 날 배터리 방전 예방",
+    "오토바이 체인·브레이크 겨울 점검",
+    "라이더 허리·어깨 스트레칭",
+    "장시간 운전 손목·목 관리",
+    "겨울철 전기요금 아끼는 콘센트 습관",
+    "공과금 자동이체일 정리",
+    "카드 결제일과 고정지출 점검",
+    "통신비 할인·약정 만료일 확인",
+    "지출 영수증 앱으로 모으기",
+    "연말정산 미리 준비 서류",
+    "건강보험료·국민연금 확인 시기",
+    "지방세·재산세 납부 달력",
+    "스마트폰 야간 모드와 수면",
+    "스마트폰 배터리 수명 관리",
+    "겨울철 스마트폰 방전 대비",
+    "사진·파일 정리 루틴",
+    "비밀번호 관리 메모 대신 관리",
+    "구독 서비스 결제 점검",
+    "알림 정리와 집중 시간",
+    "전기 감전 예방 멀티탭 정리",
+    "재택 작업 책상 어깨 자세",
+    "일주일 식단·장보기 메모",
+    "연말 모임 뒤 음식물 쓰레기 처리",
+    "명절·연휴 앞 전력·수도 점검",
+    "택배 포장재 분리배출",
+    "배달 음식 용기 세척과 분리배출",
+    "폐건전지·폐형광등 버리는 곳",
+    "오래된 약 버리기",
+    "이불·패딩 세탁 시기",
+    "김장·절임 배추 보관",
+    "겨울 대비 차량(자전거·오토바이) 점검",
+    "해가 짧은 날 일과 시간 관리",
+    "원룸 소음 줄이는 발소리 매트",
+    "이웃 층간소음 예방 생활 습관",
+    "환기 어려운 겨울 실내 공기 정화",
+    "미세먼지 많은 날 환기 시간",
+    "침구 세탁·건조 주기",
+    "욕실 난방 없이 따뜻하게 쓰기",
+    "원룸 보일러실·가스 점검",
+    "냉장고 정전 대비 보관",
+    "비상용 물·손전등 준비",
+    "새해 목표 작은 습관 하나 정하기",
 ]
 
 DAILY_PERSONA = (
@@ -673,13 +777,14 @@ def log_flyer_post(db, *, channel="commafinds", topic="", body="", first_comment
 
 
 def recent_kind_counts(db, channel: str | None = None) -> dict:
-    """최근 10건(draft·posted)의 daily/ad 수 — channel 을 주면 같은 Meta 계정 채널 묶음만 센다(계정별 7:3)."""
+    """최근 10건(posted 만)의 daily/ad 수 — channel 을 주면 같은 Meta 계정 채널 묶음만 센다(계정별 7:3).
+    2026-12-30 v1.1 — status = 'posted' 만 센다(draft·pending·approved 제외) → 일상 글이 실제로 게시된 뒤에만 광고 자리가 연다(순서 역전 0)."""
     try:
         scope = ""
         if channel:
             scope = " and channel in (" + ", ".join(lit(c) for c in account_channels(channel)) + ")"
         rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
-                         "select kind from public.sns_logs where status in ('draft','posted') "
+                         "select kind from public.sns_logs where status = 'posted' "
                          "and kind in ('daily','ad')" + scope + " order by created_at desc limit 10) t")
         daily = sum(1 for r in rows if r.get("kind") == "daily")
         ad = sum(1 for r in rows if r.get("kind") == "ad")
@@ -911,6 +1016,110 @@ def process_promo_followups(db, limit: int = 3) -> int:
     return done
 
 
+# ---------------------------------------------------------------- 2026-12-30 v1.1 — 7:3 일상 글 자동 보충 (FC-4)
+DAILY_FILL_SWITCH_KEY = "sns.daily_fill"   # lab_settings — {"v":1,"on":true} 일 때만(없음/다름 → OFF · fail-closed)
+DAILY_FILL_SWITCH_V = 1
+DAILY_FILL_TARGET = 5                      # 계정당 하루 5건 시작(대표님 확정 · 뮤즈 ⑥)
+DAILY_FILL_MAX = 6                         # 막힌 날만 6건(최근 10건 광고 >= 3 이거나 그 계정 queued 전단지 >= 1)
+DAILY_FILL_GAP_MINUTES = 120               # 계정 내 최소 2시간 간격
+DAILY_FILL_CHANNELS = ("comma", "commafinds")   # 계정 A @comma.seat(comma) · B @alzzajikgu(commafinds)
+DAILY_FILL_SLOT_KEY = "daily-fill"
+
+
+def daily_fill_enabled(db) -> bool:
+    """sns.daily_fill 스위치 — {"v":1,"on":true} 일 때만 True. 없음·다름·오류 → False(1차는 OFF)."""
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                         "select value from public.lab_settings where key = " + lit(DAILY_FILL_SWITCH_KEY) + " limit 1) t")
+        if not rows:
+            return False
+        value = rows[0].get("value")
+        if isinstance(value, str):
+            value = json.loads(value)
+        return isinstance(value, dict) and value.get("v") == DAILY_FILL_SWITCH_V and value.get("on") is True
+    except Exception:  # noqa: BLE001 - 못 읽으면 OFF(fail-closed)
+        return False
+
+
+def _daily_fill_account(channel: str) -> str:
+    """계정 대표 채널 → flyer_items.account 값 — comma(·gakkeum) → 'comma' · commafinds → 'commafinds'."""
+    return "comma" if str(channel or "").strip() in ("comma", "gakkeum") else "commafinds"
+
+
+def _daily_fill_target(db, channel: str) -> int:
+    """오늘 목표 — 5건 · 막힌 날만 6건(최근 10건 posted 광고 >= 3 이거나 그 계정 queued 전단지 >= 1)."""
+    try:
+        counts = recent_kind_counts(db, channel)
+        queued = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                           "select id from public.flyer_items where status = 'queued' and account = "
+                           + lit(_daily_fill_account(channel)) + " limit 1) t")
+        return DAILY_FILL_MAX if (int(counts.get("ad") or 0) >= AD_RATIO_MAX or bool(queued)) else DAILY_FILL_TARGET
+    except Exception:  # noqa: BLE001 - 확인 실패 → 기본 5건
+        return DAILY_FILL_TARGET
+
+
+def _daily_created_times(db, channel: str, today: str) -> list:
+    """오늘(KST) 그 계정 채널 묶음의 일상 글 생성 시각(KST ISO) — 목표 계산·2시간 간격 판정."""
+    chans = ", ".join(lit(c) for c in account_channels(channel))
+    rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+                     "select to_char(created_at at time zone 'Asia/Seoul', 'YYYY-MM-DD\"T\"HH24:MI:SS') as created_kst "
+                     "from public.sns_logs where kind = 'daily' and platform = 'threads' "
+                     "and status in ('draft','pending','approved','posted') "
+                     "and channel in (" + chans + ") "
+                     "and (created_at at time zone 'Asia/Seoul')::date = " + lit(today) + "::date "
+                     "order by created_at desc) t")
+    return [str(r.get("created_kst") or "") for r in rows if str(r.get("created_kst") or "")]
+
+
+def run_daily_fill(db, now: datetime | None = None) -> dict:
+    """7:3 일상 글 자동 보충(2026-12-30 v1.1) — 계정당 5건/일 시작 · 막힌 날만 6건 · 계정 내 2시간 이상 간격.
+    스위치 sns.daily_fill OFF(기본)면 아무것도 하지 않는다. 생성은 기존 generate_daily_drafts(무료 LLM 경로) 1건씩 ·
+    실패는 skip(억지 채우기 0) · 링크 0 · 광고 0. 새 schedule_plan 슬롯 0 (run_background_promo 끝에서 호출)."""
+    now = now or datetime.now(KST)
+    now = now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)
+    today = now.date().isoformat()
+    ev = {"date": today, "accounts": [], "created": []}
+    if not daily_fill_enabled(db):
+        return {"status": "done", "skipped": True, "reason": "switch_off", "note": "일상 보충 — 스위치 OFF", "evidence": ev}
+    for channel in DAILY_FILL_CHANNELS:
+        times = _daily_created_times(db, channel, today)
+        target = _daily_fill_target(db, channel)
+        row = {"channel": channel, "account": _daily_fill_account(channel), "target": target, "count": len(times), "action": ""}
+        if len(times) >= target:
+            row["action"] = "full"
+            ev["accounts"].append(row)
+            continue
+        if times:
+            try:
+                last_dt = datetime.fromisoformat(max(times)).replace(tzinfo=KST)
+                if (now - last_dt) < timedelta(minutes=DAILY_FILL_GAP_MINUTES):
+                    row["action"] = "gap_wait"
+                    ev["accounts"].append(row)
+                    continue
+            except ValueError:
+                pass
+        drafts = generate_daily_drafts(db, 1, channel)
+        if not drafts:
+            row["action"] = "generate_failed"
+            ev["accounts"].append(row)
+            continue
+        d = drafts[0]
+        log_id = write_log(db, source="routine", slot_key=DAILY_FILL_SLOT_KEY, channel=channel, platform="threads",
+                           kind="daily", topic=d.get("topic", ""), body=d.get("body", ""),
+                           link_url="", link_status=None, link_ok=None, status="draft",
+                           evidence={"fill": "daily_fill", "run_date": today, "model": d.get("model"),
+                                     "account": _daily_fill_account(channel)})
+        row["action"] = "created"
+        row["sns_log_id"] = log_id
+        row["topic"] = d.get("topic", "")
+        ev["accounts"].append(row)
+        ev["created"].append(log_id)
+    note = "일상 보충 — " + (" · ".join(f"{r['channel']} {r['count']}/{r['target']} {r['action']}" for r in ev["accounts"]) or "변화 없음")
+    if ev["created"]:
+        log("INFO", "[일상 보충] " + note[:160])
+    return {"status": "done", "note": note[:1500], "link": "", "evidence": ev}
+
+
 # ---------------------------------------------------------------- 일상 SNS 7:3 백그라운드 루틴 (2026-12-21)
 BG_PROMO_SLOTS = (("promo-bg-1000", "comma", 600), ("promo-bg-1600", "commafinds", 960))
 
@@ -946,4 +1155,9 @@ def run_background_promo(db, now: datetime | None = None) -> int:
             log("INFO", f"[백그라운드 홍보] {slot_key} — " + str(res.get("note") or "")[:120])
         except Exception as error:  # noqa: BLE001
             log("WARN", f"[백그라운드 홍보] {slot_key} 실패: {str(error)[:160]}")
+    # 2026-12-30 v1.1 — 7:3 일상 글 자동 보충(스위치 sns.daily_fill OFF 기본 → 동작 0) · tick 마다 불러도 1건/2시간·목표 상한으로 멱등
+    try:
+        run_daily_fill(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[일상 보충] 실행 오류: {str(error)[:160]}")
     return done
