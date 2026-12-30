@@ -357,6 +357,26 @@
       "as_of": "2026-12-30",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-03-01"
+    },
+    {
+      "slug": "partner-adpick-trip-fourpoints-myeongdong",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "포포인츠 바이 쉐라톤 조선, 서울 명동 슈페리어 더블룸 (1박 163,350원)",
+      "summary": [
+        "2027.01.14~15 1박 · 정가 217,800원 → 163,350원 (25% 할인) · 성인 2명",
+        "서울 중구 명동 · 23㎡ 시티뷰 · 조선호텔앤리조트 브랜드위크 · 환불 불가 요금"
+      ],
+      "price_text": "163,350원",
+      "orig_text": "217,800원",
+      "off_text": "25%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/mgoNkK",
+      "image": "hub-img/affiliate/partner-adpick-trip-fourpoints-myeongdong-info-card.png",
+      "image_alt": "포포인츠 바이 쉐라톤 조선, 서울 명동 슈페리어 더블룸 (1박 163,350원) 163,350원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-04-30"
     }
   ],
   "group_order": [
