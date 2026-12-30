@@ -631,15 +631,16 @@ SHOP_MEETING_PROMPT = """당신은 Lab Studio 쇼핑 숏츠의 제작 검토자�
 [지금] {now_text} KST — 이 날짜의 월·계절을 기준으로 판정한다.
 [상품] {topic}
 [영상 훅(첫 3초 목표)] {hook}
+[수요 근거(소구 이유)] {demand}
 [사진 순서] {photo_desc}
 [대본] {script}
 점검 기준:
 ① script_flow — 4구간(①첫 2초 생활 고충 해결 훅 ②특징/스펙 ③'딱 하나 아쉬운 점' 1문장 ④가격·핵심 정리+구체 질문+구독과 좋아요)으로 이어지고, 각 장면 대본이 사진 순서와 맞는가? (사진이 4장 미만이면 ④구간은 ①구간 대표 사진 재사용 — 순환 배정이라 정상이다.) 공식몰 안내체('~구성되어 있습니다')면 문제.
-② hook3s — 첫 3초(첫 장면)에 그 상품이 해결하는 구체적 생활 고충·불편을 찌르는 훅이 화면·음성으로 시작되는가? 가격·개수 문구만 있고 고충 훅이 없으면 문제(개수·가격은 ④ 장면 본문 후반에 있으면 정상).
+② hook3s — 첫 3초(첫 장면)가 **지금 이 계절·생활 불편 + '이게 왜 필요한지' 공감 1문장**으로 시작되고, 위 [수요 근거(소구 이유)]·[영상 훅]이 대본·첫 3초·자막에 실제로 반영됐는가? 스펙 나열(크기·무게·소재·규격 숫자 — cm·kg·mAh·단·겹·개입 등)이나 상품명 나열로 시작하면 fail, 가격·개수 문구만 있고 고충 훅이 없으면 fail(개수·가격은 ④ 장면 본문 후반에 있으면 정상). 수요 근거의 내부 수치(검색량·경쟁강도·판매량·원가·마진)를 대본·자막에 인용하면 fail. [수요 근거]·[영상 훅] 중 (없음)인 항목은 반영 요구에서 제외하고 있는 항목만 반영 여부를 보며, 둘 다 없으면 계절·생활 불편 공감 1문장과 스펙 나열 금지로만 판정한다. 결과물 선공개(해결된 모습·절약)가 첫 장면에 있으면 가점.
 ③ photo_layout — 사진 배치·구도(상품 전체 보이기)가 영상에 어울리는가?
 ④ season_fit — 위 [지금] 날짜의 월·계절에 어울리는 소재·사용 맥락인지 확인한다(예: 겨울이면 방한·발열·실내 맥락, 비시즌 상품을 억지로 연결하지 않는다). 시즌에 맞지 않으면 result="blocked" 와 reasons 에 사유를 적고 checks.season_fit.pass=false 로 적는다.
 ①~③ 셋 다 통과이고 ④ 도 맞을 때만 result="pass". 하나라도 문제 있으면 result="blocked" 와 reasons.
-출력 JSON 하나만(checks 4키 모두 필수 · season_fit 누락 시 차단): {{"result":"pass"|"blocked","checks":{{"script_flow":{{"pass":true,"reason":".."}},"hook3s":{{"pass":true,"reason":".."}},"photo_layout":{{"pass":true,"reason":".."}},"season_fit":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
+출력 JSON 하나만(checks 4키 모두 필수 · season_fit 누락·hook3s 누락 시 차단): {{"result":"pass"|"blocked","checks":{{"script_flow":{{"pass":true,"reason":".."}},"hook3s":{{"pass":true,"reason":".."}},"photo_layout":{{"pass":true,"reason":".."}},"season_fit":{{"pass":true,"reason":".."}}}},"reasons":[]}}"""
 
 
 def _parse_shop_verdict(raw: str) -> dict | None:
@@ -657,9 +658,13 @@ def _parse_shop_verdict(raw: str) -> dict | None:
         return None
     checks = data.get("checks") if isinstance(data.get("checks"), dict) else {}
     out_checks = {}
-    for key in ("script_flow", "hook3s", "photo_layout"):
+    for key in ("script_flow", "photo_layout"):
         item = checks.get(key) if isinstance(checks.get(key), dict) else {}
         out_checks[key] = {"pass": item.get("pass") is not False, "reason": str(item.get("reason") or "")[:200]}
+    # 2026-12-30 HK: hook3s 하드 파싱 게이트 — 첫 3초 스펙 나열 금지·계절/생활 불편 공감 훅·소구 이유 반영(checks.hook3s.pass 가 true 일 때만 통과)
+    _hk = checks.get("hook3s") if isinstance(checks.get("hook3s"), dict) else None
+    _hk_ok = bool(_hk) and _hk.get("pass") is True
+    out_checks["hook3s"] = {"pass": _hk_ok, "reason": str((_hk or {}).get("reason") or "")[:200]}
     # 2026-12-29 SF-1: season_fit 하드 파싱 게이트 — checks.season_fit.pass 가 true 일 때만 통과(누락·false → 무조건 blocked)
     _sf = checks.get("season_fit") if isinstance(checks.get("season_fit"), dict) else None
     _sf_ok = bool(_sf) and _sf.get("pass") is True
@@ -670,6 +675,9 @@ def _parse_shop_verdict(raw: str) -> dict | None:
     if not _sf_ok and not any(r.startswith("season_fit:") for r in reasons):
         _sf_why = out_checks["season_fit"]["reason"] or ("시즌 부적합" if _sf else "판정 누락 — 보수적 차단")
         reasons.append("season_fit: " + _sf_why)
+    if not _hk_ok and not any(r.startswith("hook3s:") for r in reasons):
+        _hk_why = out_checks["hook3s"]["reason"] or ("첫 3초 스펙 나열·소구 이유 미반영" if _hk else "판정 누락 — 보수적 차단")
+        reasons.append("hook3s: " + _hk_why)
     if blocked and not reasons:
         reasons = [f"{k}: {v['reason']}" if v["reason"] else k for k, v in out_checks.items() if not v["pass"]]
     return {"result": "blocked" if blocked else "pass", "checks": out_checks, "reasons": reasons}
@@ -695,8 +703,9 @@ def shop_script_fit_check(job: dict, conf: dict, script: dict, image_paths=None,
     prompt = SHOP_MEETING_PROMPT.format(
         channel_name=conf.get("name") or job.get("channel_name") or channel_key,
         target=conf.get("target") or "", topic=topic,
-        hook=(str(hook or "").strip() or "(없음)")[:200], photo_desc=photo_desc, script=narr or "(대본 없음)",
-        now_text=_now_text())
+        hook=(str(hook or "").strip() or "(없음)")[:200],
+        demand=(" ".join(str(job.get("sourcing_evidence") or "").split()).strip() or "(없음)")[:200],
+        photo_desc=photo_desc, script=narr or "(대본 없음)", now_text=_now_text())
     # 2026-12-29 GL-1: 채널 지침(topic·meeting)을 프롬프트 끝 1줄로 붙임 — 지침 없으면 원문 그대로
     _cg_text = ""
     if db is not None:
