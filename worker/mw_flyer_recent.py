@@ -14,8 +14,9 @@
 
 정직성·보안 규칙
   · 표시에 필요한 값만: title · partner · status · thumb(저장소 상대경로 hub-img/…) · threads_url(Threads 게시물만) ·
-    hub_url('hub.html' 만) · posted_at · as_of. 추적 링크 · 원가 · 내부 id · raw · gate_report · 토큰 0.
-  · 썸네일 경로는 'hub-img/' 로 시작하는 이미지 파일만(외부 URL · '..' 거부) — 없으면 None(화면은 '미리보기 없음').
+    hub_url('hub.html' 만) · posted_at · as_of · waiting_since(2026-12-31 CD1 — 확인 대기 시작 시각 · 게시된 건은 None).
+    추적 링크 · 원가 · 내부 id · raw · gate_report · 토큰 0.
+  · 썸네일 경로는 'hub-img/' 로 시작하는 이미지 파일만(외부 URL · '..' 거부) — 없으면 None(화면은 썸네일 자리를 그리지 않는다).
   · Threads 링크는 https + threads.com/threads.net 호스트만 — 아니면 None(버튼 비활성).
   · 허브 링크는 hub_active=true 인 전단지(또는 지금 hub-partners.json 에 살아 있는 카드)만 'hub.html' — 아니면 None.
   · 값이 없으면 None(0 아님 · 추정 금지). 읽기 전용 — DB 쓰기 0 · 외부 호출 0.
@@ -224,6 +225,7 @@ def _flyer_item_view(row) -> dict:
     posted_url = _safe_threads_url(row.get("posted_url"))
     thumb = _safe_thumb(row.get("card_path")) or _safe_thumb(row.get("media_path"))
     posted_at = _parse_dt(row.get("posted_at"))
+    created_at = _parse_dt(row.get("created_at")) or _parse_dt(row.get("updated_at"))
     sort_at = posted_at or _parse_dt(row.get("updated_at")) or _parse_dt(row.get("created_at"))
     return {
         "kind": "flyer",
@@ -234,6 +236,8 @@ def _flyer_item_view(row) -> dict:
         "threads_url": posted_url,
         "hub_url": HUB_PAGE if row.get("hub_active") is True else None,
         "posted_at": _iso(posted_at) if posted_at else None,
+        # 2026-12-31 CD1 — 확인 대기 경과시간용: 게시 전 건만 '확인 대기 시작 시각'(없으면 None)
+        "waiting_since": _iso(created_at) if (created_at and not posted_at and status != "posted") else None,
         "as_of": str(row.get("as_of") or "").strip()[:10] or None,
         "_sort": sort_at,
     }
