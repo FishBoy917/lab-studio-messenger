@@ -547,6 +547,48 @@ check("J10 hub-partners.js — 비콘 호출은 한 곳(FLYER_BEACON_URL fetch 1
 check("J11 hub.html — hub-partners.js?v=2 · 라이브 카드(hub-partners.json)는 그대로",
       "js/hub-partners.js?v=2" in HUBHTML)
 
+# ====================================================================== K. 2026-12-30 LV — 자기정비 10분 tick (tick_flyer_live)
+FRESH_ROW = [{"updated_at": "2026-12-29T19:58:00+09:00"}]   # NOW(20:00)에서 2분 전 — 간격(5분) 안
+STALE_ROW = [{"updated_at": "2026-12-29T19:40:00+09:00"}]   # 20분 전 — 동기화한다
+check("K1 tick_flyer_live — 상수 FLYER_LIVE_MIN=5 · 함수 존재",
+      S.FLYER_LIVE_MIN == 5 and callable(getattr(S, "tick_flyer_live", None)))
+db = FakeDB([("payload->'partners'->'flyer'->>'updated_at'", FRESH_ROW)])
+out = S.tick_flyer_live(db, NOW)
+check("K2 tick_flyer_live — 최신 동기화가 5분 안이면 건너뛴다(ok True · skipped True · reason fresh · 동기화 쿼리 0)",
+      out.get("ok") is True and out.get("skipped") is True and out.get("reason") == "fresh"
+      and len(db.sqls) == 1 and "traffic_snapshots" in db.sqls[0], out)
+_calls = []
+_real_sync = S.sync_flyer
+S.sync_flyer = lambda d, n: (_calls.append(1) or {"ok": True, "snapshot": {"updated_at": "2026-12-29T20:00:00+09:00"}, "warnings": []})
+try:
+    db = FakeDB([("payload->'partners'->'flyer'->>'updated_at'", STALE_ROW)])
+    out = S.tick_flyer_live(db, NOW)
+finally:
+    S.sync_flyer = _real_sync
+check("K3 tick_flyer_live — 5분이 지났으면 sync_flyer 를 부른다(skipped False · updated_at 반환)",
+      out.get("ok") is True and out.get("skipped") is False and len(_calls) == 1
+      and out.get("updated_at") == "2026-12-29T20:00:00+09:00", out)
+_calls2 = []
+S.sync_flyer = lambda d, n: (_calls2.append(1) or {"ok": True, "snapshot": {"updated_at": "2026-12-29T20:00:00+09:00"}, "warnings": []})
+try:
+    out = S.tick_flyer_live(FakeDB([("payload->'partners'->'flyer'->>'updated_at'", FRESH_ROW)]), NOW, force=True)
+finally:
+    S.sync_flyer = _real_sync
+check("K4 tick_flyer_live force=True — 간격 무시하고 동기화", out.get("skipped") is False and len(_calls2) == 1, out)
+def _boom(d, n):
+    raise RuntimeError("boom")
+S.sync_flyer = _boom
+try:
+    out = S.tick_flyer_live(FakeDB([("payload->'partners'->'flyer'->>'updated_at'", STALE_ROW)]), NOW)
+finally:
+    S.sync_flyer = _real_sync
+check("K5 tick_flyer_live — sync_flyer 예외도 삼킨다(ok False · 예외 밖으로 0)", out.get("ok") is False and out.get("skipped") is False, out)
+SH = (ROOT / "worker" / "mw_selfheal.py").read_text(encoding="utf-8")
+check("K6 mw_selfheal.run_once — 자기정비 10분 tick 에서 tick_flyer_live 호출 · 반환 ok False 는 WARN 로그 · 예외도 WARN",
+      "from mw_flyer_stats import tick_flyer_live" in SH and "flyer_live = tick_flyer_live(db, now)" in SH
+      and 'if isinstance(flyer_live, dict) and flyer_live.get("ok") is False:' in SH
+      and "[전단지 라이브] 동기화 실패" in SH and "[전단지 라이브] 자기정비 점검 오류" in SH)
+
 # ====================================================================== 결과
 if fails:
     print("FAIL · %d / %d" % (len(fails), len(CHECKED)))
