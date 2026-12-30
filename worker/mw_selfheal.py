@@ -433,6 +433,16 @@ def run_once(db: DB) -> dict:
         tick_threads_live(db, now)
     except Exception as error:  # noqa: BLE001 - 라이브 수 점검이 자기정비 본체를 막지 않는다
         log("WARN", f"[SNS 라이브] 자기정비 점검 오류: {str(error)[:160]}")
+
+    # 2026-12-30 LV — 전단지 성과 동기화(10분 주기 · 허브 비콘 델타·스냅샷 partners.flyer) → 관제실 🧾 전단지 탭
+    try:
+        from mw_flyer_stats import tick_flyer_live
+        flyer_live = tick_flyer_live(db, now)
+        if isinstance(flyer_live, dict) and flyer_live.get("ok") is False:   # tick 이 삼킨 실패 — 여기서 WARN 으로 남긴다
+            log("WARN", f"[전단지 라이브] 동기화 실패: {str(flyer_live.get('reason') or '')[:120]} "
+                        f"{str(flyer_live.get('warnings') or [])[:200]}")
+    except Exception as error:  # noqa: BLE001 - 전단지 갱신이 자기정비 본체를 막지 않는다
+        log("WARN", f"[전단지 라이브] 자기정비 점검 오류: {str(error)[:160]}")
     
     # 리포트 디렉터리 준비
     try:
