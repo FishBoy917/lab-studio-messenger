@@ -281,13 +281,17 @@ def first_comment_text(tracking_url, partner_or_key) -> str:
 
 
 def row_hash(item: dict) -> str:
-    """재게이트 기준 해시 — 가격·기간·링크·소재 URL·as_of·계절 태그·출처 URL (정렬 고정 JSON → sha256)."""
+    """재게이트 기준 해시 — 가격·기간·링크·소재 URL·as_of·계절 태그·출처 URL (정렬 고정 JSON → sha256).
+    2026-12-30 B3: 빈 문자열(''·공백)은 None 과 같게 정규화한다 — 입력 JSON(revalidate_at='')과 DB 행(null)
+    정규화 차이가 적재 시점 row_hash 와 DB 행 기준 row_hash 를 다르게 만들던 불일치 수정."""
     d = {}
     for key in ROW_HASH_FIELDS:
         value = (item or {}).get(key)
         if key == "season_tags":
             value = sorted(str(x) for x in (value or [])) if not isinstance(value, str) else [value]
-        elif value is not None and not isinstance(value, (str, int, float, bool)):
+        elif isinstance(value, str):
+            value = value.strip() or None
+        elif value is not None and not isinstance(value, (int, float, bool)):
             value = str(value)
         d[key] = value
     raw = json.dumps(d, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
