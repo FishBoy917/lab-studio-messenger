@@ -65,11 +65,11 @@ check("백엔드 유지 — office.js · chat.js 파일 그대로 · get_office 
       (ROOT / "js/office.js").is_file() and (ROOT / "js/chat.js").is_file()
       and 'supabase.rpc("get_office")' in data_js)
 check("tabs.js tab-office 숨김 토글 그대로(재활성화 시 복원)", '$("tab-office").classList.toggle("hidden", state.tab !== "office");' in tabs)
-check("main.js tabs v23 · data v70 · traffic v6 · auth v4",
+check("main.js tabs v23 · data v70 · traffic v7 · auth v4",
       "import './tabs.js?v=23';" in main_js and "from './data.js?v=70';" in main_js
-      and "import './traffic.js?v=6';" in main_js and "import './auth.js?v=4';" in main_js)
-check("tabs.js traffic v6 import · auth.js tabs v23 · data v70",
-      "import { renderTraffic } from './traffic.js?v=6';" in tabs
+      and "import './traffic.js?v=7';" in main_js and "import './auth.js?v=4';" in main_js)
+check("tabs.js traffic v7 import · auth.js tabs v23 · data v70",
+      "import { renderTraffic } from './traffic.js?v=7';" in tabs
       and "import { setTab } from './tabs.js?v=23';" in auth and "from './data.js?v=70';" in auth)
 
 # ================================================================ 2) ② 쿠팡 파트너스 — 수동 확인(정직 표시)
