@@ -61,9 +61,11 @@ def _good_script():
 # ====================================================================== B1 채널 설정
 check("b1 COMMA_FORMAT_CHANNELS", tuple(C.COMMA_FORMAT_CHANNELS) == ("comma", "commafinds"), str(getattr(C, "COMMA_FORMAT_CHANNELS", None)))
 _cf = C.comma_format("comma")
+# 2026-12-30 SZ — 흰 카드·액자 제거 · 풀블리드 + 그리드 세이프존(2:3 중앙 크롭 150~1770) 좌표
 _fmt_expect = {"style": "comma", "scenes": 4, "cues_per_scene": 2, "max_cue_chars": 12, "pad": 0.16, "tail": 0.30,
-               "motion_zoom": 1.045, "card": 940, "card_x": 70, "card_y": 262, "card_h": 996, "badge_y": 92,
-               "footer_y": 1274, "cap_bottom": 1600, "cap_l": 70, "cap_r": 1010, "cap_size": 84, "cap_min": 54}
+               "motion_zoom": 1.045, "grid_safe_top": 150, "grid_safe_bottom": 1770, "badge_y": 170, "head_y": 436,
+               "pill_x": 44, "pill_y": 512, "chip_y": 1392, "footer_y": 1716, "cap_bottom": 1700, "cap_l": 44,
+               "cap_r": 1036, "cap_size": 84, "cap_min": 54}
 check("b1 comma_format 값", all(_cf.get(k) == v for k, v in _fmt_expect.items()),
       str({k: _cf.get(k) for k, v in _fmt_expect.items() if _cf.get(k) != v}))
 check("b1 footer_channel 2종",
@@ -239,11 +241,13 @@ check("b5 insert_review meta.comma_format", 'meta["comma_format"]' in inspect.ge
 
 # ====================================================================== B6/B7 레이아웃·조립기
 _lc = L.layout_check()
-check("b6 layout_check 수치",
-      _lc.get("cap_top_min") == 1352 and _lc.get("card_bottom") == 1258 and _lc.get("footer") == 1274
-      and _lc.get("cap_bottom") == 1600 and _lc.get("cap_right") == 1010 and _lc.get("cap_l") == 70
-      and _lc.get("cap_l") == _lc.get("card_x") and _lc.get("cap_right") == _lc.get("card_x") + _lc.get("card")
-      and _lc.get("card_h") == 996 and _lc.get("photo_w") == 920 and _lc.get("photo_h") == 976, str(_lc))
+check("b6 layout_check 수치 (2026-12-30 SZ — 풀블리드·그리드 세이프존 150~1770)",
+      _lc.get("grid_safe_top") == 150 and _lc.get("grid_safe_bottom") == 1770
+      and _lc.get("badge_y") == 170 and _lc.get("cap_top_min") == 1496 and _lc.get("cap_bottom") == 1700
+      and _lc.get("cap_right") == 1036 and _lc.get("cap_l") == 44 and _lc.get("cap_l") == _lc.get("pill_x")
+      and _lc.get("footer") == 1716 and _lc.get("footer_bottom") == 1744
+      and _lc.get("photo_w") == 1080 and _lc.get("photo_h") == 1620 and _lc.get("photo_feather") == 44
+      and not hasattr(L, "CARD"), str(_lc))
 check("b6 split_cues 2줄", L.split_cues("2개 12,370원\n옷장 위 정리 끝") == ["2개 12,370원", "옷장 위 정리 끝"]
       and L.split_cues("한 줄만") == ["한 줄만"])
 _cues = L.comma_cues({"text": "2개 12,370원\n옷장 위 정리 끝"}, 0.0, 4.0)
@@ -327,8 +331,9 @@ check("b8 SHOP_MEETING_PROMPT 쉼표 기준",
       all(x in _smp for x in ("개수", "가격", "4구간", "딱 하나")) and "숫자 강제 없음" not in _smp
       and "순환 배정" in _smp)
 try:
-    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h", photo_desc="1번 …", script="s", now_text="2026-12-29 06:00")
-    _okfmt = "4구간" in _fmt
+    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h", demand="겨울 현관 미끄럼",
+                       photo_desc="1번 …", script="s", now_text="2026-12-29 06:00")
+    _okfmt = "4구간" in _fmt and "[수요 근거(소구 이유)] 겨울 현관 미끄럼" in _fmt
 except Exception as _e:  # noqa: BLE001
     _okfmt = False
 check("b8 SHOP_MEETING_PROMPT.format()", _okfmt)
@@ -346,6 +351,13 @@ _pvsrc = inspect.getsource(MT._parse_shop_verdict)
 # 2026-12-29 SF-1: season_fit 하드 파싱 게이트 — checks 4키(season_fit 포함)
 check("b8 checks 키 4개 — script_flow·hook3s·photo_layout·season_fit",
       all(k in _pvsrc for k in ("script_flow", "hook3s", "photo_layout", "season_fit")))
+# 2026-12-30 HK — 첫 3초 스펙 나열 금지 · 소구 이유(수요 근거·영상 훅) 반영을 제작회의 hook3s 하드 게이트로 못 박는다
+check("b8 hook3s 하드 게이트 — 스펙 나열 금지·수요 근거 주입·pass is True 만 통과",
+      "스펙 나열" in _smp and "[수요 근거(소구 이유)] {demand}" in _smp and "이게 왜 필요한지" in _smp
+      and '_hk_ok = bool(_hk) and _hk.get("pass") is True' in _pvsrc
+      and "demand=" in inspect.getsource(MT.shop_script_fit_check)
+      and "스펙 나열 금지" in P.comma_script_rules_text({"topic": "x", "price": 1}, conf)
+      and "이게 왜 필요한지" in P.comma_script_rules_text({"topic": "x", "price": 1}, conf))
 
 # ====================================================================== 회귀 0 (비쉼표 4채널)
 check("회귀 channel_audit_template(vector) '쉼표' 없음", "쉼표" not in C.channel_audit_template("vector"))
