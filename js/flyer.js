@@ -6,6 +6,7 @@
          ② 제휴사 비교 — 제휴사별 게시·조회·클릭·수익 + CTR·수익/1,000조회·경향/관찰
          ③ 최근 전단지 — 썸네일 · 제목 · 제휴사 · 상태 배지 + 3D 버튼(Threads 보기 · 허브 보기)
          ④ 데이터 0건이면 깔끔한 빈 상태 안내
+         ⑤ 2026-12-30 US — 조회는 게시 다음 날(D+1) 집계 전까지 "집계 대기" · 손으로 올린 전단지는 "수동 등록분" 배지
    규칙: 쉬운 말만(내부 코드·모델명 0) · 모르는 값은 "미확인"(0 아님) · 썸네일은 hub-img/ 상대경로만 ·
          Threads 링크는 threads.com/threads.net 게시물만 · 허브 링크는 hub.html 만 · 버튼 없다고 비활성(회색 평면)
    연결: js/tabs.js(setTab('flyer')→renderFlyerTab) · index.html(#tab-flyer)
@@ -34,6 +35,13 @@ let flyerRetry = null;
 
 function flyerInt(v) { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString("ko-KR") : "0"; }
 function flyerNum(v) { return v === null || v === undefined ? "미확인" : Number(v).toLocaleString("ko-KR"); }
+const VIEW_WAIT_DAYS = 7;          // 스레드 인사이트(D+1·D+3·D+7)를 도는 기간 — 이 기간이 지나도 조회가 비어 있으면 "미확인"
+function flyerViewsWaiting(recent) {
+  // 가장 최근 게시물(게시 시각 또는 기준일)이 7일 안이면 아직 인사이트 차례가 오지 않은 "집계 대기" — 7일이 지나면 "미확인"
+  const newest = (recent || []).reduce((mx, it) => { const t = Date.parse((it && (it.posted_at || it.as_of)) || ""); return Number.isFinite(t) && t > mx ? t : mx; }, 0);
+  return newest > 0 && (Date.now() - newest) < VIEW_WAIT_DAYS * 24 * 60 * 60 * 1000;
+}
+function flyerViews(v, waiting) { return v === null || v === undefined ? (waiting ? "집계 대기" : "미확인") : Number(v).toLocaleString("ko-KR"); }
 function flyerWon(v) { return v === null || v === undefined ? "미확인" : `${Number(v).toLocaleString("ko-KR")}원`; }
 function flyerCtr(v) {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return "미확인";
@@ -76,7 +84,7 @@ async function loadFlyerAb() {
 }
 
 /* ---------- ② 제휴사 비교 (by_partner + A/B) ---------- */
-function renderFlyerAb(fl) {
+function renderFlyerAb(fl, viewsWaiting) {
   const body = $("flyer-ab-body");
   if (!body) return;
   const by = fl && fl.by_partner && typeof fl.by_partner === "object" ? fl.by_partner : {};
@@ -105,7 +113,7 @@ function renderFlyerAb(fl) {
     name.textContent = PARTNER_LABEL[key] || "제휴사";
     const nums = document.createElement("span");
     nums.className = "flyer-ab-nums";
-    nums.textContent = `게시 ${flyerInt(bp.posts ?? ap.posts)}건 · 조회 ${flyerNum(bp.views)} · 클릭 ${flyerNum(bp.clicks)} · 수익 ${flyerWon(bp.revenue_krw)}`;
+    nums.textContent = `게시 ${flyerInt(bp.posts ?? ap.posts)}건 · 조회 ${flyerViews(bp.views, viewsWaiting)} · 클릭 ${flyerNum(bp.clicks)} · 수익 ${flyerWon(bp.revenue_krw)}`;
     row.append(name, nums);
     if (Object.keys(ap).length) {
       const line = document.createElement("span");
@@ -179,6 +187,13 @@ function flyerCard(it) {
   badge.className = `flyer-badge ${STATUS_TONE[st] || "off"}`;
   badge.textContent = STATUS_LABEL[st] || "상태 미확인";
   meta.append(partner, badge);
+  if (it.kind === "manual") {
+    const manual = document.createElement("span");
+    manual.className = "flyer-badge info";
+    manual.textContent = "수동 등록분";
+    manual.title = "손으로 올린 전단지예요(자동 등록분이 아니에요)";
+    meta.append(manual);
+  }
   if (it.posted_at || it.as_of) {
     const when = document.createElement("span");
     when.className = "flyer-when";
@@ -240,18 +255,20 @@ export function renderFlyerTab() {
   noneBox?.classList.add("hidden");
   summary?.classList.remove("hidden");
   $("flyer-sum-posts").textContent = `${flyerInt(fl.posts)}건`;
-  $("flyer-sum-posts-sub").textContent = `오늘 ${flyerInt(fl.posted_today)}건`;
-  $("flyer-sum-views").textContent = flyerNum(fl.views);
+  const manualN = recent.filter((it) => it.kind === "manual").length;
+  $("flyer-sum-posts-sub").textContent = `오늘 ${flyerInt(fl.posted_today)}건` + (manualN ? ` · 최근 ${recent.length}건 중 수동 등록분 ${manualN}건` : "");
+  const viewsWaiting = flyerViewsWaiting(recent);
+  $("flyer-sum-views").textContent = flyerViews(fl.views, viewsWaiting);
   $("flyer-sum-hub").textContent = flyerNum(fl.hub_clicks);
   $("flyer-sum-clicks").textContent = flyerNum(fl.partner_clicks);
   $("flyer-sum-revenue").textContent = flyerWon(fl.est_revenue_krw);
-  renderFlyerAb(fl);
+  renderFlyerAb(fl, viewsWaiting);
   renderFlyerRecent(recent);
   const noteBody = $("flyer-note-body");
   if (noteBody) {
     const abNote = flyerAb && flyerAb.note ? ` · ${flyerAb.note}` : "";
-    noteBody.textContent = "전단지 제휴 — 조회는 스레드 게시물 조회수(최신 값) · 허브 클릭은 우리 쪽 기록(참고치) · "
-      + "제휴사 클릭·수익은 제휴사 화면 확인값 · 모르는 값은 미확인 · 최근 목록은 자동 등록분과 손으로 올린 전단지를 함께 보여줘요"
+    noteBody.textContent = "전단지 제휴 — 조회는 자동 등록분의 스레드 게시물 조회수만(손으로 올린 전단지 조회는 빠져요) · 게시 다음 날(D+1)부터 집계돼요(그 전에는 집계 대기, 일주일이 지나도 없으면 미확인) · 허브 클릭은 우리 쪽 기록(참고치) · "
+      + "제휴사 클릭·수익은 제휴사 화면 확인값 · 모르는 값은 미확인 · 최근 목록은 자동 등록분과 수동 등록분(손으로 올린 전단지)을 함께 보여줘요"
       + abNote + (fl.updated_at ? ` · 기준 ${shortWhen(fl.updated_at)}` : "");
   }
   note?.classList.remove("hidden");
