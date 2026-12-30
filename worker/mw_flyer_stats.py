@@ -3,7 +3,7 @@
 
 설계: reports/2026-12-29-전단지-제휴-시스템-설계서-v1.2.md §3-4 · §6-1~6-4 · §7 4차 FC-2
 
-하는 일 — `sync_flyer(db, now)` (handle_dashboard 09·14·20시에서 1줄 호출)
+하는 일 — `sync_flyer(db, now)` (handle_dashboard 09·14·20시 + 자기정비 10분 tick `tick_flyer_live` 에서 호출)
   1) Threads 인사이트 — 게시된 전단지의 media_id 로 D+1 · D+3 · D+7 에 lifetime 값(views·likes·replies·reposts)을 읽어
      `flyer_stats_daily(source='threads_insights')` 에 upsert. **못 받은 키는 넣지 않는다(0 아님 · null 정직성)**.
      권한 없음·오류면 그 건은 건너뛰고 '미수집'으로 둔다(추정 0 금지).
@@ -71,6 +71,7 @@ SETTING_KEY = "traffic.flyer_summary"    # 동기화 결과 사본(lab_settings 
 AB_SETTING_KEY = "flyer.ab_report"       # A/B 표 사본(lab_settings · 주간 보고용)
 SNAPSHOT_SOURCE = "flyer_stats"
 AXIS_METRICS = ("ctr", "revenue_per_1k_views")
+FLYER_LIVE_MIN = 5                    # 2026-12-30 LV — 자기정비(10분) tick 이 이 간격 안이면 건너뛴다(재기동·중복 호출 스로틀)
 
 
 # ---------------------------------------------------------------- 공통 도우미
@@ -786,6 +787,32 @@ def sync_flyer(db, now=None, fetch=None, repo_root=None) -> dict:
         out["ok"] = False
         out["warnings"].append("ab:" + type(error).__name__ + ":" + str(error)[:120])
     return out
+
+
+# ================================================================ 6) 자기정비 tick — 전단지 라이브 갱신 (2026-12-30 LV)
+def tick_flyer_live(db, now=None, min_gap_min: float = FLYER_LIVE_MIN, force: bool = False) -> dict:
+    """자기정비(10분 주기)에서 부르는 전단지 성과 동기화 tick — 관제실 🧾 전단지 탭이 새로고침 없이 갱신된다.
+    최신 스냅샷 payload.partners.flyer.updated_at 이 min_gap_min 분 안이면 건너뛴다(재기동·중복 호출 스로틀).
+    force=True 면 간격을 무시하고 지금 동기화한다. 실패해도 예외를 밖으로 던지지 않는다(자기정비 본체 보호)."""
+    now = _as_kst(now)
+    if not force:
+        try:
+            rows = db.q("select payload->'partners'->'flyer'->>'updated_at' as updated_at "
+                        "from public.traffic_snapshots order by captured_at desc limit 1")
+        except Exception:  # noqa: BLE001 — 마지막 동기화 시각을 못 읽으면 이번엔 그대로 동기화한다
+            rows = None
+        last = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+        when = _parse_dt((last or {}).get("updated_at"))
+        if when is not None and (now - when).total_seconds() < float(min_gap_min) * 60.0:
+            return {"ok": True, "skipped": True, "reason": "fresh", "updated_at": _iso(when)}
+    try:
+        out = sync_flyer(db, now)
+    except Exception as error:  # noqa: BLE001 — 전단지 갱신 실패가 자기정비를 막지 않는다
+        log("WARN", f"전단지 라이브 동기화 실패: {str(error)[:160]}")
+        return {"ok": False, "skipped": False, "reason": type(error).__name__, "warnings": [str(error)[:160]]}
+    return {"ok": bool(out.get("ok")), "skipped": False,
+            "updated_at": (out.get("snapshot") or {}).get("updated_at") or "",
+            "warnings": out.get("warnings") or []}
 
 
 # ---------------------------------------------------------------- CLI
