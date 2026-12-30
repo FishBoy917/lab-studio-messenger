@@ -30,6 +30,35 @@ function flyerViewOnce(slug) {
   flyerBeacon(slug, "hub_view");
 }
 
+// 2026-12-30 v1.1 2차 PI-1 — hub.html?p=<slug> 착지(Pinterest RSS item <link>).
+//   진행 중 카드 = 그 카드의 카테고리 탭으로 전환 + 카드로 스크롤·강조 / 카드가 없으면(만료·제거) "종료된 특가예요" + 허브 목록 링크.
+function partnerSlugFromUrl() {
+  try { return String(new URLSearchParams(location.search).get("p") || "").trim(); } catch (e) { return ""; }
+}
+
+function flyerExpiredNoticeHtml() {
+  return `<div id="flyerLandingNotice" role="status" style="margin:0 0 14px;padding:14px 16px;border:1px solid #e7e3da;border-radius:14px;background:#fffaf0;line-height:1.55">
+    <strong style="display:block;font-size:16px;margin-bottom:4px">종료된 특가예요</strong>
+    <span style="display:block;color:#5b5852;font-size:14px">이 전단지는 기간이 끝나 지금은 볼 수 없어요. 지금 진행 중인 다른 특가를 확인해 보세요.</span>
+    <a href="hub.html" style="display:inline-block;margin-top:8px;font-weight:700;color:#1c6ee0">진행 중인 다른 특가 보기 →</a>
+  </div>`;
+}
+
+function highlightPartnerCard(wrap, slug) {
+  try {
+    const cards = wrap.querySelectorAll("a.partner-card[data-slug]");
+    for (const el of cards) {
+      if (el.dataset.slug === slug) {
+        el.style.outline = "3px solid #1c6ee0";
+        el.style.outlineOffset = "3px";
+        el.style.borderRadius = "14px";
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        break;
+      }
+    }
+  } catch (e) { /* 강조 실패는 화면·이동에 영향 없음 */ }
+}
+
 function partnerCardHtml(p) {
   const lines = Array.isArray(p.summary) ? p.summary : [p.summary].filter(Boolean);
   const badges = ['<span class="badge ad">광고</span>'];
@@ -166,7 +195,21 @@ async function initPartners() {
     if (!items.length) return;
     const grouped = items.some((p) => p && p.group);
     const tabsEl = $("partnerTabs");
-    let active = partnerCatFromUrl();
+    // 2026-12-30 v1.1 2차 PI-1 — ?p=<slug> 착지: 카드 있으면 그 카드, 없으면 종료 안내(대체 상품 = 허브 목록)
+    const pSlug = partnerSlugFromUrl();
+    let deepHit = null;
+    if (pSlug) {
+      deepHit = items.find((p) => p && String(p.slug || "") === pSlug) || null;
+      if (!deepHit) {
+        const commerce = (window.__hubCommerce && window.__hubCommerce.products && window.__hubCommerce.products()) || [];
+        if (commerce.some((p) => p && String(p.slug || "") === pSlug)) {
+          if (window.__hubCommerce.openBySlug) window.__hubCommerce.openBySlug(pSlug);
+        } else {
+          section.insertAdjacentHTML("afterbegin", flyerExpiredNoticeHtml());
+        }
+      }
+    }
+    let active = deepHit ? partnerCatOf(deepHit) : partnerCatFromUrl();
     const paint = () => {
       const channelTab = CHANNEL_TABS.find((t) => t.id === active);
       if (channelTab) {
@@ -189,6 +232,7 @@ async function initPartners() {
       }
     };
     paint();
+    if (deepHit && pSlug) highlightPartnerCard(wrap, pSlug);
     const disc = $("partnerDisc");
     if (disc) disc.innerHTML = (data.disclosures || []).map((t) => "※ " + esc(t)).join("<br>");
     section.hidden = false;
