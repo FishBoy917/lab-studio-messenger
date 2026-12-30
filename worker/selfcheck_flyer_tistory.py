@@ -12,6 +12,7 @@ DB·네트워크·Playwright 없음(무거운 의존은 주입 함수로 대체)
   C 정적 — SQL-2 3슬롯 멱등(handler 3값 · 시각 · feed 08:15 > plan 유예 08:10) · HANDLERS 등록 · hub-partners.js ?p 착지
            · hub.html v=3 · 비공식 API 0 · 프로필 경로 · 스위치 상수 · TS-2(CDP 9228 우선 연결 · 실물 셀렉터 open20/open0 · TinyMCE setContent · HTTP 200 확인)
   D check_session·HTTP 확인 — playwright 없음/실패에도 예외 없이 ok False 사유 반환 · _verify_http/_http_status
+    · TS-3 _wait_post_url /manage/posts/ 목록 추출(_pick_manage_post_url · 최상단 제목 일치 · 불일치·중복 fail-closed)
   E PI-1 동작 테스트(node) — 진행 중 / 종료 / 파라미터 없음 3케이스 (?p 판정은 hub-partners.json 로드 뒤 · 안내 HTML 은 정적)
 """
 import json
@@ -434,6 +435,13 @@ check("C17 TS-2 v1.1 정적 — 발행 URL 호스트·글 경로 검증(HOST com
       and 'path.isdigit()' in src and 'path.startswith("entry/")' in src
       and "seen_url" in src and '"url": seen_url' in src
       and 'mode not in (VIS_PUBLIC, VIS_PRIVATE)' in src)
+check("C18 TS-3 정적 — 글 관리(/manage/posts/) 목록 추출(_is_manage_posts_url · _pick_manage_post_url · MANAGE_ROWS_JS ul.list_post > li · strong.tit_post a.link_cont) · 발행 시 제목 전달(_wait_post_url(page, title=draft.title))",
+      T.MANAGE_POSTS_MARK == "/manage/posts" and "ul.list_post > li" in T.MANAGE_ROWS_JS
+      and "strong.tit_post a.link_cont" in T.MANAGE_ROWS_JS and "a.getAttribute('title')" in T.MANAGE_ROWS_JS
+      and "def _is_manage_posts_url" in src and "def _pick_manage_post_url" in src
+      and "== MANAGE_POSTS_MARK" in src and "_is_manage_posts_url(cur)" in src
+      and '_wait_post_url(page, title=str(draft.get("title") or ""))' in src
+      and "allrows[0][1] != want" in src and "> 1:" in src)
 
 
 # ====================================================================== D. check_session · HTTP 확인
@@ -491,6 +499,113 @@ try:
           and _vp["manage"] is False and _vp["otherhost"] is False and _vp["evil"] is False and _vp["empty"] is False, _vp)
 except Exception as e:  # noqa: BLE001
     check("D4 _valid_post_url — 글 URL(/1 · /entry/…)만 True · 홈·관리·타 호스트·유사 도메인·빈 값 False", False, repr(e))
+
+
+# ---------------------------------------------------------------- D5~D9 TS-3 /manage/posts/ 목록 추출
+T_TITLE = "비발디파크 스노위랜드·오션월드 패밀리 3인권 (~2027.03.01)"
+_U2 = "https://commadealnote.tistory.com/2"
+_U1 = "https://commadealnote.tistory.com/1"
+try:
+    rows_ok = [{"href": _U2, "title": T_TITLE}, {"href": _U1, "title": "휘닉스파크 블루캐니언 워터파크 대인권 (~2027.03.31)"}]
+    pick_ok = T._pick_manage_post_url(rows_ok, T_TITLE)
+    pick_ws = T._pick_manage_post_url([{"href": _U2, "title": "  " + T_TITLE.replace(" ", "  ") + " "}], T_TITLE)
+    pick_miss = T._pick_manage_post_url(rows_ok, "다른 제목")
+    pick_dup = T._pick_manage_post_url(rows_ok + [{"href": "https://commadealnote.tistory.com/3", "title": T_TITLE}], T_TITLE)
+    pick_empty_title = T._pick_manage_post_url(rows_ok, "")
+    pick_bad_href = T._pick_manage_post_url([{"href": "https://commadealnote.tistory.com/manage/posts/", "title": T_TITLE},
+                                             {"href": "https://otherblog.tistory.com/2", "title": T_TITLE}], T_TITLE)
+    pick_not_list = T._pick_manage_post_url(None, T_TITLE)
+    check("D5 _pick_manage_post_url — 최상단(최신) 행 제목 정확 일치 → 그 글 URL · 공백 정규화 일치 허용",
+          pick_ok == _U2 and pick_ws == _U2, (pick_ok, pick_ws))
+    check("D6 _pick_manage_post_url — 제목 불일치·같은 제목 중복·빈 제목·비정상 URL 만 있는 목록·None → '' (fail-closed)",
+          pick_miss == "" and pick_dup == "" and pick_empty_title == "" and pick_bad_href == "" and pick_not_list == "", 
+          (pick_miss, pick_dup, pick_empty_title, pick_bad_href, pick_not_list))
+    check("D7 _is_manage_posts_url — /manage/posts · /manage/posts/ · ?visibility=all 쿼리만 True · 글 URL·에디터·타 호스트·빈 값 False",
+          T._is_manage_posts_url("https://commadealnote.tistory.com/manage/posts/") is True
+          and T._is_manage_posts_url("https://commadealnote.tistory.com/manage/posts") is True
+          and T._is_manage_posts_url("https://commadealnote.tistory.com/manage/posts/?visibility=all") is True
+          and T._is_manage_posts_url(_U2) is False
+          and T._is_manage_posts_url("https://commadealnote.tistory.com/manage/newpost/?type=post") is False
+          and T._is_manage_posts_url("https://otherblog.tistory.com/manage/posts/") is False
+          and T._is_manage_posts_url("") is False)
+except Exception as e:  # noqa: BLE001
+    check("D5 _pick_manage_post_url — 최상단(최신) 행 제목 정확 일치 → 그 글 URL · 공백 정규화 일치 허용", False, repr(e))
+    check("D6 _pick_manage_post_url — 제목 불일치·같은 제목 중복·빈 제목·비정상 URL 만 있는 목록·None → '' (fail-closed)", False, repr(e))
+    check("D7 _is_manage_posts_url — /manage/posts · /manage/posts/ · ?visibility=all 쿼리만 True · 글 URL·에디터·타 호스트·빈 값 False", False, repr(e))
+
+
+class _FakePage:
+    """_wait_post_url 테스트용 — 실제 브라우저 없이 url·evaluate 응답만 흉내."""
+    def __init__(self, url, eval_seq=None, raise_first=0):
+        self.url = url
+        self.eval_seq = list(eval_seq or [])
+        self.eval_calls = 0
+        self.waits = 0
+        self.raise_first = int(raise_first)
+
+    def wait_for_timeout(self, ms):
+        self.waits += 1
+
+    def evaluate(self, js, *a):
+        self.eval_calls += 1
+        if self.eval_calls <= self.raise_first:
+            raise RuntimeError("Execution context was destroyed")
+        if not self.eval_seq:
+            return None
+        if len(self.eval_seq) > 1:
+            return self.eval_seq.pop(0)
+        return self.eval_seq[0]
+
+
+try:
+    _direct = T._wait_post_url(_FakePage(_U2), timeout_s=0.2, title=T_TITLE)
+    _mp = T._wait_post_url(_FakePage("https://commadealnote.tistory.com/manage/posts/", [rows_ok]), timeout_s=0.2, title=T_TITLE)
+    _mp_q = T._wait_post_url(_FakePage("https://commadealnote.tistory.com/manage/posts/?visibility=all", [rows_ok]),
+                             timeout_s=0.2, title=T_TITLE)
+    check("D8 _wait_post_url — ⑴ 글 URL 로 바로 이동 → 그 URL(종전 동작) ⑵ /manage/posts/ 이동 → 목록 최상단 제목 일치 행의 글 링크 추출(쿼리 URL 포함)",
+          _direct == _U2 and _mp == _U2 and _mp_q == _U2, (_direct, _mp, _mp_q))
+    stale = [{"href": _U1, "title": "휘닉스파크 블루캐니언 워터파크 대인권 (~2027.03.31)"}]
+    _poll_page = _FakePage("https://commadealnote.tistory.com/manage/posts/", [stale, rows_ok])
+    _poll = T._wait_post_url(_poll_page, timeout_s=1.5, title=T_TITLE)
+    _nohit_page = _FakePage("https://commadealnote.tistory.com/manage/posts/", [stale])
+    _nohit = T._wait_post_url(_nohit_page, timeout_s=0.05, title=T_TITLE)
+    _notitle = T._wait_post_url(_FakePage("https://commadealnote.tistory.com/manage/posts/", [rows_ok]), timeout_s=0.05, title="")
+    _dupp = T._wait_post_url(_FakePage("https://commadealnote.tistory.com/manage/posts/",
+                                       [rows_ok + [{"href": "https://commadealnote.tistory.com/3", "title": T_TITLE}]]),
+                             timeout_s=0.05, title=T_TITLE)
+    check("D9 _wait_post_url — 목록이 아직 갱신 전이면 다음 폴링에 일치 행 추출 · 끝내 불일치·빈 제목·제목 중복 → '' (fail-closed · posted 기록 금지)",
+          _poll == _U2 and _poll_page.eval_calls >= 2 and _nohit == "" and _notitle == "" and _dupp == "",
+          (_poll, _poll_page.eval_calls, _nohit, _notitle, _dupp))
+except Exception as e:  # noqa: BLE001
+    check("D8 _wait_post_url — ⑴ 글 URL 로 바로 이동 → 그 URL(종전 동작) ⑵ /manage/posts/ 이동 → 목록 최상단 제목 일치 행의 글 링크 추출(쿼리 URL 포함)", False, repr(e))
+    check("D9 _wait_post_url — 목록이 아직 갱신 전이면 다음 폴링에 일치 행 추출 · 끝내 불일치·빈 제목·제목 중복 → '' (fail-closed · posted 기록 금지)", False, repr(e))
+
+
+try:
+    _top_bad = T._pick_manage_post_url(
+        [{"href": "https://commadealnote.tistory.com/manage/posts/", "title": T_TITLE},
+         {"href": _U1, "title": T_TITLE}], T_TITLE)
+    _top_bad2 = T._pick_manage_post_url(
+        [{"href": "https://otherblog.tistory.com/9", "title": T_TITLE},
+         {"href": _U1, "title": T_TITLE}], T_TITLE)
+    _top_only_bad = T._pick_manage_post_url(
+        [{"href": "https://commadealnote.tistory.com/", "title": T_TITLE},
+         {"href": _U1, "title": "다른 제목"}], T_TITLE)
+    check("D10 _pick_manage_post_url — 최상단 확정이 URL 필터보다 먼저: 최상단 비정상 URL + 두 번째 행 같은 제목 일치 → '' (두 번째 옛 글을 최상단으로 끌어올리지 않음)",
+          _top_bad == "" and _top_bad2 == "" and _top_only_bad == "", (_top_bad, _top_bad2, _top_only_bad))
+except Exception as e:  # noqa: BLE001
+    check("D10 _pick_manage_post_url — 최상단 확정이 URL 필터보다 먼저: 최상단 비정상 URL + 두 번째 행 같은 제목 일치 → '' (두 번째 옛 글을 최상단으로 끌어올리지 않음)", False, repr(e))
+
+try:
+    _ex_page = _FakePage("https://commadealnote.tistory.com/manage/posts/", [rows_ok], raise_first=1)
+    _ex_pick = T._wait_post_url(_ex_page, timeout_s=1.5, title=T_TITLE)
+    _ex_always = _FakePage("https://commadealnote.tistory.com/manage/posts/", [rows_ok], raise_first=10 ** 9)
+    _ex_none = T._wait_post_url(_ex_always, timeout_s=0.05, title=T_TITLE)
+    check("D11 _wait_post_url — evaluate 예외(이동 중 실행 컨텍스트 소멸 등) → 예외가 밖으로 새지 않고 다음 폴링 재시도로 추출 · 계속 실패하면 '' (fail-closed)",
+          _ex_pick == _U2 and _ex_page.eval_calls >= 2 and _ex_none == "" and _ex_always.eval_calls >= 1,
+          (_ex_pick, _ex_page.eval_calls, _ex_none, _ex_always.eval_calls))
+except Exception as e:  # noqa: BLE001
+    check("D11 _wait_post_url — evaluate 예외(이동 중 실행 컨텍스트 소멸 등) → 예외가 밖으로 새지 않고 다음 폴링 재시도로 추출 · 계속 실패하면 '' (fail-closed)", False, repr(e))
 
 
 # ====================================================================== E. PI-1 동작 테스트 (node · 진행 중 / 종료 / 파라미터 없음)
