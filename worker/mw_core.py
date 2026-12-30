@@ -62,6 +62,9 @@ def load_env() -> None:
 
 
 def log(level: str, message: str) -> None:
+    # 2026-12-30 OPT-2: 멀티라인 메시지(개행 포함)는 첫 줄만 타임스탬프가 있어 검색에서 빠졌다(28%) —
+    # 개행을 ' | ' 로 이어 한 줄(머리표시 1개)로 남긴다.
+    message = " | ".join(str(message).replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     stamp = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
     line = f"{stamp} [{level}] {message}"
     print(line, flush=True)
@@ -72,6 +75,12 @@ def log(level: str, message: str) -> None:
             handle.write(line + "\n")
     except OSError:
         pass
+    if level in ("WARN", "ERROR"):  # 2026-12-30 OPT-2: WARN/ERROR 만 DB 요약(worker_log_digest · 5분 주기 flush)
+        try:
+            import mw_log_digest
+            mw_log_digest.record(level, message)
+        except Exception:  # noqa: BLE001 — 요약 기록 실패가 로그를 막지 않는다
+            pass
 
 
 def now_iso() -> str:
