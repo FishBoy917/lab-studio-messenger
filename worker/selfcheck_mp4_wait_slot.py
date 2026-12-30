@@ -255,7 +255,7 @@ try:
     check("week VIDEO_CATEGORIES has 홍보", "'홍보'" in week.split("VIDEO_CATEGORIES = new Set(", 1)[1].split(");", 1)[0])
     check("week mp4_pending label", "role === 'mp4_pending'" in week and "업로드 대기" in week)
     sb = (HERE.parent / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
-    check("bridge week v=25", "./week.js?v=25" in sb)
+    check("bridge week v=26", "./week.js?v=26" in sb)
     mj = (HERE.parent / "js" / "main.js").read_text(encoding="utf-8")
     check("main bridge v=22", "./schedule-bridge.js?v=22" in mj)
     idx = (HERE.parent / "index.html").read_text(encoding="utf-8")
