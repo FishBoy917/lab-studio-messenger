@@ -68,9 +68,10 @@ try:
     # ------------------------------------------------ 2) recent_kind_counts — 계정 단위 7:3
     db = FakeQ(rows=[{"kind": "daily"}, {"kind": "daily"}, {"kind": "ad"}, {"kind": "daily"}])
     c = S.recent_kind_counts(db, "commafinds")
-    check("recent_kind_counts commafinds SQL 계정 필터",
+    check("recent_kind_counts commafinds SQL 계정 필터 · 2026-12-30 v1.1 posted 만(draft·pending·approved 제외)",
           len(db.sqls) == 1 and "channel in ('commafinds')" in db.sqls[0]
-          and "status in ('draft','posted')" in db.sqls[0] and "limit 10" in db.sqls[0])
+          and "status = 'posted'" in db.sqls[0] and "status in ('draft','posted')" not in db.sqls[0]
+          and "limit 10" in db.sqls[0])
     check("recent_kind_counts 반환", c == {"daily": 3, "ad": 1, "total": 4}, str(c))
     db = FakeQ(rows=[])
     S.recent_kind_counts(db, "comma")
@@ -118,8 +119,8 @@ try:
     S._recent_topics(db)
     check("_recent_topics 채널 없으면 필터 없음", "channel in" not in db.sqls[0])
 
-    check("TOPIC_POOL 36개(중복 없음 · 14일 창 2건/일 = 28건 이상)",
-          len(S.TOPIC_POOL) == 36 and len(set(S.TOPIC_POOL)) == 36,
+    check("TOPIC_POOL 140개(2026-12-30 v1.1 · 중복 없음 · 계정 2개 × 5건/일 × 14일 중복 방지)",
+          len(S.TOPIC_POOL) == 140 and len(set(S.TOPIC_POOL)) == 140,
           f"{len(S.TOPIC_POOL)}/{len(set(S.TOPIC_POOL))}")
 
     seen = {}
@@ -408,6 +409,109 @@ try:
           S.account_channels("commafinds") == ("commafinds",) and cx == {"daily": 1, "ad": 1, "total": 2}
           and "channel in ('commafinds')" in dbx.sqls[0] and "kind in ('daily','ad')" in dbx.sqls[0]
           and "source" not in inspect.getsource(S.recent_kind_counts))
+
+
+    # ------------------------------------------------ 9) 2026-12-30 v1.1 — 7:3 일상 글 자동 보충(run_daily_fill)
+    check("v1.1 상수 — 5건 시작 · 막힌 날 6건 · 간격 120분 · 스위치 키 sns.daily_fill",
+          S.DAILY_FILL_TARGET == 5 and S.DAILY_FILL_MAX == 6 and S.DAILY_FILL_GAP_MINUTES == 120
+          and S.DAILY_FILL_SWITCH_KEY == "sns.daily_fill" and S.DAILY_FILL_CHANNELS == ("comma", "commafinds"))
+
+    class FillDB:
+        def __init__(self, switch=None, daily_times=None, ad=0, queued=False, generated=None):
+            self.switch = switch
+            self.times = daily_times or {}
+            self.ad = ad
+            self.queued = queued
+            self.generated = generated
+            self.sqls = []
+            self.writes = 0
+
+        def q(self, sql):
+            self.sqls.append(sql)
+            if "from public.lab_settings" in sql and "sns.daily_fill" in sql:
+                return [{"rows": ([{"value": self.switch}] if self.switch is not None else [])}]
+            if "from public.lab_settings" in sql:
+                return [{"rows": []}]
+            if "select id from public.flyer_items where status = 'queued'" in sql:
+                return [{"rows": ([{"id": "q1"}] if self.queued else [])}]
+            if "select to_char(created_at at time zone" in sql:
+                ch = "commafinds" if "channel in ('commafinds')" in sql else "comma"
+                return [{"rows": [{"created_kst": t} for t in self.times.get(ch, [])]}]
+            if "select kind from public.sns_logs where status = 'posted'" in sql:
+                return [{"rows": ([{"kind": "ad"}] * self.ad + [{"kind": "daily"}] * (3 - min(self.ad, 3)))[:10]}]
+            if "insert into public.sns_logs" in sql:
+                self.writes += 1
+                return [{"id": "fill-log-%d" % self.writes}]
+            return []
+
+    now_fill = datetime(2026, 12, 30, 15, 0, tzinfo=KST) if False else None
+    from datetime import datetime as _dt
+    from mw_core import KST as _KST
+    now_t = _dt(2026, 12, 30, 15, 0, tzinfo=_KST)
+    db_off = FillDB(switch=None)
+    res = S.run_daily_fill(db_off, now_t)
+    check("v1.1 run_daily_fill — 스위치 없음(OFF) → 생성 0 · skipped switch_off(fail-closed)",
+          res.get("skipped") is True and res.get("reason") == "switch_off" and db_off.writes == 0)
+
+    db_on = FillDB(switch={"v": 1, "on": True}, daily_times={"comma": ["2026-12-30T10:00:00", "2026-12-30T10:00:00"],
+                                                              "commafinds": ["2026-12-30T10:00:00", "2026-12-30T10:00:00"]})
+    orig_gen, orig_log = S.generate_daily_drafts, S.write_log
+    made = []
+    logged = []
+    try:
+        S.generate_daily_drafts = lambda db_, n=1, channel="comma": (made.append(channel) or
+            [{"topic": "테스트 주제", "body": "테스트 본문입니다.", "model": "groq:test"}])
+        S.write_log = lambda db_, **kw: (logged.append(kw) or "fill-log-x")
+        # 15:00 · 마지막 생성 10:00 → 300분 경과(2시간 이상) → 계정 A 1건 생성
+        res = S.run_daily_fill(db_on, now_t)
+        check("v1.1 run_daily_fill — 5건 목표 미달 + 2시간 경과 → 계정 A(comma) 1건 생성 · 계정 B(commafinds) 1건 생성 · evidence created 2",
+              len(res.get("evidence", {}).get("created") or []) == 2 and made == ["comma", "commafinds"]
+              and logged and logged[0]["kind"] == "daily" and logged[0]["slot_key"] == "daily-fill"
+              and logged[0].get("link_url", "") == "" and logged[0]["evidence"]["fill"] == "daily_fill"
+              and logged[0]["evidence"]["account"] == "comma" and logged[0]["status"] == "draft", res.get("note"))
+        # 2시간 간격 — 마지막 생성 13:30 (90분 전) → gap_wait
+        made.clear(); logged.clear()
+        db_gap = FillDB(switch={"v": 1, "on": True}, daily_times={"comma": ["2026-12-30T13:30:00"], "commafinds": ["2026-12-30T13:30:00"]})
+        S.generate_daily_drafts = lambda db_, n=1, channel="comma": (made.append(channel) or
+            [{"topic": "테스트 주제", "body": "테스트 본문입니다.", "model": "groq:test"}])
+        S.write_log = lambda db_, **kw: (logged.append(kw) or "fill-log-x")
+        res = S.run_daily_fill(db_gap, now_t)
+        acts = [a["action"] for a in res["evidence"]["accounts"]]
+        check("v1.1 run_daily_fill — 계정 내 2시간 미경과 → gap_wait · 생성 0",
+              acts == ["gap_wait", "gap_wait"] and not made and not logged, acts)
+        # 목표 달성 (5건) → full
+        made.clear(); logged.clear()
+        db_full = FillDB(switch={"v": 1, "on": True}, daily_times={"comma": ["2026-12-30T0%d:00:00" % i for i in range(5)],
+                                                                   "commafinds": ["2026-12-30T0%d:00:00" % i for i in range(5)]})
+        res = S.run_daily_fill(db_full, now_t)
+        acts = [a["action"] for a in res["evidence"]["accounts"]]
+        check("v1.1 run_daily_fill — 오늘 5건이면 full · 생성 0",
+              acts == ["full", "full"] and not made and not logged, acts)
+        # 막힌 날 → 6건 (최근 10건 광고 3건)
+        made.clear(); logged.clear()
+        db_block = FillDB(switch={"v": 1, "on": True}, ad=3,
+                          daily_times={"comma": ["2026-12-30T0%d:00:00" % i for i in range(5)],
+                                       "commafinds": ["2026-12-30T0%d:00:00" % i for i in range(5)]})
+        res = S.run_daily_fill(db_block, now_t)
+        tg = {a["channel"]: a["target"] for a in res["evidence"]["accounts"]}
+        check("v1.1 run_daily_fill — 막힌 날(최근 10건 광고 3건) 이면 목표 6건 → 5건 상태에서 1건 더 생성",
+              tg == {"comma": 6, "commafinds": 6} and len(made) == 2, (tg, made))
+        # queued 전단지 ≥1 → 6건
+        made.clear(); logged.clear()
+        db_q6 = FillDB(switch={"v": 1, "on": True}, queued=True,
+                       daily_times={"comma": ["2026-12-30T0%d:00:00" % i for i in range(5)],
+                                    "commafinds": ["2026-12-30T0%d:00:00" % i for i in range(5)]})
+        res = S.run_daily_fill(db_q6, now_t)
+        tg = {a["channel"]: a["target"] for a in res["evidence"]["accounts"]}
+        check("v1.1 run_daily_fill — 그 계정 queued 전단지 ≥1 이면 목표 6건", tg == {"comma": 6, "commafinds": 6}, tg)
+    finally:
+        S.generate_daily_drafts, S.write_log = orig_gen, orig_log
+
+    src_fill = inspect.getsource(S.run_daily_fill) + inspect.getsource(S.run_background_promo)
+    check("v1.1 run_daily_fill — tick(run_background_promo 끝)에서 호출 · 새 schedule_plan 슬롯 0(SQL 없음) · 생성 실패는 skip(억지 채우기 0)",
+          "run_daily_fill(db, now)" in inspect.getsource(S.run_background_promo)
+          and "schedule_plan" not in inspect.getsource(S.run_daily_fill).replace("새 schedule_plan 슬롯 0", "")
+          and "generate_failed" in inspect.getsource(S.run_daily_fill))
 
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
