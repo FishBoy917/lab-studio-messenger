@@ -1190,7 +1190,7 @@ def test_p4_producer_prompt_and_gate():
         with patch.object(G, "call_gemini_images", side_effect=fake_cg_img):
             sc, src = P.compose_script(jobc, conf)
         vp = captured.get("vprompt") or ""
-        ok2b = ("첫 장면(첫 2초)은 다음 생활 고충 훅으로 시작하라(가격 금지): 3초 훅!" in vp and "상품 사실: 판매가 19,900원" in vp
+        ok2b = ("첫 장면(첫 3초)은 다음 생활 고충 훅으로 시작하라(가격 금지): 3초 훅!" in vp and "상품 사실: 판매가 19,900원" in vp
                 and "첫 3초 훅(그대로 또는 살려서): 3초 훅!" in vp and str(src).startswith("gemini-vision:")
                 and len(sc["scenes"]) == 4 and "딱 하나" in sc["scenes"][2]["text"]
                 and "구독과 좋아요" in sc["scenes"][3]["tts"])
