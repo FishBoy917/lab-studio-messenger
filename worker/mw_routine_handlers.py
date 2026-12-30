@@ -1947,6 +1947,12 @@ def handle_news(ctx: dict) -> dict:
                     else:
                         used_fallback = "handoff_error"
     _save_news_topics(topic_state)
+    # 2026-12-30 OPT-2: 뉴스 주제 원장을 DB(news_topics)에도 1 SQL 로 upsert — 중복 확인·진단을 SQL 1방으로
+    try:
+        from mw_news_topics_db import sync_topic_state as _sync_news_topics_db
+        _sync_news_topics_db(db, topic_state)
+    except Exception as _tdb_err:  # noqa: BLE001 — DB 기록 실패가 뉴스 수집·인계를 막지 않는다
+        log("WARN", f"news_topics DB 동기화 실패: {str(_tdb_err)[:120]}")
 
     blocked = sum(1 for r in meeting_results if r.get("result") == "blocked")
     try:
