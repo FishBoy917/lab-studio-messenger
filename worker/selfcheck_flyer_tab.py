@@ -197,19 +197,25 @@ check("C4 준비(ready) 건 — 외부 이미지 주소는 썸네일 None · Thr
       ready.get("thumb") is None and ready.get("threads_url") is None and ready.get("hub_url") is None
       and ready.get("status") == "ready", ready)
 draft = next(x for x in recent if x["title"] == "양주눈꽃축제 새 전단지")
-check("C5 확인 대기(draft) 건 — 상태·제휴사 그대로 · 썸네일·링크 없음",
+check("C5 확인 대기(draft) 건 — 상태·제휴사 그대로 · 썸네일·링크 없음 · waiting_since(확인 대기 시작 시각) 있음",
       draft.get("status") == "draft" and draft.get("partner") == "coupang_travel" and draft.get("thumb") is None
-      and draft.get("threads_url") is None and draft.get("hub_url") is None and draft.get("as_of") == "2026-12-29", draft)
+      and draft.get("threads_url") is None and draft.get("hub_url") is None and draft.get("as_of") == "2026-12-29"
+      and draft.get("waiting_since") == "2026-12-29T19:00:00+09:00", draft)
 small = R.recent_flyers(FakeDB([ROWS_RULE]), NOW, repo_root=str(HERE), limit=2)
 check("C6 최대 건수 제한(limit 2 → 2건) · hub 없으면 레거시 0", len(small) == 2 and small[0]["title"] == "양주눈꽃축제 새 전단지")
-ALLOWED = {"kind", "title", "partner", "status", "thumb", "threads_url", "hub_url", "posted_at", "as_of"}
-check("C7 허용 필드만 — 모든 항목의 키가 표시용 9개 안(민감·내부 값 0)",
+ALLOWED = {"kind", "title", "partner", "status", "thumb", "threads_url", "hub_url", "posted_at", "as_of", "waiting_since"}
+check("C7 허용 필드만 — 모든 항목의 키가 표시용 10개 안(민감·내부 값 0)",
       all(set(x.keys()) <= ALLOWED for x in recent), [sorted(x.keys()) for x in recent])
 long_title = "가" * 300
 long_rows = row_ins([dict(FLYER_ROWS[0], title=long_title)])
 rl = R.recent_flyers(FakeDB([("from public.flyer_items order by", long_rows)]), NOW, repo_root=str(HERE))
 check("C8 긴 제목은 160자로 자른다", len(rl[0]["title"]) == 160, len(rl[0]["title"]))
 check("C9 DB 응답 [] 여도 예외 없이 빈 목록", R.recent_flyers(FakeDB([]), NOW, repo_root=str(HERE)) == [])
+check("C10 2026-12-31 CD1 — waiting_since 는 게시 전 건만(확인 대기·준비) · 게시된 건은 None · 게시 완료 posted_at 유지",
+      draft.get("waiting_since") == "2026-12-29T19:00:00+09:00"
+      and ready.get("waiting_since") == "2026-12-29T18:00:00+09:00"
+      and posted.get("waiting_since") is None and posted.get("posted_at") == "2026-12-29T11:00:00+09:00"
+      and exp.get("waiting_since") is None)
 
 # ====================================================================== D. 레거시 게시 수
 lc = R.legacy_counts([
@@ -270,8 +276,8 @@ main_v = re.search(r"\./js/main\.js\?v=(\d+)", IDX).group(1)
 check("F1 index.html — 새 최상위 탭 버튼(🧾 전단지 · data-tab=flyer) · 탭 9개 · tab-flyer 섹션",
       'id="tab-btn-flyer" class="tab" type="button" role="tab" aria-selected="false" data-tab="flyer">🧾 전단지</button>' in IDX
       and IDX.count('class="tab"') == 9 and '<section id="tab-flyer" class="tabpane hidden">' in IDX)
-check("F2 index.html — css/flyer.css?v=2 · main.js v=" + main_v + " · 새 탭은 트래픽 다음",
-      '<link rel="stylesheet" href="css/flyer.css?v=2">' in IDX
+check("F2 index.html — css/flyer.css?v=3 · main.js v=" + main_v + " · 새 탭은 트래픽 다음",
+      '<link rel="stylesheet" href="css/flyer.css?v=3">' in IDX
       and f'./js/main.js?v={main_v}' in IDX and IDX.find("tab-btn-flyer") > IDX.find("tab-btn-traffic")
       and IDX.find("tab-btn-flyer") < IDX.find("tab-btn-week"))
 need_ids = ["flyer-headmeta", "flyer-summary", "flyer-sum-posts", "flyer-sum-posts-sub", "flyer-sum-views", "flyer-sum-hub",
@@ -281,11 +287,11 @@ check("F3 index.html — 요약·제휴사 비교·최근 목록·빈 상태·�
       all(('id="' + i + '"') in IDX for i in need_ids), [i for i in need_ids if ('id="' + i + '"') not in IDX])
 check("F4 index.html — 빈 상태 안내 문구(데이터 0건일 때 깔끔한 안내)",
       "아직 전단지 제휴 결과가 없어요." in IDX and "첫 전단지가 등록·게시되면 여기에 요약과 최근 목록이 보여요." in IDX)
-check("F5 tabs.js — TABS 에 flyer · tab-flyer 토글 · renderFlyerTab 호출 · flyer.js?v=3 import",
+check("F5 tabs.js — TABS 에 flyer · tab-flyer 토글 · renderFlyerTab 호출 · flyer.js?v=4 import",
       '"office", "traffic", "flyer", "week", "mp4"' in TABS
       and '$("tab-flyer")?.classList.toggle("hidden", state.tab !== "flyer");' in TABS
       and 'if (state.tab === "flyer") renderFlyerTab();' in TABS
-      and "import { renderFlyerTab } from './flyer.js?v=3';" in TABS)
+      and "import { renderFlyerTab } from './flyer.js?v=4';" in TABS)
 check("F6 tabs.js importers 5곳 모두 v=23 (새 탭 코드가 바로 적용되게 캐시 버프)",
       sum(1 for p in (ROOT / "js").glob("*.js") for _ in re.finditer(r"tabs\.js\?v=(\d+)", p.read_text(encoding="utf-8")))
       == 5 and all(int(m.group(1)) == 23 for p in (ROOT / "js").glob("*.js")
@@ -295,24 +301,26 @@ check("F7 flyer.js — renderFlyerTab · core.js state 재사용 · flyer.ab_rep
       and 'eq("key", "flyer.ab_report")' in FLYER and "state.trafficList" in FLYER)
 check("F8 flyer.js — 상태 라벨 4종(확인 대기 · 허브 등록 · 게시 완료 · 만료) + 쉬운 라벨",
       all(s in FLYER for s in ['확인 대기', '허브 등록', '게시 완료', '만료']) and '상태 미확인' in FLYER)
-check("F9 flyer.js — 3D 버튼(Threads 보기 · 허브 보기) · 없으면 비활성(disabled)",
-      '"Threads 보기"' in FLYER and '"허브 보기"' in FLYER and "b.disabled = true" in FLYER
+check("F9 flyer.js — 3D 버튼(Threads 보기 · 허브 보기)은 링크 있을 때만 · 누를 수 없는 비활성 버튼 0 (CD1)",
+      '"Threads 보기"' in FLYER and '"허브 보기"' in FLYER and "b.disabled" not in FLYER
+      and "if (!href) return null;" in FLYER and "if (btns.children.length) info.append(btns);" in FLYER
       and "btn small primary flyer-btn" in FLYER and 'it.hub_url === "hub.html"' in FLYER)
-check("F10 flyer.js — 썸네일은 hub-img/ 만 · Threads 링크는 threads.com/threads.net 만 · 깨지면 '미리보기 없음'",
-      'startsWith("hub-img/")' in FLYER and "img.onerror" in FLYER and '"미리보기 없음"' in FLYER
+check("F10 flyer.js — 썸네일은 hub-img/ 만 · Threads 링크는 threads.com/threads.net 만 · 못 읽으면 빈 상자 없이 자리만 뺀다",
+      'startsWith("hub-img/")' in FLYER and 'img.onerror = () => img.remove();' in FLYER and '"미리보기 없음"' not in FLYER
       and "/^https:\\/\\/(www\\.)?threads\\.(com|net)\\//" in FLYER and 's.includes("/post/")' in FLYER)
 check("F11 flyer.js — 모르는 값은 '미확인' · 오늘/누적 · 제휴사 비교(CTR · 수익/1,000조회 · 경향/관찰)",
       '"미확인"' in FLYER and "posted_today" in FLYER and '제휴사 비교' in FLYER
       and "CTR " in FLYER and "수익/1,000조회" in FLYER and "verdict_note" in FLYER)
-check("F12 flyer.js — 빈 상태 문구 · 자동 0건 안내(손으로 올린 전단지만) · 새 탭 1개로 탭 9개 유지",
-      "아직 제휴사별 숫자가 없어요." in FLYER and "손으로 올린 전단지만" in IDX
+check("F12 flyer.js — 빈 상태 문구('제휴사 비교 — 값 쌓는 중') · 자동 0건 안내(손으로 올린 전단지만) · 새 탭 1개로 탭 9개 유지",
+      "제휴사 비교 — 값 쌓는 중" in FLYER and "손으로 올린 전단지만" in IDX
       and 'recent.some((it) => it.kind === "flyer")' in FLYER)
 check("F13 flyer.js — 내부 코드·모델명이 화면 문구에 없다(상수 정의 앞 구간에 영문 키 0)",
       "gpt" not in FLYER.lower() and "openai" not in FLYER.lower()
       and "coupang_travel" not in FLYER.split("const PARTNER_LABEL")[0]
       and "draft" not in FLYER.split("const STATUS_LABEL")[0])
-check("F14 css/flyer.css — 카드 목록·썸네일·배지·버튼(a.btn 3D 보정)·빈 상태·모바일 1열",
-      ".flyer-cards {" in CSS and ".flyer-card {" in CSS and ".flyer-thumb" in CSS and ".flyer-thumb-empty" in CSS
+check("F14 css/flyer.css — 카드 목록·썸네일·배지·버튼(a.btn 3D 보정)·빈 상태·모바일 1열 (빈 미리보기 상자 제거 · 경과시간 추가)",
+      ".flyer-cards {" in CSS and ".flyer-card {" in CSS and ".flyer-thumb" in CSS and ".flyer-elapsed {" in CSS
+      and ".flyer-thumb-empty" not in CSS
       and ".flyer-badge.ok" in CSS and ".flyer-btns" in CSS and "a.flyer-btn, button.flyer-btn" in CSS
       and "text-decoration: none" in CSS and ".flyer-none" in CSS and "@media (max-width: 640px)" in CSS)
 check("F15 2026-12-30 US — 트래픽 탭의 전단지 제휴 1칸은 제거(중복 요약 없음 · 🧾 전단지 탭으로 일원화)",
@@ -337,22 +345,25 @@ check("F19 2026-12-30 LV — 푸시 처리 — 최신 스냅샷 1건만 다시 �
       and "if (!state.session || flyerChannel) return;" in FLYER and "startFlyerLive();" in FLYER
       and "stopFlyerLive();" in FLYER and "if (document.hidden) return;" in FLYER
       and 'document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleFlyerLiveRefresh(); });' in FLYER)
-check("F20 2026-12-30 LV — 캐시 버프 flyer.js?v=3 · 옛 v2 잔존 0 · data.js 무수정(F16 계약 유지)",
-      "import { renderFlyerTab } from './flyer.js?v=3';" in TABS and "flyer.js?v=2" not in TABS
+check("F20 캐시 버프 flyer.js?v=4 · 옛 v3 잔존 0 · data.js 무수정(F16 계약 유지)",
+      "import { renderFlyerTab } from './flyer.js?v=4';" in TABS and "flyer.js?v=3" not in TABS
       and "renderFlyerTab" not in (ROOT / "js" / "data.js").read_text(encoding="utf-8"))
 
 # ====================================================================== G. 2026-12-30 US — 바로가기 · 카운터 표기
-check("G1 index.html 전단지 탭 바로가기 — 제휴사 콘솔 4곳(쿠팡 파트너스 · 애드픽 · 오늘의집 · 텐핑)",
+check("G1 index.html 전단지 탭 바로가기 — 제휴사 콘솔 4칸(쿠팡 · 애드픽 · 오늘의집 · 텐핑 · 원래 이름은 title 툴팁)",
       'id="flyer-links"' in IDX and 'href="https://partners.coupang.com/"' in IDX
       and 'href="https://adpick.co.kr/"' in IDX and 'href="https://ohou.se/curator/activity"' in IDX
       and 'href="https://tenping.kr/"' in IDX
-      and all(s in IDX for s in ('>쿠팡 파트너스</a>', '>애드픽</a>', '>오늘의집</a>', '>텐핑</a>')))
-check("G2 index.html 배포 채널 바로가기 7곳 — 스레드 2 · 허브 2(hub.html·hub-en.html 상대경로) · 네이버 블로그 · 티스토리 · 핀터레스트",
+      and all(s in IDX for s in ('title="쿠팡 파트너스 콘솔 열기">쿠팡</a>', '>애드픽</a>', '>오늘의집</a>', '>텐핑</a>')))
+check("G2 index.html 배포 채널 바로가기 7칸 — 스레드 전단지·스레드 쉼표 · 허브·영문허브 · 네이버·티스토리·핀터(라벨 단축 · title 원래 이름)",
       IDX.count('class="btn small quick-link"') == 11
       and 'href="https://www.threads.com/@alzzajikgu"' in IDX and 'href="https://www.threads.com/@comma.seat"' in IDX
       and 'href="hub.html"' in IDX and 'href="hub-en.html"' in IDX
       and 'href="https://blog.naver.com/kangbh74"' in IDX and 'href="https://commadealnote.tistory.com/"' in IDX
-      and 'href="https://www.pinterest.com/comma_dealnote/"' in IDX)
+      and 'href="https://www.pinterest.com/comma_dealnote/"' in IDX
+      and all(s in IDX for s in ('title="스레드 @alzzajikgu 열기">스레드 전단지</a>', 'title="스레드 @comma.seat 열기">스레드 쉼표</a>',
+                                 'title="영문 허브(hub-en.html) 열기">영문허브</a>', 'title="네이버 블로그 kangbh74 열기">네이버</a>',
+                                 'title="핀터레스트 comma_dealnote 열기">핀터</a>')))
 check("G3 바로가기 링크는 새 창(target=_blank · rel=noopener noreferrer) · 3D 버튼 클래스(btn small quick-link)",
       IDX.count('class="btn small quick-link"') == IDX.count('target="_blank" rel="noopener noreferrer"'))
 check("G4 2026-12-30 YL — 트래픽 탭 6줄 막대(tr-yt-links) 제거 · 유튜브는 채널 카드 제목 옆 작은 3D 버튼(열기 ↗ · channel_id)",
@@ -362,13 +373,15 @@ check("G4 2026-12-30 YL — 트래픽 탭 6줄 막대(tr-yt-links) 제거 · 유
       and 'open.target = "_blank";' in TRAFFIC and 'open.rel = "noopener noreferrer";' in TRAFFIC
       and 'open.textContent = "열기 ↗";' in TRAFFIC
       and 'head.append(open);' in TRAFFIC and 'if (ch.channel_id) {' in TRAFFIC)
-check("G5 css/flyer.css — 바로가기 버튼 스타일(quick-links · a.quick-link text-decoration none · 모바일 100%)",
+check("G5 css/flyer.css — 바로가기 버튼 스타일(quick-links · 균등 그리드 4칸/7칸 · a.quick-link text-decoration none · 좁은 화면 줄바꿈)",
       ".quick-links {" in CSS and ".quick-links-row {" in CSS and ".quick-links-label {" in CSS
-      and "a.quick-link {" in CSS and "text-decoration: none" in CSS)
+      and "a.quick-link {" in CSS and "text-decoration: none" in CSS
+      and "grid-template-columns: 76px repeat(4, minmax(0, 1fr));" in CSS
+      and ".quick-links-row.quick-links-row-7" in CSS)
 check("G6 flyer.js — 조회 모르면 7일 안은 '집계 대기'(D+1 전) · 7일 지나도 없으면 '미확인' · 미확인은 제휴사 클릭·수익에만",
       'function flyerViewsWaiting(recent)' in FLYER and '(waiting ? "집계 대기" : "미확인")' in FLYER
       and '$("flyer-sum-views").textContent = flyerViews(fl.views, viewsWaiting);' in FLYER
-      and '조회 ${flyerViews(bp.views, viewsWaiting)}' in FLYER)
+      and '조회 ${flyerViews(views, viewsWaiting)}' in FLYER)
 check("G7 flyer.js — 손으로 올린 전단지(kind=manual)는 '수동 등록분' 배지 · 보조줄은 범위를 밝힌 '최근 N건 중 수동 등록분 M건'",
       'it.kind === "manual"' in FLYER and 'manual.textContent = "수동 등록분";' in FLYER
       and '최근 ${recent.length}건 중 수동 등록분 ${manualN}건' in FLYER)
@@ -379,29 +392,100 @@ check("G9 flyer.js — '집계 대기' 만료 조건(D+7 이후 null → 미확�
       "VIEW_WAIT_DAYS = 7" in FLYER and "(Date.now() - newest) < VIEW_WAIT_DAYS * 24 * 60 * 60 * 1000" in FLYER
       and "일주일이 지나도 없으면 미확인" in FLYER)
 
-# ====================================================================== H. 2026-12-31 CW — 카운터 이름 옆 기준 시점 배지(● 실시간 / 어제)
+# ====================================================================== H. 2026-12-31 CW/CD1 — 카운터 이름 옆 기준 시점 배지(● 실시간 / 어제) + 1차 정리
 BASE_CSS = (ROOT / "css" / "base.css").read_text(encoding="utf-8")
-check("H1 전단지 카드 5장 배지 — 누적 게시·허브 클릭 = ● 실시간(live) · 조회·제휴사 클릭·수익 = 어제(prev)",
+TUTIL = (ROOT / "js" / "traffic-util.js").read_text(encoding="utf-8")
+TR_GRID = IDX.split('class="stat-grid" role="group" aria-label="오늘 현황"')[1].split("stat-legend")[0]
+FL_GRID = IDX.split('id="flyer-summary"')[1].split("stat-legend")[0]
+check("H1 전단지 카드 4장 배지 — 누적 게시·허브 클릭 = ● 실시간(live) · 조회·제휴사 확인값 = 어제(prev) · 클릭+수익 1장 합침(CD1)",
       '<div class="stat"><span>누적 게시<b class="stat-when live" title="전단지가 게시되면 바로 반영돼요">● 실시간</b></span><strong id="flyer-sum-posts">' in IDX
       and '<div class="stat"><span>조회<b class="stat-when prev" title="스레드 게시물 조회수 — 게시 다음 날(D+1)부터 집계돼요">어제</b></span><strong id="flyer-sum-views">' in IDX
       and '<div class="stat"><span>허브 클릭<b class="stat-when live" title="우리 쪽 허브 클릭 기록 — 누르면 바로 반영돼요(참고치)">● 실시간</b></span><strong id="flyer-sum-hub">' in IDX
-      and '<div class="stat"><span>제휴사 클릭<b class="stat-when prev"' in IDX
-      and '<div class="stat"><span>수익<b class="stat-when prev"' in IDX)
-check("H2 영상(트래픽) 카드 4장 배지 — 채널 조회 합계·SNS 활동 = ● 실시간(live) · 쿠팡 파트너스·알리 제휴 = 어제(prev)",
+      and '<div class="stat"><span>제휴사 확인값<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="flyer-sum-revenue">-</strong><em id="flyer-sum-clicks">-</em></div>' in IDX
+      and FL_GRID.count('class="stat"') == 4)
+check("H2 영상(트래픽) 카드 3장 배지 — 채널 조회 합계·SNS 활동 = ● 실시간(live) · 제휴 수익 = 어제(prev) · 쿠팡+알리 1장 합침(CD1)",
       '<div class="stat"><span>채널 조회 합계<b class="stat-when live" title="유튜브 공개 통계를 10분마다 자동으로 받아요">● 실시간</b></span><strong id="tr-views">' in IDX
       and '<div class="stat"><span>SNS 활동<b class="stat-when live" title="게시 성공 기록과 스레드 라이브 실측 — 바뀌면 바로 반영돼요">● 실시간</b></span><strong id="tr-sns">' in IDX
-      and '<div class="stat"><span>쿠팡 파트너스<b class="stat-when prev"' in IDX
-      and '<div class="stat"><span>알리 제휴<b class="stat-when prev"' in IDX)
-check("H3 배지 수 — ● 실시간 4장(트래픽 2 + 전단지 2) · 어제 5장(트래픽 2 + 전단지 3) · 이름 옆 <b> 만",
-      IDX.count('<b class="stat-when live"') == 4 and IDX.count('<b class="stat-when prev"') == 5
-      and IDX.count('class="stat-when') == 9)
-check("H4 알리 1~2일 지연 안내 — 알리 제휴·제휴사 클릭·수익 title 3곳 + 범례 2줄",
-      IDX.count("알리는 1~2일 늦게 보일 수 있어요") >= 3
+      and '<div class="stat"><span>제휴 수익<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="tr-revenue">' in IDX
+      and 'id="tr-coupang"' not in IDX and 'id="tr-ali"' not in IDX and 'id="tr-ali-count"' not in IDX
+      and 'id="tr-ali-delta"' in IDX and 'id="tr-coupang-count"' in IDX and 'id="tr-ali-sub"' in IDX
+      and TR_GRID.count('class="stat"') == 3)
+check("H3 배지 수 — ● 실시간 4장(트래픽 2 + 전단지 2) · 어제 3장(트래픽 1 + 전단지 2) · 이름 옆 <b> 만 · 합쳐서 7",
+      IDX.count('<b class="stat-when live"') == 4 and IDX.count('<b class="stat-when prev"') == 3
+      and IDX.count('class="stat-when') == 7)
+check("H4 알리 1~2일 지연 안내 — 제휴 수익·제휴사 확인값 title 2곳 + 범례 2줄",
+      IDX.count("알리는 1~2일 늦게 보일 수 있어요") >= 2
       and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in IDX
       and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(스레드 조회는 게시 다음 날부터, 알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in IDX)
-check("H5 css/base.css — .stat .stat-when(초록 점 live · 회색 prev) + .stat-legend · base.css?v=3 캐시 버프(옛 v2 잔존 0)",
+check("H5 css/base.css — .stat .stat-when(초록 점 live · 회색 prev) + .stat-legend · base.css?v=4 캐시 버프(옛 v3 잔존 0)",
       ".stat .stat-when {" in BASE_CSS and ".stat .stat-when.live {" in BASE_CSS and ".stat .stat-when.prev {" in BASE_CSS
-      and ".stat-legend {" in BASE_CSS and 'css/base.css?v=3' in IDX and 'css/base.css?v=2' not in IDX)
+      and ".stat-legend {" in BASE_CSS and 'css/base.css?v=4' in IDX and 'css/base.css?v=3' not in IDX)
+
+# ====================================================================== I. 2026-12-31 CD1 — 1차 정리·디자인 (전단지·트래픽)
+check("I1 트래픽 — 고정 문구('10분마다 자동 갱신') 줄 삭제 → 머리줄로 흡수 · 확정/예상 나눠 표시(예상엔 초록 금지)",
+      '!l.text.includes("자동 갱신")' in TUTIL
+      and '"10분 자동 갱신", auto].filter(Boolean).join(" · ")' in TUTIL
+      and 'main.className = "eval-main";' in TUTIL and 'est.className = "eval-est";' in TUTIL
+      and 'if (m && m[2].includes("예상")) {' in TUTIL)
+check("I2 트래픽 — 제휴 수익 1장: 확정 수익(쿠팡 revenue_krw) 큰 숫자 + 알리 예상 작은 줄 · 쿠팡 수동 확인·등록·마지막 확인 한 줄 유지",
+      'const confirmed = num(cp.revenue_krw);' in TRAFFIC
+      and 'revEl.textContent = `${confirmed.toLocaleString("ko-KR")}원`;' in TRAFFIC
+      and 'revEl.classList.toggle("val-ok", confirmed > 0);' in TRAFFIC
+      and 'revEl.classList.toggle("val-muted", !(confirmed > 0));' in TRAFFIC
+      and '`예상 $${num(al.est_usd).toFixed(2)} · ${num(al.orders)}건 ·' in TRAFFIC
+      and '쿠팡 수동 확인 · 등록 ${n(products.coupang)}개 · 마지막 확인 ${products.updated_at ? kstLabel(products.updated_at) : "기록 없음"}' in TUTIL
+      and '$("tr-sns")?.classList.add("val-brand");' in TUTIL)
+check("I3 트래픽 — 변동 0 칩 숨김 · 롱폼(L) 0 숨김(1편 이상만) · 합계 표기",
+      'if (base && (gained === null || gained !== 0)) {' in TRAFFIC
+      and 'if (longN > 0) parts.push(`롱폼(L) ${longN}`);' in TRAFFIC
+      and 'l.textContent = parts.length ? `${parts.join(" · ")} 합계` : `영상 ${vids.length}편 합계`;' in TRAFFIC
+      and "— 0" not in TRAFFIC)
+check("I4 전단지 — 제휴사 비교는 값 있는 것만(미확인·0건·표본 0건 반복 제거) · 없으면 '제휴사 비교 — 값 쌓는 중'",
+      'function flyerNumOrNull(v)' in FLYER
+      and 'if (posts !== null) nums.push(`게시 ${flyerInt(posts)}건`);' in FLYER
+      and 'if (views !== null) nums.push(`조회 ${flyerViews(views, viewsWaiting)}`);' in FLYER
+      and 'if (clicks !== null) nums.push(`클릭 ${flyerInt(clicks)}`);' in FLYER
+      and 'if (revenue !== null) nums.push(`수익 ${flyerWon(revenue)}`);' in FLYER
+      and 'empty.textContent = "제휴사 비교 — 값 쌓는 중";' in FLYER
+      and '게시 ${flyerInt(bp.posts ?? ap.posts)}건 · 조회 ${flyerViews(bp.views, viewsWaiting)} · 클릭 ${flyerNum(bp.clicks)} · 수익 ${flyerWon(bp.revenue_krw)}' not in FLYER
+      and "아직 제휴사별 숫자가 없어요." not in FLYER)
+check("I5 전단지 — 확인 대기 카드는 제목·배지·날짜·경과시간만 · 누를 수 없는 버튼·빈 미리보기 제거 · 게시 완료 시각 유지",
+      'function flyerElapsed(iso)' in FLYER and 'span.textContent = elapsed;' in FLYER
+      and 'const elapsed = flyerElapsed(it.waiting_since);' in FLYER
+      and 'if (mins < 60) return `${mins}분째`;' in FLYER and 'return `${hours}시간째`;' in FLYER
+      and 'when.textContent = shortWhen(it.posted_at);' in FLYER
+      and 'if (!href) return null;' in FLYER and 'b.disabled' not in FLYER
+      and 'flyer-thumb-empty' not in FLYER and 'flyerThumbFallback' not in FLYER
+      and 'img.onerror = () => img.remove();' in FLYER
+      and 'if (btns.children.length) info.append(btns);' in FLYER)
+check("I6 전단지 — 제휴사 확인값 1장: 수익 큰 숫자(값 있을 때만 초록 · 없으면 회색 미확인) · 클릭 작은 줄",
+      'const rev = flyerNumOrNull(fl.est_revenue_krw);' in FLYER
+      and 'revEl.classList.toggle("val-ok", rev !== null && rev > 0);' in FLYER
+      and 'revEl.classList.toggle("val-muted", rev === null || !(rev > 0));' in FLYER
+      and 'if (clickEl) clickEl.textContent = `클릭 ${flyerNum(fl.partner_clicks)}`;' in FLYER)
+check("I7 css/base.css — 핵심 숫자 19→27px · 4색 뜻 고정(초록 확정 / 회색 없음 / 파랑 진행) · 최소 12px · 예상 수익 초록 금지",
+      ".stat strong { font-size: 27px;" in BASE_CSS and ".stat span { display: block; font-size: 12.5px;" in BASE_CSS
+      and ".stat strong.val-ok { color: var(--ok); }" in BASE_CSS and ".stat strong.val-muted { color: var(--muted); }" in BASE_CSS
+      and ".stat strong.val-brand { color: var(--brand); }" in BASE_CSS
+      and "#tr-ali-sub { color: var(--info); font-weight: 600; }" in BASE_CSS
+      and ".eval-est { margin-left: 6px; font-size: 12px; font-weight: 700; color: var(--info);" in BASE_CSS
+      and ".stat-legend { margin: -4px 2px 0; font-size: 12px;" in BASE_CSS
+      and ".stat em { font-style: normal; font-size: 12px;" in BASE_CSS
+      and ".stat em.stat-count { font-size: 12px;" in BASE_CSS
+      and ".eval-k { font-size: 12px;" in BASE_CSS)
+check("I8 버튼 균일 — 전단지 바로가기 4칸/7칸 균등 그리드 · 라벨 단축(원래 이름 title) · 높이 32px · 12.5px · 좁은 화면 줄바꿈",
+      ".quick-links-row { display: grid; grid-template-columns: 76px repeat(4, minmax(0, 1fr));" in CSS
+      and ".quick-links-row.quick-links-row-7 { grid-template-columns: 76px repeat(7, minmax(0, 1fr)); }" in CSS
+      and "min-height: 32px; padding: 4px 8px; font-size: 12.5px;" in CSS
+      and "@media (max-width: 900px)" in CSS and ".quick-links-label { grid-column: 1 / -1; }" in CSS
+      and 'class="quick-links-row quick-links-row-7"' in IDX)
+check("I9 css/flyer.css — 최소 12px · 경과시간 .flyer-elapsed(노랑 = 확인 대기) · 빈 미리보기 상자 제거 · flyer.css?v=3",
+      ".flyer-elapsed { font-size: 12px; font-weight: 700; color: var(--warn);" in CSS
+      and ".flyer-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 12px;" in CSS
+      and ".flyer-when { font-size: 12px;" in CSS
+      and ".flyer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px;" in CSS
+      and ".flyer-thumb-empty" not in CSS
+      and '<link rel="stylesheet" href="css/flyer.css?v=3">' in IDX and 'css/flyer.css?v=2' not in IDX)
 
 # ====================================================================== 결과
 if fails:
