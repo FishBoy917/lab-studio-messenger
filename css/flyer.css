@@ -2,8 +2,16 @@
    flyer.css — 관제실 「🧾 전단지」 탭 전용 스타일 (2026-12-30 FL)
    - 새 최상위 탭: 요약(stat-grid 재사용) · 제휴사 비교 · 최근 전단지 목록(썸네일·제목·제휴사·상태·3D 버튼)
    - 색은 기존 토큰만 사용(라이트/다크 자동) · 버튼은 기존 .btn 3D 스타일 재사용(a.btn 보정만 추가)
+   - 2026-12-30 US — 바로가기 3D 링크 버튼(.quick-links: 전단지 탭 제휴사 콘솔·배포 채널 / 트래픽 탭 유튜브 6채널)
    ===================================================================== */
 .page-flyer { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------- 2026-12-30 US — 바로가기 3D 링크 버튼 (전단지 탭 · 채널 트래픽 탭 공통) ---------- */
+.quick-links { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--sh-1); }
+.quick-links-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.quick-links-label { flex: 0 0 auto; min-width: 62px; margin-right: 2px; font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: -.01em; }
+/* a.btn · button.btn — 기존 .btn 3D 스타일(양각·누름·비활성 평면 회색)을 그대로 입힌다 */
+a.quick-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; min-height: 28px; padding: 4px 10px; font-size: 11.5px; line-height: 1.1; border-radius: 9px; }
 
 /* ---------- ② 제휴사 비교 ---------- */
 .flyer-ab { display: flex; flex-direction: column; gap: 8px; }
@@ -48,4 +56,6 @@ a.flyer-btn, button.flyer-btn { display: inline-flex; align-items: center; justi
   .flyer-cards { grid-template-columns: 1fr; gap: 8px; }
   .flyer-recent { padding: 10px 11px; }
   .flyer-thumb, .flyer-thumb-empty { width: 68px; flex-basis: 68px; }
+  .quick-links { padding: 8px 9px; }
+  .quick-links-label { flex-basis: 100%; min-width: 0; }
 }
