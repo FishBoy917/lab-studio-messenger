@@ -47,7 +47,7 @@ check("A1 프롬프트 출력 JSON 예시에 season_fit 키 + 4키 필수 문구
       '"season_fit":{{"pass":true,"reason":".."}}' in _smp and "checks 4키 모두 필수" in _smp
       and "checks.season_fit.pass=false" in _smp)
 try:
-    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h",
+    _fmt = _smp.format(channel_name="쉼표의자리", target="t", topic="무선 청소기", hook="h", demand="겨울 현관 미끄럼",
                        photo_desc="1번 …", script="s", now_text="2026-12-29 14:00")
     _okfmt = '"season_fit"' in _fmt and "2026-12-29 14:00" in _fmt
 except Exception:  # noqa: BLE001
