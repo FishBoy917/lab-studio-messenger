@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_flyer_tistory.py — 전단지 캐비넷 v1.1 2차 티스토리 자동 발행(mw_flyer_tistory) · SQL-2 · PI-1 자체 점검 (2026-12-30 SC-1).
+"""selfcheck_flyer_tistory.py — 전단지 캐비넷 v1.1 2차 티스토리 자동 발행(mw_flyer_tistory) · SQL-2 · PI-1 자체 점검 (2026-12-30 SC-1 · TS-2 갱신).
 
 DB·네트워크·Playwright 없음(무거운 의존은 주입 함수로 대체) · 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 점검:
   A compose_tistory — 제목 ≤100 · 첫 줄 대가성 고지 정본 A · ✔ body_facts · 카드 PNG URL · 기준일 · 제휴 링크 1개 · #ad · escape · 태그
-  B run_tistory — 배정 0건 skipped · 스위치 OFF skipped(기본) · 세션 없음 skipped(게시 0) · 게이트 차단 skipped
-                  · 자산 실패 partial · 게시 실패 partial · 중복/저널 skipped · 성공 = 비공개 저장(pending·visibility=private · posted 아님)
-                  · sns_logs 실패 partial
+  B run_tistory — 배정 0건 skipped · 스위치 OFF skipped(기본) · switch mode(없음→public 기본 · private 존중) · 세션 없음 skipped(게시 0)
+                  · 게이트 차단 skipped · 자산 실패 partial · 공개 발행 실패 partial · 공개 미확인(public=False) partial(posted 금지)
+                  · 중복/저널 skipped · 공개 성공 = sns_logs posted(visibility public) → ready→posting→partial → 허브 카드 커밋 → posted · raw.tistory
+                  · sns_logs 실패 partial · 허브 카드 커밋 실패 partial(posted 아님) · 비공개(mode='private') = pending·ready 유지·posted 아님
+                  · mode 오타 → skipped · HTTP 실패 시 캡처 URL 보존 · 발행 URL 호스트·글 경로 검증
   C 정적 — SQL-2 3슬롯 멱등(handler 3값 · 시각 · feed 08:15 > plan 유예 08:10) · HANDLERS 등록 · hub-partners.js ?p 착지
-           · hub.html v=3 · 비공식 API 0 · 프로필 경로 · 스위치 상수
-  D check_session — playwright 없음/실패에도 예외 없이 ok False 사유 반환
+           · hub.html v=3 · 비공식 API 0 · 프로필 경로 · 스위치 상수 · TS-2(CDP 9228 우선 연결 · 실물 셀렉터 open20/open0 · TinyMCE setContent · HTTP 200 확인)
+  D check_session·HTTP 확인 — playwright 없음/실패에도 예외 없이 ok False 사유 반환 · _verify_http/_http_status
   E PI-1 동작 테스트(node) — 진행 중 / 종료 / 파라미터 없음 3케이스 (?p 판정은 hub-partners.json 로드 뒤 · 안내 HTML 은 정적)
 """
 import json
@@ -86,7 +88,7 @@ class FakeDB:
     def __init__(self, rows=None, sns_id="11111111-1111-1111-1111-111111111111", armed_value=None, saved=None):
         self.rows = rows or []
         self.sns_id = sns_id
-        self.armed_value = armed_value if armed_value is not None else {"v": 1, "on": True}
+        self.armed_value = armed_value if armed_value is not None else {"v": 1, "on": True, "mode": "public"}
         self.saved = saved or []
         self.sqls = []
 
@@ -94,7 +96,7 @@ class FakeDB:
         self.sqls.append(sql)
         low = sql.lower()
         if "from public.lab_settings" in low:
-            return [{"rows": [{"value": self.armed_value}]}]
+            return [{"rows": [{"value": self.armed_value}] if self.armed_value is not None else []}]
         if "from public.sns_logs where platform = 'tistory'" in low:
             return [{"rows": self.saved}]
         if "deliver_channel = 'tistory'" in low:
@@ -117,20 +119,21 @@ def fake_check_factory(ok):
         CALLS.append(("check_session",))
         return {"ok": ok, "url": ("https://commadealnote.tistory.com/manage/newpost/?type=post" if ok
                                    else "https://www.tistory.com/auth/login?redirectUrl=xxx"),
-                "reason": "" if ok else "login_required"}
+                "reason": "" if ok else "login_required", "via": "cdp"}
     return _f
 
 
-def fake_publish(draft_, item_):
-    CALLS.append(("publish", draft_.get("title")))
-    return dict(STATE.get("publish_result") or {"ok": True, "url": "https://commadealnote.tistory.com/123", "reason": ""})
+def fake_publish(draft_, item_, mode="public"):
+    CALLS.append(("publish", draft_.get("title"), mode))
+    default = {"ok": True, "url": "https://commadealnote.tistory.com/123", "public": True, "http_status": 200, "reason": ""}
+    return dict(STATE.get("publish_result") or default)
 
 
 orig = {
     "today_items": T.today_items, "run_gate": G.run_gate, "save_gate": STORE.save_gate,
     "set_fields": STORE.set_fields, "get": STORE.get, "dup_facts": PUB._dup_facts,
     "ensure_assets": PUB.ensure_assets, "insert_sns": T._insert_sns_log,
-    "armed": T.armed, "already_saved": T.already_saved, "journal_path": T._journal_path,
+    "journal_path": T._journal_path, "transition": STORE.transition, "commit_card": HUB.commit_card,
 }
 JTMP = tempfile.mkdtemp(prefix="cab2_journal_")
 try:
@@ -142,8 +145,19 @@ try:
         CALLS.append(("set_fields", dict(fields)))
         return True
 
+    def _transition(db, fid, to_status, **kw):
+        CALLS.append(("transition", to_status, dict(kw.get("fields") or {})))
+        STATE["item_status"] = to_status
+        return True
+
     def _get(db, fid):
-        return dict(ITEM)
+        d = dict(ITEM)
+        d["status"] = STATE.get("item_status", "draft")
+        return d
+
+    def _commit_card(db, repo_root, item, **kw):
+        CALLS.append(("commit_card", str((item or {}).get("status") or "")))
+        return dict(STATE.get("card_result") or {"ok": True, "posted": True, "commit": "abc1234", "reason": ""})
 
     def _ensure_assets(db, item, repo_root, **kw):
         CALLS.append(("ensure_assets",))
@@ -152,20 +166,22 @@ try:
     def _dup_facts(db, item, repo_root):
         return {"dedupe_30d": 0, "tracking_30d": 0, "hub_slug_exists": False, "title_overlap": False, "link_overlap": False}
 
-    def _insert_sns(db, item, draft_, url):
-        CALLS.append(("insert_sns_log", url))
+    def _insert_sns(db, item, draft_, url, **kw):
+        CALLS.append(("insert_sns_log", url, kw.get("visibility", "private")))
         if STATE.get("sns_id_override", "default") != "default":
             return STATE.get("sns_id_override")
-        return orig["insert_sns"](db, item, draft_, url)
+        return orig["insert_sns"](db, item, draft_, url, **kw)
 
     def _journal_path(fid):
         return Path(JTMP) / ("tistory-" + str(fid) + ".json")
 
     STORE.save_gate = _save_gate
     STORE.set_fields = _set_fields
+    STORE.transition = _transition
     STORE.get = _get
     PUB._dup_facts = _dup_facts
     PUB.ensure_assets = _ensure_assets
+    HUB.commit_card = _commit_card
     T._insert_sns_log = _insert_sns
     T._journal_path = _journal_path
 
@@ -175,7 +191,7 @@ try:
     res = T.run_tistory(FakeDB([]), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
     check("B1 배정 0건 → skipped · 세션 확인/게시 0회", res["status"] == "skipped" and "0건" in res["note"] and CALLS == [])
 
-    # B2 — 스위치 없음(기본 OFF) → skipped · 세션/게시 0회 (미검증 셀렉터 자동 무장 방지)
+    # B2 — 스위치 없음(기본 OFF) → skipped · 세션/게시 0회 (fail-closed)
     CALLS.clear(); STATE.clear()
     T.today_items = lambda db, today: [dict(ITEM)]
     res = T.run_tistory(FakeDB([], armed_value={}), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
@@ -183,6 +199,22 @@ try:
           res["status"] == "skipped" and "flyer.tistory_auto" in res["note"] and CALLS == [] and res["evidence"]["armed"] is False)
     res2 = T.run_tistory(FakeDB([], armed_value={"v": 1, "on": False}), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
     check("B2b 스위치 on=false → skipped", res2["status"] == "skipped" and CALLS == [])
+
+    # B2c — switch(): mode 없음 → 기본 public · mode private 존중 · on=false → armed False · 오타/예상 밖 값 → "" (공개로 가지 않음)
+    sw_def = T.switch(FakeDB(armed_value={"v": 1, "on": True}))
+    sw_priv = T.switch(FakeDB(armed_value={"v": 1, "on": True, "mode": "private"}))
+    sw_off = T.switch(FakeDB(armed_value={"v": 1, "on": False, "mode": "public"}))
+    sw_bad = T.switch(FakeDB(armed_value={"v": 1, "on": True, "mode": "privte"}))
+    check("B2c switch() — mode 없음 → 기본 public · mode 'private' 존중 · on=false → armed False · 오타('privte') → mode '' (fail-closed)",
+          sw_def == {"armed": True, "mode": "public"} and sw_priv == {"armed": True, "mode": "private"}
+          and sw_off == {"armed": False, "mode": ""} and sw_bad == {"armed": True, "mode": ""}, (sw_def, sw_priv, sw_off, sw_bad))
+
+    # B2d — 스위치 mode 오타 → skipped · 세션·게이트·발행 0 (공개로도 비공개로도 저장 안 함)
+    CALLS.clear(); STATE.clear()
+    res_bad = T.run_tistory(FakeDB([], armed_value={"v": 1, "on": True, "mode": "privte"}), now=NOW, repo_root=HERE,
+                            check_func=fake_check_factory(True), publish_func=fake_publish)
+    check("B2d 스위치 mode 오타 → skipped · 세션·게이트·발행 0 (posted 금지 · fail-closed)",
+          res_bad["status"] == "skipped" and "mode" in res_bad["note"] and CALLS == [], res_bad.get("note"))
 
     # B3 — 세션 없음 → skipped · 게이트/게시/기록 0회 (fail-closed)
     CALLS.clear(); STATE.clear()
@@ -207,15 +239,25 @@ try:
     check("B5 자산 실패 → partial · 게시 0회", res["status"] == "partial" and "자산" in res["note"]
           and not any(c[0] == "publish" for c in CALLS))
 
-    # B6 — 게시 실패 → partial · last_error 기록 · sns_logs 0 · 저널은 publish_failed 로 남음(성공 확정 전 삭제 안 함)
+    # B6 — 공개 발행 실패 → partial · last_error 기록 · sns_logs 0 · 저널은 publish_failed 로 남음(성공 확정 전 삭제 안 함)
     CALLS.clear(); STATE.clear()
     STATE["publish_result"] = {"ok": False, "reason": "selector:title", "url": ""}
     res = T.run_tistory(FakeDB([]), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
     j_fail = json.loads(_journal_path("f1").read_text(encoding="utf-8")) if _journal_path("f1").exists() else {}
-    check("B6 게시 실패 → partial · last_error 'tistory:selector:title' · sns_logs 0 · 저널 publish_failed 유지(삭제 안 함)",
+    check("B6 공개 발행 실패 → partial · last_error 'tistory:selector:title' · sns_logs·commit_card 0 · 저널 publish_failed(public) 유지",
           res["status"] == "partial"
           and any(c[0] == "set_fields" and str(c[1].get("last_error", "")).startswith("tistory:selector:title") for c in CALLS)
-          and not any(c[0] == "insert_sns_log" for c in CALLS) and j_fail.get("stage") == "publish_failed")
+          and not any(c[0] == "insert_sns_log" for c in CALLS) and not any(c[0] == "commit_card" for c in CALLS)
+          and j_fail.get("stage") == "publish_failed" and j_fail.get("mode") == "public")
+    _journal_path("f1").unlink(missing_ok=True)
+
+    # B6b — 공개 모드인데 public=False(비공개로 오인) → partial · posted 기록 금지 (fail-closed)
+    CALLS.clear(); STATE.clear()
+    STATE["publish_result"] = {"ok": True, "url": "https://commadealnote.tistory.com/123", "public": False, "reason": ""}
+    res = T.run_tistory(FakeDB([]), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
+    check("B6b 공개 모드인데 public=False → partial · sns_logs·commit_card 0 (posted 금지 · fail-closed)",
+          res["status"] == "partial" and not any(c[0] == "insert_sns_log" for c in CALLS)
+          and not any(c[0] == "commit_card" for c in CALLS) and res["evidence"]["stage"] == "publish")
     _journal_path("f1").unlink(missing_ok=True)
 
     # B7 — 이미 sns_logs 기록 있음 → skipped (재게시 방지)
@@ -233,47 +275,93 @@ try:
     check("B8 저널 존재 → skipped · 게시 0회",
           res["status"] == "skipped" and "저널" in res["note"] and not any(c[0] == "publish" for c in CALLS))
 
-    # B9 — 성공: 비공개 저장 → sns_logs(pending·visibility=private) → flyer_items raw.tistory (posted 아님)
+    # B9 — 공개 성공: 공개 발행 → sns_logs(posted·public) → ready→posting→partial → 허브 카드 커밋 → posted · raw.tistory
     CALLS.clear(); STATE.clear()
-    STATE["publish_result"] = {"ok": True, "url": "https://commadealnote.tistory.com/123", "reason": ""}
+    STATE["publish_result"] = {"ok": True, "url": "https://commadealnote.tistory.com/123", "public": True, "http_status": 200, "reason": ""}
     fdb = FakeDB([])
     res = T.run_tistory(fdb, now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
-    order = [c[0] for c in CALLS]
-    ins_sql = [s for s in fdb.sqls if "insert into public.sns_logs" in s.lower()]
+    order = [c[0] if c[0] != "transition" else ("transition:" + c[1]) for c in CALLS]
+    ins_sql = [s_ for s_ in fdb.sqls if "insert into public.sns_logs" in s_.lower()]
     final_set = [c[1] for c in CALLS if c[0] == "set_fields"]
-    check("B9 성공 — 순서 check→save_gate→assets→publish→insert_sns→set_fields(raw) · status done · link=URL",
+    tr = {c[1]: c[2] for c in CALLS if c[0] == "transition"}
+    check("B9 공개 성공 — 순서 check→save_gate→assets→publish → insert_sns → posting→partial → commit_card → set_fields(raw) · status done · link=URL",
           res["status"] == "done" and res["link"] == "https://commadealnote.tistory.com/123"
-          and order == ["check_session", "save_gate", "ensure_assets", "publish", "insert_sns_log", "set_fields"],
+          and order == ["check_session", "save_gate", "ensure_assets", "publish", "insert_sns_log", "transition:posting",
+                        "transition:partial", "commit_card", "set_fields"],
           order)
-    check("B10 sns_logs INSERT — source 'flyer' · slot_key 'tistory-1300' · channel 'commadealnote' · platform 'tistory' · kind 'ad' · status 'pending'(posted 아님) · visibility private",
+    check("B10 sns_logs INSERT — source 'flyer' · slot_key 'tistory-1300' · channel 'commadealnote' · platform 'tistory' · kind 'ad' · status 'posted' · visibility public · card_url · gate_version FG-2 · post_public true",
           len(ins_sql) == 1 and "'flyer'" in ins_sql[0] and "'tistory-1300'" in ins_sql[0] and "'commadealnote'" in ins_sql[0]
-          and "'tistory'" in ins_sql[0] and "'ad'" in ins_sql[0] and ", 'pending', " in ins_sql[0]
-          and ", 'posted', " not in ins_sql[0]
-          and '"visibility": "private"' in ins_sql[0] and "https://commadealnote.tistory.com/123" in ins_sql[0])
-    check("B11 flyer_items — status 'posted' 로 바꾸지 않음(ready 유지) · raw.tistory 에 visibility private·url·sns_log_id 기록 · posted_url 기록 0",
-          len(final_set) == 1 and "status" not in final_set[0] and "posted_url" not in final_set[0]
-          and final_set[0].get("raw", {}).get("tistory", {}).get("visibility") == "private"
-          and final_set[0].get("raw", {}).get("tistory", {}).get("url") == "https://commadealnote.tistory.com/123"
-          and final_set[0].get("raw", {}).get("tistory", {}).get("sns_log_id") == "11111111-1111-1111-1111-111111111111")
-    check("B12 저널 파일 = saved · url 기록", _journal_path("f1").exists()
-          and json.loads(_journal_path("f1").read_text(encoding="utf-8")).get("url") == "https://commadealnote.tistory.com/123")
+          and "'tistory'" in ins_sql[0] and "'ad'" in ins_sql[0] and ", 'posted', " in ins_sql[0]
+          and ", 'pending', " not in ins_sql[0] and '"visibility": "public"' in ins_sql[0] and '"post_public": true' in ins_sql[0]
+          and '"gate_version": "FG-2"' in ins_sql[0] and '"link_placement": "body"' in ins_sql[0]
+          and "info-card.png" in ins_sql[0] and "https://commadealnote.tistory.com/123" in ins_sql[0], ins_sql[:1])
+    raw_ts = ((final_set[0].get("raw") or {}).get("tistory") or {}) if final_set else {}
+    check("B11 flyer_items — posting→partial 에 sns_log_id·posted_url·first_comment_ok·posted_media_id '' · raw.tistory(public·url·sns_log_id·card_url) · set_fields 에 status 없음(posted 는 commit_card mark_posted)",
+          all(k in tr.get("partial", {}) for k in ("sns_log_id", "posted_url", "posted_at"))
+          and tr.get("partial", {}).get("first_comment_ok") is True and tr.get("partial", {}).get("posted_media_id") == ""
+          and tr.get("partial", {}).get("sns_log_id") == "11111111-1111-1111-1111-111111111111"
+          and len(final_set) == 1 and "status" not in final_set[0] and "posted_url" not in final_set[0]
+          and raw_ts.get("visibility") == "public" and raw_ts.get("url") == "https://commadealnote.tistory.com/123"
+          and raw_ts.get("sns_log_id") == "11111111-1111-1111-1111-111111111111" and "info-card.png" in str(raw_ts.get("card_url")), (tr, raw_ts))
+    j_saved = json.loads(_journal_path("f1").read_text(encoding="utf-8")) if _journal_path("f1").exists() else {}
+    check("B12 저널 파일 = saved · mode public · url 기록", j_saved.get("stage") == "saved" and j_saved.get("mode") == "public"
+          and j_saved.get("url") == "https://commadealnote.tistory.com/123")
     _journal_path("f1").unlink(missing_ok=True)
 
-    # B13 — sns_logs id 없음 → partial
+    # B13 — sns_logs id 없음 → partial (commit_card·raw 0)
     CALLS.clear(); STATE.clear()
     STATE["sns_id_override"] = ""
     res = T.run_tistory(FakeDB([]), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
-    check("B13 sns_logs 기록 실패 → partial · raw 기록 0",
-          res["status"] == "partial" and not any(c[0] == "set_fields" and "raw" in c[1] for c in CALLS))
+    check("B13 sns_logs 기록 실패 → partial · commit_card 0 · raw 기록 0 (posted 금지)",
+          res["status"] == "partial" and not any(c[0] == "commit_card" for c in CALLS)
+          and not any(c[0] == "set_fields" and "raw" in c[1] for c in CALLS))
+    _journal_path("f1").unlink(missing_ok=True)
+
+    # B14 — 허브 카드 커밋 실패 → partial (posted 아님 · 재게시 금지)
+    CALLS.clear(); STATE.clear()
+    STATE["card_result"] = {"ok": False, "posted": False, "reason": "lock_busy"}
+    res = T.run_tistory(FakeDB([]), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
+    check("B14 허브 카드 커밋 실패 → partial(posted 아님) · link=URL · note '허브 카드'",
+          res["status"] == "partial" and "허브 카드" in res["note"] and res["link"] == "https://commadealnote.tistory.com/123"
+          and res["evidence"]["card"].get("card_ok") is False and STATE.get("item_status") != "posted")
+    _journal_path("f1").unlink(missing_ok=True)
+
+    # B16 — HTTP 200 확인 실패(글이 올라갔을 수 있음) → partial · 캡처 URL·사유를 저널·last_error 에 보존(수동 대조) · posted 0
+    CALLS.clear(); STATE.clear()
+    STATE["publish_result"] = {"ok": False, "url": "https://commadealnote.tistory.com/999", "public": True,
+                               "http_status": 404, "reason": "http:404"}
+    res = T.run_tistory(FakeDB([]), now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
+    j_url = json.loads(_journal_path("f1").read_text(encoding="utf-8")) if _journal_path("f1").exists() else {}
+    check("B16 HTTP 실패 → partial · 저널 publish_failed 에 캡처 URL·사유 보존 · last_error 에 url= · sns_logs·commit_card 0",
+          res["status"] == "partial" and j_url.get("stage") == "publish_failed"
+          and j_url.get("url") == "https://commadealnote.tistory.com/999" and j_url.get("reason") == "http:404"
+          and any(c[0] == "set_fields" and "url=https://commadealnote.tistory.com/999" in str(c[1].get("last_error", "")) for c in CALLS)
+          and not any(c[0] in ("insert_sns_log", "commit_card") for c in CALLS), (j_url, CALLS))
+    _journal_path("f1").unlink(missing_ok=True)
+
+    # B15 — 비공개(mode='private') 성공 → 비공개 저장 · sns_logs pending · ready 유지 · posted 아님
+    CALLS.clear(); STATE.clear()
+    fdb = FakeDB([], armed_value={"v": 1, "on": True, "mode": "private"})
+    STATE["publish_result"] = {"ok": True, "url": "https://commadealnote.tistory.com/manage/newpost#", "public": False, "reason": ""}
+    res = T.run_tistory(fdb, now=NOW, repo_root=HERE, check_func=fake_check_factory(True), publish_func=fake_publish)
+    ins_priv = [s_ for s_ in fdb.sqls if "insert into public.sns_logs" in s_.lower()]
+    fin_priv = [c[1] for c in CALLS if c[0] == "set_fields"]
+    check("B15 비공개(mode='private') 성공 → done · sns_logs pending·visibility private · commit_card 0 · status posted 아님(ready 유지)·raw private",
+          res["status"] == "done" and any(c[0] == "publish" and c[2] == "private" for c in CALLS)
+          and len(ins_priv) == 1 and ", 'pending', " in ins_priv[0] and '"visibility": "private"' in ins_priv[0]
+          and not any(c[0] == "commit_card" for c in CALLS) and len(fin_priv) == 1 and "status" not in fin_priv[0]
+          and ((fin_priv[0].get("raw") or {}).get("tistory") or {}).get("visibility") == "private", (ins_priv[:1], fin_priv))
     _journal_path("f1").unlink(missing_ok=True)
 finally:
     T.today_items = orig["today_items"]
     G.run_gate = orig["run_gate"]
     STORE.save_gate = orig["save_gate"]
     STORE.set_fields = orig["set_fields"]
+    STORE.transition = orig["transition"]
     STORE.get = orig["get"]
     PUB._dup_facts = orig["dup_facts"]
     PUB.ensure_assets = orig["ensure_assets"]
+    HUB.commit_card = orig["commit_card"]
     T._insert_sns_log = orig["insert_sns"]
     T._journal_path = orig["journal_path"]
     shutil.rmtree(JTMP, ignore_errors=True)
@@ -322,28 +410,85 @@ check("C10 PI-2 hub.html — hub-partners.js?v=3 (캐시 무효)", 'js/hub-partn
 src = (HERE / "mw_flyer_tistory.py").read_text(encoding="utf-8")
 check("C11 TS-1 정적 — 비공식 API 0(/manage/post.json 없음) · 클라우드 브라우저 0 · 프록시 0",
       "post.json" not in src and "proxy" not in src.lower() and "lab_cloud" not in src.lower())
-check("C12 TS-1 정적 — 프로필 기본 D:\\LabStudio\\chrome-tistory-profile · MANAGE_URL · LOGIN_MARK · 스위치 상수 flyer.tistory_auto",
+check("C12 TS-2 정적 — 프로필 기본 D:\\LabStudio\\chrome-tistory-profile · MANAGE_URL · LOGIN_MARK · 스위치 상수 flyer.tistory_auto · CDP_URL 9228 · 기본 모드 public",
       T.PROFILE_DIR == r"D:\LabStudio\chrome-tistory-profile" and T.MANAGE_URL.startswith("https://commadealnote.tistory.com/manage/")
-      and T.LOGIN_MARK == "tistory.com/auth/login" and T.ARM_KEY == "flyer.tistory_auto" and '"on": true' in src.replace("on\":true", "on\": true").replace('"on":true', '"on": true'))
-check("C13 TS-1 정적 — 셀렉터 6종 · 비공개(private)만(공개 발행 없음) · 예외 삼킴(raise 없음) · 컨텍스트 finally close",
-      all(k in T.SELECTORS for k in ("title", "editor", "tag", "publish_layer", "visibility_private", "publish_submit"))
-      and "value='private'" in T.SELECTORS["visibility_private"] and "value='public'" not in src
-      and "raise " not in src and src.count("ctx.close()") >= 2)
-check("C14 TS-1 정적 — 하루 1건(limit 1) · assigned_on=오늘 · deliver_channel='tistory' · status='draft' · Playwright 는 함수 안 지연 import",
+      and T.LOGIN_MARK == "tistory.com/auth/login" and T.ARM_KEY == "flyer.tistory_auto"
+      and T.CDP_URL == "http://127.0.0.1:9228" and T.MODE_DEFAULT == "public")
+check("C13 TS-2 정적 — CDP 우선(connect_over_cdp → 새 탭 new_page → page.close · ctx.close fallback) · 실물 셀렉터 7종(open20/open0 · basicSet) · TinyMCE setContent · 예외 삼킴(raise 없음)",
+      "connect_over_cdp" in src and "CDP_URL" in src and "page.close()" in src and "ctx.close()" in src
+      and all(k in T.SELECTORS for k in ("title", "editor", "tag", "publish_layer", "visibility_public", "visibility_private", "publish_submit"))
+      and T.SELECTORS["visibility_public"] == "#open20" and T.SELECTORS["visibility_private"] == "#open0"
+      and "basicSet" in src and "activeEditor" in src and "setContent" in src
+      and "value='private'" not in src and "value='public'" not in src and "raise " not in src)
+check("C14 TS-2 정적 — 하루 1건(limit 1) · assigned_on=오늘 · deliver_channel='tistory' · status='draft' · Playwright 는 함수 안 지연 import",
       "limit 1" in src and "deliver_channel = 'tistory'" in src and "assigned_on = " in src and "status = 'draft'" in src
       and "from playwright.sync_api import sync_playwright" in src and src.find("from playwright") > src.find("def check_session"))
-check("C15 TS-1 정적 — 비공개 저장은 posted 아님(sns_logs status 'pending' · hub commit_card 호출 없음) · 저널 실패 시에도 삭제(unlink) 없음",
-      ", 'pending', " in src and ", 'posted', " not in src and "commit_card" not in src and "status = 'posted'" not in src and "status='posted'" not in src
-      and ".unlink(" not in src and "publish_failed" in src)
+check("C15 TS-2 정적 — 공개 ok 는 HTTP 200 확인 뒤에만(_verify_http) · 공개는 posted·비공개는 pending(status = \"posted\" if public else \"pending\") · hub commit_card · 저널 실패에도 삭제(unlink) 없음",
+      "_verify_http" in src and "http_status" in src and 'status = "posted" if public else "pending"' in src
+      and "lit(status)" in src and "commit_card" in src and ".unlink(" not in src and "publish_failed" in src)
+check("C16 TS-2 정적 — 공개 확인(ok + public is True + URL) 아니면 posted 금지 · 비공개 mode 는 pending/ready 유지 · HTTP_ATTEMPTS=3 · 공개 버튼 '공개 발행' 확인",
+      'res.get("public") is True' in src and "VIS_PRIVATE if str(mode" in src and "HTTP_ATTEMPTS = 3" in src
+      and "공개 발행" in src and "visibility:private" in src and '"open0"' in src)
+check("C17 TS-2 v1.1 정적 — 발행 URL 호스트·글 경로 검증(HOST commadealnote.tistory.com · _valid_post_url · publish:url_invalid) · HTTP 실패 시 캡처 URL 보존(seen_url → 저널 url·last_error) · mode 오타는 skipped",
+      'HOST = "commadealnote.tistory.com"' in src and "_valid_post_url" in src and "publish:url_invalid" in src
+      and 'path.isdigit()' in src and 'path.startswith("entry/")' in src
+      and "seen_url" in src and '"url": seen_url' in src
+      and 'mode not in (VIS_PUBLIC, VIS_PRIVATE)' in src)
 
 
-# ====================================================================== D. check_session
+# ====================================================================== D. check_session · HTTP 확인
 try:
-    sres = T.check_session("/nonexistent-tistory-profile-dir-selftest")
-    check("D1 check_session — 예외 없이 dict · ok False · reason 있음",
+    sres = T.check_session("/nonexistent-tistory-profile-dir-selftest", cdp_url="http://127.0.0.1:1", timeout_ms=1500)
+    check("D1 check_session — CDP 없음·launch 실패에도 예외 없이 dict · ok False · reason 있음",
           isinstance(sres, dict) and sres.get("ok") is False and bool(sres.get("reason")))
 except Exception as e:  # noqa: BLE001
-    check("D1 check_session — 예외 없이 dict · ok False · reason 있음", False, repr(e))
+    check("D1 check_session — CDP 없음·launch 실패에도 예외 없이 dict · ok False · reason 있음", False, repr(e))
+_seq = {"n": 0}
+
+
+def _fake_http(url, code):
+    def _f(u):
+        _seq["n"] += 1
+        return code if isinstance(code, int) else code(_seq["n"], u)
+    return _f
+
+
+try:
+    hv_ok = T._verify_http("https://commadealnote.tistory.com/9", http_get=_fake_http("", lambda n, u: 500 if n == 1 else 200),
+                           attempts=2, delay_s=0)
+    hv_bad = T._verify_http("https://commadealnote.tistory.com/9", http_get=_fake_http("", 404), attempts=2, delay_s=0)
+    st0 = T._http_status("https://x", http_get=lambda u: (_ for _ in ()).throw(RuntimeError("boom")))
+    check("D2 _verify_http — 첫 500 뒤 200 → ok True · 계속 404 → ok False status 404 · http_get 예외 → _http_status 0",
+          hv_ok.get("ok") is True and hv_ok.get("status") == 200
+          and hv_bad.get("ok") is False and hv_bad.get("status") == 404 and st0 == 0, (hv_ok, hv_bad, st0))
+except Exception as e:  # noqa: BLE001
+    check("D2 _verify_http — 첫 500 뒤 200 → ok True · 계속 404 → ok False status 404 · http_get 예외 → _http_status 0", False, repr(e))
+try:
+    _m = T.publish_tistory({"title": "t", "body_html": "<p>#ad</p>", "tags": []}, {"tracking_url": ""},
+                           profile_dir="/nonexistent-tistory-profile-dir-selftest", cdp_url="http://127.0.0.1:1",
+                           timeout_ms=1500, mode="public")
+    check("D3 publish_tistory — playwright/실패에도 예외 없이 dict · ok False · reason (posted 기록으로 이어지지 않음)",
+          isinstance(_m, dict) and _m.get("ok") is False and bool(_m.get("reason")) and not _m.get("url"))
+except Exception as e:  # noqa: BLE001
+    check("D3 publish_tistory — playwright/실패에도 예외 없이 dict · ok False · reason (posted 기록으로 이어지지 않음)", False, repr(e))
+
+
+try:
+    _vp = {
+        "num": T._valid_post_url("https://commadealnote.tistory.com/1"),
+        "entry": T._valid_post_url("https://commadealnote.tistory.com/entry/ski-deal"),
+        "home": T._valid_post_url("https://commadealnote.tistory.com/"),
+        "home2": T._valid_post_url("https://commadealnote.tistory.com"),
+        "manage": T._valid_post_url("https://commadealnote.tistory.com/manage/posts/"),
+        "otherhost": T._valid_post_url("https://otherblog.tistory.com/1"),
+        "evil": T._valid_post_url("https://commadealnote.tistory.com.evil.com/1"),
+        "empty": T._valid_post_url(""),
+    }
+    check("D4 _valid_post_url — 글 URL(/1 · /entry/…)만 True · 홈·관리·타 호스트·유사 도메인·빈 값 False",
+          _vp["num"] is True and _vp["entry"] is True and _vp["home"] is False and _vp["home2"] is False
+          and _vp["manage"] is False and _vp["otherhost"] is False and _vp["evil"] is False and _vp["empty"] is False, _vp)
+except Exception as e:  # noqa: BLE001
+    check("D4 _valid_post_url — 글 URL(/1 · /entry/…)만 True · 홈·관리·타 호스트·유사 도메인·빈 값 False", False, repr(e))
 
 
 # ====================================================================== E. PI-1 동작 테스트 (node · 진행 중 / 종료 / 파라미터 없음)
