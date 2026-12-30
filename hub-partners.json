@@ -337,6 +337,26 @@
       "as_of": "2026-12-30",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-03-31"
+    },
+    {
+      "slug": "partner-coupang-travel-vivaldi-park",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "비발디파크 스노위랜드·오션월드 패밀리 3인권 (~2027.03.01)",
+      "summary": [
+        "스노위랜드·오션월드 택1 패밀리 3인권 95,000원 (정가 170,000원 · 44% 할인)",
+        "강원 홍천 · 유효기간 2026.12.25~2027.03.01 · 대인 2 + 소인 1"
+      ],
+      "price_text": "95,000원",
+      "orig_text": "170,000원",
+      "off_text": "44%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jTE1okNY28",
+      "image": "hub-img/affiliate/partner-coupang-travel-vivaldi-park-info-card.png",
+      "image_alt": "비발디파크 스노위랜드·오션월드 패밀리 3인권 (~2027.03.01) 95,000원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-03-01"
     }
   ],
   "group_order": [
