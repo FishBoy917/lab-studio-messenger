@@ -14,6 +14,10 @@
     저장 row_hash 가 비어 있으면 fail-closed(row_hash_missing · draft 로 돌려 재게이트).
   · 게시 성공 → 저널 파일 → flyer_ad_record RPC(partial · pending_card · sns_logs) → 허브 카드 커밋 → posted.
   · 본문만 성공하고 첫 댓글·기록·카드가 남으면 partial — "게시 완료"로 부르지 않는다. 본문 재게시 절대 금지.
+  · 2026-12-30 FL — 대표님 결정(11:46 KST) 전단지 Threads 본문 규칙 전환: 첫 댓글 링크 분리 → **첫 줄 대가성 고지 유지 +
+    본문 맨 끝 줄 제휴 링크 1개 직접 표시**(글당 링크 최대 1개 · 같은 링크 도포 0 · 첫 댓글 없음).
+    compose_post() 의 first_comment 는 빈 값이고, 게시 시 mw_meta_api.publish_threads_image/video 에 allow_body_link=True 를 넘긴다.
+    기존 방식으로 이미 게시된 글(first_comment_ok=false 부분 실패 행)의 복구 경로(_retry_first_comments)만 그대로 남는다.
   · 전단지·제휴는 Threads @alzzajikgu(commafinds) 하나뿐 + hub — 다른 플랫폼 게시 호출 0(이 파일에 그 문자열 없음).
   · manual_confirm 스위치(lab_settings 'flyer.publish_auto' {"v":1,"auto":true}) — 기본 ON(확인 필요).
     사람이 눈으로 확인한 뒤 스위치를 켜기 전에는 게시하지 않는다(준비까지만: 게이트·카드·자산 커밋 · ready 유지).
@@ -171,8 +175,9 @@ def _hashtags(item: dict, today=None) -> str:
 
 
 def compose_body(item: dict, today=None) -> str:
-    """본문 템플릿(설계서 §5-3) — 첫 줄 정본 A · 한 줄 소개 · ✔ body_facts · 기준일 · #광고 해시태그.
-    외부 링크 0 · 500자 이내(초과하면 뒤 사실부터 뺀다 · 1줄도 넘으면 그대로 돌려 G-12 가 막는다)."""
+    """본문 템플릿(설계서 §5-3 · 2026-12-30 FL) — 첫 줄 정본 A · 한 줄 소개 · ✔ body_facts · 기준일 · #광고 해시태그 ·
+    맨 끝 줄 제휴 링크 1개(tracking_url) 직접 표시.
+    500자 이내(초과하면 뒤 사실부터 뺀다 · 1줄도 넘으면 그대로 돌려 G-12 가 막는다). 본문 링크는 이 한 개뿐이다."""
     item = item if isinstance(item, dict) else {}
     canon_a = G.disclosure_a(item.get("partner"))
     facts = [str(x).strip() for x in (item.get("body_facts") or []) if str(x).strip()]
@@ -181,6 +186,7 @@ def compose_body(item: dict, today=None) -> str:
     intro = (title + (" — " + reason if reason else "")) if title else reason
     tail = f"가격·재고는 {_dot_date(item.get('as_of'))} 기준이니 결제 전에 확인하세요."
     tags = _hashtags(item, today)
+    link = str(item.get("tracking_url") or "").strip()
 
     def build(fl):
         lines = [canon_a, "", intro]
@@ -188,6 +194,8 @@ def compose_body(item: dict, today=None) -> str:
             lines.append("")
             lines.extend(["✔ " + x for x in fl])
         lines.extend(["", tail, "", tags])
+        if link:
+            lines.extend(["", link])          # 2026-12-30 FL — 본문 맨 끝 줄 제휴 링크 1개 직접 표시
         return "\n".join(lines).strip()
 
     used = []
@@ -202,10 +210,11 @@ def compose_body(item: dict, today=None) -> str:
 
 
 def compose_post(item: dict, today=None) -> dict:
-    """{"body": 본문(링크 0), "first_comment": 첫 댓글(👉 추적 링크 + 정본 B + #광고)}."""
+    """{"body": 본문(첫 줄 대가성 고지 + 맨 끝 제휴 링크 1개), "first_comment": ""} — 2026-12-30 FL.
+    본문 링크 1개 직접 표시 전환으로 첫 댓글 링크 분리 폐지(첫 댓글 없음 · 같은 링크 도배 0).
+    first_comment 키는 빈 값으로 남겨 기존 호출·기록 경로 모양을 그대로 유지한다."""
     item = item if isinstance(item, dict) else {}
-    return {"body": compose_body(item, today=today),
-            "first_comment": G.first_comment_text(item.get("tracking_url"), item.get("partner"))}
+    return {"body": compose_body(item, today=today), "first_comment": ""}
 
 
 # ---------------------------------------------------------------- 공식 원본 다운로드 → 카드·자산 커밋
@@ -419,23 +428,28 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
         slug = str(item.get("hub_slug") or "")
         if str(item.get("official_media_type") or "") == "video":
             url = _pages_url(str(item.get("media_path") or CARD.official_rel(slug, item)))
-            res = MA.publish_threads_video(ACCOUNT, post["body"], url, post["first_comment"])
+            res = MA.publish_threads_video(ACCOUNT, post["body"], url, post["first_comment"], allow_body_link=True)
         else:
             url = _pages_url(str(item.get("card_path") or CARD.card_rel(slug)))
-            res = MA.publish_threads_image(ACCOUNT, post["body"], url, post["first_comment"])
+            res = MA.publish_threads_image(ACCOUNT, post["body"], url, post["first_comment"], allow_body_link=True)
         if not isinstance(res, dict):
             res = {"ok": False, "error": "invalid_publish_result"}
         media_id = str(res.get("media_id") or "")
         posted_url = str(res.get("url") or "")
         if res.get("ok") and media_id and posted_url:
             fc = res.get("first_comment") if isinstance(res.get("first_comment"), dict) else {}
-            fc_ok = bool(fc.get("ok"))
+            # 2026-12-30 FL — 본문 맨 끝 링크 1개 직접 표시(first_comment 없음)면 링크 계산은 본문에서 끝났다 → fc_ok=True.
+            #   예전 방식(first_comment 있음) 복구 경로는 첫 댓글 결과를 그대로 본다.
+            body_link_rule = not str(post.get("first_comment") or "").strip()
+            fc_ok = True if body_link_rule else bool(fc.get("ok"))
             fc_mid = str(fc.get("media_id") or "")
             fc_err = str(fc.get("error") or "")[:200]
             err_note = "" if fc_ok else ("first_comment_failed:" + fc_err)
             evidence = {"flyer_id": fid, "hub_slug": slug, "card_url": url, "media_id": media_id,
                         "first_comment_media_id": fc_mid, "gate_version": G.GATE_VERSION,
-                        "policy_version": str(item.get("policy_version") or ""), "content_type": "flyer"}
+                        "policy_version": str(item.get("policy_version") or ""), "content_type": "flyer",
+                        "link_placement": "body" if body_link_rule else "first_comment",
+                        "body_link": str(item.get("tracking_url") or "") if body_link_rule else ""}
             journal = {"flyer_id": fid, "claim_token": token, "hub_slug": slug, "posted_url": posted_url,
                        "posted_media_id": media_id, "body": post["body"], "first_comment": post["first_comment"],
                        "first_comment_ok": fc_ok, "first_comment_media_id": fc_mid,
@@ -470,7 +484,8 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
             return out
         # ── 본문 게시 실패 ────────────────────────────────────────────────
         blk = str(res.get("blocked") or "")
-        if blk in ("body_has_link", "text_too_long"):
+        if blk in ("body_has_link", "text_too_long", "too_many_links", "body_link_not_last",
+                   "body_link_missing", "body_link_mismatch"):
             STORE.mark_blocked(db, fid, blk)
             return {"ok": False, "stage": "blocked", "reason": blk, "flyer_id": fid}
         err = str(res.get("error") or blk or "publish_failed")[:300]
@@ -786,14 +801,19 @@ def _fill_after_duplicate_recovery(db, now, repo_root, today, fid, ev) -> None:
             ev.setdefault("record", []).append({"flyer_id": fid, "sns_log_id": log_id, "ok": True,
                                                 "recovered": "stale_dup"})
     mid = str(row.get("posted_media_id") or "")
-    fc_text = G.first_comment_text(row.get("tracking_url"), row.get("partner"))
-    found = MA.threads_find_own_reply(ACCOUNT, mid, fc_text) if mid else {"ok": False, "found": False}
+    # 2026-12-30 FL — 본문 맨 끝 링크 1개 직접 표시(첫 댓글 없음)면 /replies 로 찾을 댓글이 없다 → first_comment_ok=True.
+    #   예전 방식(first_comment 있음)으로 올라간 글만 종전대로 /replies 로 내 첫 댓글을 찾는다.
+    fc_text = str(post.get("first_comment") or "")
     fields = {}
-    if found.get("found"):
-        fields.update({"first_comment_ok": True, "first_comment_media_id": str(found.get("media_id") or ""),
-                       "first_comment_next_retry_at": None})
+    if fc_text:
+        found = MA.threads_find_own_reply(ACCOUNT, mid, fc_text) if mid else {"ok": False, "found": False}
+        if found.get("found"):
+            fields.update({"first_comment_ok": True, "first_comment_media_id": str(found.get("media_id") or ""),
+                           "first_comment_next_retry_at": None})
+        else:
+            fields.update({"first_comment_next_retry_at": (now + timedelta(minutes=5)).isoformat()})
     else:
-        fields.update({"first_comment_next_retry_at": (now + timedelta(minutes=5)).isoformat()})
+        fields.update({"first_comment_ok": True, "first_comment_next_retry_at": None})
     fresh = STORE.get(db, fid) or row
     if fields.get("first_comment_ok") and str(fresh.get("hub_state") or "") in ("none", "assets_committed"):
         fields["hub_state"] = "pending_card"
@@ -856,8 +876,10 @@ def _recover_journals(db, now, repo_root, today, ev) -> None:
 
 # ---------------------------------------------------------------- R-3 assets_committed + ready 잔류
 def _retry_ready_assets(db, now, repo_root, today, ev) -> None:
+    # 2026-12-30 FL 버그② — 자산 검증 실패로 ready + hub_state='none' 에 남은 건도 tick 이 집는다
+    #   (종전에는 assets_committed 만 봐서 다음 날 10:30 daily 전까지 아무 tick 도 집지 않았다).
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
-                     "select * from public.flyer_items where status = 'ready' and hub_state = 'assets_committed' "
+                     "select * from public.flyer_items where status = 'ready' and hub_state in ('assets_committed', 'none') "
                      "order by valid_until nulls last, queue_entered_at nulls last, created_at limit 5) t")
     for row in rows:
         if not _eligible_now(row, now):
