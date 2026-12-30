@@ -56,9 +56,9 @@ class FakeDB:
 
 
 # ====================================================================== A. 상태 전이표
-check("A1 draft → ready·blocked (refresh 재게이트용 draft→draft 만) · posting 불가",
+check("A1 draft → ready·blocked·expired (refresh 재게이트용 draft→draft · 2026-12-30 v1.1 재고 too_soon 폐기 draft→expired) · posting 불가",
       S.can_transition("draft", "ready") and S.can_transition("draft", "blocked") and S.can_transition("draft", "draft")
-      and not S.can_transition("draft", "posting"))
+      and S.can_transition("draft", "expired") and not S.can_transition("draft", "posting"))
 check("A2 ready → queued·posting·blocked·expired·draft · posted 불가",
       all(S.can_transition("ready", t) for t in ("queued", "posting", "blocked", "expired", "draft"))
       and not S.can_transition("ready", "posted"))
@@ -211,9 +211,9 @@ db = FakeDB([{"rows": [{"token_ok": True, "posted_url": "https://www.threads.com
 check("F7 pre_post_check — 이미 posted_url 있음 → ok False (중복 게시 0)", S.pre_post_check(db, "f1", "t-1")["ok"] is False)
 db = FakeDB([{"rows": [{"kind": "ad"}, {"kind": "daily"}, {"kind": "ad"}, {"kind": "daily"}]}])
 c = S.recent_counts(db)
-check("F8 recent_counts — 최근 10건(draft·posted · daily·ad · commafinds) → ad 2 · daily 2",
-      c == {"daily": 2, "ad": 2, "total": 4} and "limit 10" in db.last and "status in ('draft','posted')" in db.last
-      and "kind in ('daily','ad')" in db.last)
+check("F8 recent_counts — 최근 10건(posted 만 · 2026-12-30 v1.1 순서 역전 방지 · daily·ad · commafinds) → ad 2 · daily 2",
+      c == {"daily": 2, "ad": 2, "total": 4} and "limit 10" in db.last and "status = 'posted'" in db.last
+      and "status in ('draft','posted')" not in db.last and "kind in ('daily','ad')" in db.last)
 db = FakeDB([{"rows": [{"n": 1}]}])
 n = S.today_ad_count(db, "2026-12-29")
 check("F9 today_ad_count — sns_logs 전체 source · KST 오늘 · posted · ad",
@@ -268,8 +268,11 @@ check("I1 expire_action — valid_until < 오늘이면 expire · 경계(=오늘)
       S.expire_action({"status": "ready", "valid_until": "2026-12-28"}, "2026-12-29") == "expire"
       and S.expire_action({"status": "posted", "valid_until": "2026-12-28"}, "2026-12-29") == "expire"
       and S.expire_action({"status": "ready", "valid_until": "2026-12-29"}, "2026-12-29") == "")
-check("I2 expire_action — draft·expired·blocked 는 만료 스캔 대상 아님(확정 행은 신중히)",
-      S.expire_action({"status": "draft", "valid_until": "2026-12-01"}, "2026-12-29") == ""
+check("I2 expire_action — draft(재고)는 마감선 D-2 안(valid_until < 오늘+2) → expire · 경계(=오늘+2) 아님 · ongoing·expired·blocked 는 대상 아님 (2026-12-30 v1.1)",
+      S.expire_action({"status": "draft", "valid_until": "2026-12-30"}, "2026-12-29") == "expire"
+      and S.expire_action({"status": "draft", "valid_until": "2026-12-31"}, "2026-12-29") == ""
+      and S.expire_action({"status": "draft", "valid_until": "2027-01-05"}, "2026-12-29") == ""
+      and S.expire_action({"status": "draft", "valid_until": None, "ongoing": True}, "2026-12-29") == ""
       and S.expire_action({"status": "expired", "valid_until": "2026-12-01"}, "2026-12-29") == ""
       and S.expire_action({"status": "blocked", "valid_until": "2026-12-01"}, "2026-12-29") == "")
 check("I3 expire_action — 상시 상품 revalidate_at 경과 → revalidate_due (valid_until null)",
@@ -277,9 +280,9 @@ check("I3 expire_action — 상시 상품 revalidate_at 경과 → revalidate_du
       and S.expire_action({"status": "posted", "valid_until": None, "ongoing": True, "revalidate_at": "2027-01-12"}, "2026-12-29") == "")
 db = FakeDB([{"id": "f1"}])
 ok = S.mark_expired(db, "f1")
-check("I4 mark_expired — status='expired' · hub_active 면 hub_state pending_remove (실제 노출과 어긋나지 않게)",
+check("I4 mark_expired — status='expired' · draft 포함(v1.1 재고 폐기) · hub_active 면 hub_state pending_remove (실제 노출과 어긋나지 않게)",
       ok and "status = 'expired'" in db.last and "case when hub_active and hub_state not in ('pending_remove','removed')" in db.last
-      and "then 'pending_remove'" in db.last)
+      and "then 'pending_remove'" in db.last and "status in ('draft','ready','queued','posted','partial')" in db.last)
 db = FakeDB([{"id": "f1"}])
 ok = S.mark_revalidate_due(db, "f1", "2026-12-29")
 check("I5 mark_revalidate_due — blocked · blocked_reason='revalidate_due' · ongoing · revalidate_at < 오늘 조건 · hub_state 변경 없음",
@@ -293,9 +296,10 @@ db = FakeDB(
 out = S.expire_due(db, "2026-12-29")
 check("I6 expire_due — expired 1건(hub_remove s1) + revalidate_due 1건(s2)",
       out["expired"] == ["s1"] and out["hub_remove"] == ["s1"] and out["revalidate_due"] == ["s2"], out)
-check("I7 expire_candidates — status in (ready·queued·posted·partial) · valid_until < · revalidate_at <",
+check("I7 expire_candidates — status in (ready·queued·posted·partial) · valid_until < · revalidate_at <  + draft(v1.1) valid_until < 오늘+2('2026-12-31')",
       "status in ('ready','queued','posted','partial')" in db.sqls[0] and "valid_until < '2026-12-29'::date" in db.sqls[0]
-      and "revalidate_at < '2026-12-29'::date" in db.sqls[0])
+      and "revalidate_at < '2026-12-29'::date" in db.sqls[0]
+      and "status = 'draft' and valid_until is not null and valid_until < '2026-12-31'::date" in db.sqls[0])
 
 # ====================================================================== J. refresh / refresh_posted
 db = FakeDB([{"id": "f1"}])
@@ -341,6 +345,76 @@ db = FakeDB([{"id": "f1"}])
 ok = S.release_queue(db, "f1")
 check("K4 release_queue — queued → ready · queue_reason='' · queue_entered_at=null",
       ok and "status = 'ready'" in db.last and "queue_reason = ''" in db.last and "queue_entered_at = null" in db.last)
+
+# ====================================================================== L. 2026-12-30 v1.1 — 배정 큐 · 재고 · SQL-1 정적
+check("L1 상수 — ACCOUNTS(commafinds·comma) · DELIVER_CHANNELS 5값 · DELIVER_THREADS 2값 · CHANNEL_ACCOUNT · 재고 목표 10~15 · 보충 6~8",
+      S.ACCOUNTS == ("commafinds", "comma")
+      and S.DELIVER_CHANNELS == ("threads_a", "threads_b", "pinterest", "tistory", "naver")
+      and S.DELIVER_THREADS == ("threads_a", "threads_b")
+      and S.CHANNEL_ACCOUNT == {"threads_a": "commafinds", "threads_b": "comma"}
+      and S.STOCK_TARGET_MIN == 10 and S.STOCK_TARGET_MAX == 15 and S.REFILL_PER_DAY_START == (6, 8)
+      and S.DRAFT_LEAD_DAYS == 2)
+db = FakeDB([{"id": "f1"}])
+ok = S.assign(db, "f1", "threads_a", "2026-12-30", account="commafinds")
+check("L2 assign — deliver_channel·assigned_on·account · status in ('draft', 'blocked') 조건",
+      ok and "deliver_channel = 'threads_a'" in db.last and "assigned_on = '2026-12-30'" in db.last
+      and "account = 'commafinds'" in db.last and "status in ('draft', 'blocked')" in db.last)
+db = FakeDB([{"id": "f1"}])
+ok = S.assign(db, "f1", "threads_b", "2026-12-30", account="comma")
+check("L3 assign threads_b — account comma", ok and "account = 'comma'" in db.last and "deliver_channel = 'threads_b'" in db.last)
+for bad in ("threads_c", "instagram", "commafinds"):
+    try:
+        S.assign(FakeDB(), "f1", bad, "2026-12-30")
+        bad_ok = False
+    except ValueError:
+        bad_ok = True
+    check("L4 assign 모르는 채널(%s) → ValueError" % bad, bad_ok)
+try:
+    S.assign(FakeDB(), "f1", "threads_a", "2026-12-30", account="other")
+    acc_ok = False
+except ValueError:
+    acc_ok = True
+check("L5 assign 모르는 account → ValueError", acc_ok)
+db = FakeDB([{"id": "f1"}])
+ok = S.unassign(db, "f1")
+check("L6 unassign — deliver_channel='' · assigned_on=null · ready/queued/blocked/draft",
+      ok and "deliver_channel = ''" in db.last and "assigned_on = null" in db.last
+      and "status in ('draft', 'ready', 'queued', 'blocked')" in db.last)
+db = FakeDB([{"rows": [{"partner": "coupang_travel", "n": 4}, {"partner": "adpick", "n": 3}, {"partner": "ohou", "n": 2}, {"partner": "tenping", "n": 1}]}])
+st = S.stock_summary(db)
+check("L7 stock_summary — 재고(draft) total 10 · 축별 · 목표 10~15 상수",
+      st["total"] == 10 and st["by_partner"] == {"coupang_travel": 4, "adpick": 3, "ohou": 2, "tenping": 1}
+      and st["target_min"] == 10 and st["target_max"] == 15 and "where status = 'draft'" in db.last)
+
+SQL11 = REPO_ROOT / "sql" / "2026-12-30_1700_flyer_cabinet_v11.sql"
+check("L8 sql/2026-12-30_1700_flyer_cabinet_v11.sql 존재 (신규 · 멱등)", SQL11.exists(), str(SQL11))
+sql11 = SQL11.read_text(encoding="utf-8") if SQL11.exists() else ""
+sq11 = sql11.lower()
+check("L9 SQL-1 — deliver_channel·assigned_on 컬럼 2 + CHECK 6값 + 인덱스",
+      "add column if not exists deliver_channel text not null default ''" in sq11
+      and "add column if not exists assigned_on date" in sq11
+      and "check (deliver_channel in ('', 'threads_a', 'threads_b', 'pinterest', 'tistory', 'naver'))" in sq11
+      and "create index if not exists flyer_items_deliver_idx" in sq11)
+check("L10 SQL-1 — account CHECK in ('commafinds', 'comma') · sns_logs.platform + tistory/pinterest/naver",
+      "check (account in ('commafinds', 'comma'))" in sq11
+      and "check (platform in ('threads', 'instagram', 'youtube', 'tistory', 'pinterest', 'naver'))" in sq11)
+check("L11 SQL-1 — flyer_ad_claim v1.1 계정별 lock('sns_ad_slot:' || v_row.account) · status='posted' 만 · channel = any(v_channels) · 계정당 2건(>= 2) · 응답 account",
+      "hashtext('sns_ad_slot:' || v_row.account)" in sql11
+      and "where status = 'posted' and kind in ('daily','ad')" in sql11
+      and "and channel = any(v_channels)" in sql11
+      and "elsif v_today_ad >= 2 then" in sql11
+      and "v_channels := case when v_row.account = 'comma' then array['comma','gakkeum'] else array[v_row.account] end;" in sql11
+      and "'account', v_row.account" in sql11)
+check("L12 SQL-1 — flyer_ad_record v1.1 channel = v_row.account · 계정별 lock · lease 삭제 key = v_row.account",
+      "values ('flyer', '', v_row.account, 'threads', 'ad'," in sql11
+      and "perform pg_advisory_xact_lock(hashtext('sns_ad_slot:' || v_row.account));" in sql11
+      and "delete from public.flyer_ad_slot where key = v_row.account and holder_token = p_claim_token;" in sql11)
+check("L13 SQL-1 — flyer-cleanup-0420 슬롯 행 (04:20 · handler flyer_cleanup · category 제휴 · 멱등 where not exists)",
+      "'flyer-cleanup-0420'" in sql11 and '"handler":"flyer_cleanup"' in sql11
+      and "where not exists (select 1 from public.schedule_plan where slot_key = 'flyer-cleanup-0420')" in sq11
+      and "'제휴'" in sql11)
+check("L14 SQL-1 — 세션 잠금 없음(xact 잠금만) · 새 표 0(create table 없음)",
+      "create table" not in sq11 and "pg_advisory_lock(" not in sq11.replace("pg_advisory_xact_lock(", ""))
 
 if fails:
     print("FAIL · %d / %d" % (len(fails), len(CHECKED)))
