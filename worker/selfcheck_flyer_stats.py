@@ -544,8 +544,8 @@ check("J9 hub-partners.js — hub_view 탭당 1회(sessionStorage) · hub_click 
 check("J10 hub-partners.js — 비콘 호출은 한 곳(FLYER_BEACON_URL fetch 1곳) · 실패해도 화면·이동 유지(.catch)",
       HUBJS.count("fetch(FLYER_BEACON_URL,") == 1 and ".catch(() => {})" in HUBJS
       and HUBJS.count("flyerBeacon(") == 3)
-check("J11 hub.html — hub-partners.js?v=2 · 라이브 카드(hub-partners.json)는 그대로",
-      "js/hub-partners.js?v=2" in HUBHTML)
+check("J11 hub.html — hub-partners.js?v=3(2차 PI-2 캐시 무효) · 라이브 카드(hub-partners.json)는 그대로",
+      "js/hub-partners.js?v=3" in HUBHTML)
 
 # ====================================================================== K. 2026-12-30 LV — 자기정비 10분 tick (tick_flyer_live)
 FRESH_ROW = [{"updated_at": "2026-12-29T19:58:00+09:00"}]   # NOW(20:00)에서 2분 전 — 간격(5분) 안
