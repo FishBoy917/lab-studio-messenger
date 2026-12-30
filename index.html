@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#0c1424">
   <meta name="p:domain_verify" content="fc32d55ae53bf116a59dcf2720aab7b9"/>
   <title>Lab Studio · 통합 관제실</title>
-  <link rel="stylesheet" href="css/base.css?v=3">
+  <link rel="stylesheet" href="css/base.css?v=4">
   <link rel="stylesheet" href="css/styles.css?v=20">
-  <link rel="stylesheet" href="css/flyer.css?v=2">
+  <link rel="stylesheet" href="css/flyer.css?v=3">
 </head>
 <body>
   <div id="login" class="login-wrap">
@@ -138,11 +138,11 @@
           <div class="eval-head"><b>📊 채널 운영 평가</b><span id="tr-eval-when">-</span><button type="button" id="tr-refresh" title="지금 유튜브에서 6채널 최신 수치를 다시 받아옵니다">🔄 새로고침</button></div>
           <div class="eval-list" id="tr-eval-list"></div>
         </div>
-        <!-- 2026-12-31 CW — 카드 이름 옆 기준 시점 배지: ● 실시간(유튜브 조회·SNS 활동) · 어제(제휴사 수익·주문) -->
+        <!-- 2026-12-31 CW — 카드 이름 옆 기준 시점 배지: ● 실시간(유튜브 조회·SNS 활동) · 어제(제휴 수익) -->
+        <!-- 2026-12-31 CD1 — 쿠팡 파트너스 + 알리 제휴 두 장을 '제휴 수익' 1장으로 합침(요약 4→3장) · 쿠팡 수동 확인 한 줄 유지 -->
         <div class="stat-grid" role="group" aria-label="오늘 현황">
           <div class="stat"><span>채널 조회 합계<b class="stat-when live" title="유튜브 공개 통계를 10분마다 자동으로 받아요">● 실시간</b></span><strong id="tr-views">-</strong><em id="tr-views-sub">-</em><div id="tr-views-delta" class="delta-line"></div></div>
-          <div class="stat"><span>쿠팡 파트너스<b class="stat-when prev" title="제휴사 화면에서 확인하는 값 — 어제까지 반영돼요(아직 자동 집계 전)">어제</b></span><strong id="tr-coupang">-</strong><em id="tr-coupang-sub">-</em><div id="tr-coupang-delta" class="delta-line"></div><em id="tr-coupang-count" class="stat-count">-</em></div>
-          <div class="stat"><span>알리 제휴<b class="stat-when prev" title="알리 주문 자동 집계 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="tr-ali">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div><em id="tr-ali-count" class="stat-count">-</em></div>
+          <div class="stat"><span>제휴 수익<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="tr-revenue">-</strong><em id="tr-ali-sub">-</em><div id="tr-ali-delta" class="delta-line"></div><em id="tr-coupang-count" class="stat-count">-</em></div>
           <div class="stat"><span>SNS 활동<b class="stat-when live" title="게시 성공 기록과 스레드 라이브 실측 — 바뀌면 바로 반영돼요">● 실시간</b></span><strong id="tr-sns">-</strong><em id="tr-sns-sub">-</em><div id="tr-sns-delta" class="delta-line"></div></div>
         </div>
         <p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>
@@ -161,33 +161,34 @@
           <span class="badge">스레드 · 자체 허브</span>
           <span class="meta" id="flyer-headmeta"></span>
         </div>
-        <!-- 2026-12-30 US — 전단지 탭 바로가기(3D 링크 버튼): 제휴사 콘솔 4곳 · 배포 채널 7곳 -->
+        <!-- 2026-12-30 US — 전단지 탭 바로가기(3D 링크 버튼): 제휴사 콘솔 4칸 · 배포 채널 7칸 균등 그리드 -->
+        <!-- 2026-12-31 CD1 — 라벨 단축(원래 이름은 title 툴팁) · 4칸/7칸 같은 너비 · 높이 32px -->
         <nav class="quick-links" id="flyer-links" aria-label="전단지 바로가기">
           <div class="quick-links-row">
             <span class="quick-links-label">제휴사 콘솔</span>
-            <a class="btn small quick-link" href="https://partners.coupang.com/" target="_blank" rel="noopener noreferrer" title="쿠팡 파트너스 콘솔 열기">쿠팡 파트너스</a>
+            <a class="btn small quick-link" href="https://partners.coupang.com/" target="_blank" rel="noopener noreferrer" title="쿠팡 파트너스 콘솔 열기">쿠팡</a>
             <a class="btn small quick-link" href="https://adpick.co.kr/" target="_blank" rel="noopener noreferrer" title="애드픽 콘솔 열기">애드픽</a>
             <a class="btn small quick-link" href="https://ohou.se/curator/activity" target="_blank" rel="noopener noreferrer" title="오늘의집 큐레이터 활동 화면 열기">오늘의집</a>
             <a class="btn small quick-link" href="https://tenping.kr/" target="_blank" rel="noopener noreferrer" title="텐핑 콘솔 열기">텐핑</a>
           </div>
-          <div class="quick-links-row">
+          <div class="quick-links-row quick-links-row-7">
             <span class="quick-links-label">배포 채널</span>
-            <a class="btn small quick-link" href="https://www.threads.com/@alzzajikgu" target="_blank" rel="noopener noreferrer" title="스레드 @alzzajikgu 열기">스레드 @alzzajikgu</a>
-            <a class="btn small quick-link" href="https://www.threads.com/@comma.seat" target="_blank" rel="noopener noreferrer" title="스레드 @comma.seat 열기">스레드 @comma.seat</a>
+            <a class="btn small quick-link" href="https://www.threads.com/@alzzajikgu" target="_blank" rel="noopener noreferrer" title="스레드 @alzzajikgu 열기">스레드 전단지</a>
+            <a class="btn small quick-link" href="https://www.threads.com/@comma.seat" target="_blank" rel="noopener noreferrer" title="스레드 @comma.seat 열기">스레드 쉼표</a>
             <a class="btn small quick-link" href="hub.html" target="_blank" rel="noopener noreferrer" title="자체 허브(hub.html) 열기">허브</a>
-            <a class="btn small quick-link" href="hub-en.html" target="_blank" rel="noopener noreferrer" title="영문 허브(hub-en.html) 열기">영문 허브</a>
-            <a class="btn small quick-link" href="https://blog.naver.com/kangbh74" target="_blank" rel="noopener noreferrer" title="네이버 블로그 kangbh74 열기">네이버 블로그</a>
+            <a class="btn small quick-link" href="hub-en.html" target="_blank" rel="noopener noreferrer" title="영문 허브(hub-en.html) 열기">영문허브</a>
+            <a class="btn small quick-link" href="https://blog.naver.com/kangbh74" target="_blank" rel="noopener noreferrer" title="네이버 블로그 kangbh74 열기">네이버</a>
             <a class="btn small quick-link" href="https://commadealnote.tistory.com/" target="_blank" rel="noopener noreferrer" title="티스토리 commadealnote 열기">티스토리</a>
-            <a class="btn small quick-link" href="https://www.pinterest.com/comma_dealnote/" target="_blank" rel="noopener noreferrer" title="핀터레스트 comma_dealnote 열기">핀터레스트</a>
+            <a class="btn small quick-link" href="https://www.pinterest.com/comma_dealnote/" target="_blank" rel="noopener noreferrer" title="핀터레스트 comma_dealnote 열기">핀터</a>
           </div>
         </nav>
-        <!-- 2026-12-31 CW — 카드 이름 옆 기준 시점 배지: ● 실시간(누적 게시·허브 클릭) · 어제(스레드 조회·제휴사 클릭·수익) -->
+        <!-- 2026-12-31 CW — 카드 이름 옆 기준 시점 배지: ● 실시간(누적 게시·허브 클릭) · 어제(스레드 조회·제휴사 확인값) -->
+        <!-- 2026-12-31 CD1 — 제휴사 클릭 + 수익 두 장을 '제휴사 확인값' 1장으로 합침(요약 5→4장 · 0으로 표시하지 않고 '미확인' 유지) -->
         <div class="stat-grid" id="flyer-summary" role="group" aria-label="전단지 제휴 요약">
           <div class="stat"><span>누적 게시<b class="stat-when live" title="전단지가 게시되면 바로 반영돼요">● 실시간</b></span><strong id="flyer-sum-posts">-</strong><em id="flyer-sum-posts-sub">-</em></div>
           <div class="stat"><span>조회<b class="stat-when prev" title="스레드 게시물 조회수 — 게시 다음 날(D+1)부터 집계돼요">어제</b></span><strong id="flyer-sum-views">-</strong><em>스레드 게시물 조회수</em></div>
           <div class="stat"><span>허브 클릭<b class="stat-when live" title="우리 쪽 허브 클릭 기록 — 누르면 바로 반영돼요(참고치)">● 실시간</b></span><strong id="flyer-sum-hub">-</strong><em>우리 쪽 기록(참고치)</em></div>
-          <div class="stat"><span>제휴사 클릭<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="flyer-sum-clicks">-</strong><em>제휴사 화면 확인값</em></div>
-          <div class="stat"><span>수익<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="flyer-sum-revenue">-</strong><em>제휴사 화면 확인값</em></div>
+          <div class="stat"><span>제휴사 확인값<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="flyer-sum-revenue">-</strong><em id="flyer-sum-clicks">-</em></div>
         </div>
         <p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(스레드 조회는 게시 다음 날부터, 알리 주문은 1~2일 늦게 보일 수 있어요)</p>
         <div class="card flyer-ab" id="flyer-ab">
@@ -477,7 +478,7 @@
   </div>
 
   <script src="./js/theme-init.js"></script>
-  <script type="module" src="./js/main.js?v=90"></script>
+  <script type="module" src="./js/main.js?v=91"></script>
   <script src="./js/theme.js"></script>
 </body>
 </html>
