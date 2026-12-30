@@ -437,8 +437,10 @@ check("C17 TS-2 v1.1 정적 — 발행 URL 호스트·글 경로 검증(HOST com
 
 
 # ====================================================================== D. check_session · HTTP 확인
+# 프로필 생성이 불가능한 경로(이 파일 하위) — 자체점검에서 CDP·Chrome 을 실제로 띄우지 않는다(서버에서 D1·D3 이 Chrome 을 열지 않게)
+BAD_PROFILE = os.path.join(str(HERE), "selfcheck_flyer_tistory.py", "no-profile")
 try:
-    sres = T.check_session("/nonexistent-tistory-profile-dir-selftest", cdp_url="http://127.0.0.1:1", timeout_ms=1500)
+    sres = T.check_session(BAD_PROFILE, cdp_url="http://127.0.0.1:1", timeout_ms=1500)
     check("D1 check_session — CDP 없음·launch 실패에도 예외 없이 dict · ok False · reason 있음",
           isinstance(sres, dict) and sres.get("ok") is False and bool(sres.get("reason")))
 except Exception as e:  # noqa: BLE001
@@ -465,12 +467,12 @@ except Exception as e:  # noqa: BLE001
     check("D2 _verify_http — 첫 500 뒤 200 → ok True · 계속 404 → ok False status 404 · http_get 예외 → _http_status 0", False, repr(e))
 try:
     _m = T.publish_tistory({"title": "t", "body_html": "<p>#ad</p>", "tags": []}, {"tracking_url": ""},
-                           profile_dir="/nonexistent-tistory-profile-dir-selftest", cdp_url="http://127.0.0.1:1",
+                           profile_dir=BAD_PROFILE, cdp_url="http://127.0.0.1:1",
                            timeout_ms=1500, mode="public")
-    check("D3 publish_tistory — playwright/실패에도 예외 없이 dict · ok False · reason (posted 기록으로 이어지지 않음)",
+    check("D3 publish_tistory — playwright/실패에도 예외 없이 dict · ok False · reason · url 없음 (posted 기록으로 이어지지 않음 · Chrome 미기동)",
           isinstance(_m, dict) and _m.get("ok") is False and bool(_m.get("reason")) and not _m.get("url"))
 except Exception as e:  # noqa: BLE001
-    check("D3 publish_tistory — playwright/실패에도 예외 없이 dict · ok False · reason (posted 기록으로 이어지지 않음)", False, repr(e))
+    check("D3 publish_tistory — playwright/실패에도 예외 없이 dict · ok False · reason · url 없음 (posted 기록으로 이어지지 않음 · Chrome 미기동)", False, repr(e))
 
 
 try:
