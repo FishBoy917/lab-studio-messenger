@@ -51,6 +51,7 @@
     },
     {
       "slug": "partner-coupang-travel-splas-resom",
+      "flyer_id": "6f2b1c7a-9d34-4e5a-8b21-1c4d0e7f9a01",
       "platform": "coupang_travel",
       "platform_label": "쿠팡트래블",
       "title": "스플라스 리솜 온천 워터파크 입장권 (~2027.02.28)",
@@ -70,6 +71,7 @@
     },
     {
       "slug": "partner-coupang-travel-yangju-snow-festival",
+      "flyer_id": "6f2b1c7a-9d34-4e5b-9c32-2d5e1f8a0b02",
       "platform": "coupang_travel",
       "platform_label": "쿠팡트래블",
       "title": "2027 양주눈꽃축제 눈썰매장 입장권 (~2027.02.14)",
@@ -184,6 +186,7 @@
     },
     {
       "slug": "partner-adpick-trip-grand-josun-busan",
+      "flyer_id": "6f2b1c7a-9d34-4e5c-8d43-3e6f2a9b1c03",
       "platform": "adpick",
       "platform_label": "애드픽·트립닷컴",
       "title": "그랜드 조선 부산 슈페리어 시티뷰 더블 (1박 230,736원)",
