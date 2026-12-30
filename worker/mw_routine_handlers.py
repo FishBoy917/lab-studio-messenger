@@ -2436,6 +2436,18 @@ def handle_flyer_tick(ctx: dict) -> dict:
     return run_tick(ctx["db"], now=ctx["now"])
 
 
+def handle_flyer_cleanup(ctx: dict) -> dict:
+    """2026-12-30 v1.1 FC-7 — flyer-cleanup-0420. 전단지 자산 청소(스위치 없음=dry-run · 7일 유예 · Pinterest 30일 유예 · 1커밋)."""
+    from mw_flyer_cleanup import run_cleanup
+    return run_cleanup(ctx["db"], now=ctx["now"])
+
+
+def handle_flyer_plan(ctx: dict) -> dict:
+    """2026-12-30 v1.1 FC-7 — flyer-plan-0740. 하루 배분 큐(Threads A/B · Pinterest · Tistory · Naver 월·수·금) · 지난 assigned_on 재배정 · 외부 게시 0."""
+    from mw_flyer_plan import run_plan
+    return run_plan(ctx["db"], now=ctx["now"])
+
+
 HANDLERS = {
     "ledger": handle_ledger,
     "dashboard": handle_dashboard,
@@ -2457,4 +2469,6 @@ HANDLERS = {
     "flyer_daily": handle_flyer_daily,
     "flyer_expire": handle_flyer_expire,
     "flyer_tick": handle_flyer_tick,
+    "flyer_cleanup": handle_flyer_cleanup,
+    "flyer_plan": handle_flyer_plan,
 }
