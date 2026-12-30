@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as td:
     td = Path(td)
     b = Image.new("RGBA", (1080, 1920))
     L.draw_badge(b, "W" * 26, "", "", fp or "x")
-    xs = [x for x in range(1080) if b.getpixel((x, 144))[3] > 0]
+    xs = [x for x in range(1080) if b.getpixel((x, L.BADGE_Y + 52))[3] > 0]   # 2026-12-30 SZ — 배지 캡슐 y=170~274
     cap = []; _o = L._draw_pill
     L._draw_pill = lambda img, text, xy, f, kind="tag", size=30: (cap.append(text), _o(img, text, xy, f, kind, size))[1]
     try:
@@ -42,8 +42,8 @@ with tempfile.TemporaryDirectory() as td:
     try:
         PC.generate_news_infographic(_t, ["10년 새 79%", "10년 새 79%", "공적연금 효자"], "JTBC", "2026-12-24", td / "c.jpg", 1, 4)
     finally: ImageDraw.ImageDraw.text = _ot
-    # 2026-12-27 UD v8 — 카드 본문(설명·강조)이 요약 박스에도 한 번 더 나온다(중복 입력은 dedupe 로 1줄 · 박스 포함 각 2회)
-    ck("6", dr.count("10년 새 79%") == 2 and dr.count("공적연금 효자") == 2 and (td / "c.jpg").stat().st_size > 4000)
+    # 2026-12-30 LH — 등대 카드 하단 요약 박스 제거(바로 아래 낭독 자막과 같은 문구 중복) → 카드 본문 각 1회
+    ck("6", dr.count("10년 새 79%") == 1 and dr.count("공적연금 효자") == 1 and (td / "c.jpg").stat().st_size > 4000)
     s1, s2 = A.Scene(text="자막 확인", hide_channel=True), A.Scene(text="자막 확인")
     A.render_frames(A.Project(title="t"), [s1], td, fp or "x", 1080, 1920, "등대지기"); b1 = s1.frame.read_bytes()
     A.render_frames(A.Project(title="t"), [s2], td, fp or "x", 1080, 1920, "등대지기")
