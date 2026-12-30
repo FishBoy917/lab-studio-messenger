@@ -281,11 +281,11 @@ check("F3 index.html — 요약·제휴사 비교·최근 목록·빈 상태·�
       all(('id="' + i + '"') in IDX for i in need_ids), [i for i in need_ids if ('id="' + i + '"') not in IDX])
 check("F4 index.html — 빈 상태 안내 문구(데이터 0건일 때 깔끔한 안내)",
       "아직 전단지 제휴 결과가 없어요." in IDX and "첫 전단지가 등록·게시되면 여기에 요약과 최근 목록이 보여요." in IDX)
-check("F5 tabs.js — TABS 에 flyer · tab-flyer 토글 · renderFlyerTab 호출 · flyer.js?v=2 import",
+check("F5 tabs.js — TABS 에 flyer · tab-flyer 토글 · renderFlyerTab 호출 · flyer.js?v=3 import",
       '"office", "traffic", "flyer", "week", "mp4"' in TABS
       and '$("tab-flyer")?.classList.toggle("hidden", state.tab !== "flyer");' in TABS
       and 'if (state.tab === "flyer") renderFlyerTab();' in TABS
-      and "import { renderFlyerTab } from './flyer.js?v=2';" in TABS)
+      and "import { renderFlyerTab } from './flyer.js?v=3';" in TABS)
 check("F6 tabs.js importers 5곳 모두 v=23 (새 탭 코드가 바로 적용되게 캐시 버프)",
       sum(1 for p in (ROOT / "js").glob("*.js") for _ in re.finditer(r"tabs\.js\?v=(\d+)", p.read_text(encoding="utf-8")))
       == 5 and all(int(m.group(1)) == 23 for p in (ROOT / "js").glob("*.js")
@@ -321,6 +321,25 @@ check("F16 flyer.js 는 data.js 를 건드리지 않는다(별도 모듈 구독�
       "renderFlyerTab" not in (ROOT / "js" / "data.js").read_text(encoding="utf-8"))
 check("F17 스냅샷을 아직 안 읽었으면 빈 상태로 오해하지 않게 1초 뒤 다시 그린다(flyerRetry)",
       "if (!snap || !snap.payload) {" in FLYER and "flyerRetry = setTimeout(() => { if (state.tab === \"flyer\") renderFlyerTab(); }, 1000);" in FLYER)
+check("F18 2026-12-30 LV — flyer.js 실시간 구독 — flyer_items · flyer_events · traffic_snapshots → scheduleFlyerLiveRefresh (5초 디바운스)",
+      "const FLYER_LIVE_GAP_MS = 5000;" in FLYER and 'supabase.channel("flyer-live")' in FLYER
+      and 'table: "flyer_items" }, scheduleFlyerLiveRefresh)' in FLYER
+      and 'table: "flyer_events" }, scheduleFlyerLiveRefresh)' in FLYER
+      and 'table: "traffic_snapshots" }, scheduleFlyerLiveRefresh)' in FLYER
+      and "export function scheduleFlyerLiveRefresh()" in FLYER
+      and "clearTimeout(flyerLiveTimer);" in FLYER
+      and "const wait = Math.max(150, FLYER_LIVE_GAP_MS - (Date.now() - flyerLiveAt));" in FLYER)
+check("F19 2026-12-30 LV — 푸시 처리 — 최신 스냅샷 1건만 다시 읽어 state 교체 · 실패는 직전 값 유지 · 로그인 뒤 구독·로그아웃 해제",
+      'supabase.from("traffic_snapshots")' in FLYER
+      and '.select("id,captured_at,payload").order("captured_at", { ascending: false }).limit(1)' in FLYER
+      and "if (hit) hit.payload = row.payload;" in FLYER and "else state.trafficList = [row, ...list];" in FLYER
+      and "state.traffic = row;" in FLYER and 'if (state.tab === "flyer") renderFlyerTab();' in FLYER
+      and "if (!state.session || flyerChannel) return;" in FLYER and "startFlyerLive();" in FLYER
+      and "stopFlyerLive();" in FLYER and "if (document.hidden) return;" in FLYER
+      and 'document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleFlyerLiveRefresh(); });' in FLYER)
+check("F20 2026-12-30 LV — 캐시 버프 flyer.js?v=3 · 옛 v2 잔존 0 · data.js 무수정(F16 계약 유지)",
+      "import { renderFlyerTab } from './flyer.js?v=3';" in TABS and "flyer.js?v=2" not in TABS
+      and "renderFlyerTab" not in (ROOT / "js" / "data.js").read_text(encoding="utf-8"))
 
 # ====================================================================== G. 2026-12-30 US — 바로가기 · 카운터 표기
 check("G1 index.html 전단지 탭 바로가기 — 제휴사 콘솔 4곳(쿠팡 파트너스 · 애드픽 · 오늘의집 · 텐핑)",
