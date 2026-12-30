@@ -65,7 +65,7 @@ check("data.js traffic 목록은 id,captured_at 만 · 60행",
 check("data.js traffic payload 는 최신 + 비교 기준 1~2건만 (.in(\"id\", needIds))",
       '.from("traffic_snapshots").select("id,payload").in("id", needIds)' in data)
 check("data.js 비교 기준(pickBaseRow)을 captured_at 만으로 먼저 고름",
-      "import { pickBaseRow, renderChannelCounts } from './traffic-util.js?v=2';" in data
+      "import { pickBaseRow, renderChannelCounts } from './traffic-util.js?v=3';" in data
       and "const base = snapRow ? pickBaseRow(list, snapRow) : null;" in data)
 check("data.js 비교 기준이 사라졌을 때만 실패 처리(trafficOk) — 실패하면 이전 목록 유지",
       "let trafficOk = true;" in data and "if (trafficOk) {" in data and "state.trafficList = list;" in data)
