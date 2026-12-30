@@ -91,7 +91,9 @@ PARTNERS = {
         "label": "오늘의집", "cta": "오늘의집에서 보기",
         "disclosure_a": "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.",
         "disclosure_b": "이 포스팅은 오늘의집 큐레이터 활동의 일환으로, 구매시 이에 따른 일정액의 수수료를 제공받습니다.",
-        "hosts": ("ohou.se",),
+        # 2026-12-31 OH1 실측: 오늘의집 공식 상품 페이지(store.ohou.se/goods/1158826) 상품 이미지·og:image = image.ohousecdn.com(200 image/jpeg)
+        #   → ohou hosts 에 image.ohousecdn.com 1개만 추가(asset·prs 등 다른 ohousecdn 하위 호스트는 미허용 · fail-closed 유지).
+        "hosts": ("ohou.se", "image.ohousecdn.com"),
         "banned": (),
     },
     "tenping": {
