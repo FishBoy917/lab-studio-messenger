@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from mw_core import lit
 
@@ -30,7 +30,7 @@ QUEUE_REASONS = ("7_3_wait", "daily_cap")
 
 # 상태 전이표(설계서 §3-5) — can_transition() 이 이 표만 본다.
 TRANSITIONS = {
-    "draft": ("ready", "blocked", "draft"),
+    "draft": ("ready", "blocked", "draft", "expired"),
     "ready": ("queued", "posting", "blocked", "draft", "expired"),
     "queued": ("ready", "posting", "blocked", "expired", "draft"),
     "posting": ("partial", "ready", "blocked"),
@@ -40,8 +40,16 @@ TRANSITIONS = {
     "expired": (),
 }
 
-ACCOUNT = "commafinds"            # @alzzajikgu — 전단지 전용 계정(1개). account_channels('commafinds') == ('commafinds',)
-SLOT_KEY = "commafinds"           # flyer_ad_slot.key
+ACCOUNT = "commafinds"            # @alzzajikgu — 기본 계정(Threads A). account_channels('commafinds') == ('commafinds',)
+ACCOUNTS = ("commafinds", "comma")   # 2026-12-30 v1.1 — Threads A @alzzajikgu(commafinds) · B @comma.seat(comma)
+DELIVER_CHANNELS = ("threads_a", "threads_b", "pinterest", "tistory", "naver")   # deliver_channel CHECK 5값(+빈 값)
+DELIVER_THREADS = ("threads_a", "threads_b")       # Threads 게시 파이프라인이 gate·publish 하는 배정 채널
+CHANNEL_ACCOUNT = {"threads_a": "commafinds", "threads_b": "comma"}   # deliver_channel → flyer_items.account
+STOCK_TARGET_MIN = 10             # 2026-12-30 v1.1 — 캐비넷 목표 재고(하한)
+STOCK_TARGET_MAX = 15             # 2026-12-30 v1.1 — 캐비넷 목표 재고(상한)
+REFILL_PER_DAY_START = (6, 8)     # 2026-12-30 v1.1 — 시작 2주 신규 보충 물량/일(부족분만)
+DRAFT_LEAD_DAYS = 2               # draft 재고 폐기 기준 — valid_until < 오늘+2 (G-06 마감선 D-2)
+SLOT_KEY = "commafinds"           # flyer_ad_slot.key (기본 계정 · 2026-12-30 v1.1 부터 실제 key = 행의 account)
 SLOT_TTL_SECONDS = 180            # lease 최대 3분
 STALE_CLAIM_MINUTES = 15          # posting 15분 넘으면 회수 후보
 DEDUPE_WINDOW_DAYS = 30           # 30일 중복 창
@@ -334,7 +342,8 @@ def claim(db, flyer_id, claimed_by: str = "worker") -> dict:
 def record_post(db, *, flyer_id, claim_token, topic: str = "", body: str = "", first_comment: str = "",
                 link_url: str = "", posted_url: str = "", posted_media_id: str = "",
                 first_comment_ok: bool = False, first_comment_media_id: str = "",
-                evidence: dict | None = None, posted_at=None, last_error: str = "") -> dict:
+                evidence: dict | None = None, posted_at=None, last_error: str = "",
+                channel: str = ACCOUNT) -> dict:
     """flyer_ad_record RPC — sns_logs INSERT(같은 posted_url 이면 재사용) → flyer_items 갱신
     (status='partial' · first_comment_ok · hub_state pending_card) → lease 삭제. 모두 claim_token 조건(fencing)."""
     ev = dict(evidence or {})
@@ -342,7 +351,7 @@ def record_post(db, *, flyer_id, claim_token, topic: str = "", body: str = "", f
     when = ("'" + str(posted_at).replace("'", "''") + "'::timestamptz") if posted_at else "now()"
     sql = ("select public.flyer_ad_record("
            + lit(str(flyer_id)) + "::uuid, " + lit(str(claim_token)) + "::uuid, "
-           + lit(ACCOUNT) + ", " + lit(str(topic or "")[:300]) + ", " + lit(str(body or "")[:4000]) + ", "
+           + lit(str(channel or ACCOUNT)) + ", " + lit(str(topic or "")[:300]) + ", " + lit(str(body or "")[:4000]) + ", "
            + lit(str(first_comment or "")[:500]) + ", " + lit(str(link_url or "")[:500]) + ", "
            + lit(str(posted_url or "")[:500]) + ", " + lit(str(posted_media_id or "")[:200]) + ", "
            + ("true" if first_comment_ok else "false") + ", " + lit(str(first_comment_media_id or "")[:200]) + ", "
@@ -381,9 +390,10 @@ def pre_post_check(db, flyer_id, claim_token) -> dict:
 
 
 def recent_counts(db) -> dict:
-    """최근 10건(draft+posted · daily+ad · @alzzajikgu 계정 묶음)의 daily/ad 수 — mw_sns.recent_kind_counts 와 같은 규칙."""
+    """최근 10건(posted 만 · daily+ad · @alzzajikgu 계정 묶음)의 daily/ad 수 — mw_sns.recent_kind_counts 와 같은 규칙.
+    2026-12-30 v1.1 — draft·pending·approved 는 세지 않는다(일상 글이 실제로 posted 된 뒤에만 광고 자리가 연다 · 순서 역전 방지)."""
     sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
-           "select kind from public.sns_logs where status in ('draft','posted') and kind in ('daily','ad') "
+           "select kind from public.sns_logs where status = 'posted' and kind in ('daily','ad') "
            "and channel = " + lit(ACCOUNT) + " "
            "order by created_at desc limit " + str(AD_RATIO_WINDOW) + ") t")
     rows = _rows(db, sql)
@@ -401,6 +411,38 @@ def today_ad_count(db, today: str | None = None) -> int:
            "and (created_at at time zone 'Asia/Seoul')::date = " + lit(day) + "::date) t")
     row = _one(db, sql) or {}
     return int(row.get("n") or 0)
+
+
+# ---------------------------------------------------------------- 배정 큐 · 재고 (2026-12-30 v1.1)
+def assign(db, flyer_id, deliver_channel: str, assigned_on: str, account: str | None = None) -> bool:
+    """배정 기록 — deliver_channel·assigned_on(+ Threads A/B 면 account). draft·blocked 만."""
+    channel = str(deliver_channel or "")
+    if channel not in DELIVER_CHANNELS:
+        raise ValueError("unknown deliver_channel: " + channel)
+    fields = {"deliver_channel": channel, "assigned_on": str(assigned_on or "")[:10]}
+    if account is not None:
+        if account not in ACCOUNTS:
+            raise ValueError("unknown account: " + str(account))
+        fields["account"] = account
+    return set_fields(db, flyer_id, fields, expect_statuses=("draft", "blocked"))
+
+
+def unassign(db, flyer_id) -> bool:
+    """배정 해제 — deliver_channel='' · assigned_on=null (지난 assigned_on 미게시 행 재배정 · 2026-12-30 v1.1)."""
+    return set_fields(db, flyer_id, {"deliver_channel": "", "assigned_on": None},
+                      expect_statuses=("draft", "ready", "queued", "blocked"))
+
+
+def stock_summary(db) -> dict:
+    """재고(draft) 요약 — total + 제휴사(축)별 수. 목표 10~15건 유지·부족분만 보충(2026-12-30 v1.1)."""
+    sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+           "select partner, count(*)::int as n from public.flyer_items where status = 'draft' "
+           "group by partner order by partner) t")
+    rows = _rows(db, sql)
+    by_partner = {str(r.get("partner") or ""): int(r.get("n") or 0) for r in rows if r.get("partner")}
+    total = sum(by_partner.values())
+    return {"total": total, "by_partner": by_partner, "target_min": STOCK_TARGET_MIN,
+            "target_max": STOCK_TARGET_MAX, "refill_start": list(REFILL_PER_DAY_START)}
 
 
 # ---------------------------------------------------------------- posting stale 회수
@@ -440,12 +482,21 @@ def recover_stale(db, row: dict, dup: dict | None = None) -> bool:
 # ---------------------------------------------------------------- 만료 · 상시 재검증
 def expire_action(row: dict, today: str | None = None) -> str:
     """만료 스캔 판정(순수) — 'expire' | 'revalidate_due' | ''.
-    valid_until < 오늘 이면 expired(허브 카드 제거 대상) · ongoing 이고 revalidate_at < 오늘이면 blocked(revalidate_due)."""
+    ready·queued·posted·partial: valid_until < 오늘 이면 expired(허브 카드 제거 대상) · ongoing 이고 revalidate_at < 오늘이면 blocked(revalidate_due).
+    2026-12-30 v1.1 — draft(재고) 는 마감선 D-2 안으로 들어오면(valid_until < 오늘+2) expired(stock_too_soon · 허브 노출 0)."""
     day = str(today or _today_kst())
     status = str(row.get("status") or "")
+    valid_until = str(row.get("valid_until") or "")[:10]
+    if status == "draft":
+        if not valid_until:
+            return ""
+        try:
+            too_soon_before = (date.fromisoformat(day) + timedelta(days=DRAFT_LEAD_DAYS)).isoformat()
+        except ValueError:
+            too_soon_before = day
+        return "expire" if valid_until < too_soon_before else ""
     if status not in ("ready", "queued", "posted", "partial"):
         return ""
-    valid_until = str(row.get("valid_until") or "")[:10]
     if valid_until and valid_until < day:
         return "expire"
     if row.get("ongoing") is True:
@@ -457,22 +508,29 @@ def expire_action(row: dict, today: str | None = None) -> str:
 
 def expire_candidates(db, today: str | None = None) -> list:
     day = str(today or _today_kst())
+    try:
+        too_soon_before = (date.fromisoformat(day) + timedelta(days=DRAFT_LEAD_DAYS)).isoformat()
+    except ValueError:
+        too_soon_before = day
     sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
-           "select * from public.flyer_items where status in ('ready','queued','posted','partial') and ("
+           "select * from public.flyer_items where ("
+           "(status in ('ready','queued','posted','partial') and ("
            "(valid_until is not null and valid_until < " + lit(day) + "::date) or "
-           "(ongoing = true and revalidate_at is not null and revalidate_at < " + lit(day) + "::date)) "
+           "(ongoing = true and revalidate_at is not null and revalidate_at < " + lit(day) + "::date))) or "
+           "(status = 'draft' and valid_until is not null and valid_until < " + lit(too_soon_before) + "::date)) "
            "order by valid_until nulls last limit 200) t")
     return _rows(db, sql)
 
 
 def mark_expired(db, flyer_id) -> bool:
     """expired — 허브에 노출 중이면(hub_active) hub_state='pending_remove' 로 두어 제거 커밋 재시도 대상이 되게 한다
-    (DB 가 실제 노출과 어긋나지 않게 · hub_active 는 제거 커밋 확인 뒤에만 false)."""
+    (DB 가 실제 노출과 어긋나지 않게 · hub_active 는 제거 커밋 확인 뒤에만 false).
+    2026-12-30 v1.1 — draft 재고(too_soon) 도 expired 로 폐기한다(30일 중복 창 유지)."""
     sql = ("update public.flyer_items set status = 'expired', "
            "hub_state = case when hub_active and hub_state not in ('pending_remove','removed') "
            "then 'pending_remove' else hub_state end, updated_at = now() "
            "where id = " + lit(str(flyer_id))
-           + " and status in ('ready','queued','posted','partial') returning id::text as id")
+           + " and status in ('draft','ready','queued','posted','partial') returning id::text as id")
     rows = db.q(sql)
     return bool(isinstance(rows, list) and rows)
 
