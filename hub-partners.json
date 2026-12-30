@@ -377,6 +377,26 @@
       "as_of": "2026-12-30",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-04-30"
+    },
+    {
+      "slug": "partner-adpick-trip-fourpoints-seoulstation",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "포포인츠 바이 쉐라톤 조선, 서울역 수페리어 트윈룸 (1박 164,560원)",
+      "summary": [
+        "2027.01.14~15 1박 · 정가 193,600원 → 164,560원 (15% 할인) · 성인 2명",
+        "서울역 지하통로 연결 · 23㎡ 시티뷰 · 조선호텔앤리조트 브랜드위크 · 타임 세일"
+      ],
+      "price_text": "164,560원",
+      "orig_text": "193,600원",
+      "off_text": "15%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/Vugh9I",
+      "image": "hub-img/affiliate/partner-adpick-trip-fourpoints-seoulstation-info-card.png",
+      "image_alt": "포포인츠 바이 쉐라톤 조선, 서울역 수페리어 트윈룸 (1박 164,560원) 164,560원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-04-30"
     }
   ],
   "group_order": [
