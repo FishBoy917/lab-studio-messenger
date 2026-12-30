@@ -92,6 +92,15 @@ check("WC-1 §1 뉴스 정규 슬롯(09:00·13:00·18:00) — category 뉴스 �
       and "if (r.slot_key === 'news-0900') return false;" not in wk
       and "if (r.slot_key === 'news-1300') return false;" not in wk
       and "if (r.slot_key === 'news-1800') return false;" not in wk)
+# 2026-12-30 NE-1(고정 계약 §1 우선 · 대표님 17:41 "그건 약속 아닌가?"): 09:00·13:00·18:00 뉴스 3슬롯은 skipped여도 무조건 표시
+check("NE-1 CORE_NEWS 3슬롯 정의 — news-0900·news-1300·news-1800",
+      "const CORE_NEWS = new Set(['news-0900', 'news-1300', 'news-1800']);" in wk)
+check("NE-1 isDeadChip 최상단 CORE_NEWS 예외 — skipped(state rest·run skipped) 검사보다 먼저 return false",
+      "function isDeadChip(it) {\n  const r = (it && it.row) || {};\n  if (CORE_NEWS.has(String(r.slot_key || ''))) return false;" in wk
+      and wk.index("if (CORE_NEWS.has(String(r.slot_key || ''))) return false;") < wk.index("if (isSkippedSlot(it)) return true;"))
+check("NE-1 news-backfill-1830 은 CORE_NEWS 아님 — §2 숨김 유지",
+      "news-backfill-1830" not in wk.split("const CORE_NEWS = new Set(", 1)[1].split(");", 1)[0]
+      and "if (r.slot_key === 'news-backfill-1830') return false;" in wk)
 check("WC-1 §2 isVideoRow news-backfill-1830 숨김", "if (r.slot_key === 'news-backfill-1830') return false;" in wk)
 check("WC-1 §2 isVideoRow 일상 게시물(7) 카테고리 일상 숨김", "if (r.category === '일상') return false;" in wk
       and "if (r.layer === 'life' || r.kind === 'always') return false;" in wk)
@@ -498,8 +507,14 @@ def contract_video_row(r):
     return r.get("category") in ("제작", "긴급제작", "정리", "공개", "홍보", "업로드", "뉴스")
 
 
+CORE_NEWS = ("news-0900", "news-1300", "news-1800")
+
+
 def contract_hidden_chip(row, review_ids, review_status):
-    """week.js isDeadChip + isGridHiddenChip 과 같은 규칙 — True=#week 숨김."""
+    """week.js isDeadChip + isGridHiddenChip 과 같은 규칙 — True=#week 숨김.
+    2026-12-30 NE-1(§1 우선): 09:00·13:00·18:00 뉴스 3슬롯은 skipped(state rest·run skipped)여도 표시(False)."""
+    if str(row.get("slot_key") or "") in CORE_NEWS:
+        return False
     if str(row.get("state") or "") == "rest" or str(row.get("run_status") or "") == "skipped":
         return True
     if row.get("slot_key") == "shop-serial-0100":
@@ -532,6 +547,7 @@ _r1229 = {
     "r_ledger": (_row("night-ledger-0400", "정리", "done", "done"), [], {}),
     "r_news1": (_row("news-0900", "뉴스", "done", "done"), [], {}),
     "r_news2": (_row("news-1300", "뉴스", "rest", "skipped"), [], {}),
+    "r_news3": (_row("news-1800", "뉴스", "rest", "skipped"), [], {}),
 }
 check("계약 §2 12-29 01:23 숯불 그릴(폐기) 칩 숨김", contract_hidden_chip(*_r1229["r_grill"]))
 check("계약 §2 12-29 01:26 숯불 그릴 완료 칩(폐기 검수) 숨김", contract_hidden_chip(*_r1229["r_grill_done"]))
@@ -552,11 +568,22 @@ check("계약 §1 예정(planned) 유효 편 표시", not contract_hidden_chip(*
 check("계약 §1 04:00 영상 정리 표시 — isVideoRow 통과 + 칩 유지",
       contract_video_row({"slot_key": "night-ledger-0400", "category": "정리", "layer": "work", "kind": "slot"})
       and not contract_hidden_chip(*_r1229["r_ledger"]))
-check("계약 §1 뉴스 09:00 표시 · 13:00 skipped 숨김 — isVideoRow 통과",
+check("계약 §1 뉴스 09:00 표시 — isVideoRow 통과",
       contract_video_row({"slot_key": "news-0900", "category": "뉴스", "layer": "work", "kind": "slot"})
       and contract_video_row({"slot_key": "news-1300", "category": "뉴스", "layer": "work", "kind": "slot"})
       and contract_video_row({"slot_key": "news-1800", "category": "뉴스", "layer": "work", "kind": "slot"})
-      and not contract_hidden_chip(*_r1229["r_news1"]) and contract_hidden_chip(*_r1229["r_news2"]))
+      and not contract_hidden_chip(*_r1229["r_news1"]))
+# 2026-12-30 NE-1(§1 우선): 13:00·18:00 뉴스는 skipped(state rest · run skipped)여도 §2 보다 §1 이 먼저 — 무조건 표시
+check("NE-1 뉴스 13:00 skipped(state rest·run skipped)여도 무조건 표시 — 오늘 12-30 실제 모양",
+      not contract_hidden_chip(*_r1229["r_news2"]))
+check("NE-1 뉴스 18:00 skipped(state rest·run skipped)여도 무조건 표시",
+      not contract_hidden_chip(*_r1229["r_news3"]))
+check("NE-1 뉴스 13:00 state done · run skipped 여도 무조건 표시",
+      not contract_hidden_chip(_row("news-1300", "뉴스", "done", "skipped"), [], {}))
+check("NE-1 뉴스가 아닌 skipped(수건 01:00 · state rest)는 종전대로 §2 숨김 유지",
+      contract_hidden_chip(*_r1229["r_towel"]))
+check("NE-1 뉴스가 아닌 run skipped(제작 · state done)는 종전대로 §2 숨김 유지",
+      contract_hidden_chip(_row("shopq-20261230-02", "제작", "done", "skipped", "comma"), [], {}))
 
 # ---------------------------------------------------------------- 3-C) WD-1 중복 완료 기록 칩(mp4_done) 숨김 — 파이썬 재현 (2026-12-29 실제 모양)
 def contract_done_shadowed(done_row, day_rows):
@@ -614,13 +641,13 @@ check("WD-1 같은 날 제작 칸이 죽은(건너뜀 rest) 칸이면 원본 아
 sb = (ROOT / "js" / "schedule-bridge.js").read_text(encoding="utf-8")
 mj = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
 idx = (ROOT / "index.html").read_text(encoding="utf-8")
-check("schedule-bridge week.js v=25", "from './week.js?v=25'" in sb)
+check("schedule-bridge week.js v=26", "from './week.js?v=26'" in sb)
 check("main schedule-bridge.js v=22", "import './schedule-bridge.js?v=22';" in mj)
 check("index main.js v=90", "./js/main.js?v=90" in idx)
-check("구버전 잔존 0 (week v16~v24)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22, 23, 24)))
+check("구버전 잔존 0 (week v16~v25)", all(("week.js?v=" + str(v)) not in sb + mj + idx for v in (16, 17, 18, 19, 20, 21, 22, 23, 24, 25)))
 check("구버전 잔존 0 (schedule-bridge v14·v16~v21)", all(("schedule-bridge.js?v=" + str(v)) not in mj + idx for v in (14, 16, 17, 18, 19, 20, 21)))
 mws = (ROOT / "worker" / "selfcheck_mp4_wait_slot.py").read_text(encoding="utf-8")
-check("mp4_wait_slot 캐시 단언 25/22/90", "./week.js?v=25" in mws and "./schedule-bridge.js?v=22" in mws and "./js/main.js?v=90" in mws)
+check("mp4_wait_slot 캐시 단언 26/22/90", "./week.js?v=26" in mws and "./schedule-bridge.js?v=22" in mws and "./js/main.js?v=90" in mws)
 
 if fails:
     print("FAIL ·", len(fails), "/", len(CHECKED))
