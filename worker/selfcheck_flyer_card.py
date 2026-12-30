@@ -162,6 +162,13 @@ check("A6 상품 숫자 하드코딩 0 (실측 fixture 의 가격 문자열이 �
 check("A7 네트워크·DB 의존 0 (urllib.request·requests·socket·db.q·urlopen 없음)",
       not any(tok in SRC for tok in ("urllib.request", "import requests", "socket", "db.q", "http.client", "urlopen")))
 check("A8 mw_flyer_gate 를 그대로 쓴다(G is mw_flyer_gate) · disclosure_a 호출", getattr(C, "G", None) is G and "G.disclosure_a(" in SRC)
+check("A9 CTA_TEXT == '자세한 정보·링크는 본문 링크 · 프로필 허브에서 →' · '첫 댓글' 문구 0 (FL-2 본문 링크 1개 규칙)",
+      C.CTA_TEXT == "자세한 정보·링크는 본문 링크 · 프로필 허브에서 →" and "첫 댓글" not in C.CTA_TEXT and "첫 댓글" not in SRC,
+      C.CTA_TEXT)
+check("A10 row_hash — 날짜 빈 값(''·공백)은 None 과 같은 해시 (DB 행 null 정규화 · 적재 row_hash == DB 행 row_hash)",
+      G.row_hash(mutate(FIX_YANGJU, revalidate_at="")) == G.row_hash(FIX_YANGJU)
+      and G.row_hash(mutate(FIX_YANGJU, revalidate_at="  ")) == G.row_hash(FIX_YANGJU)
+      and G.row_hash(mutate(FIX_FREE, valid_from="", valid_until="")) == G.row_hash(FIX_FREE))
 
 # ====================================================================== B. 실측 fixture 렌더
 with tempfile.TemporaryDirectory() as TD:
