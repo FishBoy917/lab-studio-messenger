@@ -138,11 +138,11 @@ GOOD_BODY = (
     "✔ 평일 대인·소인 13,000원 (정가 16,000원 · 19% 할인)\n"
     "✔ 기간 2027.01.01 ~ 2027.02.14 · 매주 화요일 휴장\n"
     "✔ 경기도 양주시 장흥면 장흥자연휴양림 · 주차 무료\n\n"
-    "가격·재고는 2026.12.29 기준이니 결제 전에 확인하세요.\n\n#광고 #양주눈꽃축제"
+    "가격·재고는 2026.12.29 기준이니 결제 전에 확인하세요.\n\n#광고 #양주눈꽃축제\n\n"
+    "https://link.coupang.com/a/jRJlPDIKVU"
 )
-GOOD_FIRST = ("👉 https://link.coupang.com/a/jRJlPDIKVU\n"
-              "※ 쿠팡 파트너스 활동의 일환으로 일정액의 수수료를 받습니다.\n#광고")
-GOOD_DRAFT = {"body": GOOD_BODY, "first_comment": GOOD_FIRST}
+GOOD_FIRST = ""   # 2026-12-30 FL — 전단지 본문 링크 1개 직접 표시 전환: 첫 댓글 없음
+GOOD_DRAFT = {"body": GOOD_BODY, "first_comment": ""}
 
 
 def gate(item, **kw):
@@ -160,11 +160,15 @@ for name, fx in (("양주", FIX_YANGJU), ("그랜드조선", FIX_JOSUN), ("스�
     check(f"A {name} — G-01~G-12 전부 통과 · ok=True", r["ok"] is True and len(ok_codes) == 12 and r["blocked_reason"] == "",
           json.dumps({c: r["checks"][c] for c in G.GATE_CODES[:12] if not r["checks"][c]["pass"]}, ensure_ascii=False))
     check(f"A {name} — report 구조(gate_version·policy_version·checked_at·row_hash·checks)",
-          r.get("gate_version") == "FG-1" and r.get("policy_version") == G.POLICY_VERSION
+          r.get("gate_version") == "FG-2" and r.get("policy_version") == G.POLICY_VERSION
           and bool(r.get("checked_at")) and re.match(r"^[0-9a-f]{64}$", r.get("row_hash", ""))
           and list(r["checks"].keys()) == list(G.GATE_CODES[:12]))
-check("A4 정상 draft(정본 A 첫 줄 · 첫 댓글 정본 B · 링크 0 · 해시태그 2 · #광고) → G-10·G-12 통과",
+check("A4 정상 draft(정본 A 첫 줄 · 맨 끝 추적 링크 1개 · 해시태그 2 · #광고 · 첫 댓글 없음) → G-10·G-12 통과",
       gate(FIX_YANGJU, draft=GOOD_DRAFT)["ok"] is True)
+check("A5 본문 링크 토큰 = 추적 링크 1개 · 맨 끝 줄 일치 · body_link_problem ''",
+      G.body_link_tokens(GOOD_BODY) == [FIX_YANGJU["tracking_url"]]
+      and GOOD_BODY.strip().splitlines()[-1] == FIX_YANGJU["tracking_url"]
+      and G.body_link_problem(GOOD_BODY, FIX_YANGJU["tracking_url"]) == "")
 
 # ====================================================================== B. G-01 필수값
 r = gate(mutate(FIX_YANGJU, as_of=None))
@@ -299,9 +303,11 @@ r = gate(FIX_YANGJU, draft={"body": GOOD_BODY, "first_comment": GOOD_FIRST, "hub
 check("K4 허브 고지 문구 불일치 → disclosure_text_mismatch", failed(r, "G-10") and r["checks"]["G-10"]["reason"] == "disclosure_text_mismatch")
 r = gate(FIX_YANGJU)
 check("K5 draft 없음(1차 항목 검사) → G-10 통과(정본 정의 확인)", r["checks"]["G-10"]["pass"] is True)
-r = gate(FIX_JOSUN, draft={"body": "애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다.\n\n부산 호캉스\n\n#광고",
-                           "first_comment": "👉 https://bitl.bz/NvUUlT\n※ 애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다.\n#광고"})
-check("K6 애드픽 정본 A/B(코드 실물 값) → 통과", r["checks"]["G-10"]["pass"] is True and r["checks"]["G-12"]["pass"] is True, r["checks"]["G-10"])
+r = gate(FIX_JOSUN, draft={"body": "애드픽 쇼핑메이트 활동의 일환으로 일정액의 수수료를 제공받습니다.\n\n부산 호캉스\n\n#광고\n\nhttps://bitl.bz/NvUUlT",
+                           "first_comment": ""})
+check("K6 애드픽 정본 A(첫 줄)·본문 맨 끝 추적 링크(첫 댓글 없음) → G-10·G-12 통과",
+      r["checks"]["G-10"]["pass"] is True and r["checks"]["G-12"]["pass"] is True,
+      (r["checks"]["G-10"], r["checks"]["G-12"]))
 
 # ====================================================================== L. G-11 소재 원본성
 r = gate(mutate(FIX_YANGJU, media_sha256=""))
@@ -314,19 +320,30 @@ r = gate(mutate(FIX_YANGJU, media_cropped=True))
 check("L4 크롭/재편집 → media_reencoded", failed(r, "G-11") and r["checks"]["G-11"]["reason"] == "media_reencoded")
 check("L5 실측 3건 모두 G-11 통과", all(gate(fx)["checks"]["G-11"]["pass"] for fx in (FIX_YANGJU, FIX_JOSUN, FIX_SPLAS)))
 
-# ====================================================================== M. G-12 본문 안전
-r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + "\nhttps://link.coupang.com/a/jRJlPDIKVU", "first_comment": GOOD_FIRST})
-check("M1 본문에 링크(http) → body_has_link", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_has_link")
-r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + "\nbitl.bz/NvUUlT", "first_comment": GOOD_FIRST})
-check("M2 본문에 맨 도메인(bitl.bz/…) → body_has_link", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_has_link")
-r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + ("\n" + "가" * 260), "first_comment": GOOD_FIRST})
-check("M3 본문 500자 초과 → body_too_long", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_too_long")
-r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + " #양주 #경기 #겨울", "first_comment": GOOD_FIRST})
-check("M4 해시태그 3개 초과 → too_many_hashtags", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "too_many_hashtags")
-r = gate(FIX_YANGJU, draft={"body": GOOD_BODY.replace("#광고 ", ""), "first_comment": GOOD_FIRST})
-check("M5 #광고 없음 → missing_ad_hashtag", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "missing_ad_hashtag")
+# ====================================================================== M. G-12 본문 안전 (2026-12-30 FL — 본문 맨 끝 추적 링크 1개 직접 표시)
+r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + "\nhttps://link.coupang.com/a/jRJlPDIKVU", "first_comment": ""})
+check("M1 본문에 링크 2개(맨 끝 추적 링크 + 같은/다른 링크) → too_many_links",
+      failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "too_many_links", r["checks"]["G-12"])
+r = gate(FIX_YANGJU, draft={"body": CANON_A_COUPANG + "\n\n양주 눈썰매장\n\n#광고\n\nhttps://bitl.bz/NvUUlT", "first_comment": ""})
+check("M2 본문 링크 1개가 추적 링크가 아닌 다른 링크 → body_link_mismatch",
+      failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_link_mismatch", r["checks"]["G-12"])
+r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + "\n\n마지막 한 줄 더", "first_comment": ""})
+check("M3 본문 링크가 맨 끝 줄이 아님(뒤에 글) → body_link_not_last",
+      failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_link_not_last", r["checks"]["G-12"])
+r = gate(FIX_YANGJU, draft={"body": GOOD_BODY[:-len(FIX_YANGJU["tracking_url"])].rstrip(), "first_comment": ""})
+check("M3b 본문 링크 0개 → body_link_missing",
+      failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_link_missing", r["checks"]["G-12"])
+r = gate(FIX_YANGJU, draft={"body": GOOD_BODY + ("\n" + "가" * 260), "first_comment": ""})
+check("M4 본문 500자 초과 → body_too_long", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "body_too_long")
+r = gate(FIX_YANGJU, draft={"body": GOOD_BODY.replace("#광고 #양주눈꽃축제", "#광고 #양주눈꽃축제 #경기 #겨울"), "first_comment": ""})
+check("M5 해시태그 3개 초과 → too_many_hashtags", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "too_many_hashtags", r["checks"]["G-12"])
+r = gate(FIX_YANGJU, draft={"body": GOOD_BODY.replace("#광고 ", ""), "first_comment": ""})
+check("M5b #광고 없음 → missing_ad_hashtag", failed(r, "G-12") and r["checks"]["G-12"]["reason"] == "missing_ad_hashtag", r["checks"]["G-12"])
 check("M6 draft 없음 → G-12 draft_absent 로 통과(1차 항목 검사)", gate(FIX_YANGJU)["checks"]["G-12"]["reason"] == "draft_absent")
 check("M7 정상 본문 → G-12 통과", gate(FIX_YANGJU, draft=GOOD_DRAFT)["checks"]["G-12"]["pass"] is True)
+check("M8 body_link_problem — 맨 도메인 링크도 토큰으로 잡는다(맨 끝 추적 링크 외 링크 금지)",
+      G.body_link_tokens("안내 bitl.bz/NvUUlT\nhttps://link.coupang.com/a/jRJlPDIKVU") == ["bitl.bz/NvUUlT", "https://link.coupang.com/a/jRJlPDIKVU"]
+      and G.body_link_problem("안내 bitl.bz/NvUUlT\nhttps://link.coupang.com/a/jRJlPDIKVU", FIX_YANGJU["tracking_url"]) == "too_many_links")
 
 # ====================================================================== N. G-13 게시 직전 재게이트
 rh = G.row_hash(FIX_YANGJU)
@@ -359,8 +376,8 @@ for partner in ("coupang_travel", "adpick", "ohou", "tenping"):
 src = (HERE / "mw_flyer_gate.py").read_text(encoding="utf-8")
 check("O4 게이트는 네트워크·DB 의존 0 (urllib.request·requests·socket·db.q·urlopen 없음)",
       not any(tok in src for tok in ("urllib.request", "import requests", "socket", "db.q", "http.client", "urlopen")))
-check("O5 GATE_VERSION='FG-1' · POLICY_VERSION='affiliate-policy-20261229'",
-      G.GATE_VERSION == "FG-1" and G.POLICY_VERSION == "affiliate-policy-20261229")
+check("O5 GATE_VERSION='FG-2' · POLICY_VERSION='affiliate-policy-20261229'",
+      G.GATE_VERSION == "FG-2" and G.POLICY_VERSION == "affiliate-policy-20261229")
 check("O6 GATE_CODES = G-01..G-13 (13개) · evaluate 는 G-01~G-12 반환",
       G.GATE_CODES == tuple(f"G-{i:02d}" for i in range(1, 14)) and len(G.evaluate(FIX_YANGJU, today=TODAY, dup=DUP_OK)["checks"]) == 12)
 
