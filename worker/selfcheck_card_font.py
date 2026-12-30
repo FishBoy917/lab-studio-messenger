@@ -103,7 +103,7 @@ else:
     check("② Pretendard 글꼴 실측(폰트 없음)", False)
 
 # ---------------------------------------------------------------- ③ 카드 템플릿 버전
-check("③ 뉴스 카드 템플릿 v8 (2026-12-27 UD v8)", PC.NEWS_TEMPLATE_VERSION == "2026-12-27.v8", PC.NEWS_TEMPLATE_VERSION)
+check("③ 뉴스 카드 템플릿 v9 (2026-12-30 LH — 등대 그리드 세이프존·요약 박스 제거)", PC.NEWS_TEMPLATE_VERSION == "2026-12-30.v9", PC.NEWS_TEMPLATE_VERSION)
 check("③ 오늘의 한 장 템플릿 v4", PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4", PC.LIFE_CARD_TEMPLATE_VERSION)
 
 # ---------------------------------------------------------------- ④ 하단 자막 글꼴 — 카드 3채널만
