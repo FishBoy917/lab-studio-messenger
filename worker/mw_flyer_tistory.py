@@ -6,6 +6,9 @@
 input[name=basicSet] · 공개 #open20 / 비공개 #open0 · 본문 TinyMCE setContent) ⑶ 공개 발행(기본) → 실제 URL 확보 +
 HTTP 200 확인 → posted 기록(sns_logs status='posted' · flyer_items posted·posted_url·sns_log_id·raw.tistory · 허브 카드 커밋).
 비공개(mode='private')·실패 시 posted 절대 금지(fail-closed).
+2026-12-30 TS-3 소패치 — _wait_post_url: 「공개 발행」 뒤 티스토리가 글 URL(/2)이 아니라 글 관리(/manage/posts/)로 이동한다
+(21:31 실측) → 목록(ul.list_post > li · 최신순) 최상단 글의 제목이 방금 입력한 제목과 정확히 일치할 때만 그 글 링크
+(strong.tit_post a.link_cont → commadealnote.tistory.com/N)를 고른다. 불일치·중복·빈 제목 → 빈 문자열(fail-closed).
 
 설계: reports/2026-12-30-전단지-캐비넷-v1.1-2차-설계서-v1.1.md §2 TS-1 · 실측 notes/2026-12-30-tistory-first-flyer-publish.md
 연결: mw_routine_handlers.handle_flyer_tistory → run_tistory(db, now=ctx["now"]) · schedule_plan tistory-1300 (13:00)
@@ -49,6 +52,13 @@ MANAGE_URL = "https://commadealnote.tistory.com/manage/newpost/?type=post"
 LOGIN_MARK = "tistory.com/auth/login"
 ARM_KEY = "flyer.tistory_auto"                               # 스위치 — {"v":1,"on":true,"mode":"public"} 일 때만 자동 발행 (기본 OFF)
 MODE_DEFAULT = "public"                                      # 스위치에 mode 없음/그 외 → 공개 발행
+MANAGE_POSTS_MARK = "/manage/posts"                         # 공개 발행 뒤 티스토리가 이동하는 글 관리 목록 (2026-12-30 21:31 실측)
+MANAGE_ROWS_JS = (                                          # 글 관리 목록 행(최신순) — 링크·제목만 읽는다(읽기 전용)
+    "() => Array.from(document.querySelectorAll('ul.list_post > li')).map((li) => {"
+    " const a = li.querySelector('strong.tit_post a.link_cont') || li.querySelector('a.link_cont');"
+    " if (!a) return null;"
+    " return {href: String(a.href || ''), title: String(a.getAttribute('title') || a.textContent || '').trim()};"
+    "}).filter(Boolean)")
 VIS_PUBLIC = "public"
 VIS_PRIVATE = "private"
 TITLE_MAX = 100
@@ -283,8 +293,51 @@ def _valid_post_url(url: str) -> bool:
     return path.isdigit() or (path.startswith("entry/") and len(path) > len("entry/"))
 
 
-def _wait_post_url(page, timeout_s: int = PUBLISH_WAIT_S) -> str:
-    """발행 클릭 뒤 에디터(manage/newpost)를 벗어나 실제 글 URL(commadealnote.tistory.com/N)이 될 때까지 기다린다."""
+def _is_manage_posts_url(url: str) -> bool:
+    """글 관리 목록 URL 인지 — 우리 블로그 호스트(HOST) + 경로 /manage/posts(끝 슬래시·쿼리 허용) 뿐."""
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(str(url or "").strip())
+    except Exception:  # noqa: BLE001
+        return False
+    return (u.scheme in ("http", "https") and (u.hostname or "").lower() == HOST
+            and (u.path or "").rstrip("/").lower() == MANAGE_POSTS_MARK)
+
+
+def _norm_title(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _pick_manage_post_url(rows, title: str) -> str:
+    """글 관리(/manage/posts/) 목록 행에서 방금 발행한 글 URL 을 고른다 — fail-closed.
+    ① 목록은 최신순 → **걸러내기 전 전체 행의 첫 행(최상단 · 최근 등록)** 의 제목이 기대 제목과 정확히 같아야 한다(공백 정규화).
+       (URL 유효성 필터를 먼저 하면 최상단이 비정상 URL 일 때 두 번째 옛 글이 최상단으로 올라오므로 — 최상단 확정이 먼저다)
+    ② 같은 제목의 행이 전체 목록에 둘 이상이면 오매칭 방지로 거부.
+    ③ 그 다음 최상단 행의 URL 이 공개 글 URL(_valid_post_url — /N · /entry/…)인지 검사. 빈 제목 거부."""
+    want = _norm_title(title)
+    if not want or not isinstance(rows, list):
+        return ""
+    allrows = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        allrows.append((str(r.get("href") or "").strip(), _norm_title(r.get("title"))))
+    if not allrows or allrows[0][1] != want:
+        return ""
+    if sum(1 for _href, t in allrows if t == want) > 1:
+        return ""
+    href = allrows[0][0]
+    if not _valid_post_url(href):
+        return ""
+    return href.split("?")[0].split("#")[0]
+
+
+def _wait_post_url(page, timeout_s: int = PUBLISH_WAIT_S, title: str = "") -> str:
+    """발행 클릭 뒤 실제 글 URL(commadealnote.tistory.com/N)이 될 때까지 기다린다.
+    ⑴ 페이지가 글 URL(/N · /entry/…)로 바로 넘어가면 그 URL(종전 동작).
+    ⑵ 티스토리는 「공개 발행」 뒤 글 관리(/manage/posts/)로 이동한다(2026-12-30 21:31 실측) —
+       목록 최상단 글의 제목이 방금 입력한 제목(title)과 정확히 일치할 때만 그 글 링크를 돌려준다.
+       불일치·중복·빈 제목·비정상 URL → 빈 문자열(fail-closed · posted 기록 금지)."""
     t0 = time.time()
     while time.time() - t0 < timeout_s:
         try:
@@ -295,7 +348,18 @@ def _wait_post_url(page, timeout_s: int = PUBLISH_WAIT_S) -> str:
             cur = str(page.url or "")
         except Exception:  # noqa: BLE001
             cur = ""
-        if cur and "tistory.com" in cur and "manage/" not in cur and "auth/login" not in cur:
+        if not cur or "tistory.com" not in cur or "auth/login" in cur:
+            continue
+        if _is_manage_posts_url(cur):
+            try:
+                rows = page.evaluate(MANAGE_ROWS_JS)
+            except Exception:  # noqa: BLE001
+                rows = None
+            picked = _pick_manage_post_url(rows, title)
+            if picked:
+                return picked
+            continue
+        if "manage/" not in cur:
             return cur.split("?")[0].split("#")[0]
     return ""
 
@@ -401,7 +465,7 @@ def publish_tistory(draft: dict, item: dict, *, profile_dir=None, headless: bool
                     url = str(page.url or "")
                     return {"ok": True, "url": url, "public": False, "via": via, "reason": ""}
                 # ⑤ 공개 발행 — 실제 글 URL 확보 → HTTP 200 확인
-                url = _wait_post_url(page)
+                url = _wait_post_url(page, title=str(draft.get("title") or ""))
                 if not url:
                     return {"ok": False, "url": "", "via": via, "reason": "publish:url_not_found"}
                 if not _valid_post_url(url):
