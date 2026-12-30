@@ -317,6 +317,26 @@
       "image_alt": "설악워터피아 실버시즌 다인권 특가 (~2027.03.07) 46,000원~ 정보 카드",
       "as_of": "2026-12-30",
       "valid_until": "2027-03-07"
+    },
+    {
+      "slug": "partner-coupang-travel-phoenix-park-bluecanyon",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "휘닉스파크 블루캐니언 워터파크 대인권 (~2027.03.31)",
+      "summary": [
+        "블루캐니언 워터파크 대인 이용권 33,000원 (정가 60,000원 · 45% 할인)",
+        "강원 평창 · 유효기간 2026.12.25~2027.03.31 · 주중·주말 공통"
+      ],
+      "price_text": "33,000원",
+      "orig_text": "60,000원",
+      "off_text": "45%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jTEXjSFx0K",
+      "image": "hub-img/affiliate/partner-coupang-travel-phoenix-park-bluecanyon-info-card.png",
+      "image_alt": "휘닉스파크 블루캐니언 워터파크 대인권 (~2027.03.31) 33,000원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-03-31"
     }
   ],
   "group_order": [
