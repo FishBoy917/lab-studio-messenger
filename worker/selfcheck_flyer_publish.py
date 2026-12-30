@@ -3,7 +3,7 @@
 
 DB·실네트워크 없음(FakeDB·FakeStore·FakeMA·FakeHub·FakeSNS · 임시 저널/미디어 폴더) · 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 점검(설계서 §7 FP-6 단언 목록 A~E + 3차 이월 메모):
-  A 본문·첫 댓글 — 정본 A 첫 줄 · 링크 0 · ≤500자 · 해시태그 ≤3 · #광고 · 첫 댓글 정본 B · G-01~G-12 통과
+  A 본문·첫 댓글 — 정본 A 첫 줄 · 본문 맨 끝 추적 링크 1개(2026-12-30 FL) · ≤500자 · 해시태그 ≤3 · #광고 · 첫 댓글 없음 · G-01~G-12 통과
   B 7:3·상한·스위치 — ad≥3 → queued(7_3_wait) · daily_cap · queued 일 때 게시·기록 0 · manual_confirm 스위치 기본 OFF(확인 대기)
   C claim·재시도 — claim_token 조건 · stale 회수 전 Threads 최근 글 확인 · 게시 실패 → ready+last_error(5분→15분→blocked) ·
     첫 댓글 실패 → partial·first_comment_ok=false·본문 재게시 0 · R-4 재시도 → posted
@@ -126,8 +126,8 @@ class FakeDB:
         elif "sns_log_id is null" in sql:
             rows = [r for r in rows if r.get("status") == "partial" and r.get("first_comment_ok")
                     and r.get("sns_log_id") is None and str(r.get("posted_url") or "")]
-        elif "status = 'ready' and hub_state = 'assets_committed'" in sql:
-            rows = [r for r in rows if r.get("status") == "ready" and r.get("hub_state") == "assets_committed"]
+        elif "status = 'ready' and hub_state in ('assets_committed', 'none')" in sql:
+            rows = [r for r in rows if r.get("status") == "ready" and r.get("hub_state") in ("assets_committed", "none")]
         elif "status = 'queued'" in sql:
             rows = [r for r in rows if r.get("status") == "queued"]
         return [{"rows": rows[:5]}]
@@ -393,26 +393,23 @@ class FakeMA:
             raise AssertionError("forbidden platform call: " + name)
         raise AttributeError(name)
 
-    def publish_threads_image(self, channel, text, image_url, first_comment=""):
-        self.calls.append(("publish_threads_image", channel, text, image_url, first_comment))
+    def publish_threads_image(self, channel, text, image_url, first_comment="", allow_body_link=False):
+        self.calls.append(("publish_threads_image", channel, text, image_url, first_comment, allow_body_link))
         res = self.image_result
         if callable(res):
             return res(channel, text, image_url, first_comment)
         if isinstance(res, dict):
             return copy.deepcopy(res)
-        return {"ok": True, "url": "https://www.threads.com/@alzzajikgu/post/TESTIMG", "media_id": "m-img-1",
-                "first_comment": {"ok": True, "media_id": "m-fc-1", "attempts": 1,
-                                  "url": "https://www.threads.com/@alzzajikgu/post/TESTIMG/1"}}
+        return {"ok": True, "url": "https://www.threads.com/@alzzajikgu/post/TESTIMG", "media_id": "m-img-1"}
 
-    def publish_threads_video(self, channel, text, video_url, first_comment=""):
-        self.calls.append(("publish_threads_video", channel, text, video_url, first_comment))
+    def publish_threads_video(self, channel, text, video_url, first_comment="", allow_body_link=False):
+        self.calls.append(("publish_threads_video", channel, text, video_url, first_comment, allow_body_link))
         res = self.video_result
         if callable(res):
             return res(channel, text, video_url, first_comment)
         if isinstance(res, dict):
             return copy.deepcopy(res)
-        return {"ok": True, "url": "https://www.threads.com/@alzzajikgu/post/TESTVID", "media_id": "m-vid-1",
-                "first_comment": {"ok": True, "media_id": "m-vfc-1", "attempts": 1}}
+        return {"ok": True, "url": "https://www.threads.com/@alzzajikgu/post/TESTVID", "media_id": "m-vid-1"}
 
     def threads_first_comment(self, channel, media_id, text):
         self.calls.append(("threads_first_comment", channel, media_id, text))
@@ -470,12 +467,13 @@ POST = P.compose_post(FIX, today=TODAY)
 BODY = POST["body"]
 FC = POST["first_comment"]
 check("A1 본문 첫 줄 = 대가성 고지 정본 A", BODY.split("\n")[0] == G.disclosure_a("coupang_travel"), BODY[:80])
-check("A2 본문 외부 링크 0 (스킴·맨 도메인 모두)", (not G.has_link(BODY)) and ("http" not in BODY) and ("www." not in BODY))
+check("A2 본문 링크 = 추적 링크 1개뿐 · 맨 끝 줄 · 다른 링크 0 (2026-12-30 FL)",
+      G.body_link_tokens(BODY) == [FIX["tracking_url"]] and BODY.strip().splitlines()[-1] == FIX["tracking_url"]
+      and G.body_link_problem(BODY, FIX["tracking_url"]) == "", G.body_link_tokens(BODY))
 tags = re.findall(r"#[^\s#]+", BODY)
 check("A3 본문 길이 ≤ 500", len(BODY) <= 500, len(BODY))
 check("A4 해시태그 ≤ 3 · #광고 포함", len(tags) <= 3 and "#광고" in tags, str(tags))
-check("A5 첫 댓글 = 👉 추적 링크 + 줄바꿈 + 정본 B + 줄바꿈 + #광고",
-      FC == ("👉 " + FIX["tracking_url"] + "\n" + G.disclosure_b("coupang_travel") + "\n#광고"), FC)
+check("A5 첫 댓글 없음 — 첫 댓글 링크 분리 폐지(첫 댓글 중복 링크 0)", FC == "", repr(FC))
 FIX_TAIL = copy.deepcopy(FIX)
 FIX_TAIL["body_facts"] = ["가" * 120] * 8
 check("A6 body_facts 가 길어도 500자 이내로 줄여 조립", len(P.compose_body(FIX_TAIL, today=TODAY)) <= 500)
@@ -520,7 +518,11 @@ check("D1 정상 게시 — 최종 posted (기록 → 카드 커밋)", res.get("
 check("D2 publish_threads_image 1회 · 채널 commafinds", len(ma3.calls) == 1 and ma3.calls[0][0] == "publish_threads_image"
       and ma3.calls[0][1] == "commafinds", str(ma3.calls[:1])[:120])
 check("D3 이미지 URL = Pages 카드 URL", ma3.calls[0][3] == P.HUB.PAGES_BASE + "/" + CARD_REL, ma3.calls[0][3])
-check("D4 게시 본문 == compose_body · 첫 댓글 == 정본 B 문구", ma3.calls[0][2] == BODY and ma3.calls[0][4] == FC)
+check("D4 게시 본문 == compose_body(맨 끝 추적 링크) · 첫 댓글 "" · allow_body_link=True",
+      ma3.calls[0][2] == BODY and ma3.calls[0][4] == FC == "" and ma3.calls[0][5] is True)
+check("D4b 본문 링크 직접 표시 — 본문에 추적 링크 포함 · first_comment_ok=True · 첫 댓글 게시 호출 0",
+      FIX["tracking_url"] in ma3.calls[0][2] and st3.rows[FID]["first_comment_ok"] is True
+      and not any(c[0] == "threads_first_comment" for c in ma3.calls))
 order = [c[0] for c in st3.calls]
 check("D5 순서 — claim → record_post → (카드 커밋)",
       order.index("claim") < order.index("record_post") and any(c[0] == "commit_card" for c in hub3.calls), str(order))
@@ -539,32 +541,22 @@ FIX_V["row_hash"] = G.row_hash(FIX_V)
 st_v = FakeStore([FIX_V])
 hub_v, ma_v, _ = wire(st_v)
 res = P.publish_ready(db_off, st_v.get(db_off, FID), now=NOW, repo_root=REPO)
-check("D10 영상 상품 — publish_threads_video 1회 · media_path URL",
+check("D10 영상 상품 — publish_threads_video 1회 · media_path URL · allow_body_link=True",
       res.get("ok") is True and len(ma_v.calls) == 1 and ma_v.calls[0][0] == "publish_threads_video"
-      and ma_v.calls[0][3].endswith("-official-1.mp4"), str(ma_v.calls[:1])[:160])
+      and ma_v.calls[0][3].endswith("-official-1.mp4") and ma_v.calls[0][5] is True, str(ma_v.calls[:1])[:160])
 
-# ====================================================================== C. 첫 댓글 실패 → partial · R-4 재시도 → posted
-st4 = FakeStore([make_row()])
-hub4, ma4, _ = wire(st4, ma=FakeMA(image_result={
-    "ok": True, "url": "https://www.threads.com/@alzzajikgu/post/FCERR", "media_id": "m-fc-err",
-    "first_comment": {"ok": False, "attempts": 2, "error": "reply down"}}))
-ALERTS.clear()
-res = P.publish_ready(db_off, st4.get(db_off, FID), now=NOW, repo_root=REPO)
-r4 = st4.rows[FID]
-check("C1 첫 댓글 실패 → partial · first_comment_ok=false (본문은 게시 유지)", res["stage"] == "partial"
-      and r4["status"] == "partial" and r4["first_comment_ok"] is False, res)
-check("C2 본문 게시는 1회뿐 (재게시 0)", sum(1 for c in ma4.calls if c[0] == "publish_threads_image") == 1)
-check("C3 첫 댓글 실패 알림 1회", len(ALERTS) == 1 and "첫 댓글" in ALERTS[0][1], str(ALERTS[:1])[:120])
-check("C4 첫 댓글 실패 시 카드 커밋은 ok · posted 아님 (허브 반영·완료 분리)",
-      any(c[0] == "commit_card" for c in hub4.calls) and r4.get("hub_state") == "committed" and res.get("posted") is False)
-# R-4 — 재시도 시각 도래 → /replies 확인 → 없으면 1회 게시 → first_comment_ok → posted
-r4["first_comment_next_retry_at"] = "2026-12-29T10:30:00+09:00"
-st4.rows[FID] = r4
+# ====================================================================== C. 첫 댓글 재시도(레거시 부분 실패 행) · 본문 링크 차단
+# 2026-12-30 FL — 새 전단지는 본문 링크 직접 표시로 첫 댓글이 없다. 아래 C5·C6·C7 은
+#   예전 방식(첫 댓글 링크)으로 이미 본문만 올라간 partial 행(first_comment_ok=false)의 복구 경로(_retry_first_comments) 검증이다.
+st4 = FakeStore([make_row(status="partial", posted_url="https://www.threads.com/@alzzajikgu/post/FCERR",
+                          posted_media_id="m-fc-err", first_comment_ok=False, first_comment_attempts=1,
+                          hub_state="pending_card", sns_log_id="log-1",
+                          first_comment_next_retry_at="2026-12-29T10:20:00+09:00")])
 ma4b = FakeMA(first_comment_result={"ok": True, "already": False, "media_id": "m-fc-retry", "url": "u"})
 wire(st4, hub=FakeHub(st4), ma=ma4b)
 ev = P.run_tick(db_off, now=NOW, repo_root=REPO)["evidence"]
 r4 = st4.rows[FID]
-check("C5 R-4 첫 댓글 재시도 성공 → first_comment_ok=true → posted",
+check("C5 R-4(레거시) 첫 댓글 재시도 성공 → first_comment_ok=true → posted",
       r4["first_comment_ok"] is True and r4["status"] == "posted" and r4["first_comment_media_id"] == "m-fc-retry", r4.get("status"))
 check("C6 R-4 첫 댓글 호출 1회 · 본문 재게시 0", any(c[0] == "threads_first_comment" for c in ma4b.calls)
       and not any(c[0].startswith("publish_threads_") for c in ma4b.calls))
@@ -580,6 +572,15 @@ r4c = st4c.rows[FID]
 check("C7 첫 댓글 재시도 실패(2회째) → next_retry 비움 · 수동 복구 알림 · 자동 중단",
       r4c["first_comment_attempts"] == 2 and r4c["first_comment_next_retry_at"] is None
       and len(ALERTS) == 1 and "중단" in ALERTS[0][1], str(ALERTS[:1])[:120])
+
+# 2026-12-30 FL — mw_meta_api 본문 링크 차단 코드 → blocked · 게시 0
+for _blk in ("too_many_links", "body_link_not_last", "body_link_missing"):
+    st4b = FakeStore([make_row()])
+    wire(st4b, ma=FakeMA(image_result={"ok": False, "blocked": _blk}))
+    res4b = P.publish_ready(db_off, st4b.get(db_off, FID), now=NOW, repo_root=REPO)
+    check("C13 본문 링크 규칙 차단(" + _blk + ") → blocked · 기록 0 · 게시 0",
+          res4b.get("stage") == "blocked" and res4b.get("reason") == _blk
+          and st4b.rows[FID]["status"] == "blocked" and not any(c[0] == "record_post" for c in st4b.calls), res4b)
 
 # ====================================================================== C-2. 본문 게시 실패 → ready + last_error (5분 → 15분 → blocked)
 st5 = FakeStore([make_row()])
@@ -674,8 +675,9 @@ r10 = st10.rows[FID]
 check("F4 R-6 stale posting — 최근 글 확인(중복 확인 함수 호출) → dup 마감 · 전용 경로",
       any(c[0] == "threads_recent_posts" for c in ma10.calls)
       and any(c[0] == "recover_stale" and c[2] is True for c in st10.calls), ev.get("stale"))
-check("F5 R-6 dup 경로 — sns_log_id 채움 · /replies 로 first_comment_ok · posted",
-      r10["sns_log_id"] == "log-fake-1" and r10["first_comment_ok"] is True and r10["status"] == "posted", str(r10.get("sns_log_id")))
+check("F5 R-6 dup 경로 — sns_log_id 채움 · 본문 링크 규칙(first_comment_ok=True) · /replies 없이 · posted",
+      r10["sns_log_id"] == "log-fake-1" and r10["first_comment_ok"] is True and r10["status"] == "posted"
+      and not any(c[0] == "threads_find_own_reply" for c in ma10.calls), str(r10.get("sns_log_id")))
 check("F6 R-6 dup 경로에서 본문 재게시 0", not any(c[0].startswith("publish_threads_") for c in ma10.calls))
 
 st10b = FakeStore([make_row(status="posting", claim_token="tok-stale2", stale_flag=True)])
@@ -766,6 +768,16 @@ check("F17 이전 실패 뒤 최근 글 확인 실패 → 게시하지 않고 �
       res16b["stage"] == "claim_failed" and res16b["reason"] == "recent_posts_unavailable"
       and st16b.rows[FID]["status"] == "ready"
       and not any(c[0].startswith("publish_threads_") for c in P.MA.calls), res16b)
+
+# 2026-12-30 FL 버그② — 자산 검증 실패로 ready + hub_state='none' 에 남은 건도 tick 이 집는다
+st18 = FakeStore([make_row(hub_state="none", card_path="", media_path="")])
+hub18, ma18, _ = wire(st18)
+ev18 = P.run_tick(db_on, now=NOW, repo_root=REPO)["evidence"]
+check("F18 R-3 tick — ready + hub_state none(자산 실패 잔류) → 자산 재시도 → 게시 → posted",
+      st18.rows[FID]["status"] == "posted" and len(ma18.calls) == 1
+      and any(c[0] == "commit_assets" for c in hub18.calls) and bool(ev18.get("publish")), ev18.get("publish"))
+check("F19 R-3 SQL — hub_state in ('assets_committed','none') 두 상태를 한 쿼리로 집는다",
+      "status = 'ready' and hub_state in ('assets_committed', 'none')" in (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8"))
 
 # run_expire — 만료 + 허브 제거
 st15 = FakeStore([make_row(status="posted", hub_state="committed", hub_active=True, posted_url="https://t/1",
