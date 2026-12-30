@@ -329,18 +329,20 @@ check("G1 index.html 전단지 탭 바로가기 — 제휴사 콘솔 4곳(쿠팡
       and 'href="https://tenping.kr/"' in IDX
       and all(s in IDX for s in ('>쿠팡 파트너스</a>', '>애드픽</a>', '>오늘의집</a>', '>텐핑</a>')))
 check("G2 index.html 배포 채널 바로가기 7곳 — 스레드 2 · 허브 2(hub.html·hub-en.html 상대경로) · 네이버 블로그 · 티스토리 · 핀터레스트",
-      IDX.count('class="btn small quick-link"') == 17
+      IDX.count('class="btn small quick-link"') == 11
       and 'href="https://www.threads.com/@alzzajikgu"' in IDX and 'href="https://www.threads.com/@comma.seat"' in IDX
       and 'href="hub.html"' in IDX and 'href="hub-en.html"' in IDX
       and 'href="https://blog.naver.com/kangbh74"' in IDX and 'href="https://commadealnote.tistory.com/"' in IDX
       and 'href="https://www.pinterest.com/comma_dealnote/"' in IDX)
 check("G3 바로가기 링크는 새 창(target=_blank · rel=noopener noreferrer) · 3D 버튼 클래스(btn small quick-link)",
       IDX.count('class="btn small quick-link"') == IDX.count('target="_blank" rel="noopener noreferrer"'))
-check("G4 트래픽 탭 유튜브 6채널 바로가기 — 벡터 · 등대 · 쉼표 · 직구 · 한 장 · 눈깜빡(채널 주소 6곳)",
-      'id="tr-yt-links"' in IDX
-      and all(u in IDX for u in ("UCTicoh7kANjvtllDUFQTXPw", "UC_wwkLHzkaAxx60A_gKkhWw", "UCf5tkvHC-PSgkOIvhtiQSZw",
-                                  "UCmbeAtkv7MmivSkjZ2QqJ6w", "UC4cqE3L9TfqJet5bYw94_Pg", "UCqHDTgeNBG0yiUHdeBJaFbQ"))
-      and all(('>' + s + '</a>') in IDX for s in ("벡터", "등대", "쉼표", "직구", "한 장", "눈깜빡")))
+check("G4 2026-12-30 YL — 트래픽 탭 6줄 막대(tr-yt-links) 제거 · 유튜브는 채널 카드 제목 옆 작은 3D 버튼(열기 ↗ · channel_id)",
+      'tr-yt-links' not in IDX and '유튜브 채널 바로가기' not in IDX
+      and 'open.href = `https://www.youtube.com/channel/${ch.channel_id}`;' in TRAFFIC
+      and 'open.className = "btn small quick-link ch-open";' in TRAFFIC
+      and 'open.target = "_blank";' in TRAFFIC and 'open.rel = "noopener noreferrer";' in TRAFFIC
+      and 'open.textContent = "열기 ↗";' in TRAFFIC
+      and 'head.append(open);' in TRAFFIC and 'if (ch.channel_id) {' in TRAFFIC)
 check("G5 css/flyer.css — 바로가기 버튼 스타일(quick-links · a.quick-link text-decoration none · 모바일 100%)",
       ".quick-links {" in CSS and ".quick-links-row {" in CSS and ".quick-links-label {" in CSS
       and "a.quick-link {" in CSS and "text-decoration: none" in CSS)
