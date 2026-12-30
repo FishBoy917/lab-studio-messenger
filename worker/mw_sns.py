@@ -29,6 +29,10 @@
      ⑵ process_promo_followups 는 상품(쇼핑 2채널) [홍보 후속] 초안을 건너뛴다(task 에 [mw_sns] 건너뜀 표시만).
      게시 단계 가드·Instagram 릴스 제외는 mw_sns_post · mw_meta_api — 전단지 제휴(flyer/travel) · 일상/정보(daily/info) ·
      유튜브 쇼츠·고정댓글 · hub.html 등록은 그대로 둔다.
+  10) 2026-12-30 FL — 대표님 결정(11:46 KST) 전단지(flyer) Threads 게시 규칙 전환: 첫 댓글 링크 분리 → **첫 줄 대가성 고지 유지 +
+     본문 맨 끝 줄 제휴 링크 1개 직접 표시**(글당 링크 최대 1개 · 같은 링크 도토 0 · 첫 댓글 없음).
+     compose·게이트는 mw_flyer_publish/mw_flyer_gate, 게시는 mw_meta_api.publish_threads_image/video(allow_body_link=True).
+     일반 상품 광고 초안(7)과 [홍보 후속] 은 종전대로 본문 링크 0 + 첫 댓글(first_comment_text) 그대로다.
 
 안전 게이트: 외부 SNS(Threads·Instagram) 자동 게시는 mw_sns_post (AI 1차 검수 → 대표 #mp4 결재 승인 → 게시) 로만 한다(직접 게시 없음).
 게시는 루다/대표 확인 후. YouTube 댓글 실제 게시는 mw_youtube.post_comment(OAuth 있을 때만).
@@ -116,8 +120,9 @@ def strip_disclosure(line: str) -> str:
 
 
 def first_comment_text(link: str, platform: str) -> str:
-    """2026-12-29 TF — Threads 자기 첫 댓글 문구(추적·허브 링크 + 대가성 고지 + #광고).
-    본문(body)에는 링크 0개 — 링크는 이 첫 번째 댓글에만 넣는다."""
+    """2026-12-29 TF — Threads 자기 첫 댓글 문구(추적·허브 링크 + 대가성 고지 + #광고) — 일반 상품 광고·[홍보 후속] 전용.
+    본문(body)에는 링크 0개 — 링크는 이 첫 번째 댓글에만 넣는다.
+    2026-12-30 FL — 전단지(flyer)는 이 경로를 쓰지 않는다: 본문 맨 끝에 제휴 링크 1개를 직접 표시하고 첫 댓글이 없다."""
     url = str(link or "").strip()
     if not url:
         return ""
@@ -652,7 +657,8 @@ def log_flyer_post(db, *, channel="commafinds", topic="", body="", first_comment
     """2026-12-29 SEP — 전단지 제휴(Threads 전용) 게시 기록 — kind='ad' · source='flyer' · evidence.content_type='flyer'.
     같은 posted_url 이 이미 있으면 기존 행 id 를 돌려준다(중복 기록 0 · 광고 2건으로 세지 않음).
     기본 channel commafinds = @alzzajikgu 계정(account_channels('commafinds') == ('commafinds',)) →
-    recent_kind_counts(Threads 7:3)가 이 행을 그 계정의 광고 1건으로 센다."""
+    recent_kind_counts(Threads 7:3)가 이 행을 그 계정의 광고 1건으로 센다.
+    2026-12-30 FL — 전단지 본문 링크 1개 직접 표시 전환: body 맨 끝에 제휴 링크 1개 · first_comment 는 빈 값(첫 댓글 없음)."""
     url = str(posted_url or "").strip()[:500]
     if url:
         rows = db.q("select id::text as id from public.sns_logs where source = 'flyer' and kind = 'ad' "
