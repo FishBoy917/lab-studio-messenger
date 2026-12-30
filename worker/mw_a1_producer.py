@@ -909,8 +909,10 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
         "- 위 공통 조건보다 이 쉼표 기준이 우선한다 — '장면 3~5개' → 정확히 4개, '마지막 장면 text·tts 모두에 구독' → 자막(text)은 질문만·'구독과 좋아요'는 음성(tts).\n"
         "- 장면은 정확히 4개다(①첫 2초 생활 고충 해결 훅 ②특징/스펙 ③⚠️ 딱 하나 아쉬운 점 ④가격·핵심 정리·질문·구독). 3개나 5개로 만들지 마라.\n"
         "- 각 장면의 \"text\"는 두 줄로 쓴다(줄바꿈 \\n). 한 줄은 9자 안팎(최대 12자). 4장면×2줄 = 8큐 리듬.\n"
-        "- ① 첫 장면(첫 2초): 이 상품이 해결하는 **구체적 생활 고충·불편**을 찌르는 한 줄 훅을 첫 줄 자막과 첫 음성(tts)에 넣어라"
-        "(예: \"욕실 선반 녹슬었나요?\", \"현관 악취 그대로인가요?\"). 막연한 칭찬·과장·허위 체험담 금지 — 상품 사실(스펙·주의사항·상품명)로 확인되는 고충만 쓴다. "
+        "- ① 첫 장면(첫 3초) — **스펙 나열 금지(하드 규칙)**: 크기·무게·소재·규격 숫자(cm·mm·kg·mAh·L·단·겹·개입 등)와 상품명을 늘어놓으며 시작하지 마라. "
+        "지금 이 계절·생활의 불편과 **'이게 왜 필요한지'** 공감 1문장으로 시작한다(예: \"겨울 현관, 물기 그대로인가요?\", \"욕실 선반 녹슬었나요?\"). "
+        "그다음 결과(해결된 모습·절약 금액)를 먼저 보여 주는 결과물 선공개로 잇는다. "
+        "막연한 칭찬·과장·허위 체험담 금지 — 상품 사실(스펙·주의사항·상품명)로 확인되는 고충만 쓰고, 캐비넷 소구 이유(수요 근거·영상 훅)를 그대로 살린다. "
         "첫 장면에는 가격('원')을 쓰지 말고 개수·가격은 ④ 장면(본문 후반)으로 보낸다. 첫 장면은 상품 실물 전체 컷이다.\n"
         "- ② 둘째 장면: 특징·스펙 1~2개를 리뷰어 화법으로. 스펙 표·나열 금지. WHY(내가 이걸 고른 이유) 1문장을 tts 에 자연스럽게 넣는다.\n"
         "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실의 주의사항·스펙에 있는 것만 쓰고 지어내지 마라. "
@@ -1020,6 +1022,23 @@ def _comma_fallback_script(job: dict, conf: dict) -> dict:
     ]}
 
 
+def _comma_appeal_line(job: dict) -> str:
+    """2026-12-30 HK — 뮤즈 캐비넷 '수요 근거'·'영상 훅'의 소구 이유 1줄을 대본 프롬프트에 그대로 주입한다.
+    첫 3초는 이 소구 이유를 살린 '지금 이 계절·생활 불편 + 왜 필요한지' 공감 1문장으로 시작(스펙 나열 금지)."""
+    demand = " ".join(str((job or {}).get("sourcing_evidence") or "").split()).strip()
+    hook = _comma_hook_clean(str((job or {}).get("hook") or "").strip())
+    parts = []
+    if demand:
+        parts.append(f"수요 근거: {demand[:160]}")
+    if hook:
+        parts.append(f"영상 훅: {hook[:80]}")
+    if not parts:
+        return ""
+    return ("- 이 상품의 소구 이유(뮤즈 캐비넷) — 첫 3초는 이 소구 이유를 그대로 살린 '지금 이 계절·생활 불편 + 왜 필요한지' 공감 1문장으로 시작하라. "
+            "스펙(크기·무게·소재·규격 숫자) 나열로 시작하면 안 된다. 수요 근거의 내부 수치(검색량·경쟁강도·판매량·원가·마진)는 "
+            "화면·음성에 인용하지 말고 '불편·왜 필요한지'만 살려라: " + " / ".join(parts) + "\n")
+
+
 def _comma_vprompt(job: dict, conf: dict, target_sec: int, hook: str, cust_v: list, common: str) -> str:
     """쉼표 4구간 사진 대본 프롬프트 — 실물 사진 N장을 4구간에 순환 배분(비전 대본)."""
     _cfacts = _comma_facts(job)
@@ -1032,7 +1051,8 @@ def _comma_vprompt(job: dict, conf: dict, target_sec: int, hook: str, cust_v: li
             + "- 각 장면의 image_query(영문 2~4단어 검색어)와 image_prompt(그 순번 사진에 보이는 것을 영어 실사 사진 묘사로, "
             "세로 9:16, 글자·로고·워터마크 없음, 160자 이내)를 함께 넣어라.\n"
             + f"- 전체 낭독 시간이 {target_sec}초 안팎(허용 {conf['min_s']}~{conf['max_s']}초)이 되게 분량을 맞춰라.\n"
-            + (f"- 첫 장면(첫 2초)은 다음 생활 고충 훅으로 시작하라(가격 금지): {_comma_hook_clean(hook)}\n" if _comma_hook_clean(hook) else "")
+            + (f"- 첫 장면(첫 3초)은 다음 생활 고충 훅으로 시작하라(가격 금지): {_comma_hook_clean(hook)}\n" if _comma_hook_clean(hook) else "")
+            + _comma_appeal_line(job)
             + (f"- 상품 사실: {_cfacts}\n" if _cfacts else "")
             + comma_script_rules_text(job, conf)
             + "- 출력: {\"title\": \"제목\", \"scenes\": [{\"text\": \"첫째 줄\\n둘째 줄\", \"tts\": \"...\", "
@@ -1097,6 +1117,15 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
         _hook = _comma_hook_clean(_hook)      # 2026-12-26 SF v1.2 — 가격형 캐비넷 훅은 ①·제목 재료로 쓰지 않는다(뮤즈 TASK-292 필수 1a)
     if _hook:
         extra_hint = ((extra_hint + " / ") if extra_hint else "") + f"첫 3초 훅(그대로 또는 살려서): {_hook}"
+    if _is_comma:
+        # 2026-12-30 HK — 뮤즈 캐비넷 '수요 근거'(소구 이유 1줄)를 대본 프롬프트에 그대로 주입(첫 3초 훅 재료)
+        _demand = " ".join(str(job.get("sourcing_evidence") or "").split()).strip()
+        if _demand:
+            # 2026-12-30 SZ v1.1(뮤즈 필수 보완): 텍스트 전용 경로에도 내부 수치 인용 금지 문장을 함께 넣는다
+            extra_hint = ((extra_hint + " / ") if extra_hint else "") + (
+                "소구 이유(뮤즈 캐비넷 수요 근거 — 첫 3초 훅에 그대로 살려라. "
+                "수요 근거의 내부 수치(검색량·경쟁강도·판매량·원가·마진)는 화면·음성에 인용하지 말고 불편·왜 필요한지만 살려라): "
+                + _demand[:160])
     common = (
         f"채널: {conf['name']} — 타겟: {conf['target']}\n"
         f"주제: {topic}\n"
