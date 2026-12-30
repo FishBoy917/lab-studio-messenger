@@ -10,6 +10,7 @@
    이 파일을 고칠 때는 아래 §1·§2 를 먼저 확인하고 자체점검(worker/selfcheck_week_pair_no.py)을 통과해야 한다.
    §1 무조건 표시 (절대 숨김 금지): 살아 있는 유효 영상(내수·직구·눈깜빡·등대·벡터·한장 — 예정·진행·완료·업로드 완료)
       · 유효 영상에 붙은 홍보 슬롯(dyn-promo-*, 연결 영상이 살아 있을 때만) · 04:00 영상 정리(night-ledger-0400) · 09:00·13:00·18:00 뉴스
+        (2026-12-30 NE-1: 뉴스 3슬롯은 실행이 skipped(state rest)여도 §1 이 §2 보다 먼저 — 무조건 표시! news-backfill-1830 은 종전대로 숨김)
    §2 무조건 숨김 (절대 노출 금지): discarded(폐기) · skipped(건너뜀) · auto_hold(보류) · 죽은 영상의 완료 칩
       · 중복 완료 기록 칩(detail.role='mp4_done' — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만! source_slot_key 가 있거나 같은 날 제작 칸이 있으면 숨김 · 원본 제작 칸이 없는 독립 mp4_done 만 표시)
       · shop-serial-0100(묶음) · news-backfill-1830(OFF) · 일상 게시물(7) 스케줄
@@ -252,9 +253,13 @@ function isHeldProdSlot(it) {
    · 건너뜀 — state rest 또는 실행 status skipped
    · mp4_reviews 가 살아 있지 않은 칩 — 연결 검수(ids) 중 승인된 것이 없고 pending(결재 대기 · auto_hold 포함)·hold(보류)·discarded(폐기)가 있으면 죽음
    · 폐기된 유효 편에 붙은 홍보·완료 기록(mp4_done) 칩도 같은 규칙으로 숨긴다 (예: 12-29 01:23·01:26 원형 숯불 그릴)
-   승인(approved)이 하나라도 있으면 살아 있음 · 검수 기록을 못 찾으면 살아 있음으로 본다. 드로어(전체 기록)는 그대로. */
+   승인(approved)이 하나라도 있으면 살아 있음 · 검수 기록을 못 찾으면 살아 있음으로 본다. 드로어(전체 기록)는 그대로.
+   2026-12-30 NE-1(§1 우선 · 대표님 "그건 약속 아닌가?"): 09:00·13:00·18:00 뉴스 3슬롯은 실행이 skipped(state rest·run skipped)여도
+   무조건 표시한다 — §1(뉴스 무조건 표시)이 §2(skipped 숨김)보다 먼저다. news-backfill-1830 은 isVideoRow 숨김 그대로. */
+const CORE_NEWS = new Set(['news-0900', 'news-1300', 'news-1800']);
 function isDeadChip(it) {
   const r = (it && it.row) || {};
+  if (CORE_NEWS.has(String(r.slot_key || ''))) return false;   // 2026-12-30 NE-1: 뉴스 3슬롯은 skipped여도 절대 숨김 금지(§1 우선)
   if (isSkippedSlot(it)) return true;
   const runSt = String((it && it.run && it.run.status) || r.run_status || '');
   if (runSt === 'skipped') return true;
