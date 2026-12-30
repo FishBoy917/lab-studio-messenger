@@ -12,6 +12,8 @@
    연결: js/tabs.js(setTab('flyer')→renderFlyerTab) · index.html(#tab-flyer)
    2026-12-30 LV — 실시간 구독(flyer_items · flyer_events · traffic_snapshots) → 5초 디바운스 뒤
                       최신 트래픽 스냅샷 1건만 다시 읽어(state 교체) 전단지 탭을 저절로 다시 그린다(수동 새로고침 0)
+   2026-12-31 CD1 — 1차 정리·디자인: 제휴사 비교는 값 있는 것만 · 제휴사 클릭+수익 = '제휴사 확인값' 1장 ·
+                      확인 대기 카드는 제목·배지·날짜·경과시간만(누를 수 없는 버튼 · 빈 미리보기 상자 제거)
    ===================================================================== */
 import { $, state, shortWhen, supabase } from './core.js';
 
@@ -91,6 +93,8 @@ async function loadFlyerAb() {
 }
 
 /* ---------- ② 제휴사 비교 (by_partner + A/B) ---------- */
+function flyerNumOrNull(v) { return v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v); }
+
 function renderFlyerAb(fl, viewsWaiting) {
   const body = $("flyer-ab-body");
   if (!body) return;
@@ -103,31 +107,54 @@ function renderFlyerAb(fl, viewsWaiting) {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b));
   });
   body.replaceChildren();
-  if (!keys.length) {
+  // 2026-12-31 CD1 — 값이 있는 것만 보여 준다(미확인·0건·표본 0건 반복 제거) · 클릭·수익·CTR 은 값이 생길 때까지 숨김
+  const rows = keys.map((key) => {
+    const bp = by[key] || {};
+    const ap = abp[key] || {};
+    const posts = flyerNumOrNull(bp.posts ?? ap.posts);
+    const views = flyerNumOrNull(bp.views);
+    const clicks = flyerNumOrNull(bp.clicks);
+    const revenue = flyerNumOrNull(bp.revenue_krw);
+    const nums = [];
+    if (posts !== null) nums.push(`게시 ${flyerInt(posts)}건`);
+    if (views !== null) nums.push(`조회 ${flyerViews(views, viewsWaiting)}`);
+    if (clicks !== null) nums.push(`클릭 ${flyerInt(clicks)}`);
+    if (revenue !== null) nums.push(`수익 ${flyerWon(revenue)}`);
+    const line = [];
+    const ctr = flyerNumOrNull(ap.ctr);
+    const per1k = flyerNumOrNull(ap.revenue_per_1k_views);
+    if (ctr !== null) line.push(`CTR ${flyerCtr(ctr)}`);
+    if (per1k !== null) line.push(`수익/1,000조회 ${flyerPer1k(per1k)}`);
+    if (line.length) {
+      const settled = flyerNumOrNull(ap.settled);
+      const accum = flyerNumOrNull(ap.accumulating);
+      if (settled !== null && settled > 0) line.push(`정착 ${flyerInt(settled)}건`);
+      if (accum !== null && accum > 0) line.push(`집계 중 ${flyerInt(accum)}건`);
+      if (ap.verdict_note) line.push(ap.verdict_note);
+    }
+    return { key, nums, line };
+  }).filter((r) => r.nums.length);
+  if (!rows.length) {
     const empty = document.createElement("p");
     empty.className = "flyer-ab-empty";
-    empty.textContent = "아직 제휴사별 숫자가 없어요.";
+    empty.textContent = "제휴사 비교 — 값 쌓는 중";
     body.append(empty);
     return;
   }
-  for (const key of keys) {
-    const bp = by[key] || {};
-    const ap = abp[key] || {};
+  for (const r of rows) {
     const row = document.createElement("div");
     row.className = "flyer-ab-row";
     const name = document.createElement("strong");
     name.className = "flyer-ab-name";
-    name.textContent = PARTNER_LABEL[key] || "제휴사";
+    name.textContent = PARTNER_LABEL[r.key] || "제휴사";
     const nums = document.createElement("span");
     nums.className = "flyer-ab-nums";
-    nums.textContent = `게시 ${flyerInt(bp.posts ?? ap.posts)}건 · 조회 ${flyerViews(bp.views, viewsWaiting)} · 클릭 ${flyerNum(bp.clicks)} · 수익 ${flyerWon(bp.revenue_krw)}`;
+    nums.textContent = r.nums.join(" · ");
     row.append(name, nums);
-    if (Object.keys(ap).length) {
+    if (r.line.length) {
       const line = document.createElement("span");
       line.className = "flyer-ab-line";
-      const settled = ap.settled !== undefined ? ` · 정착 ${flyerInt(ap.settled)}건 · 집계 중 ${flyerInt(ap.accumulating)}건` : "";
-      const verdict = ap.verdict_note ? ` · ${ap.verdict_note}` : "";
-      line.textContent = `CTR ${flyerCtr(ap.ctr)} · 수익/1,000조회 ${flyerPer1k(ap.revenue_per_1k_views)}${settled}${verdict}`;
+      line.textContent = r.line.join(" · ");
       row.append(line);
     }
     body.append(row);
@@ -135,32 +162,28 @@ function renderFlyerAb(fl, viewsWaiting) {
 }
 
 /* ---------- ③ 최근 전단지 목록 ---------- */
-function flyerThumbFallback() {
-  const ph = document.createElement("div");
-  ph.className = "flyer-thumb-empty";
-  ph.textContent = "미리보기 없음";
-  ph.setAttribute("aria-hidden", "true");
-  return ph;
+function flyerLinkBtn(label, href, kind) {
+  if (!href) return null;                  // 2026-12-31 CD1 — 눌러도 아무 일 없는 비활성 버튼은 그리지 않는다
+  const a = document.createElement("a");
+  a.className = kind === "post" ? "btn small primary flyer-btn" : "btn small flyer-btn";
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  a.textContent = label;
+  a.title = kind === "post" ? "스레드에서 게시물 보기" : "자체 허브에서 보기";
+  return a;
 }
 
-function flyerLinkBtn(label, href, kind, offTitle) {
-  if (href) {
-    const a = document.createElement("a");
-    a.className = kind === "post" ? "btn small primary flyer-btn" : "btn small flyer-btn";
-    a.href = href;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = label;
-    a.title = kind === "post" ? "스레드에서 게시물 보기" : "자체 허브에서 보기";
-    return a;
-  }
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "btn small flyer-btn";
-  b.disabled = true;                       // 없으면 비활성(평면 회색)
-  b.textContent = label;
-  b.title = offTitle;
-  return b;
+// 2026-12-31 CD1 — 확인 대기 경과시간(예: 3시간째) · 모르면 빈 글자
+function flyerElapsed(iso) {
+  const t = Date.parse(iso || "");
+  if (!Number.isFinite(t)) return "";
+  const mins = Math.max(0, Math.floor((Date.now() - t) / 60000));
+  if (mins < 1) return "방금";
+  if (mins < 60) return `${mins}분째`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}시간째`;
+  return `${Math.floor(hours / 24)}일째`;
 }
 
 function flyerCard(it) {
@@ -173,10 +196,8 @@ function flyerCard(it) {
     img.src = thumbPath;
     img.alt = `${it.title} 전단지 미리보기`;
     img.loading = "lazy";
-    img.onerror = () => { if (img.parentNode) img.replaceWith(flyerThumbFallback()); };
+    img.onerror = () => img.remove();     // 못 읽으면 '미리보기 없음' 빈 상자 없이 자리만 뺀다
     card.append(img);
-  } else {
-    card.append(flyerThumbFallback());
   }
   const info = document.createElement("div");
   info.className = "flyer-info";
@@ -201,17 +222,37 @@ function flyerCard(it) {
     manual.title = "손으로 올린 전단지예요(자동 등록분이 아니에요)";
     meta.append(manual);
   }
-  if (it.posted_at || it.as_of) {
+  if (it.posted_at) {
     const when = document.createElement("span");
     when.className = "flyer-when";
-    when.textContent = it.posted_at ? shortWhen(it.posted_at) : String(it.as_of).slice(0, 10);
+    when.textContent = shortWhen(it.posted_at);     // 게시 완료 시각은 그대로 유지
     meta.append(when);
+  } else if (st !== "posted") {
+    // 2026-12-31 CD1 — 확인 대기 카드: 날짜 + 경과시간만 남긴다(버튼 · 빈 미리보기 없음)
+    if (it.as_of) {
+      const when = document.createElement("span");
+      when.className = "flyer-when";
+      when.textContent = String(it.as_of).slice(5).replace("-", "/");
+      when.title = `기준일 ${String(it.as_of).slice(0, 10)}`;
+      meta.append(when);
+    }
+    const elapsed = flyerElapsed(it.waiting_since);
+    if (elapsed) {
+      const span = document.createElement("span");
+      span.className = "flyer-elapsed";
+      span.textContent = elapsed;
+      span.title = "확인 대기 시작부터 지난 시간";
+      meta.append(span);
+    }
   }
+  info.append(title, meta);
   const btns = document.createElement("div");
   btns.className = "flyer-btns";
-  btns.append(flyerLinkBtn("Threads 보기", flyerSafeThreads(it.threads_url), "post", "아직 스레드 게시물이 없어요"));
-  btns.append(flyerLinkBtn("허브 보기", it.hub_url === "hub.html" ? "hub.html" : "", "hub", "아직 허브에 올라가지 않았어요"));
-  info.append(title, meta, btns);
+  const post = flyerLinkBtn("Threads 보기", flyerSafeThreads(it.threads_url), "post");
+  const hub = flyerLinkBtn("허브 보기", it.hub_url === "hub.html" ? "hub.html" : "", "hub");
+  if (post) btns.append(post);
+  if (hub) btns.append(hub);
+  if (btns.children.length) info.append(btns);
   card.append(info);
   return card;
 }
@@ -268,8 +309,15 @@ export function renderFlyerTab() {
   const viewsWaiting = flyerViewsWaiting(recent);
   $("flyer-sum-views").textContent = flyerViews(fl.views, viewsWaiting);
   $("flyer-sum-hub").textContent = flyerNum(fl.hub_clicks);
-  $("flyer-sum-clicks").textContent = flyerNum(fl.partner_clicks);
-  $("flyer-sum-revenue").textContent = flyerWon(fl.est_revenue_krw);
+  // 2026-12-31 CD1 — '제휴사 확인값' 1장: 큰 숫자는 수익(값 있을 때만 초록, 없으면 회색 '미확인') · 작은 줄은 클릭
+  const rev = flyerNumOrNull(fl.est_revenue_krw);
+  const revEl = $("flyer-sum-revenue"), clickEl = $("flyer-sum-clicks");
+  if (revEl) {
+    revEl.textContent = flyerWon(fl.est_revenue_krw);
+    revEl.classList.toggle("val-ok", rev !== null && rev > 0);
+    revEl.classList.toggle("val-muted", rev === null || !(rev > 0));
+  }
+  if (clickEl) clickEl.textContent = `클릭 ${flyerNum(fl.partner_clicks)}`;
   renderFlyerAb(fl, viewsWaiting);
   renderFlyerRecent(recent);
   const noteBody = $("flyer-note-body");
