@@ -851,6 +851,7 @@ NEWS_QUERIES = [
     ("등대지기", "통신비 감면 when:2d"),
     ("등대지기", "건강보험료 의료비 지원 when:2d"),
     ("등대지기", "주택연금 상속 when:2d"),
+    ("등대지기", "상속세 증여세 when:2d"),
     ("등대지기", "노후 연금 준비 when:2d"),
     ("등대지기", "연말정산 종합소득세 when:2d"),
     ("등대지기", "에너지바우처 난방비 when:2d"),
@@ -880,6 +881,9 @@ NEWS_QUERIES = [
     ("오늘의 한 장", "산재 제도 when:2d"),
     ("오늘의 한 장", "노동 제도 시행 when:2d"),
     ("오늘의 한 장", "내년부터 달라지는 제도 when:2d"),
+    # 2026-12-30 ND-5 — 대표님 관심 축(일반인 = 소득세·비과세·연말정산 같은 지갑 개편)
+    ("오늘의 한 장", "소득세 비과세 when:2d"),
+    ("오늘의 한 장", "연말정산 when:2d"),
 ]
 NEWS_KEYWORDS = (
     # 등대지기 — 40~70대 시니어 복지·지원금·연금·생활 경제·세금/공과금 전용 (2026-12-26 NB)
@@ -900,6 +904,8 @@ NEWS_KEYWORDS_GAKKEUM = (
     "건강", "식단", "영양", "질병", "당뇨", "치매", "혈압", "비만", "병원", "의료", "약국", "예방",
     "산재", "노동", "근로", "직장", "연봉", "부동산", "전세", "월세", "대출",
     "정책", "제도", "법안", "시행", "개편", "공공요금", "보험",
+    # 2026-12-30 ND-5 — 일반인 지갑 개편(소득세·비과세·연말정산) 단어. 등대 전용 '세금·환급·은퇴'는 넣지 않는다
+    "소득세", "비과세", "연말정산", "과표", "공제",
 )
 
 
@@ -910,6 +916,9 @@ NEWS_BLACKLIST_MAX = 30
 NEWS_TOPIC_SIMILARITY = 0.55
 NEWS_TOPIC_TOKEN_OVERLAP = 0.5
 NEWS_MAX_PER_RUN_DEFAULT = 1
+NEWS_MAX_CHANNELS_PER_RUN_DEFAULT = 2   # 2026-12-30 ND-4: 회차당 최대 인계 채널 수(채널별 1건) — settings news.max_channels_per_run
+NEWS_MP4_LOOKBACK_DAYS = 14           # 2026-12-30 ND-2: mp4_reviews 주제 중복 대조 기간(비공개 퇴출 영상 포함)
+NEWS_TOPIC_ACTIVE_STATUSES = ("queued", "passed", "uploaded")   # 2026-12-30 ND-3: 인계·회의 직전 중복 대조 대상 상태
 YT_DAILY_UNIT_CAP = 9000
 YT_SEARCH_UNITS = 100
 YT_LIST_UNITS = 1
@@ -918,12 +927,21 @@ _BRACKET_RE = re.compile(r"[\[\(（].*?[\]\)）]")
 _TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9]{2,}")
 _NEWS_CH_RE = re.compile(r"\[(등대지기|등대|벡터[^\]]*|오늘의 한 장|한장)\]")
 _OFFICIAL_LINK_RE = re.compile(r"https?://[^\s\"'<>]*(?:go\.kr|or\.kr|gov\.kr|\.gov(?:\b|/))", re.I)
+_ELLIPSIS_TAIL_RE = re.compile(r"(?:…|\.\.\.)+\s*$")
+_ELLIPSIS_ANY_RE = re.compile(r"…|\.\.\.")
 
 
 def _norm_news_title(title: str) -> str:
-    """제목 정규화 — 말줄임(…·...) 뒤 정리, 언론사 꼬리 제거, 괄호·구두점 제거, 소문자."""
+    """제목 정규화 — 끝 말줄임만 제거, 중간 말줄임은 공백 처리, 언론사 꼬리·괄호·구두점 제거, 소문자.
+
+    2026-12-30 ND-1: 구글뉴스 제목의 첫 '…' 뒤를 전부 잘라 먹던 split("…")[0] 때문에
+    '복지로 중단 기간에 에너지바우처 신청하려면…31일 마감 전 방문 접수 방법' 이
+    '복지로 중단 기간에 에너지바우처 신청하려면' 만 남아 12-26 에너지바우처 기록과 겹침 0.2 로
+    중복을 놓쳤다. 끝 말줄임(…·...)만 지우고 중간 말줄임은 공백으로 이어 붙인다.
+    """
     text = str(title or "").strip()
-    text = text.split("…")[0].split("...")[0]
+    text = _ELLIPSIS_TAIL_RE.sub(" ", text)      # 끝 말줄임만 제거
+    text = _ELLIPSIS_ANY_RE.sub(" ", text)       # 중간 말줄임은 공백 처리
     text = _PUBLISHER_TAIL_RE.sub("", text)
     text = _BRACKET_RE.sub(" ", text)
     text = re.sub(r"[^가-힣A-Za-z0-9 ]+", " ", text)
@@ -1019,16 +1037,68 @@ def _news_duplicate(topic_state: dict, title: str, channel: str) -> dict | None:
     return None
 
 
+def _load_recent_mp4_reviews(db, now: datetime, days: int = NEWS_MP4_LOOKBACK_DAYS) -> list[dict]:
+    """최근 N일 mp4_reviews 를 주제 중복 대조용으로 읽는다 — 제목·topic·keywords (비공개 퇴출 영상 포함).
+
+    2026-12-30 ND-2: news_topics.json 은 기록 당시 RSS 원제목이라 길고, 실제 올라간 영상 제목·topic 과는
+    토큰 겹침이 낮게 나온다. 입수 필터와 회의 전 중복 검사가 실제 영상 기록과도 직접 대조한다.
+    """
+    try:
+        since = (now - timedelta(days=int(days))).date().isoformat()
+        rows = db.q(
+            "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+            " select id::text as id, channel, run_date, title, upload_video_id, status, upload_status,"
+            " meta->>'topic' as topic, meta->'muse_prepared'->'keywords' as keywords"
+            " from public.mp4_reviews where run_date >= " + lit(since) +
+            " order by created_at desc limit 300) x")
+        data = rows[0].get("rows") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else []
+        if isinstance(data, str):
+            data = json.loads(data)
+        return [r for r in (data or []) if isinstance(r, dict)]
+    except Exception as error:  # noqa: BLE001 — 조회 실패가 뉴스 수집·판독을 막지 않는다
+        log("WARN", f"mp4_reviews 주제 대조 조회 실패 — 기존 필터만 적용: {str(error)[:120]}")
+        return []
+
+
+def _news_mp4_duplicate(mp4_rows: list[dict], title: str, channel: str) -> dict | None:
+    """최근 14일 mp4_reviews(제목·topic·keywords — 비공개 퇴출 영상 포함)와 같은 사건이면 그 행, 아니면 None.
+
+    채널 대조 규칙은 _news_duplicate 와 같다(다른 채널 + common/gakkeum 예외). keywords 는 정규화한 제목에
+    2개 이상 들어오면 같은 사건으로 본다(1개만 겹치면 제목·topic 유사도 판정에 맡긴다).
+    """
+    norm = _norm_news_title(title)
+    if not norm or not mp4_rows:
+        return None
+    for r in mp4_rows:
+        ch = str(r.get("channel") or "")
+        if ch and ch not in (channel, "common") and "gakkeum" not in (channel, ch):
+            continue
+        for field in ("title", "topic"):
+            val = str(r.get(field) or "").strip()
+            if val and _news_topic_similar(title, val):
+                return r
+        kws = r.get("keywords") if isinstance(r.get("keywords"), list) else []
+        hits = 0
+        for kw in kws:
+            nk = _norm_news_title(str(kw or ""))
+            if len(nk) >= 2 and nk in norm:
+                hits += 1
+        if hits >= 2:
+            return r
+    return None
+
+
 def _news_queued_duplicate(topic_state: dict, topic: str, channel: str) -> dict | None:
-    """인계 직전 중복 검사 — 최근 7일 안에 이미 'queued'(뮤즈 인계)로 기록된 같은 사건이면 그 항목, 아니면 None.
+    """인계·회의 직전 중복 검사 — 최근 7일 안에 이미 'queued'·'passed'·'uploaded' 로 기록된 같은 사건이면 그 항목, 아니면 None.
 
     2026-12-28 GAP-3: 입수 단계 _news_duplicate 는 RSS 원제목으로만 비교하고, 인계 직전에는
     제목 완전 일치(title =)만 봤다. 그래서 모델이 요약한 주제('기초연금 하위 30% …' ↔
     '기초연금 소득 하위 30% …')가 같은 사건인데도 다시 인계됐다(TASK-328·329).
     인계 직전에도 _news_topic_similar 로 최근 7일 queued 주제와 대조한다.
+    2026-12-30 ND-3: 'queued' 만 보던 것을 NEWS_TOPIC_ACTIVE_STATUSES(queued·passed·uploaded) 로 넓혔다.
     """
     for t in topic_state.get("topics") or []:
-        if str(t.get("status") or "") != "queued":
+        if str(t.get("status") or "") not in NEWS_TOPIC_ACTIVE_STATUSES:
             continue
         ch = str(t.get("channel") or "")
         if ch and ch not in (channel, "common") and "gakkeum" not in (channel, ch):
@@ -1039,7 +1109,11 @@ def _news_queued_duplicate(topic_state: dict, topic: str, channel: str) -> dict 
 
 
 def _news_record_topic(topic_state: dict, title: str, channel: str, status: str, run_date: str) -> None:
-    """주제 기록 — 같은 주제가 이미 있으면 strikes 증가, 2회 연속 blocked 면 discarded + blacklist 등록."""
+    """주제 기록 — 같은 주제가 이미 있으면 strikes 증가, 2회 연속 blocked 면 discarded + blacklist 등록.
+
+    2026-12-30 ND-3: 같은 주제를 다시 기록할 때 date 를 run_date 로 덮어쓰던 것을 첫 기록일 유지로 바꿨다
+    (12-26 에너지바우처 기록이 12-30 으로 덮여 7일 만료·중복 대조의 기준일이 밀렸다).
+    """
     title = str(title or "").strip()[:200]
     for t in topic_state.setdefault("topics", []):
         if t.get("channel") == channel and _news_topic_similar(title, str(t.get("title") or "")):
@@ -1050,7 +1124,6 @@ def _news_record_topic(topic_state: dict, title: str, channel: str, status: str,
                     topic_state.setdefault("blacklist", []).append(str(t.get("title") or title)[:120])
             else:
                 t["status"] = status
-                t["date"] = run_date
             return
     topic_state["topics"].append({
         "channel": channel, "title": title, "norm": _norm_news_title(title)[:200],
@@ -1555,7 +1628,8 @@ def handle_news(ctx: dict) -> dict:
         return {"status": "skipped", "note": "새 뉴스 이슈 없음(중복 제외)", "link": "",
                 "evidence": {"new": 0}}
 
-    # ① 프로그램 1차 필터 — 타겟 제외어 · 메타 주제 · 최근 7일 중복
+    # ① 프로그램 1차 필터 — 타겟 제외어 · 메타 주제 · 최근 7일 중복 · 최근 14일 실제 영상(mp4_reviews) 중복
+    mp4_rows = _load_recent_mp4_reviews(db, now)   # 2026-12-30 ND-2: 비공개 퇴출 영상 포함
     group_channel = NEWS_GROUP_CHANNEL
     filtered, dropped, dropped_keys = [], [], []
     for it in items:
@@ -1575,6 +1649,10 @@ def handle_news(ctx: dict) -> dict:
             continue
         if _news_duplicate(topic_state, it["title"], ch):
             dropped.append({"title": it["title"][:80], "channel": ch, "reason": "duplicate_7d"})
+            dropped_keys.append(it["key"])
+            continue
+        if _news_mp4_duplicate(mp4_rows, it["title"], ch):
+            dropped.append({"title": it["title"][:80], "channel": ch, "reason": "duplicate_mp4_14d"})
             dropped_keys.append(it["key"])
             continue
         filtered.append(it)
@@ -1622,13 +1700,14 @@ def handle_news(ctx: dict) -> dict:
         "채널: ① 등대지기(lighthouse)(40~70대 시니어 전용 — 크게 복지: 복지·지원금·연금·일자리·복지주택·생활 경제·세금/공과금 등 시니어 본인 실익. 화법은 시청자 자신(1인칭 기준)의 정보 전달성 — '내가 받을 수 있는지 / 내 연금·지원금이 어떻게 바뀌는지 / 내가 뭘 챙겨야 하는지' 시점. 단순 건강·운동·식단·다이어트 기사는 고르지 말 것) "
         "② 벡터 라이더 랩(vector)(배달 라이더 — A. 수익·생존(라이더 실질 수익·안전 최우선) / B. 뉴스·이슈(배달 플랫폼 배민·배달의민족·쿠팡이츠·요기요·배달앱 등의 정책·수수료·배차·약관·단가·정산·등급·보험·의무화 변경 + 라이더 안전·현장 수익 직결만) / C. 공감·썰. 일반 노동·제도 뉴스(예: 산재 처리 단축·사회보험 사각지대)는 고르지 말 것. 화법은 1인칭 시점 직접 전달 — 제3자 뉴스 요약이 아니라 현장 라이더 본인이 직접 말하고 전하는 느낌('내 콜·내 단가·우리가 현장에서 겪는 일')) "
         "③ 오늘의 한 장(gakkeum)(전국민 — 생활·제도·일반 시사·경제·건강 뉴스. 등대지기 전용(시니어 복지·지원금·연금·일자리·복지주택·세금·공과금)·벡터 전용(배달 플랫폼·라이더) 영역과 정치·갈등은 제외. 산재 처리·식단·건강 같은 일반 이슈는 이 채널로)\n"
+        "· 채널별 관심 축(우선순위 — 대표님 2026-12-30 09:55): 등대지기(시니어) = 상속·증여·재산세, 연금·복지·지원금, 건강보험, 신청 기한(마감) / 오늘의 한 장(일반인) = 소득세·과표·비과세·연말정산·식대·대중교통 공제, 생활 세금·공과금·요금·환급 같은 지갑 개편 / 벡터(라이더) = 배달 플랫폼 수수료·배차·보험·안전. 같은 '세금'이라도 시니어는 상속·증여·연금·재산세, 일반인은 소득세·비과세·연말정산 쪽을 고른다.\n"
         "· 타겟 제외(이런 제목은 고르지 말 것) — 등대지기: " + ", ".join(NEWS_TARGET_FILTER["lighthouse"]["exclude"])
         + " / 벡터: " + ", ".join(NEWS_TARGET_FILTER["vector"]["exclude"])
         + " / 오늘의 한 장: " + ", ".join(NEWS_TARGET_FILTER["gakkeum"]["exclude"]) + "\n"
         "· 등대지기 제외: 특정 시·군·구·읍면동 한정 모집·공고·지원(지자체 공고문)·지역 지원금은 고르지 말 것. 전국 제도라도 특정 지자체에서만 먼저 시행하는 지역 시범사업은 중앙부처·공공기관 공식 보도자료가 동반된 경우에만 허용. "
         "단순한 내용(물 마셔라·날씨 등)·해법 없는 우울한 주제·젊은 층 주제·의료 진단·치료 지시·투자 추천도 고르지 말 것. 경제 주제는 시니어 눈높이의 쉬운 생활 단어로 풀어 쓸 수 있어야 한다.\n"
         "· 메타 주제(채널 성장·구독자·유튜버·수익화 운영 등)는 즉시 탈락(DROP).\n"
-        "· 오늘의 한 장은 전국민 일반 제도만 — 시니어 대상 복지·지원금·연금·일자리·복지주택·세금/공과금 소재는 등대지기로 보낸다(오늘의 한 장에서는 고르지 말 것). 등대·벡터의 1차 필터 제외어는 제목에 제도·지원·플랫폼·라이더 단어가 함께 있으면 통과(예외)하니 판독에서 최종 판단한다.\n"
+        "· 오늘의 한 장은 전국민 일반 제도만 — 시니어 대상 복지·지원금·연금·일자리·복지주택·세금/공과금 소재는 등대지기로 보낸다(오늘의 한 장에서는 고르지 말 것). 단 직장인 소득세·과표·비과세·연말정산·식대/대중교통 공제 같은 일반인 생활 세금은 오늘의 한 장이 고른다. 등대·벡터의 1차 필터 제외어는 제목에 제도·지원·플랫폼·라이더 단어가 함께 있으면 통과(예외)하니 판독에서 최종 판단한다.\n"
         + ("· 최근 7일 다룬 주제(같은 사건만 다시 고르지 말 것 — 같은 분야라도 새 수치·새 제도·새 대상이면 고를 수 있다): " + " / ".join(recent_titles) + "\n" if recent_titles else "")
         + ("· 이미 다룬/폐기한 주제(최근 30개, 다시 고르지 말 것): " + " / ".join(blacklist) + "\n" if blacklist else "")
         + f"오늘 수집한 뉴스 제목·원문 요약:\n{listing}\n\n"
@@ -1689,14 +1768,18 @@ def handle_news(ctx: dict) -> dict:
     if not parsed:
         parsed = [p for p in (_parse_news_line(x) for x in urgent_lines) if p]
 
-    # ③ 트래픽 확인 + 1건 선정 — 판독 1순위 → 제작회의 blocked 면 차순위 1건(회차 최대 2건 시도, 선정 1건)
+    # ③ 트래픽 확인 + 선정 — 판독 1순위 → 회의 전 중복이면 차순위 → 제작회의 blocked 면 차순위
+    #   2026-12-30 ND-4: 첫 통과에서 멈추지 않고 회차당 max_channels 채널까지 인계한다(채널별 1건).
     from mw_a1_meeting import run_production_meeting
     try:
         from mw_settings import get_setting
         max_per_run = max(1, int(get_setting(db, "news.max_per_run", NEWS_MAX_PER_RUN_DEFAULT) or 1))
+        max_channels = min(3, max(1, int(get_setting(db, "news.max_channels_per_run", NEWS_MAX_CHANNELS_PER_RUN_DEFAULT) or 2)))
         enabled_map = get_setting(db, "news.channels", None)
     except Exception:  # noqa: BLE001
-        max_per_run, enabled_map = NEWS_MAX_PER_RUN_DEFAULT, None
+        max_per_run, max_channels, enabled_map = NEWS_MAX_PER_RUN_DEFAULT, NEWS_MAX_CHANNELS_PER_RUN_DEFAULT, None
+    if backfill or only_channels:
+        max_channels = 1   # 18:30 미달 보충(newsbf-*)은 채널 1개씩 — 기존 동작 유지
     if isinstance(enabled_map, dict):
         parsed = [p for p in parsed if enabled_map.get(p["channel"], True)]
     # 2026-12-26 정상 운영 — 일일 목표(2편) 가드: 오늘 이미 목표를 채운 채널(생성+진행 중)은 후보에서 뺀다.
@@ -1712,12 +1795,24 @@ def handle_news(ctx: dict) -> dict:
         log("WARN", f"뉴스 일일 목표 가드 실패 — 가드 없이 진행: {str(_dt_err)[:120]}")
     if only_channels:
         parsed = [p for p in parsed if p.get("channel") in only_channels]
-    selected, meeting_results, offered = None, [], {}
+    selected, selected_list, meeting_results, offered = None, [], [], {}
     for cand in parsed:
         ch = cand["channel"]
+        if len(selected_list) >= max_channels:   # 2026-12-30 ND-4: 회차당 최대 max_channels 채널까지 함께 인계
+            break
+        if any(_s["channel"] == ch for _s in selected_list):
+            continue                            # 2026-12-30 ND-4: 채널별 1건 — 이미 뽑힌 채널의 다음 후보는 건너뛴다
         if int(offered.get(ch) or 0) >= 2:   # 채널별 최대 2건 시도 — 한 채널이 막혀도 반대 채널 후보를 시도한다
             continue
         offered[ch] = int(offered.get(ch) or 0) + 1
+        # 2026-12-30 ND-3: 회의 전에 주제 중복을 먼저 본다 — 1순위가 최근 기록(queued·passed·uploaded)이나
+        #   실제 올린 영상(mp4_reviews)과 같은 사건이면 회의(LLM)를 열지 않고 바로 차순위 후보로 넘어간다.
+        _dup_topic = _news_queued_duplicate(topic_state, cand["topic"], ch)
+        _dup_mp4 = _news_mp4_duplicate(mp4_rows, cand["topic"], ch) if _dup_topic is None else None
+        if _dup_topic is not None or _dup_mp4 is not None:
+            meeting_results.append({"channel": ch, "topic": cand["topic"][:120], "result": "skipped",
+                                    "reasons": ["duplicate_mp4_14d" if _dup_mp4 is not None else "duplicate_topic_7d"]})
+            continue
         conf = get_channel(ch)          # B1: 전체 채널 설정(타겟·image.queries 포함)
         # 2026-12-25 NW-1: 같은 사건 매칭을 _news_cand_match(제목 유사도 + 원문 URL 일치 + 키워드 2개↑)로 —
         #   모델이 topic 을 요약 문장으로 써 RSS 제목과 달라 mentions 0 → news_mentions_low 오탈락하던 것을 막는다.
@@ -1771,7 +1866,8 @@ def handle_news(ctx: dict) -> dict:
                                    "official_url": _msrc.get("official_url") or traffic.get("official_source") or "",
                                    "official_image_url": _msrc.get("official_image_url") or ""},
                         "meeting": res}
-            break
+            selected_list.append(selected)
+            continue   # 2026-12-30 ND-4: 첫 통과에서 멈추지 않고 max_channels 채널까지 계속 본다
         _news_record_topic(topic_state, cand["topic"], ch, "blocked", run_date)
 
     # ④ 폴백 주제 서버 자체 제작 폐지(v4 확정) — 판독 후보 0건이면 그 회차는 skipped 로 마감한다.
@@ -1780,67 +1876,76 @@ def handle_news(ctx: dict) -> dict:
     handoff_task_id = ""
 
     news_guidance = ""   # 2026-12-29 GL-3: 뮤즈 뉴스 인계 JSON 에 실린 대본 지침(evidence 기록용)
-    if selected and max_per_run >= 1:
-        conf = selected["conf"]
+    handoff_task_ids: list[str] = []
+    queued_list: list[dict] = []
+    if selected_list and max_per_run >= 1:
         if not _news_handoff_enabled():
             used_fallback = "flag_off"   # 기능 스위치 OFF(기본) — [MUSE_NEWS] 없이 조용히 종료(알림 0)
         else:
-            ch_name = conf["name"]
-            title = f"[뮤즈 뉴스] {ch_name} — {selected['topic']}"
-            dup = db.q(
-                "select 1 from public.tasks where assignee='모아' and status in ('pending','in_progress') "
-                "and description like '%[MUSE_NEWS]%' and title = " + lit(title) + " limit 1")
-            # 2026-12-28 GAP-3: 제목 완전 일치만 보던 인계 직전 검사에 최근 7일 queued 주제 유사 대조 추가
-            dup_similar = _news_queued_duplicate(topic_state, selected["topic"], selected["channel"])
-            if isinstance(dup, list) and dup:
-                used_fallback = "handoff_dup"   # 같은 채널·주제 인계가 이미 대기 중
-            elif dup_similar is not None:
-                used_fallback = "handoff_dup_similar"   # 최근 7일 queued 주제와 같은 사건(제목 완전 일치 외)
-            else:
-                # 2026-12-29 GL-3: 채널 지침(script)을 인계 JSON 에 실어 뮤즈 대본에 전달 — 없으면 "" (기존과 동일)
-                try:
-                    from mw_channel_guidance import hint as _cg_script_hint
-                    news_guidance = _cg_script_hint(db, selected["channel"], ("script",)) or ""
-                except Exception as _cg_err:  # noqa: BLE001 — 지침 조회 실패가 인계를 막지 않는다
-                    news_guidance = ""
-                    log("WARN", f"뉴스 대본 지침 조회 실패({selected['channel']}): {str(_cg_err)[:120]}")
-                handoff = {
-                    "slot_key": str(ctx.get("slot_key") or ""),
-                    "run_date": run_date,
-                    "channel": selected["channel"],
-                    "channel_name": ch_name,
-                    "topic": selected["topic"],
-                    "keywords": selected.get("keywords") or [],
-                    "facts": selected.get("facts") or [],
-                    "article_summary": str(selected.get("article_summary") or "")[:1500],
-                    "source": selected.get("source") or {},
-                    "reason": str(selected.get("reason") or "")[:200],
-                    "deadline_at": "notion_row_sent_at+60",
-                    "template_version": 5,
-                    "meeting": selected.get("meeting") or {},
-                    "guidance": news_guidance,
-                }
-                try:
-                    rows = db.q(
-                        "insert into public.tasks (title, description, status, assignee, created_by) values ("
-                        + lit(title) + ", " + lit("[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False)) + ", 'pending', '모아', "
-                        "(select representative_user_id from app_private.settings where singleton=true)) returning id::text as id")
-                    handoff_task_id = str((rows or [{}])[0].get("id") or "") if isinstance(rows, list) else ""
-                except Exception as error:  # noqa: BLE001
-                    log("WARN", f"뮤즈 뉴스 인계 태스크 생성 실패: {str(error)[:160]}")
-                    handoff_task_id = ""
-                if handoff_task_id:
-                    handoff["task_id"] = handoff_task_id
-                    try:
-                        db.q("update public.tasks set description = "
-                             + lit("[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False))
-                             + " where id = " + lit(handoff_task_id) + "::uuid")
-                    except Exception as error:  # noqa: BLE001
-                        log("WARN", f"뮤즈 뉴스 인계 JSON 갱신 실패: {str(error)[:160]}")
-                    passed += 1
-                    _news_record_topic(topic_state, selected["topic"], selected["channel"], "queued", run_date)
+            for selected in selected_list:   # 2026-12-30 ND-4: 채널별 최대 1건 · 회차당 max_channels 건까지 인계
+                conf = selected["conf"]
+                ch_name = conf["name"]
+                title = f"[뮤즈 뉴스] {ch_name} — {selected['topic']}"
+                dup = db.q(
+                    "select 1 from public.tasks where assignee='모아' and status in ('pending','in_progress') "
+                    "and description like '%[MUSE_NEWS]%' and title = " + lit(title) + " limit 1")
+                # 2026-12-28 GAP-3: 제목 완전 일치만 보던 인계 직전 검사에 최근 7일 queued 주제 유사 대조 추가
+                dup_similar = _news_queued_duplicate(topic_state, selected["topic"], selected["channel"])
+                dup_mp4 = _news_mp4_duplicate(mp4_rows, selected["topic"], selected["channel"])
+                if isinstance(dup, list) and dup:
+                    used_fallback = "handoff_dup"   # 같은 채널·주제 인계가 이미 대기 중
+                elif dup_similar is not None:
+                    used_fallback = "handoff_dup_similar"   # 최근 7일 queued 주제와 같은 사건(제목 완전 일치 외)
+                elif dup_mp4 is not None:
+                    used_fallback = "handoff_dup_mp4"   # 2026-12-30 ND-2: 최근 14일 실제 영상과 같은 사건
                 else:
-                    used_fallback = "handoff_error"
+                    # 2026-12-29 GL-3: 채널 지침(script)을 인계 JSON 에 실어 뮤즈 대본에 전달 — 없으면 "" (기존과 동일)
+                    try:
+                        from mw_channel_guidance import hint as _cg_script_hint
+                        news_guidance = _cg_script_hint(db, selected["channel"], ("script",)) or ""
+                    except Exception as _cg_err:  # noqa: BLE001 — 지침 조회 실패가 인계를 막지 않는다
+                        news_guidance = ""
+                        log("WARN", f"뉴스 대본 지침 조회 실패({selected['channel']}): {str(_cg_err)[:120]}")
+                    handoff = {
+                        "slot_key": str(ctx.get("slot_key") or ""),
+                        "run_date": run_date,
+                        "channel": selected["channel"],
+                        "channel_name": ch_name,
+                        "topic": selected["topic"],
+                        "keywords": selected.get("keywords") or [],
+                        "facts": selected.get("facts") or [],
+                        "article_summary": str(selected.get("article_summary") or "")[:1500],
+                        "source": selected.get("source") or {},
+                        "reason": str(selected.get("reason") or "")[:200],
+                        "deadline_at": "notion_row_sent_at+60",
+                        "template_version": 5,
+                        "meeting": selected.get("meeting") or {},
+                        "guidance": news_guidance,
+                    }
+                    handoff_task_id = ""
+                    try:
+                        rows = db.q(
+                            "insert into public.tasks (title, description, status, assignee, created_by) values ("
+                            + lit(title) + ", " + lit("[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False)) + ", 'pending', '모아', "
+                            "(select representative_user_id from app_private.settings where singleton=true)) returning id::text as id")
+                        handoff_task_id = str((rows or [{}])[0].get("id") or "") if isinstance(rows, list) else ""
+                    except Exception as error:  # noqa: BLE001
+                        log("WARN", f"뮤즈 뉴스 인계 태스크 생성 실패: {str(error)[:160]}")
+                        handoff_task_id = ""
+                    if handoff_task_id:
+                        handoff["task_id"] = handoff_task_id
+                        try:
+                            db.q("update public.tasks set description = "
+                                 + lit("[MUSE_NEWS]\n" + json.dumps(handoff, ensure_ascii=False))
+                                 + " where id = " + lit(handoff_task_id) + "::uuid")
+                        except Exception as error:  # noqa: BLE001
+                            log("WARN", f"뮤즈 뉴스 인계 JSON 갱신 실패: {str(error)[:160]}")
+                        passed += 1
+                        handoff_task_ids.append(handoff_task_id)
+                        queued_list.append(selected)
+                        _news_record_topic(topic_state, selected["topic"], selected["channel"], "queued", run_date)
+                    else:
+                        used_fallback = "handoff_error"
     _save_news_topics(topic_state)
 
     blocked = sum(1 for r in meeting_results if r.get("result") == "blocked")
@@ -1849,10 +1954,10 @@ def handle_news(ctx: dict) -> dict:
             pass   # 스위치 OFF — 조용히 종료(알림 0 · 기록만)
         elif passed:
             insert_reply(db, "ruda",
-                         f"📰 [뉴스 이슈] {selected['conf']['name']} — {selected['topic'][:60]} → 뮤즈 인계"
-                         f" (제작회의 통과 · 60분 마감) · 차단 {blocked}건", None)
+                         "📰 [뉴스 이슈] " + " / ".join(f"{q['conf']['name']} — {q['topic'][:60]}" for q in queued_list)[:300]
+                         + f" → 뮤즈 인계 (제작회의 통과 · 60분 마감) · 차단 {blocked}건", None)
         else:
-            tail = f" — 선정: {selected['topic'][:60]}" if selected else ""
+            tail = f" — 선정: {selected_list[0]['topic'][:60]}" if selected_list else ""
             fb = f" · 인계 {used_fallback}" if used_fallback else ""
             insert_reply(db, "ruda",
                          f"📰 [뉴스 이슈] 등대지기·벡터·오늘의 한 장 후보 — " + " / ".join(urgent_lines)[:300] +
@@ -1869,9 +1974,12 @@ def handle_news(ctx: dict) -> dict:
         note = (note + " · 뮤즈 인계 0건 — 건너뜀")[:1500]
     return {"status": "done" if passed else "skipped", "note": note, "link": "",
             "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
-                         "meeting": meeting_results, "selected": (selected or {}).get("topic", ""),
+                         "meeting": meeting_results,
+                         "selected": (selected_list[0] or {}).get("topic", "") if selected_list else "",
+                         "selected_all": [{"channel": _s["channel"], "topic": _s["topic"]} for _s in selected_list],
                          "fallback": used_fallback, "model": model, "items": items,
-                         "handoff_task_id": handoff_task_id,
+                         "handoff_task_id": handoff_task_ids[0] if handoff_task_ids else "",
+                         "handoff_task_ids": handoff_task_ids,
                          "guidance_injected": bool(news_guidance)}}
 
 
