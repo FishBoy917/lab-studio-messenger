@@ -507,11 +507,49 @@ def _threads_has_link(text: str) -> bool:
     return bool(re.search(r"https?://|www\.", raw, re.I) or THREADS_BARE_DOMAIN_RE.search(raw))
 
 
-def _threads_body_link_blocked() -> dict:
-    """본문 링크 발견 → 게시하지 않음(링크·대가성 고지는 첫 번째 자기 댓글로 분리)."""
-    return {"ok": False, "blocked": "body_has_link",
-            "alert": "[홍보] Threads 자동 게시 막힘 — 본문에 외부 링크가 있습니다. 링크는 첫 번째 댓글로 분리해야 합니다.",
-            "manual": ["sns_logs 본문에서 링크를 빼고 first_comment 로 옮겨 다시 승인해 주세요"]}
+def _threads_body_link_blocked(reason: str = "body_has_link") -> dict:
+    """본문 링크 규칙 위반 → 게시하지 않음(API 호출 0).
+    기본(body_has_link)은 글·캐러셀 등 Threads 본문 링크 0 — 링크·대가성 고지는 첫 번째 자기 댓글로 분리.
+    2026-12-30 FL — 전단지 단일 이미지·영상(publish_threads_image/video · allow_body_link=True)은 본문 맨 끝 링크 1개만 허용한다."""
+    table = {
+        "body_has_link": ("[홍보] Threads 자동 게시 막힘 — 본문에 외부 링크가 있습니다. 링크는 첫 번째 댓글로 분리해야 합니다.",
+                          ["sns_logs 본문에서 링크를 빼고 first_comment 로 옮겨 다시 승인해 주세요"]),
+        "too_many_links": ("[홍보] Threads 자동 게시 막힘 — 본문에 링크가 2개 이상입니다(글당 링크 최대 1개).",
+                           ["본문 맨 끝 제휴 링크 1개만 남기고 나머지 링크를 빼 주세요"]),
+        "body_link_not_last": ("[홍보] Threads 자동 게시 막힘 — 본문 링크는 맨 끝 줄에 1개만 둬야 합니다.",
+                               ["제휴 링크를 본문 마지막 줄로 옮겨 주세요"]),
+        "body_link_missing": ("[홍보] Threads 자동 게시 막힘 — 전단지 본문 맨 끝 줄에 제휴 링크 1개가 필요합니다.",
+                              ["본문 마지막 줄에 제휴 추적 링크를 넣어 주세요"]),
+    }
+    alert, manual = table.get(reason, table["body_has_link"])
+    return {"ok": False, "blocked": reason, "alert": alert, "manual": manual}
+
+
+def _threads_body_link_problem(body: str, allow_body_link: bool = False) -> str:
+    """Threads 본문 링크 규칙 — 기본은 본문 링크 0(`body_has_link`).
+    2026-12-30 FL — allow_body_link=True(전단지 단일 이미지·영상)면 **본문 맨 끝 줄에 링크 1개만** 허용:
+    링크 0개 → `body_link_missing` · 2개 이상(같은 링크 중복 포함) → `too_many_links` · 맨 끝 줄이 링크가 아니다 → `body_link_not_last`.
+    반환 '' 이면 통과."""
+    raw = str(body or "")
+    spans = []
+    for m in re.finditer(r"https?://[^\s]+|www\.[^\s]+", raw, re.I):
+        spans.append((m.start(), m.end()))
+    for m in THREADS_BARE_DOMAIN_RE.finditer(raw):
+        if any(s <= m.start() < e for s, e in spans):
+            continue
+        spans.append((m.start(), m.end()))
+    spans.sort()
+    if not allow_body_link:
+        return "body_has_link" if spans else ""
+    if not spans:
+        return "body_link_missing"
+    if len(spans) > 1:
+        return "too_many_links"
+    lines = [ln.strip() for ln in raw.strip().splitlines() if ln.strip()]
+    s, e = spans[0]
+    if not lines or lines[-1] != raw[s:e]:
+        return "body_link_not_last"
+    return ""
 
 
 def _threads_first_comment_call(acc: dict, token: str, media_id: str, text: str) -> dict:
@@ -688,10 +726,12 @@ def publish_threads_carousel(channel: str, text: str, image_urls: list[str], fir
 
 
 # ---------------------------------------------------------------- 2026-12-29 FP — Threads 단일 미디어(이미지 1장·영상 1개)·첫 댓글 복구·최근 글 조회
-def publish_threads_image(channel: str, text: str, image_url: str, first_comment: str = "") -> dict:
+def publish_threads_image(channel: str, text: str, image_url: str, first_comment: str = "", *,
+                          allow_body_link: bool = False) -> dict:
     """Threads 단일 이미지 게시(1장) + 자기 첫 댓글 — 전단지 카드(1080×1350) 1장용.
-    publish_threads_carousel 은 2~20장만 받는다(1장 불가). 규칙은 글 게시와 같다:
-    본문 링크 0(있으면 blocked=body_has_link · API 호출 0) · 500자 · 게시 뒤 first_comment 가 있으면 자기 첫 댓글."""
+    publish_threads_carousel 은 2~20장만 받는다(1장 불가). 기본 규칙은 글 게시와 같다:
+    본문 링크 0(있으면 blocked=body_has_link · API 호출 0) · 500자 · 게시 뒤 first_comment 가 있으면 자기 첫 댓글.
+    2026-12-30 FL — 전단지 전용 allow_body_link=True: 본문 맨 끝 줄 제휴 링크 1개 직접 표시 허용(그 외 위치·2개 이상 차단 · 첫 댓글 없음)."""
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -702,8 +742,9 @@ def publish_threads_image(channel: str, text: str, image_url: str, first_comment
     body = str(text or "").strip()
     if not body:
         return {"ok": False, "error": "empty_text"}
-    if _threads_has_link(body):
-        return _threads_body_link_blocked()
+    link_problem = _threads_body_link_problem(body, allow_body_link=allow_body_link)
+    if link_problem:
+        return _threads_body_link_blocked(link_problem)
     if len(body) > THREADS_TEXT_LIMIT:
         return {"ok": False, "blocked": "text_too_long", "error": f"len {len(body)}",
                 "alert": f"[홍보] Threads 자동 게시 막힘 — 승인된 본문이 {THREADS_TEXT_LIMIT}자를 넘어 API 로 게시할 수 없습니다({len(body)}자). 본문을 줄여 다시 승인해 주세요.",
@@ -725,9 +766,11 @@ def publish_threads_image(channel: str, text: str, image_url: str, first_comment
     return out
 
 
-def publish_threads_video(channel: str, text: str, video_url: str, first_comment: str = "") -> dict:
+def publish_threads_video(channel: str, text: str, video_url: str, first_comment: str = "", *,
+                          allow_body_link: bool = False) -> dict:
     """Threads 영상 게시(1개) + 자기 첫 댓글 — 애드픽 공식 영상 1순위(설계서 §4-2-1).
-    컨테이너(VIDEO) → 준비(FINISHED) 대기(THREADS_VIDEO_WAIT_TIMEOUT) → threads_publish. 본문 링크 0 · 500자 규칙 동일."""
+    컨테이너(VIDEO) → 준비(FINISHED) 대기(THREADS_VIDEO_WAIT_TIMEOUT) → threads_publish. 본문 링크 0 · 500자 규칙 동일.
+    2026-12-30 FL — 전단지 전용 allow_body_link=True: 본문 맨 끝 줄 제휴 링크 1개 직접 표시 허용(첫 댓글 없음)."""
     key = account_key(channel)
     if not key:
         return _unknown_channel_result(channel)
@@ -738,8 +781,9 @@ def publish_threads_video(channel: str, text: str, video_url: str, first_comment
     body = str(text or "").strip()
     if not body:
         return {"ok": False, "error": "empty_text"}
-    if _threads_has_link(body):
-        return _threads_body_link_blocked()
+    link_problem = _threads_body_link_problem(body, allow_body_link=allow_body_link)
+    if link_problem:
+        return _threads_body_link_blocked(link_problem)
     if len(body) > THREADS_TEXT_LIMIT:
         return {"ok": False, "blocked": "text_too_long", "error": f"len {len(body)}",
                 "alert": f"[홍보] Threads 자동 게시 막힘 — 승인된 본문이 {THREADS_TEXT_LIMIT}자를 넘어 API 로 게시할 수 없습니다({len(body)}자). 본문을 줄여 다시 승인해 주세요.",
