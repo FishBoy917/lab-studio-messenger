@@ -74,18 +74,18 @@ _lh_roles = [e.get("role") for e in _lh_m.get("elements") or []]
 check("① 뉴스 모션 메타 — v1·news·1080×1920·panel_h 1920 (세로 100% 풀프레임 · 2026-12-27 UD v8)",
       _lh_m.get("v") == 1 and _lh_m.get("card") == "news" and _lh_m.get("canvas") == [1080, 1920]
       and _lh_m.get("panel_h") == 1920 and _lh_m.get("bg") == list(PC.NEWS_CARD_THEMES["lighthouse"]["bg"]), str(_lh_m)[:120])
-check("① 등대 카드 요소 z-order — header·title·tag(작은 라벨)·emphasis·bullet×2·box·source·footer (2026-12-27 UD v8)",
-      _lh_roles == ["header", "title", "tag", "emphasis", "bullet", "bullet", "box", "source", "footer"], str(_lh_roles))
-_in = all(0 <= e["rect"][0] < e["rect"][2] <= 1080 and 0 <= e["rect"][1] < e["rect"][3] <= 1320 for e in _lh_m.get("elements") or []
+check("① 등대 카드 요소 z-order — header·title·tag(작은 라벨)·emphasis·bullet×2·source·footer (요약 박스 제거 · 2026-12-30 LH)",
+      _lh_roles == ["header", "title", "tag", "emphasis", "bullet", "bullet", "source", "footer"], str(_lh_roles))
+_in = all(0 <= e["rect"][0] < e["rect"][2] <= 1080 and 0 <= e["rect"][1] < e["rect"][3] <= 1770 for e in _lh_m.get("elements") or []
           if isinstance(e.get("rect"), list) and len(e["rect"]) == 4)
-check("① 뉴스 요소 좌표 — 모두 자막 자리 위(0~1320) 안 · 사각형 유효", _in and len(_lh_m.get("elements") or []) == 9)
+check("① 뉴스 요소 좌표 — 모두 그리드 세이프존(0~1770) 안 · 사각형 유효 · 8요소", _in and len(_lh_m.get("elements") or []) == 8)
 _lh_acc = PC.NEWS_CARD_THEMES["lighthouse"]["acc"]
 _lh_plate = PC.NEWS_CARD_THEMES["lighthouse"]["plate"]
 _lh_bg = PC.NEWS_CARD_THEMES["lighthouse"]["bg"]
 _lh_card = PC.NEWS_CARD_THEMES["lighthouse"]["card"]
 _el = {e.get("role"): e for e in (_lh_m.get("elements") or []) if e.get("role") != "bullet"}
-check("① 뉴스 요소 바탕색 — 헤더·박스·출처·푸터=bg · 작은 라벨(tag)=흰 카드 (2026-12-27 UD v8)",
-      _el["header"]["fill"] == list(_lh_bg) and _el["box"]["fill"] == list(_lh_bg) and _el["tag"]["fill"] == list(_lh_card)
+check("① 뉴스 요소 바탕색 — 헤더·출처·푸터=bg · 작은 라벨(tag)=흰 카드 · 박스 없음 (2026-12-30 LH)",
+      _el["header"]["fill"] == list(_lh_bg) and "box" not in _el and _el["tag"]["fill"] == list(_lh_card)
       and _el["source"]["fill"] == list(_lh_bg) and _el["footer"]["fill"] == list(_lh_bg))
 _vt_roles = [e.get("role") for e in (ev_vt.get("motion") or {}).get("elements") or []]
 _vt_acc = PC.NEWS_CARD_THEMES["vector"]["acc"]
@@ -128,8 +128,8 @@ check("① 오늘의 한 장 바탕색 — 헤더=bg · 태그·번호=그린 �
 
 _src_news = inspect.getsource(PC.generate_news_infographic)
 _src_life = inspect.getsource(PC.generate_life_card)
-check("① 정적 디자인 불변 — 템플릿 v8/v4 · 등대 따뜻한 테마·벡터 노랑 강조 · 풀프레임 뼈대 그리기 줄 그대로 (2026-12-27 UD v8)",
-      PC.NEWS_TEMPLATE_VERSION == "2026-12-27.v8" and PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4"
+check("① 정적 디자인 불변 — 템플릿 v9/v4 · 등대 따뜻한 테마·벡터 노랑 강조 · 풀프레임 뼈대 그리기 줄 그대로 (2026-12-30 LH)",
+      PC.NEWS_TEMPLATE_VERSION == "2026-12-30.v9" and PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4"
       and PC.NEWS_CARD_THEMES["lighthouse"]["acc"] == (150, 72, 50) and PC.NEWS_CARD_THEMES["lighthouse"]["bg"] == (250, 246, 238)
       and PC.NEWS_CARD_THEMES["vector"]["acc"] == (255, 202, 46) and PC.NEWS_CARD_THEMES["vector"]["bg"] == (10, 20, 30)
       and PC.LIFE_CARD_ACCENT == (150, 236, 132)
@@ -150,8 +150,9 @@ check("② 헤더 0초 와이프 · 제목 0.16 · 작은 라벨(tag) 0.10",
       _rv[0]["t0"] == 0.0 and _rv[0]["anim"] == "wipe" and _rv[1]["t0"] == 0.16 and _rv[2]["t0"] == 0.10)
 _bt = [r["t0"] for r in _rv if r["role"] == "bullet"]
 check("② 첫 불릿 = 대본 음성 위치(글자 비율) 동기", abs(_bt[0] - _exp) < 0.02, f"{_bt[0]} vs {_exp:.3f}")
-check("② 불릿 1→2 차례로 · 요약 박스/출처/푸터는 마지막 불릿 뒤 (2026-12-26 UD · 사실 2줄)",
-      len(_bt) == 2 and _bt[0] < _bt[1] and _rv[6]["t0"] > _bt[-1] and _rv[7]["t0"] > _rv[6]["t0"] and _rv[8]["t0"] > _rv[7]["t0"])
+check("② 불릿 1→2 차례로 · 출처/푸터 차례 (2026-12-30 LH — 요약 박스 제거 · 사실 2줄)",
+      len(_bt) == 2 and _bt[0] < _bt[1] and _rv[5]["role"] == "bullet" and _rv[6]["role"] == "source"
+      and _rv[7]["role"] == "footer" and _rv[6]["t0"] > _rv[1]["t0"] and _rv[7]["t0"] > _rv[6]["t0"])
 check("② 모든 요소 장면 끝 0.20초 전 완료", all(r["t0"] + r["dur"] <= 12.0 - 0.20 + 1e-6 for r in _rv),
       str([(r["role"], r["t0"], r["dur"]) for r in _rv if r["t0"] + r["dur"] > 11.8]))
 _narr2 = "완전히 다른 이야기입니다. 아무 단어도 겹치지 않아요."
@@ -352,14 +353,14 @@ _RNN = CM.CardMotionRenderer([_SN], fps=_FPS, width=_W, height=_H, config=_cfg, 
 _rvn = CM.plan_reveals(_lh_m["elements"], _narr, 12.0, reveal=0.32)
 _e_tag = next(e for e in _lh_m["elements"] if e["role"] == "tag")
 _e_src = next(e for e in _lh_m["elements"] if e["role"] == "source")
-_e_box = next(e for e in _lh_m["elements"] if e["role"] == "box")
-_rr_box = next(r for e, r in zip(_lh_m["elements"], _rvn) if e["role"] == "box")
+_e_src2 = next(e for e in _lh_m["elements"] if e["role"] == "source")
 _rr_src = next(r for e, r in zip(_lh_m["elements"], _rvn) if e["role"] == "source")
 check("③ 헤더 와이프 중간(0.08초) — 근거 표(tag) 글자가 먼저 드러나지 않는다(카드 바탕 단색 · 2026-12-26 UD)",
       _ink(_RNN._content(0, 0.08), _rect_px(_e_tag), _lh_card) == 0)
 check("③ 근거 표 페이드가 끝난 뒤(0.60초) — 표 글자가 나온다", _ink(_RNN._content(0, 0.60), _rect_px(_e_tag), _lh_card) > 0)
-check("③ 요약 박스 와이프 전 — 테두리·글자가 아직 없다(바탕 그대로)",
-      _ink(_RNN._content(0, max(0.0, _rr_box["t0"] - 0.05)), _rect_px(_e_box), _lh_bg) == 0)
+check("③ 등대 카드에 요약 박스 없음(낭독 자막과 같은 문구 2회 중복 제거 · 2026-12-30 LH)",
+      not [e for e in _lh_m["elements"] if e["role"] == "box"]
+      and "요약 박스" not in str([e.get("text") for e in _lh_m["elements"] if e["role"] == "source"]))
 check("③ 출처 판 페이드 전 — 판·출처 글자가 아직 없다(바탕 그대로)",
       _ink(_RNN._content(0, max(0.0, _rr_src["t0"] - 0.05)), _rect_px(_e_src), _lh_bg) == 0)
 check("③ 출처 페이드가 끝난 뒤 — 출처 글자가 나온다",
