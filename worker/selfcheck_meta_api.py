@@ -1805,6 +1805,41 @@ try:
     r = M.publish_threads_video("comma", "본문", "")
     ck(r.get("ok") is False and r.get("error") == "missing_video_url", "FP 영상 URL 없음 실패")
 
+    # ---------------------------------------------------------------- 13b) 2026-12-30 FL — 전단지 본문 맨 끝 링크 1개 직접 표시(allow_body_link)
+    ck(M._threads_body_link_problem("본문\n\nhttps://link.coupang.com/a/X1", allow_body_link=True) == ""
+       and M._threads_body_link_problem("본문\n\nhttps://link.coupang.com/a/X1\n\n끝", allow_body_link=True) == "body_link_not_last"
+       and M._threads_body_link_problem("본문 https://link.coupang.com/a/X1\nhttps://link.coupang.com/a/X1", allow_body_link=True) == "too_many_links"
+       and M._threads_body_link_problem("본문만", allow_body_link=True) == "body_link_missing"
+       and M._threads_body_link_problem("본문만") == ""
+       and M._threads_body_link_problem("본문 https://link.coupang.com/a/X1") == "body_has_link"
+       and M._threads_body_link_problem("소개 bitl.bz/NvUUlT", allow_body_link=True) == "body_link_not_last",
+       "FL 본문 링크 규칙 헬퍼 — allow_body_link=True 맨 끝 링크 1개만 · 기본은 링크 0(body_has_link)")
+    fh_fl = FakeHTTP(h_fp_img)
+    M._http = fh_fl
+    r = M.publish_threads_image("comma", "전단지 본문\n\n#광고\n\nhttps://link.coupang.com/a/X1", "https://x/card.png", "", allow_body_link=True)
+    ck(r.get("ok") is True and r.get("media_type") == "image" and not r.get("first_comment")
+       and any(c["method"] == "POST" and c["data"].get("text") == "전단지 본문\n\n#광고\n\nhttps://link.coupang.com/a/X1" for c in fh_fl.calls),
+       "FL 단일 이미지 allow_body_link=True — 본문 맨 끝 링크 1개 게시 성공")
+    ck(not any((c.get("data") or {}).get("reply_to_id") for c in fh_fl.calls),
+       "FL allow_body_link=True — reply_to_id 첫 댓글 호출 0(중복 링크 없음)")
+    for _body, _code in (("본문 https://link.coupang.com/a/X1\nhttps://link.coupang.com/a/X1", "too_many_links"),
+                         ("https://link.coupang.com/a/X1\n본문", "body_link_not_last"),
+                         ("본문만", "body_link_missing")):
+        fh_flb = FakeHTTP(h_fp_img)
+        M._http = fh_flb
+        r = M.publish_threads_image("comma", _body, "https://x/card.png", "", allow_body_link=True)
+        ck(r.get("ok") is False and r.get("blocked") == _code and len(fh_flb.calls) == 0,
+           "FL 단일 이미지 allow_body_link=True 차단(" + _code + ") · API 호출 0")
+    fh_flv = FakeHTTP(h_fp_vid)
+    M._http = fh_flv
+    r = M.publish_threads_video("comma", "영상 전단지\n\nhttps://link.coupang.com/a/X1", "https://x/v.mp4", "", allow_body_link=True)
+    ck(r.get("ok") is True and r.get("media_type") == "video", "FL 단일 영상 allow_body_link=True — 본문 맨 끝 링크 1개 게시 성공")
+    fh_flv2 = FakeHTTP(h_fp_vid)
+    M._http = fh_flv2
+    r = M.publish_threads_video("comma", "https://link.coupang.com/a/X1\nhttps://link.coupang.com/a/X1", "https://x/v.mp4", "", allow_body_link=True)
+    ck(r.get("ok") is False and r.get("blocked") == "too_many_links" and len(fh_flv2.calls) == 0,
+       "FL 단일 영상 allow_body_link=True 링크 2개 → blocked · API 호출 0")
+
     # threads_first_comment — 이미 있으면 채택(중복 0), 없으면 1회 게시(본문 재게시 없음)
     def h_fp_fc_exist(idx, method, url, params, data):
         if method == "GET" and url.endswith("/mm1/replies"):
@@ -1880,6 +1915,11 @@ try:
     ck("def threads_first_comment" in src and "def threads_find_own_reply" in src and "def threads_recent_posts" in src
        and "/me/threads" in src and "already" in src,
        "FP 정적 — 첫 댓글 복구(중복 확인) · 최근 글 조회(/me/threads) 배선")
+    ck("def _threads_body_link_problem" in src and "allow_body_link" in src
+       and "def publish_threads_image(channel: str, text: str, image_url: str, first_comment: str = \"\", *," in src
+       and "def publish_threads_video(channel: str, text: str, video_url: str, first_comment: str = \"\", *," in src
+       and 'link_problem = _threads_body_link_problem(body, allow_body_link=allow_body_link)' in src,
+       "FL 정적 — 전단지 단일 미디어 allow_body_link(기본 False · 본문 링크 0 불변) 배선")
 finally:
     M._http = orig_http
     M.upload_cardnews_images = orig_upload
