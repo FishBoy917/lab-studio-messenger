@@ -379,6 +379,30 @@ check("G9 flyer.js — '집계 대기' 만료 조건(D+7 이후 null → 미확�
       "VIEW_WAIT_DAYS = 7" in FLYER and "(Date.now() - newest) < VIEW_WAIT_DAYS * 24 * 60 * 60 * 1000" in FLYER
       and "일주일이 지나도 없으면 미확인" in FLYER)
 
+# ====================================================================== H. 2026-12-31 CW — 카운터 이름 옆 기준 시점 배지(● 실시간 / 어제)
+BASE_CSS = (ROOT / "css" / "base.css").read_text(encoding="utf-8")
+check("H1 전단지 카드 5장 배지 — 누적 게시·허브 클릭 = ● 실시간(live) · 조회·제휴사 클릭·수익 = 어제(prev)",
+      '<div class="stat"><span>누적 게시<b class="stat-when live" title="전단지가 게시되면 바로 반영돼요">● 실시간</b></span><strong id="flyer-sum-posts">' in IDX
+      and '<div class="stat"><span>조회<b class="stat-when prev" title="스레드 게시물 조회수 — 게시 다음 날(D+1)부터 집계돼요">어제</b></span><strong id="flyer-sum-views">' in IDX
+      and '<div class="stat"><span>허브 클릭<b class="stat-when live" title="우리 쪽 허브 클릭 기록 — 누르면 바로 반영돼요(참고치)">● 실시간</b></span><strong id="flyer-sum-hub">' in IDX
+      and '<div class="stat"><span>제휴사 클릭<b class="stat-when prev"' in IDX
+      and '<div class="stat"><span>수익<b class="stat-when prev"' in IDX)
+check("H2 영상(트래픽) 카드 4장 배지 — 채널 조회 합계·SNS 활동 = ● 실시간(live) · 쿠팡 파트너스·알리 제휴 = 어제(prev)",
+      '<div class="stat"><span>채널 조회 합계<b class="stat-when live" title="유튜브 공개 통계를 10분마다 자동으로 받아요">● 실시간</b></span><strong id="tr-views">' in IDX
+      and '<div class="stat"><span>SNS 활동<b class="stat-when live" title="게시 성공 기록과 스레드 라이브 실측 — 바뀌면 바로 반영돼요">● 실시간</b></span><strong id="tr-sns">' in IDX
+      and '<div class="stat"><span>쿠팡 파트너스<b class="stat-when prev"' in IDX
+      and '<div class="stat"><span>알리 제휴<b class="stat-when prev"' in IDX)
+check("H3 배지 수 — ● 실시간 4장(트래픽 2 + 전단지 2) · 어제 5장(트래픽 2 + 전단지 3) · 이름 옆 <b> 만",
+      IDX.count('<b class="stat-when live"') == 4 and IDX.count('<b class="stat-when prev"') == 5
+      and IDX.count('class="stat-when') == 9)
+check("H4 알리 1~2일 지연 안내 — 알리 제휴·제휴사 클릭·수익 title 3곳 + 범례 2줄",
+      IDX.count("알리는 1~2일 늦게 보일 수 있어요") >= 3
+      and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in IDX
+      and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(스레드 조회는 게시 다음 날부터, 알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in IDX)
+check("H5 css/base.css — .stat .stat-when(초록 점 live · 회색 prev) + .stat-legend · base.css?v=3 캐시 버프(옛 v2 잔존 0)",
+      ".stat .stat-when {" in BASE_CSS and ".stat .stat-when.live {" in BASE_CSS and ".stat .stat-when.prev {" in BASE_CSS
+      and ".stat-legend {" in BASE_CSS and 'css/base.css?v=3' in IDX and 'css/base.css?v=2' not in IDX)
+
 # ====================================================================== 결과
 if fails:
     print("FAIL · %d / %d" % (len(fails), len(CHECKED)))
