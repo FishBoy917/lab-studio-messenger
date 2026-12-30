@@ -299,6 +299,11 @@ header.top .spacer { flex: 1; }
 .stat strong { font-size: 19px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .stat em { font-style: normal; font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
 .stat em.stat-count { font-size: 10.5px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
+/* 2026-12-31 CW — 카운터 이름 옆 기준 시점 배지: ● 실시간(초록 점) · 어제(회색 작은 배지) + 아래 범례 한 줄 */
+.stat .stat-when { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--tint-2); color: var(--muted); font-size: 10px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; vertical-align: 1.5px; white-space: nowrap; box-shadow: inset 0 -1px 0 rgba(16, 24, 40, .06); }
+.stat .stat-when.live { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
+.stat .stat-when.prev { border-color: var(--line); background: var(--tint-2); color: var(--muted); }
+.stat-legend { margin: -4px 2px 0; font-size: 10.5px; line-height: 1.45; color: var(--muted); }
 .iot-alert { background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad); border-radius: var(--r-md); padding: 10px 12px; font-size: 12.5px; line-height: 1.5; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; min-width: 0; }
 .card h3 { font-size: 12.5px; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; letter-spacing: -.01em; }
