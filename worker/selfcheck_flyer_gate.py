@@ -396,6 +396,29 @@ check("P4 adpick hosts 에 tripcdn.com 포함 · 다른 제휴사 hosts 무변�
       "tripcdn.com" in G.PARTNERS["adpick"]["hosts"] and "tripcdn.com" not in G.PARTNERS["coupang_travel"]["hosts"]
       and "tripcdn.com" not in G.PARTNERS["ohou"]["hosts"] and "tripcdn.com" not in G.PARTNERS["tenping"]["hosts"])
 
+# ====================================================================== Q. 2026-12-31 OH1 — 오늘의집 공식 상품 이미지 CDN(image.ohousecdn.com) 실측 호스트
+OHOU_IMG = ("https://image.ohousecdn.com/i/bucketplace-v2-development/uploads/productions/"
+            "164249353788080641.jpg?w=1200")
+FIX_OHOU = mutate(FIX_YANGJU, partner="ohou", mall="", platform="ohou", disclosure_key="ohou",
+                  platform_label="오늘의집",
+                  source_url="https://store.ohou.se/goods/1158826", official_media_url=OHOU_IMG,
+                  tracking_url="https://ozip.me/X1", tracking_domain="ozip.me",
+                  hub_slug="partner-ohou-range-hood-filter", dedupe_key="ohou:주방3중망렌지후드필터")
+r = gate(FIX_OHOU)
+check("Q1 오늘의집 실측 상품(store.ohou.se 원문 · 공식 이미지 image.ohousecdn.com og:image) → G-03 통과 · G-01~G-12 전부 통과",
+      r["ok"] is True and r["checks"]["G-03"]["pass"] is True,
+      json.dumps({c: r["checks"][c] for c in G.GATE_CODES[:12] if not r["checks"][c]["pass"]}, ensure_ascii=False))
+check("Q2 ohouse hosts = ohou.se + image.ohousecdn.com 1개만 추가 · 다른 제휴사 hosts 무변경(ohousecdn 없음)",
+      G.PARTNERS["ohou"]["hosts"] == ("ohou.se", "image.ohousecdn.com")
+      and all("ohousecdn.com" not in G.PARTNERS[p]["hosts"] for p in ("coupang_travel", "adpick", "tenping")))
+for bad_media in ("https://asset.ohousecdn.com/static/AssetOhouseHorizontal/ohouse-horizontal.svg",
+                  "https://prs.ohousecdn.com/x.jpg",
+                  "https://image.ohousecdn.com.evil.kr/i/x.jpg",
+                  "https://evil-image.ohousecdn.com/i/x.jpg"):
+    r = gate(mutate(FIX_OHOU, official_media_url=bad_media))
+    check("Q3 오늘의집 미허용·사칭 호스트 차단 — " + bad_media[:52],
+          failed(r, "G-03") and r["checks"]["G-03"]["reason"] == "media_host_not_allowed", r["checks"]["G-03"])
+
 if fails:
     print("FAIL · %d / %d" % (len(fails), len(CHECKED)))
     for f in fails:
