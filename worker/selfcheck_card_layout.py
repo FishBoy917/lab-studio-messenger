@@ -86,25 +86,27 @@ centers = [_ctr(t, p) for t, p in (("기초연금 제도 안내", "first"), ("34
 check("① 뉴스 카드 핵심 줄 6종 모두 가운데 정렬(x 중심 540)", all(c is not None and abs(c - 540) < 1 for c in centers), str(centers))
 _roles = [e.get("role") for e in (ev.get("motion") or {}).get("elements") or []]
 _dr_t = [r[0] for r in dr]
-check("① 등대 카드 5번 구조 뼈대 — header·title·tag(작은 라벨)·emphasis(초대형 핵심)·bullet×2·box·source·footer · 근거 표 3열 없음",
-      _roles == ["header", "title", "tag", "emphasis", "bullet", "bullet", "box", "source", "footer"]
+check("① 등대 카드 5번 구조 뼈대 — header·title·tag(작은 라벨)·emphasis(초대형 핵심)·bullet×2·source·footer (요약 박스 없음 · 2026-12-30 LH) · 근거 표 3열 없음",
+      _roles == ["header", "title", "tag", "emphasis", "bullet", "bullet", "source", "footer"]
       and "근거 자료" not in _dr_t and "기사일자" not in _dr_t and "핵심 수치·키워드" not in _dr_t
       and "기초연금" in _dr_t and "34만 원" in _dr_t, f"{_roles} {_dr_t[:14]}")
 _mmax = max((r for r in dr if r[3] is not None and r[0] == "34만 원"), key=lambda r: r[3].size, default=None)
 _el_box = [e for e in (ev.get("motion") or {}).get("elements") or [] if e.get("role") == "box"]
-check("① 초대형 핵심 수치 = 카드에서 가장 큰 글자(≥100px) · 설명·강조 수치 2줄 · 요약 박스는 제목 반복이 아닌 핵심 요약 문장",
-      _mmax is not None and _mmax[3].size >= 100 and _roles.count("bullet") == 2
-      and len(_el_box) == 1 and "받으실 수 있어요" in str(_el_box[0].get("text"))
-      and "기초연금 제도 안내" not in str(_el_box[0].get("text")),
-      str(_mmax[3].size if _mmax is not None else None))
+_el_sf = {e.get("role"): e for e in (ev.get("motion") or {}).get("elements") or [] if e.get("role") in ("source", "footer")}
+check("① 초대형 핵심 수치 = 카드에서 가장 큰 글자(≥100px) · 설명·강조 수치 2줄 · 하단 요약 박스 제거(낭독 자막과 같은 문구 중복 → 1회만)",
+      _mmax is not None and _mmax[3].size >= 100 and _roles.count("bullet") == 2 and len(_el_box) == 0
+      and set(_el_sf) == {"source", "footer"}
+      and _el_sf["source"]["rect"][1] >= 1610 and _el_sf["footer"]["rect"][3] <= 1770,
+      str(_mmax[3].size if _mmax is not None else None) + " " + str(_el_sf))
 _src_news_v8 = inspect.getsource(PC.generate_news_infographic)
-check("① 뉴스 템플릿 v8 (2026-12-27 UD v8) · 등대 5번 구조 그리기 코드(가로선·요약 박스) · 세로 100% panel_h=1920 · 요소는 1320 위",
-      ev.get("template_version") == "2026-12-27.v8" and PC.NEWS_TEMPLATE_VERSION == "2026-12-27.v8"
+check("① 뉴스 템플릿 v9 (2026-12-30 LH) · 그리기 코드(가로선·벡터 요약 박스 유지) · 세로 100% panel_h=1920 · 등대 요소는 세이프존(150~1770) 안",
+      ev.get("template_version") == "2026-12-30.v9" and PC.NEWS_TEMPLATE_VERSION == "2026-12-30.v9"
       and (ev.get("motion") or {}).get("panel_h") == 1920
       and 'd.rounded_rectangle([box_x0, box_y0, box_x1, box_y1], radius=28, fill=th["box_bg"], outline=acc, width=4)' in _src_news_v8
       and 'd.rounded_rectangle([(W - rw) // 2, y, (W + rw) // 2, y + rule_h], radius=5, fill=acc)' in _src_news_v8
-      and all(e["rect"][3] <= 1320 for e in ev["motion"]["elements"]),
-      str([(e["role"], e["rect"][3]) for e in ev["motion"]["elements"]]))
+      and all(e["rect"][3] <= 1770 for e in ev["motion"]["elements"])
+      and all(e["rect"][1] >= 150 for e in ev["motion"]["elements"] if e["role"] != "header"),
+      str([(e["role"], e["rect"][1], e["rect"][3]) for e in ev["motion"]["elements"]]))
 
 # ①-b 핵심 숫자 규칙(2026-12-26 UD v1.1) — 음수·범위 보존 · 조/만 단위 · 사실 줄 전체 스캔 · 패밀리 우선순위 · 라벨 수식어 제외
 _mp = PC._news_metric_pick
