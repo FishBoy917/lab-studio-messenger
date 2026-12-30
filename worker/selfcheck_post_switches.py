@@ -627,8 +627,8 @@ try:
           all(x in css for x in (".mp4-sw {", ".mp4-sw.on {", ".mp4-sw:active:not(:disabled)",
                                  ".mp4-sw:disabled {", '[data-theme="dark"] .mp4-sw.on',
                                  ".mp4-sw .mp4-sw-track {", ".mp4-sw.on .mp4-sw-track i {", "width: 42px; height: 24px;")))
-    check("캐시 버프: main 90 · tabs 23 · mp4-review 19",
-          "./js/main.js?v=90" in idx and "from './mp4-review.js?v=19'" in tabs
+    check("캐시 버프: main 91 · tabs 23 · mp4-review 19",
+          "./js/main.js?v=91" in idx and "from './mp4-review.js?v=19'" in tabs
           and "import { setTab } from './tabs.js?v=23';" in rd("js/auth.js")
           and "from'./tabs.js?v=23'" in rd("js/notify.js"))
 
