@@ -47,8 +47,9 @@ class FakeDB:
     def __init__(self, rows=None, claim_ok=True, log_exists=False, stale_rows=None, stale_ok=True,
                  reels_rows=None, reels_claim_ok=True, reels_stale_rows=None, reels_log=None, last_post_at=None,
                  reels_unlogged=None, reels_dup=False, reels_log_state_error=False, reels_log_fail=False, reels_dup_error=False,
-                 reels_container_patch_fail=False):
+                 reels_container_patch_fail=False, cardnews_reels_rows=None):
         self.rows = rows or []
+        self.cardnews_reels_rows = cardnews_reels_rows or []
         self.claim_ok = claim_ok
         self.log_exists = log_exists
         self.stale_rows = stale_rows or []
@@ -71,11 +72,13 @@ class FakeDB:
         if "from public.lab_settings" in sql:
             return [{"rows": []}]      # 2026-12-30 PPAUSE — 상품 제휴 중지 스위치 기본(행 없음 → active)
         if "from public.mp4_reviews" in sql and "as due_at" in sql:
+            if "jsonb_typeof(meta->'cardnews_prepared')" in sql and "sns_reels_status" in sql:
+                return [{"rows": self.cardnews_reels_rows}]      # 2026-12-31 GK — 오늘의 한 장 릴스 후보
             if "channel in ('comma','commafinds')" in sql:
                 return [{"rows": self.reels_rows}]
             return [{"rows": self.rows}]
         if "from public.mp4_reviews" in sql and "= 'posting'" in sql:
-            if "channel in ('comma','commafinds')" in sql:
+            if "channel in ('comma','commafinds'" in sql:
                 return [{"rows": self.reels_stale_rows}]
             return [{"rows": self.stale_rows}]
         if "sns_reels_logged" in sql and "as rows" in sql:
@@ -157,10 +160,12 @@ class FakeHTTP:
 
 def reset_state():
     p = M._state_path()
-    for q in (p, p.with_name(p.name + ".bak"), p.with_name("meta_reels.json")):
+    for q in (p, p.with_name(p.name + ".bak"), p.with_name("meta_reels.json"),
+              p.with_name("meta_cardnews_reels.json")):
         if q.exists():
             q.unlink()
-    for k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "SNS_REELS_ENABLED", "SNS_REELS_SINCE"):
+    for k in ("SNS_PUBLISH_MODE", "SNS_CAROUSEL_ENABLED", "SNS_REELS_ENABLED", "SNS_REELS_SINCE",
+              "SNS_CARDNEWS_REELS_SINCE"):
         os.environ.pop(k, None)
     os.environ["THREADS_TOKEN_COMMA_SEAT"] = "tok-comma"
     os.environ["THREADS_TOKEN_ALZZAJIKGU"] = "tok-finds"
@@ -896,36 +901,32 @@ try:
     ck(n == 1 and len(final) == 1 and final[0].get("sns_carousel_attempts") == 1, "정상 게시 → posted")
     log_sql = [s for s in db_ok.sqls if "insert into public.sns_logs" in s]
     ck(len(log_sql) == 2 and "'gakkeum'" in log_sql[0] and "'commafinds'" in log_sql[1]
-       and "'daily'" in log_sql[0] and "'threads'" in log_sql[0] and "'routine'" in log_sql[0]
-       and "https://www.threads.com/@comma.seat/post/T1" in log_sql[0]
+       and "'daily'" in log_sql[0] and "'instagram'" in log_sql[0] and "'routine'" in log_sql[0]
+       and "'threads'" not in log_sql[0] and "'threads'" not in log_sql[1]
        and "https://www.instagram.com/p/IG1/" in log_sql[0]
-       and "https://www.threads.com/@alzzajikgu/post/AZ1" in log_sql[1]
+       and "post' ->" not in log_sql[0].replace("", "")
        and "https://www.instagram.com/p/AZIG1/" in log_sql[1],
-       "sns_logs daily 2행 — @comma.seat(gakkeum)·@alzzajikgu(commafinds) 각 1행")
-    ck(any(p.get("sns_carousel_threads", {}).get("ok") for p in ps) and any(p.get("sns_carousel_instagram", {}).get("ok") for p in ps),
-       "플랫폼 성공 직후 진행 저장")
-    ck(any(p.get("sns_carousel_threads_finds", {}).get("ok") for p in ps)
-       and any(p.get("sns_carousel_instagram_finds", {}).get("ok") for p in ps),
-       "@alzzajikgu 성공 직후 진행 저장(threads_finds·instagram_finds)")
+       "sns_logs daily 2행(platform=instagram) — @comma.seat(gakkeum)·@alzzajikgu(commafinds) 각 1행")
+    ck(any(p.get("sns_carousel_instagram", {}).get("ok") for p in ps)
+       and not any(p.get("sns_carousel_threads") for p in ps),
+       "Instagram 성공 직후 진행 저장 · Threads 진행 저장 없음")
+    ck(any(p.get("sns_carousel_instagram_finds", {}).get("ok") for p in ps)
+       and not any(p.get("sns_carousel_threads_finds") for p in ps),
+       "@alzzajikgu Instagram 성공 직후 진행 저장(instagram_finds) · threads_finds 없음")
+    # 2026-12-31 GK — 오늘의 한 장 Threads 게시 안 함: THREADS_API 호출 0
+    ck(not any(c["url"].startswith(M.THREADS_API) for c in fh.calls), "오늘의 한 장 Threads 호출 0")
     # 2026-12-25 AZ — @alzzajikgu 도 같은 7장 · 그 계정 ID·토큰으로 호출
-    az_threads = [c for c in fh.calls if c["url"].startswith(M.THREADS_API)
-                  and ("29353970524301985" in c["url"] or c["url"].endswith("finds"))]
     az_ig = [c for c in fh.calls if c["url"].startswith(M.GRAPH_API)
              and ("17841455884859740" in c["url"] or c["url"].endswith("finds"))]
     _tok = lambda c: c["data"].get("access_token") or c["params"].get("access_token") or ""
-    ck(len([c for c in az_threads if c["data"].get("media_type") == "IMAGE"]) == 7
-       and all(_tok(c) == "tok-finds" for c in az_threads)
-       and any(c["method"] == "POST" and c["url"].endswith("/29353970524301985/threads")
-               and c["data"].get("media_type") == "CAROUSEL"
-               and str(c["data"].get("children", "")).startswith("tifinds") for c in az_threads),
-       "@alzzajikgu Threads 캐러셀 7장 · THREADS_TOKEN_ALZZAJIKGU · 계정 29353970524301985")
     ck(len([c for c in az_ig if c["data"].get("is_carousel_item") == "true"]) == 7
        and all(_tok(c) == "ig-finds" for c in az_ig)
        and any(c["url"].endswith("/17841455884859740/media") and c["data"].get("media_type") == "CAROUSEL" for c in az_ig),
        "@alzzajikgu Instagram 캐러셀 7장 · INSTAGRAM_TOKEN_ALZZAJIKGU · 계정 17841455884859740")
-    ck(any(p.get("sns_carousel", {}).get("threads_finds", {}).get("url") == "https://www.threads.com/@alzzajikgu/post/AZ1" for p in ps)
+    ck(any(p.get("sns_carousel", {}).get("threads_finds", {}).get("skipped") == "threads_off" for p in ps)
+       and any(p.get("sns_carousel", {}).get("threads", {}).get("skipped") == "threads_off" for p in ps)
        and any(p.get("sns_carousel", {}).get("instagram_finds", {}).get("ok") for p in ps),
-       "sns_carousel 요약에 @alzzajikgu 포함")
+       "sns_carousel 요약 — Threads 2건 skipped(threads_off) · @alzzajikgu Instagram ok")
     ck(M._progress({"sns_carousel_threads_finds": {"ok": True}, "sns_carousel_instagram_finds": {"ok": True}})
        .get("threads_finds", {}).get("ok") is True and M._progress({}).get("instagram_finds") == {},
        "_progress @alzzajikgu 성공분 이어받기")
@@ -971,17 +972,18 @@ try:
             return {"ok": False, "status": 400, "json": {}, "error": "instagram down"}
         return {"ok": False, "status": 500, "json": {}, "error": "unexpected"}
 
-    M._http = FakeHTTP(h_partial)
+    fh_partial = FakeHTTP(h_partial)
+    M._http = fh_partial
     db_p = FakeDB(rows=[mrow])
     n = M.tick_cardnews_carousel(db_p, datetime(2027, 2, 14, 17, 5, tzinfo=KST))
     ps = patches(db_p)
     fail1 = [p for p in ps if p.get("sns_carousel_status") == "failed"]
     ck(n == 0 and len(fail1) == 1 and fail1[0].get("sns_carousel_attempts") == 1
        and fail1[0].get("sns_carousel_next_at", "").startswith("2027-02-14T17:10"), "실패 → attempts 1 · 5분 뒤 재시도(next_at)")
-    ck(any(p.get("sns_carousel_threads", {}).get("ok") for p in ps), "Threads 성공분을 실패 패치에도 저장")
-    ck(any(p.get("sns_carousel_threads_finds", {}).get("ok") for p in ps),
-       "@alzzajikgu Threads 성공분도 실패 패치에 저장")
-    ck(not any("insert into public.sns_logs" in s for s in db_p.sqls), "부분 성공은 sns_logs 기록 안 함")
+    ck(not any(c["url"].startswith(M.THREADS_API) for c in fh_partial.calls), "실패 때도 Threads 호출 0")
+    ck(not any(p.get("sns_carousel_threads") for p in ps) and not any(p.get("sns_carousel_threads_finds") for p in ps),
+       "실패 패치에도 Threads 진행 저장 없음")
+    ck(not any("insert into public.sns_logs" in s for s in db_p.sqls), "실패 시 sns_logs 기록 안 함")
     mrow2 = json.loads(json.dumps(mrow))
     for p in ps:
         mrow2["meta"].update(p)
@@ -1055,7 +1057,7 @@ try:
     os.environ.pop("SNS_CAROUSEL_ENABLED", None)
     db4 = FakeDB(rows=[mrow])
     ck(M.tick_cardnews_carousel(db4, datetime(2027, 2, 14, 17, 5, tzinfo=KST)) == 0 and db4.sqls == [], "캐러셀 꺼짐 → 조회 0")
-    ck(M.tick(FakeDB(), datetime(2026, 12, 25, 9, 0, tzinfo=KST)) == {"carousels": 0, "reels": 0}, "tick 반환")
+    ck(M.tick(FakeDB(), datetime(2026, 12, 25, 9, 0, tzinfo=KST)) == {"carousels": 0, "reels": 0, "cardnews_reels": 0}, "tick 반환")
     M._http = orig_http
     mw_messages.insert_reply = orig_insert_reply
 
@@ -1481,12 +1483,196 @@ try:
     ck(n == 1 and not any(p.get("sns_reels_status") == "skipped_duplicate" for p in patches(db_al)),
        "릴스 수정본 — sns_reels_allow_duplicate=true 면 중복 가드 예외로 게시")
 
+    # ---------------------------------------------------------------- 8-2) 오늘의 한 장 Instagram 릴스 2계정 (2026-12-31 GK)
+    reset_state()
+    os.environ["SNS_PUBLISH_MODE"] = "api"
+    os.environ["SNS_REELS_ENABLED"] = "1"
+    gkrow = {"id": "77777777-8888-4999-8aaa-bbbbbbbbbbbb", "channel": "gakkeum", "title": "실손24 미청구 찾기, 내년 1분기 시작",
+             "slot_key": "muse-news-2279f050", "upload_video_id": "G_oMeUi4uGI",
+             "video_url": "https://odqxvjmllpmpbqgrdeyv.supabase.co/storage/v1/object/public/mp4-reviews/gk.mp4",
+             "meta": {"publish_at_utc": "2027-02-14T07:00:00Z",
+                      "cardnews_prepared": {"title": "실손24 미청구 찾기, 내년 1분기 시작",
+                                            "caption": {"first": "내년 1분기부터 실손24에서 최근 3년간 미청구 추정 진료내역을 확인할 수 있어요.",
+                                                        "body": "생명보험협회와 손해보험협회가 발표한 2027년 달라지는 보험제도에 담긴 내용이에요.",
+                                                        "hashtags": ["#오늘의한장", "#카드뉴스", "#실손24"]}}},
+             "due_at": "2027-02-14T16:01:00+09:00"}
+    gk_cap = M.cardnews_reels_caption(gkrow)
+    ck(gk_cap == M.cardnews_caption(gkrow) and "실손24" in gk_cap and len(gk_cap) <= M.THREADS_TEXT_LIMIT,
+       "한장 릴스 캡션 — 카드뉴스 캡션(cardnews_caption) 그대로")
+    ck(M.cardnews_reels_caption({"meta": {"cardnews_prepared": {"caption": "인포크 life.market 안내"}}}) == "",
+       "한장 릴스 캡션 — 금지 문구(inpock) 들어가면 빈 문자열(차단)")
+    ck(M.cardnews_reels_caption({"meta": {}}) == M.cardnews_caption({"meta": {}}),
+       "한장 릴스 캡션 — caption 없으면 cardnews_caption 폴백 그대로")
+    ck(M.CARDNEWS_REELS_CHANNELS == ("gakkeum", "commafinds") and M.CARDNEWS_REELS_CONTENT_TYPE == "info",
+       "한장 릴스 대상 2계정(gakkeum→@comma.seat · commafinds→@alzzajikgu) · content_type=info")
+    gk_sq = M.cardnews_reels_candidate_sql(datetime(2027, 2, 1, 0, 0, tzinfo=KST))
+    ck("channel = 'gakkeum'" in gk_sq
+       and "jsonb_typeof(meta->'cardnews_prepared')" in gk_sq
+       and "sns_reels_status" in gk_sq and "interval '24 hours'" in gk_sq
+       and "due_at asc limit 1" in gk_sq and "uploaded_at >=" in gk_sq,
+       "한장 릴스 후보 SQL — gakkeum·cardnews_prepared·미게시·24시간 창·since 컷오프·1건")
+    ck("uploaded_at >=" not in M.cardnews_reels_candidate_sql(None),
+       "한장 릴스 후보 SQL — since 없으면 컷오프 없음")
+    gk_since1, gk_err1 = M.cardnews_reels_since(datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ck(gk_since1 == datetime(2027, 2, 14, 16, 5, tzinfo=KST) and gk_err1 == ""
+       and M._state_path().with_name("meta_cardnews_reels.json").exists(),
+       "한장 릴스 since — 첫 가동 시각을 meta_cardnews_reels.json 에 1회 기록(소급 게시 방지)")
+    gk_since2, gk_err2 = M.cardnews_reels_since(datetime(2027, 2, 15, 9, 0, tzinfo=KST))
+    ck(gk_since2 == gk_since1 and gk_err2 == "", "한장 릴스 since — 다음 tick 도 같은 값 유지")
+    os.environ["SNS_CARDNEWS_REELS_SINCE"] = "not-a-date"
+    gsv, gse = M.cardnews_reels_since(datetime(2027, 2, 16, 9, 0, tzinfo=KST))
+    ck(gsv is None and "SNS_CARDNEWS_REELS_SINCE" in gse, "한장 릴스 since — env 형식 오류면 (None, error) 보류(fail-closed)")
+    os.environ.pop("SNS_CARDNEWS_REELS_SINCE", None)
+
+    gk = {"calls": [], "pub": [], "n": 0}
+
+    def h_gk(i, method, url, params, data):
+        finds = "17841455884859740" in url
+        tag = "finds" if finds else "seat"
+        if method == "POST" and url.endswith("/media"):
+            gk["calls"].append({"tag": tag, "data": dict(data or {})})
+            return {"ok": True, "status": 200, "json": {"id": "gc-" + tag}, "error": ""}
+        if method == "GET" and (url.endswith("/gc-finds") or url.endswith("/gc-seat")):
+            return {"ok": True, "status": 200, "json": {"status_code": "FINISHED"}, "error": ""}
+        if method == "POST" and url.endswith("/media_publish"):
+            gk["pub"].append(tag)
+            return {"ok": True, "status": 200, "json": {"id": "gm-" + tag}, "error": ""}
+        if method == "GET" and (url.endswith("/gm-finds") or url.endswith("/gm-seat")):
+            tg = "finds" if url.endswith("/gm-finds") else "seat"
+            return {"ok": True, "status": 200,
+                    "json": {"permalink": "https://www.instagram.com/reel/G" + tg.upper() + "1/"}, "error": ""}
+        return {"ok": False, "status": 500, "json": {}, "error": "unexpected " + url}
+
+    M._http = FakeHTTP(h_gk)
+    db_gk = FakeDB(cardnews_reels_rows=[gkrow])
+    n = M.tick_cardnews_reels(db_gk, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ps = patches(db_gk)
+    fin = [p for p in ps if p.get("sns_reels_status") == "posted"]
+    acc = fin[0].get("sns_reels_accounts", {}) if fin else {}
+    ck(n == 1 and len(fin) == 1 and fin[0].get("sns_reels_attempts") == 1
+       and acc.get("gakkeum", {}).get("ok") is True and acc.get("commafinds", {}).get("ok") is True
+       and acc.get("gakkeum", {}).get("url") == "https://www.instagram.com/reel/GSEAT1/"
+       and acc.get("commafinds", {}).get("url") == "https://www.instagram.com/reel/GFINDS1/",
+       "한장 릴스 — 2계정 게시 성공 → posted · 계정별 성공분 저장")
+    ck(len(gk["calls"]) == 2 and sorted(c["tag"] for c in gk["calls"]) == ["finds", "seat"]
+       and all(c["data"].get("media_type") == "REELS" and c["data"].get("video_url") == gkrow["video_url"]
+               and "실손24" in str(c["data"].get("caption") or "") and c["data"].get("share_to_feed") == "true"
+               for c in gk["calls"])
+       and [c["data"].get("access_token") for c in gk["calls"] if c["tag"] == "seat"] == ["ig-comma"]
+       and [c["data"].get("access_token") for c in gk["calls"] if c["tag"] == "finds"] == ["ig-finds"],
+       "한장 릴스 — REELS 컨테이너 2계정(@comma.seat ig-comma · @alzzajikgu ig-finds) · 캡션·영상 URL")
+    lsql = [s for s in db_gk.sqls if "insert into public.sns_logs" in s]
+    ck(len(lsql) == 2 and "'instagram'" in lsql[0] and "'reels'" in lsql[0] and "'gakkeum'" in lsql[0]
+       and "'commafinds'" in lsql[1] and "https://www.instagram.com/reel/GSEAT1/" in lsql[0]
+       and "https://www.instagram.com/reel/GFINDS1/" in lsql[1] and "77777777-8888-4999-8aaa-bbbbbbbbbbbb" in lsql[0],
+       "한장 릴스 sns_logs 2행 — 채널 gakkeum·commafinds · platform=instagram · kind=reels · permalink")
+    ck(any(p.get("sns_reels_caption") for p in ps), "한장 릴스 캡션 meta 저장")
+    ck(any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_gk.sqls)
+       and not any("THREADS_API" in c.get("url", "") or "graph.threads.com" in c.get("url", "") for c in gk["calls"]),
+       "한장 릴스 — 점유(claim) 후 게시 · Threads 호출 0")
+
+    # 한 계정 실패 → 성공 계정은 저장 · 재시도는 실패 계정만(컨테이너 재사용)
+    gk["calls"].clear()
+    gk["pub"].clear()
+
+    def h_gk_finds_down(i, method, url, params, data):
+        if "17841455884859740" in url and url.endswith("/media_publish"):
+            return {"ok": False, "status": 500, "json": {}, "error": "finds publish down"}
+        return h_gk(i, method, url, params, data)
+
+    M._http = FakeHTTP(h_gk_finds_down)
+    db_gk2 = FakeDB(cardnews_reels_rows=[gkrow])
+    n = M.tick_cardnews_reels(db_gk2, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ps2 = patches(db_gk2)
+    f2 = [p for p in ps2 if p.get("sns_reels_status") == "failed"]
+    acc2 = (f2[0].get("sns_reels_accounts") or {}) if f2 else {}
+    ck(n == 0 and len(f2) == 1 and f2[0].get("sns_reels_attempts") == 1
+       and f2[0].get("sns_reels_next_at", "").startswith("2027-02-14T16:10")
+       and acc2.get("gakkeum", {}).get("ok") is True and not acc2.get("commafinds", {}).get("ok"),
+       "한장 릴스 — 한 계정 실패 → attempts 1 · +5분 · 성공 계정(gakkeum) 성공분 저장")
+    mrow_gk2 = json.loads(json.dumps(gkrow))
+    for pp in ps2:
+        mrow_gk2["meta"].update(pp)
+    mrow_gk2["meta"]["sns_reels_next_at"] = "2027-02-14T16:10:00+09:00"
+    gk["calls"].clear()
+    gk["pub"].clear()
+
+    def h_gk_finds_only(i, method, url, params, data):
+        if "17841413013742203" in url:
+            return {"ok": False, "status": 500, "json": {}, "error": "seat should be reused"}
+        return h_gk(i, method, url, params, data)
+
+    M._http = FakeHTTP(h_gk_finds_only)
+    db_gk3 = FakeDB(cardnews_reels_rows=[mrow_gk2])
+    n = M.tick_cardnews_reels(db_gk3, datetime(2027, 2, 14, 16, 12, tzinfo=KST))
+    ck(n == 1 and any(p.get("sns_reels_status") == "posted" for p in patches(db_gk3))
+       and gk["calls"] == [] and gk["pub"] == ["finds"],
+       "한장 릴스 — 재시도는 실패 계정(commafinds)만 · 컨테이너 재사용 · 성공 계정 재게시 0 → posted")
+
+    # 이미 두 계정 성공분이 있으면 HTTP 0 · posted 로 마감
+    gkrow_done = json.loads(json.dumps(gkrow))
+    gkrow_done["meta"]["sns_reels_accounts"] = {"gakkeum": {"ok": True, "url": "u1"},
+                                               "commafinds": {"ok": True, "url": "u2"}}
+    gk["calls"].clear()
+    gk["pub"].clear()
+    M._http = FakeHTTP(h_gk)
+    db_gk_done = FakeDB(cardnews_reels_rows=[gkrow_done])
+    n = M.tick_cardnews_reels(db_gk_done, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    ck(n == 0 and gk["calls"] == [] and gk["pub"] == []
+       and any(p.get("sns_reels_status") == "posted" for p in patches(db_gk_done)),
+       "한장 릴스 — 두 계정 성공분 있으면 게시 0 · posted 마감")
+
+    # 3회 실패 → attempts 3 · next_at 없음 · 알림
+    gkrow3 = json.loads(json.dumps(gkrow))
+    gkrow3["meta"].update({"sns_reels_attempts": 2, "sns_reels_next_at": "2027-02-14T16:00:00+09:00"})
+    replied.clear()
+    M._http = FakeHTTP(lambda i, m, u, p_, d: {"ok": False, "status": 500, "json": {}, "error": "all down"})
+    db_gk4 = FakeDB(cardnews_reels_rows=[gkrow3])
+    n = M.tick_cardnews_reels(db_gk4, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    f4 = [p for p in patches(db_gk4) if p.get("sns_reels_status") == "failed"]
+    ck(n == 0 and f4 and f4[0].get("sns_reels_attempts") == 3 and f4[0].get("sns_reels_next_at") is None,
+       "한장 릴스 — 3회 실패 → attempts 3 · next_at 없음")
+    ck(any("오늘의 한 장 릴스 게시 실패" in t for t in replied), "한장 릴스 — 3회 실패 알림")
+
+    # 준비 안 됨(영상 URL 없음) → 시도 횟수 미소모 · 30분 뒤 · 알림 1회
+    replied.clear()
+    gkrow_nv = json.loads(json.dumps(gkrow))
+    gkrow_nv["video_url"] = ""
+    M._http = FakeHTTP(lambda i, m, u, p_, d: {"ok": False, "status": 500, "json": {}, "error": "should not call"})
+    db_gk5 = FakeDB(cardnews_reels_rows=[gkrow_nv])
+    n = M.tick_cardnews_reels(db_gk5, datetime(2027, 2, 14, 16, 5, tzinfo=KST))
+    p5 = patches(db_gk5)
+    ck(n == 0 and any(p.get("sns_reels_error") == "not_ready_video_url" for p in p5)
+       and not any("sns_reels_attempts" in p for p in p5)
+       and any(str(p.get("sns_reels_next_at", "")).startswith("2027-02-14T16:35") for p in p5),
+       "한장 릴스 — 영상 URL 없음 → 준비 안 됨(시도 횟수 미소모 · 30분 뒤)")
+    ck(len(replied) == 1 and "오늘의 한 장 릴스 게시 준비 안 됨" in replied[0], "한장 릴스 — 준비 안 됨 알림 1회")
+
+    # 스위치 꺼짐 → 조회 0
+    os.environ["SNS_REELS_ENABLED"] = "0"
+    db_gk6 = FakeDB(cardnews_reels_rows=[gkrow])
+    ck(M.tick_cardnews_reels(db_gk6, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == 0 and db_gk6.sqls == [],
+       "한장 릴스 꺼짐 → 조회 0")
+    os.environ["SNS_REELS_ENABLED"] = "1"
+
+    # 배선(정적) — 한장 릴스
+    gsrc = inspect.getsource(M)
+    ck("def tick_cardnews_reels" in gsrc and "cardnews_reels_candidate_sql" in gsrc
+       and "cardnews_reels_since" in gsrc
+       and 'out["cardnews_reels"] = tick_cardnews_reels' in gsrc
+       and "content_type=CARDNEWS_REELS_CONTENT_TYPE" in gsrc,
+       "한장 릴스 배선 — tick_cardnews_reels · since · tick() 호출 · content_type=info")
+    ck("threads = {\"ok\": False, \"skipped\": \"threads_off\"}" in gsrc
+       and "threads_finds = {\"ok\": False, \"skipped\": \"threads_off\"}" in gsrc
+       and "publish_threads_carousel(\"gakkeum\"" not in gsrc,
+       "한장 캐러셀 Threads 호출 0 코드 게이트")
+
     # tick() — 켜져 있으면 reels 결과가 반환 dict 에 실린다
     os.environ["SNS_REELS_ENABLED"] = "0"
-    ck(M.tick(FakeDB(), datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == {"carousels": 0, "reels": 0}, "tick 반환(릴스 꺼짐)")
+    ck(M.tick(FakeDB(), datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == {"carousels": 0, "reels": 0, "cardnews_reels": 0}, "tick 반환(릴스 꺼짐)")
     os.environ["SNS_REELS_ENABLED"] = "1"
     db_t = FakeDB(reels_rows=[])
-    ck(M.tick(db_t, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == {"carousels": 0, "reels": 0}
+    ck(M.tick(db_t, datetime(2027, 2, 14, 16, 5, tzinfo=KST)) == {"carousels": 0, "reels": 0, "cardnews_reels": 0}
        and any("mp4_reviews" in s for s in db_t.sqls), "tick 반환 — 릴스 켜짐이면 tick 이 reels 점검 호출")
     os.environ.pop("SNS_REELS_ENABLED", None)
     os.environ.pop("SNS_PUBLISH_MODE", None)
@@ -1510,8 +1696,8 @@ try:
     ck('body.get("status_code") or body.get("status")' in src and 'raw.split(":", 1)[0]' in src, "컨테이너 상태 status_code 우선")
     ck("isinstance(raw_caption, dict)" in src and 'raw_caption.get("hashtags")' in src, "caption dict 조립 배선")
     ck('CAROUSEL_FINDS_CHANNEL = "commafinds"' in src
-       and "publish_threads_carousel(CAROUSEL_FINDS_CHANNEL" in src
-       and "publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL" in src, "@alzzajikgu 캐러셀 추가 배선")
+       and "publish_threads_carousel(CAROUSEL_FINDS_CHANNEL" not in src
+       and "publish_instagram_carousel(CAROUSEL_FINDS_CHANNEL" in src, "@alzzajikgu 캐러셀 추가 배선(Instagram만 · Threads 0)")
     ck("sns_carousel_threads_finds" in src and "sns_carousel_instagram_finds" in src, "@alzzajikgu 진행 저장 키")
     ck("SNS_REELS_ENABLED" in src and "SNS_REELS_SINCE" in src and "def reels_enabled" in src and "def reels_since" in src,
        "릴스 스위치·since 배선")
