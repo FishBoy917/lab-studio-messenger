@@ -417,6 +417,26 @@
       "as_of": "2026-12-31",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-04-30"
+    },
+    {
+      "slug": "partner-adpick-trip-westin-josun-seoul",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "웨스틴조선 서울 디럭스 킹룸 (1박 482,790원)",
+      "summary": [
+        "2027.01.14~15 1박 · 정가 508,200원 → 482,790원 (5% 할인) · 성인 2명",
+        "서울 명동 · 35㎡ 시티뷰 · 실내 수영장·헬스장 무료 · 조선호텔앤리조트 브랜드위크"
+      ],
+      "price_text": "482,790원",
+      "orig_text": "508,200원",
+      "off_text": "5%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/ZnNxeu",
+      "image": "hub-img/affiliate/partner-adpick-trip-westin-josun-seoul-info-card.png",
+      "image_alt": "웨스틴조선 서울 디럭스 킹룸 (1박 482,790원) 482,790원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-04-30"
     }
   ],
   "group_order": [
