@@ -1337,7 +1337,7 @@ def _patch_meta(db, review_id: str, patch: dict) -> None:
 
 def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict | None = None,
                               db=None, review_id: str = "") -> dict:
-    """카드뉴스 7장 → Storage 공개 URL → Threads·Instagram 캐러셀 게시.
+    """카드뉴스 7장 → Storage 공개 URL → Instagram 캐러셀 게시(@comma.seat·@alzzajikgu 2계정 · Threads 게시 안 함 2026-12-31 GK).
     db 를 주면 플랫폼 성공 직후마다 진행(성공분)을 meta 에 바로 저장한다(크래시로 인한 중복 게시 차단)."""
     atom = _as_kst(now)
     prev = prev if isinstance(prev, dict) else {}
@@ -1358,13 +1358,8 @@ def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict
         if caption and db is not None:
             _patch_meta(db, rid, {"sns_carousel_caption": caption})
 
-    threads_prev = prev.get("threads") if isinstance(prev.get("threads"), dict) else {}
-    if threads_prev.get("ok"):
-        threads = threads_prev
-    else:
-        threads = publish_threads_carousel("gakkeum", caption, images)
-        if threads.get("ok") and db is not None:
-            _patch_meta(db, rid, {"sns_carousel_threads": threads})
+    # 2026-12-31 GK — 오늘의 한 장은 Threads 게시 안 함(대표님 지시): Threads 호출 0 · Instagram 캐러셀만(2계정)
+    threads = {"ok": False, "skipped": "threads_off"}
     ig_prev = prev.get("instagram") if isinstance(prev.get("instagram"), dict) else {}
     if ig_prev.get("ok"):
         instagram = ig_prev
@@ -1372,15 +1367,9 @@ def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict
         instagram = publish_instagram_carousel("gakkeum", caption, images, content_type="info")
         if instagram.get("ok") and db is not None:
             _patch_meta(db, rid, {"sns_carousel_instagram": instagram})
-    # 2026-12-25 AZ — 같은 카드뉴스 7장을 @alzzajikgu(쉼표 직구템) Threads·Instagram 에도 함께 게시한다
-    #   (직구 상품 영상이 없어도 일상·정보 글이 들어가 계정별 7:3 비율을 지킬 수 있다)
-    finds_prev = prev.get("threads_finds") if isinstance(prev.get("threads_finds"), dict) else {}
-    if finds_prev.get("ok"):
-        threads_finds = finds_prev
-    else:
-        threads_finds = publish_threads_carousel(CAROUSEL_FINDS_CHANNEL, caption, images)
-        if threads_finds.get("ok") and db is not None:
-            _patch_meta(db, rid, {"sns_carousel_threads_finds": threads_finds})
+    # 2026-12-25 AZ — 같은 카드뉴스 7장을 @alzzajikgu(쉼표 직구템) Instagram 에도 함께 게시한다
+    #   2026-12-31 GK — Threads 게시 안 함: @alzzajikgu Threads 도 호출 0 · Instagram 만
+    threads_finds = {"ok": False, "skipped": "threads_off"}
     finds_ig_prev = prev.get("instagram_finds") if isinstance(prev.get("instagram_finds"), dict) else {}
     if finds_ig_prev.get("ok"):
         instagram_finds = finds_ig_prev
@@ -1389,17 +1378,12 @@ def publish_cardnews_carousel(row: dict, now: datetime | None = None, prev: dict
         if instagram_finds.get("ok") and db is not None:
             _patch_meta(db, rid, {"sns_carousel_instagram_finds": instagram_finds})
 
-    ok = (bool(threads.get("ok")) and bool(instagram.get("ok"))
-          and bool(threads_finds.get("ok")) and bool(instagram_finds.get("ok")))
-    blocked = bool(threads.get("blocked") or instagram.get("blocked")
-                   or threads_finds.get("blocked") or instagram_finds.get("blocked"))
+    # 2026-12-31 GK — Threads 게시 안 함: 성공 조건은 Instagram 2계정(comma·commafinds)만
+    ok = bool(instagram.get("ok")) and bool(instagram_finds.get("ok"))
+    blocked = bool(instagram.get("blocked") or instagram_finds.get("blocked"))
     errors = []
-    if not threads.get("ok"):
-        errors.append("threads: " + str(threads.get("error") or ""))
     if not instagram.get("ok"):
         errors.append("instagram: " + str(instagram.get("error") or ""))
-    if not threads_finds.get("ok"):
-        errors.append("threads_finds: " + str(threads_finds.get("error") or ""))
     if not instagram_finds.get("ok"):
         errors.append("instagram_finds: " + str(instagram_finds.get("error") or ""))
     return {"ok": ok, "blocked": blocked, "error": " · ".join(errors)[:300], "images": images, "caption": caption,
@@ -1428,8 +1412,8 @@ def _sns_log_exists(db, review_id: str, channel: str = "gakkeum") -> bool:
 
 
 def _log_cardnews_sns(db, row: dict, res: dict, atom: datetime, channel: str = "gakkeum") -> str:
-    """카드 1건 = sns_logs kind='daily' 1행(platform='threads') — 7:3 일상 비율에 그대로 반영된다. 멱등.
-    channel='commafinds' 면 @alzzajikgu 게시분(threads_finds·instagram_finds)을 기록한다."""
+    """카드 1건 = sns_logs kind='daily' 1행(platform='instagram' · 2026-12-31 GK Threads 게시 안 함) — 7:3 일상 비율에 그대로 반영된다. 멱등.
+    channel='commafinds' 면 @alzzajikgu 게시분(instagram_finds)을 기록한다."""
     rid = str(row.get("id") or "")
     if _sns_log_exists(db, rid, channel):
         return ""
@@ -1446,16 +1430,16 @@ def _log_cardnews_sns(db, row: dict, res: dict, atom: datetime, channel: str = "
           "caption": (res.get("caption") or "")[:800], "at": atom.isoformat(timespec="seconds")}
     sql = ("insert into public.sns_logs (source, slot_key, channel, platform, kind, topic, body, link_url, "
            "status, posted_url, evidence) values ("
-           + ", ".join([lit("routine"), lit(str(row.get("slot_key") or "")), lit(channel), lit("threads"),
+           + ", ".join([lit("routine"), lit(str(row.get("slot_key") or "")), lit(channel), lit("instagram"),
                         lit("daily"), lit(topic), lit(str(res.get("caption") or "")[:4000]), lit(""),
-                        lit("posted"), lit(str(threads.get("url") or "")[:500]), _jsonb(ev)]) +
+                        lit("posted"), lit(str(instagram.get("url") or "")[:500]), _jsonb(ev)]) +
            ") returning id::text as id")
     rows = db.q(sql)
     return str(rows[0].get("id") or "") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else ""
 
 
 def tick_cardnews_carousel(db, now: datetime | None = None) -> int:
-    """게시 기한이 지난 '오늘의 한 장' 업로드 완료분 1건을 Threads·Instagram 캐러셀로 게시(1 tick 1건).
+    """게시 기한이 지난 '오늘의 한 장' 업로드 완료분 1건을 Instagram 캐러셀로 게시(1 tick 1건 · Threads 게시 안 함 2026-12-31 GK).
     기한 뒤 24시간 창을 넘긴 행은 expired 로 제외 · 실패는 백오프(1회 +5분 · 2회 +15분 · 3회째 중단) · 준비 안 된 사유는 시도 횟수 미소모."""
     if not carousel_enabled():
         return 0
@@ -1501,9 +1485,9 @@ def tick_cardnews_carousel(db, now: datetime | None = None) -> int:
             except Exception as error:  # noqa: BLE001 - 기록 실패가 게시를 되돌리지 않는다
                 log("WARN", f"[오늘의 한 장 SNS] sns_logs 기록 실패: {str(error)[:140]}")
             log("INFO", f"[오늘의 한 장 SNS] 카드뉴스 캐러셀 게시 완료 {rid[:8]} — "
-                        f"Threads {str((res.get('threads') or {}).get('url') or '-')[:70]} · "
                         f"Instagram {str((res.get('instagram') or {}).get('url') or '-')[:70]} · "
-                        f"@alzzajikgu Threads {str((res.get('threads_finds') or {}).get('url') or '-')[:70]}")
+                        f"@alzzajikgu Instagram {str((res.get('instagram_finds') or {}).get('url') or '-')[:70]} "
+                        f"(Threads 게시 안 함)")
             return 1
         not_ready = bool(res.get("blocked")) or res.get("error") == "cardnews_images_missing"
         if not_ready:
@@ -1575,7 +1559,7 @@ REELS_STALE_CLAIM_ROWS_SQL = (
     "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
     " select id::text as id, coalesce(title,'') as title, channel, coalesce(meta,'{}'::jsonb) as meta"
     " from public.mp4_reviews"
-    " where channel in ('comma','commafinds') and upload_status = 'uploaded'"
+    " where channel in ('comma','commafinds','gakkeum') and upload_status = 'uploaded'"   # 2026-12-31 GK — 오늘의 한 장 릴스 포함
     "   and coalesce(meta->>'sns_reels_status','') = 'posting'"
     "   and (meta->>'sns_reels_claim_at')::timestamptz < now() - interval '15 minutes'"
     " order by (meta->>'sns_reels_claim_at')::timestamptz asc limit 5) x"
@@ -1706,11 +1690,13 @@ def _claim_reels(db, review_id: str, atom: datetime) -> bool:
     return bool(rows) and isinstance(rows[0], dict) and bool(rows[0].get("id"))
 
 
-def _reels_log_state(db, review_id: str) -> tuple[bool, str, str]:
-    """이 리뷰의 인스타 릴스 sns_logs 행 — (조회 성공, id, status). 조회 실패면 (False, "", "") → 호출부는 게시 보류."""
+def _reels_log_state(db, review_id: str, channel: str = "") -> tuple[bool, str, str]:
+    """이 리뷰의 인스타 릴스 sns_logs 행 — (조회 성공, id, status). 조회 실패면 (False, "", "") → 호출부는 게시 보류.
+    channel 을 주면 그 채널 행만 본다(2026-12-31 GK — 오늘의 한 장 릴스 2계정: 채널별 1행)."""
     try:
         rows = db.q("select id::text as id, status from public.sns_logs where platform = 'instagram' and kind = 'reels' "
-                    "and evidence->>'mp4_review_id' = " + lit(review_id) + " order by created_at desc limit 1")
+                    "and evidence->>'mp4_review_id' = " + lit(review_id)
+                    + (" and channel = " + lit(channel) if channel else "") + " order by created_at desc limit 1")
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[쇼핑 릴스] sns_logs 조회 실패 {review_id[:8]} — 게시 보류: {str(error)[:120]}")
         return False, "", ""
@@ -1735,11 +1721,12 @@ def _reels_recent_duplicate(db, channel: str, title: str, now: datetime) -> bool
 
 
 def _log_reels_sns(db, row: dict, res: dict, caption: str, video_url: str, atom: datetime, attempts: int,
-                   status: str = "", decision: str = "") -> str:
+                   status: str = "", decision: str = "", channel: str = "") -> str:
     """릴스 게시 결과 1건 = sns_logs 1행(platform='instagram' · kind='reels') — 같은 리뷰 행이 있으면 갱신(멱등).
-    status: posted(성공) · failed(3회 최종 실패) · skipped(중복 등 사유). posted 면 evidence.post 로 pipeline_tracking O."""
+    status: posted(성공) · failed(3회 최종 실패) · skipped(중복 등 사유). posted 면 evidence.post 로 pipeline_tracking O.
+    channel 을 주면 그 채널(계정) 행으로 기록한다(2026-12-31 GK — 오늘의 한 장 릴스 2계정)."""
     rid = str(row.get("id") or "")
-    ch = str(row.get("channel") or "")
+    ch = str(channel or row.get("channel") or "")
     ok = bool(res.get("ok"))
     final_status = status or ("posted" if ok else "failed")
     ev = {"mp4_review_id": rid, "video_id": str(row.get("upload_video_id") or ""), "channel": ch,
@@ -1752,7 +1739,7 @@ def _log_reels_sns(db, row: dict, res: dict, caption: str, video_url: str, atom:
                       "container_id": str(res.get("container_id") or "")}
     url = str(res.get("url") or "")[:500] if ok else ""
     try:
-        state_ok, existing, _state = _reels_log_state(db, rid)
+        state_ok, existing, _state = _reels_log_state(db, rid, ch)
         if not state_ok:
             return ""        # 조회 실패 — 기록 중복 여부를 모르니 쓰지 않는다(다음 복구 tick 에서 다시)
         if existing:
@@ -1934,12 +1921,247 @@ def tick_instagram_reels(db, now: datetime | None = None) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- 2026-12-31 GK — 오늘의 한 장(카드뉴스) Instagram 릴스 2계정
+#   대표님 지시(2026-12-31): 한장 영상 업로드 후 Threads 게시 없음 · 인스타 카드뉴스 캐러셀 유지 +
+#   영상 자체도 Instagram 릴스로 @comma.seat(gakkeum→comma) · @alzzajikgu(commafinds) 두 계정에 게시한다.
+CARDNEWS_REELS_CHANNELS = ("gakkeum", "commafinds")
+CARDNEWS_REELS_CONTENT_TYPE = "info"
+
+def cardnews_reels_since(now: datetime | None = None) -> tuple[datetime | None, str]:
+    """(since, error) — 오늘의 한 장 릴스 소급 게시 방지 기준 시각. error 면 게시 보류(fail-closed).
+    env SNS_CARDNEWS_REELS_SINCE 우선 · 없으면 첫 가동 시각을 meta_cardnews_reels.json 에 1회 기록(이후 매 tick 같은 값)."""
+    raw_env = str(os.environ.get("SNS_CARDNEWS_REELS_SINCE") or "").strip()
+    if raw_env:
+        env_value = _parse_dt(raw_env)
+        if env_value is None:
+            return None, "SNS_CARDNEWS_REELS_SINCE 형식 오류: " + raw_env[:60]
+        return env_value, ""
+    path = _state_path().with_name("meta_cardnews_reels.json")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = ""
+    except OSError as error:
+        return None, "meta_cardnews_reels.json 읽기 실패: " + str(error)[:100]
+    if text:
+        try:
+            saved = json.loads(text)
+        except ValueError:
+            return None, "meta_cardnews_reels.json 깨짐"
+        since = _parse_dt(saved.get("enabled_since")) if isinstance(saved, dict) else None
+        if since:
+            return since, ""
+        return None, "meta_cardnews_reels.json에 enabled_since 없음/형식 오류"
+    atom = _as_kst(now)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"enabled_since": atom.isoformat(timespec="seconds")}, ensure_ascii=False),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as error:
+        return None, "meta_cardnews_reels.json 쓰기 실패: " + str(error)[:100]
+    return atom, ""
+
+
+def cardnews_reels_candidate_sql(since: datetime | None = None) -> str:
+    """오늘의 한 장 릴스 후보 1건 — uploaded·cardnews_prepared·미게시·시도<3 · 공개+60초 뒤 24시간 창 안 ·
+    since 가 있으면 그 시각 이후 업로드분만(소급 게시 방지)."""
+    since_sql = ""
+    if since is not None:
+        since_sql = ("   and uploaded_at >= "
+                     + lit(since.astimezone(KST).isoformat(timespec="seconds")) + "::timestamptz\n")
+    return (
+        "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+        " select id::text as id, channel, coalesce(title,'') as title, coalesce(slot_key,'') as slot_key,"
+        "        coalesce(upload_video_id,'') as upload_video_id, coalesce(video_url,'') as video_url,"
+        "        coalesce(meta,'{}'::jsonb) as meta, " + _REELS_DUE_EXPR + " as due_at"
+        " from public.mp4_reviews"
+        " where channel = 'gakkeum' and upload_status = 'uploaded'"
+        "   and jsonb_typeof(meta->'cardnews_prepared') = 'object'"
+        "   and coalesce(meta->>'sns_reels_status','') in ('', 'failed')"
+        "   and coalesce((meta->>'sns_reels_attempts')::int, 0) < 3"
+        "   and " + _REELS_DUE_EXPR + " between now() - interval '24 hours' and now()\n"
+        + since_sql +
+        "   and (meta->>'sns_reels_next_at' is null or (meta->>'sns_reels_next_at')::timestamptz <= now())"
+        " order by due_at asc limit 1) x"
+    )
+
+
+def cardnews_reels_caption(row: dict) -> str:
+    """오늘의 한 장 릴스 캡션 — 카드뉴스 캡션(cardnews_caption · 500자) 그대로. 빈 값·금지 문구는 빈 문자열(게시 차단)."""
+    cap = cardnews_caption(row)
+    if not cap:
+        return ""
+    if any(marker in cap.lower() for marker in REELS_BANNED_MARKERS):
+        return ""
+    return cap[:REELS_CAPTION_LIMIT]
+
+
+def _cardnews_reels_progress(meta: dict) -> dict:
+    """계정별 진행 상태 — meta.sns_reels_accounts {채널키: {ok, url, media_id, container_id, at, logged}} 중 성공분."""
+    saved = meta.get("sns_reels_accounts") if isinstance(meta.get("sns_reels_accounts"), dict) else {}
+    return {ch: (saved.get(ch) if isinstance(saved.get(ch), dict) else {}) for ch in CARDNEWS_REELS_CHANNELS}
+
+
+def tick_cardnews_reels(db, now: datetime | None = None) -> int:
+    """2026-12-31 GK — 오늘의 한 장(카드뉴스) 영상 자체를 Instagram 릴스로 2계정(@comma.seat · @alzzajikgu) 게시(1 tick 1건).
+    공개(publish_at_utc)+60초 뒤 · 24시간 창 안 · posting 점유 · 실패 백오프(1회 +5분 · 2회 +15분 · 3회째 중단) ·
+    계정별 성공분은 meta.sns_reels_accounts 에 저장해 재시도 때 그 계정은 건너뛴다(이중 게시 0) ·
+    content_type='info' · 준비 안 된 사유(영상 URL·캡션 없음·blocked)는 시도 횟수 미소모 · 30분 뒤 재시도 · Threads 호출 0."""
+    if not reels_enabled():
+        return 0
+    atom = _as_kst(now)
+    try:
+        _recover_reels_stale_claims(db, atom)
+    except Exception as error:  # noqa: BLE001 - 점유 정리 실패가 게시를 막지 않는다
+        log("WARN", f"[오늘의 한 장 릴스] 점유 정리 오류: {str(error)[:160]}")
+    since, since_error = cardnews_reels_since(atom)
+    if since_error:
+        _reels_notice(db, atom, "csince:" + since_error[:40],
+                      f"[SNS] 오늘의 한 장 릴스 게시 보류 — 소급 기준 시각 문제: {since_error[:160]}. "
+                      f"고치기 전까지 게시하지 않습니다.")
+        return 0
+    rows = _rows(db, cardnews_reels_candidate_sql(since))
+    for row in rows[:1]:
+        rid = str(row.get("id") or "")
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        due = _parse_dt(row.get("due_at"))
+        if not due or atom < due:
+            continue
+        if atom > due + REELS_WINDOW:
+            continue
+        nxt = _parse_dt(meta.get("sns_reels_next_at"))
+        if nxt and atom < nxt:
+            continue
+        progress = _cardnews_reels_progress(meta)
+        results = dict(progress)
+        caption = str(meta.get("sns_reels_caption") or "").strip()
+        video_url = str(row.get("video_url") or "").strip()
+        attempts = int(meta.get("sns_reels_attempts") or 0)
+        # 지난번 게시 성공 뒤 sns_logs 기록만 실패한 계정 — 재게시 없이 기록만 다시 시도
+        for ch in CARDNEWS_REELS_CHANNELS:
+            saved = progress.get(ch) or {}
+            if saved.get("ok") and saved.get("logged") is False and caption:
+                res = {"ok": True, "url": str(saved.get("url") or ""), "media_id": str(saved.get("media_id") or ""),
+                       "container_id": str(saved.get("container_id") or "")}
+                if _log_reels_sns(db, row, res, caption, video_url, atom, attempts, channel=ch):
+                    results[ch] = dict(saved, logged=True)
+                    _patch_meta(db, rid, {"sns_reels_accounts": results})
+                    log("INFO", f"[오늘의 한 장 릴스] sns_logs 기록 복구 {rid[:8]} — {ch}")
+        todo = [ch for ch in CARDNEWS_REELS_CHANNELS if not progress.get(ch, {}).get("ok")]
+        if not todo:      # 두 계정 모두 성공 — posted 로 마감
+            _patch_meta(db, rid, {"sns_reels_status": "posted", "sns_reels_error": "",
+                                  "sns_reels_next_at": None, "sns_reels_claim_at": None})
+            continue
+        if not caption:
+            caption = cardnews_reels_caption(row)
+            if caption:
+                _patch_meta(db, rid, {"sns_reels_caption": caption})
+        not_ready = "" if caption else "caption"
+        if not not_ready and not video_url.lower().startswith("https://"):
+            not_ready = "video_url"
+        if not_ready:
+            retry_at = (atom + timedelta(minutes=SETUP_RETRY_MIN)).isoformat(timespec="seconds")
+            _patch_meta(db, rid, {"sns_reels_status": "failed", "sns_reels_error": "not_ready_" + not_ready,
+                                  "sns_reels_next_at": retry_at, "sns_reels_claim_at": None})
+            today = atom.date().isoformat()
+            if str(meta.get("sns_reels_setup_alert_date") or "") != today:
+                _patch_meta(db, rid, {"sns_reels_setup_alert_date": today})
+                _send_alert(db, f"[SNS] 오늘의 한 장 릴스 게시 준비 안 됨 — {str(row.get('title') or '')[:50]} · "
+                                f"{not_ready} 없음 · 30분마다 다시 시도합니다.")
+            log("WARN", f"[오늘의 한 장 릴스] 준비 안 됨 {rid[:8]} — {not_ready} (시도 횟수 유지)")
+            continue
+        if not _reels_gap_ok(db, atom):
+            continue
+        if not _claim_reels(db, rid, atom):
+            continue
+        failed: list[str] = []
+        blocked: list[str] = []
+        for ch in todo:
+            prev = progress.get(ch) if isinstance(progress.get(ch), dict) else {}
+            cid = str(prev.get("container_id") or "").strip()
+            state_ok, _log_id, log_status = _reels_log_state(db, rid, ch)
+            if not state_ok:
+                blocked.append(ch + ":sns_logs_read")
+                continue          # sns_logs 조회 실패 — 이중 게시를 막기 위해 이번 tick 은 건너뛴다
+            if log_status == "posted":     # 지난번 게시 성공 뒤 meta 저장 전에 끊긴 경우 — 다시 게시하지 않는다
+                results[ch] = {"ok": True, "url": str(prev.get("url") or ""), "recovered": True, "logged": True}
+                _patch_meta(db, rid, {"sns_reels_accounts": results})
+                continue
+            if meta.get("sns_reels_allow_duplicate") is not True:
+                dup = _reels_recent_duplicate(db, ch, str(row.get("title") or ""), atom)
+                if dup is None:
+                    blocked.append(ch + ":dup_check")
+                    continue
+                if dup:
+                    _log_reels_sns(db, row, {"ok": False, "error": "duplicate_title_14d"}, caption, video_url,
+                                   atom, attempts, status="skipped", decision="skipped_duplicate", channel=ch)
+                    results[ch] = {"ok": True, "skipped": "duplicate_title_14d", "logged": True}
+                    _patch_meta(db, rid, {"sns_reels_accounts": results})
+                    continue
+
+            def _keep_container(new_cid, _ch=ch, _prev=prev):
+                results[_ch] = dict(_prev, container_id=new_cid)
+                _patch_meta(db, rid, {"sns_reels_accounts": dict(results)})
+
+            try:
+                res = publish_instagram_reels(ch, caption, video_url, container_id=cid, content_type=CARDNEWS_REELS_CONTENT_TYPE,
+                                              on_container=_keep_container)
+            except Exception as error:  # noqa: BLE001 - 예외도 실패로 기록해 점유가 남지 않게 한다
+                res = {"ok": False, "blocked": False, "error": f"{type(error).__name__}: {str(error)[:200]}",
+                       "container_id": cid}
+            if res.get("ok"):
+                saved = {"ok": True, "url": str(res.get("url") or ""), "media_id": str(res.get("media_id") or ""),
+                         "container_id": str(res.get("container_id") or ""), "at": atom.isoformat(timespec="seconds")}
+                logged = _log_reels_sns(db, row, res, caption, video_url, atom, attempts + 1, channel=ch)
+                saved["logged"] = bool(logged)
+                results[ch] = saved
+                _patch_meta(db, rid, {"sns_reels_accounts": results})
+                if not logged:
+                    log("WARN", f"[오늘의 한 장 릴스] 게시 성공 · sns_logs 기록 실패 {rid[:8]} — {ch} (다음 tick 에 기록만 재시도)")
+                log("INFO", f"[오늘의 한 장 릴스] 게시 완료 {rid[:8]} — {ch} · {saved['url'][:70]}")
+                continue
+            if res.get("blocked"):
+                blocked.append(ch + ":" + str(res.get("error") or ""))
+                continue
+            failed.append(ch + ":" + str(res.get("error") or "")[:120])
+            if res.get("container_id"):
+                results[ch] = dict(results.get(ch) or {}, container_id=str(res.get("container_id") or ""))
+        if failed:
+            new_attempts = attempts + 1
+            patch = {"sns_reels_status": "failed", "sns_reels_error": " · ".join(failed)[:300],
+                     "sns_reels_attempts": new_attempts, "sns_reels_claim_at": None, "sns_reels_accounts": results}
+            if new_attempts >= MAX_ATTEMPTS:
+                patch["sns_reels_next_at"] = None
+                _send_alert(db, f"[홍보] 오늘의 한 장 릴스 게시 실패 — {str(row.get('title') or '')[:60]} · "
+                                f"3회 시도 후 중단({' · '.join(failed)[:160]}). 집 서버 로그 확인이 필요합니다.")
+            else:
+                patch["sns_reels_next_at"] = (atom + timedelta(
+                    minutes=RETRY_BACKOFF_MIN[min(new_attempts, len(RETRY_BACKOFF_MIN)) - 1])).isoformat(timespec="seconds")
+            _patch_meta(db, rid, patch)
+            log("WARN", f"[오늘의 한 장 릴스] 게시 실패 {rid[:8]} ({new_attempts}/{MAX_ATTEMPTS}) — {' · '.join(failed)[:160]}")
+            continue
+        if blocked:
+            retry_at = (atom + timedelta(minutes=SETUP_RETRY_MIN)).isoformat(timespec="seconds")
+            _patch_meta(db, rid, {"sns_reels_status": "failed", "sns_reels_error": " · ".join(blocked)[:300],
+                                  "sns_reels_next_at": retry_at, "sns_reels_claim_at": None, "sns_reels_accounts": results})
+            log("WARN", f"[오늘의 한 장 릴스] 준비 안 됨 {rid[:8]} — {' · '.join(blocked)[:160]} (시도 횟수 유지)")
+            continue
+        _patch_meta(db, rid, {"sns_reels_status": "posted", "sns_reels_error": "", "sns_reels_next_at": None,
+                              "sns_reels_attempts": attempts + 1, "sns_reels_claim_at": None, "sns_reels_accounts": results})
+        log("INFO", f"[오늘의 한 장 릴스] 게시 완료 {rid[:8]} — 2계정({', '.join(CARDNEWS_REELS_CHANNELS)})")
+        return 1
+    return 0
+
+
 # ---------------------------------------------------------------- 주기 점검 (mw_sns_post.post_pending_sns 가 매 tick 호출)
 def tick(db, now: datetime | None = None) -> dict:
-    """오늘의 한 장 카드뉴스 캐러셀 · 쇼핑 2채널 Instagram 릴스 게시 점검.
-    카드뉴스: SNS_PUBLISH_MODE=api + SNS_CAROUSEL_ENABLED=1 · 릴스: SNS_PUBLISH_MODE=api + SNS_REELS_ENABLED=1 일 때만 돈다.
+    """오늘의 한 장 카드뉴스 캐러셀 · 쇼핑 2채널 Instagram 릴스 · 오늘의 한 장 Instagram 릴스 게시 점검.
+    카드뉴스: SNS_PUBLISH_MODE=api + SNS_CAROUSEL_ENABLED=1 · 릴스: SNS_PUBLISH_MODE=api + SNS_REELS_ENABLED=1 일 때만 돈다
+    (오늘의 한 장 릴스도 같은 SNS_REELS_ENABLED 스위치를 쓴다 · Threads 게시 없음).
     (Threads 토큰 자동 연장 tick_token_refresh 는 mw_selfheal.run_once 가 개발 모드와 무관하게 10분마다 부른다.)"""
-    out = {"carousels": 0, "reels": 0}
+    out = {"carousels": 0, "reels": 0, "cardnews_reels": 0}
     if carousel_enabled():
         try:
             out["carousels"] = tick_cardnews_carousel(db, now)
@@ -1950,6 +2172,10 @@ def tick(db, now: datetime | None = None) -> dict:
             out["reels"] = tick_instagram_reels(db, now)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"[쇼핑 릴스] 주기 점검 오류: {str(error)[:160]}")
+        try:
+            out["cardnews_reels"] = tick_cardnews_reels(db, now)
+        except Exception as error:  # noqa: BLE001
+            log("WARN", f"[오늘의 한 장 릴스] 주기 점검 오류: {str(error)[:160]}")
     return out
 
 
