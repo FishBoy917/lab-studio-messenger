@@ -251,7 +251,7 @@ try:
     check("최상단 배지 1개만 유지(별도 배지 추가 없음)", idx.count('id="live"') == 1)
     check("상세 팝오버 요소 존재", 'id="live-pop"' in idx)
     check("캐시 버프 — main.js?v=65", "./js/main.js?v=65" in idx)
-    check("캐시 버프 — base.css?v=4", "css/base.css?v=4" in idx)
+    check("캐시 버프 — base.css?v=5", "css/base.css?v=5" in idx)
 
     # --- shortTitle: '(홍보)'·'(N차)' 짧은 구분 괄호 보존 (#76072) ---
     week_js = (js_dir / "week.js").read_text(encoding="utf-8")
