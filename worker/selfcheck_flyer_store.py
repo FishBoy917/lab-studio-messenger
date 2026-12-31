@@ -218,6 +218,26 @@ db = FakeDB([{"rows": [{"n": 1}]}])
 n = S.today_ad_count(db, "2026-12-29")
 check("F9 today_ad_count — sns_logs 전체 source · KST 오늘 · posted · ad",
       n == 1 and "at time zone 'Asia/Seoul')::date = '2026-12-29'::date" in db.last and "kind = 'ad' and status = 'posted'" in db.last)
+db = FakeDB([{"rows": [{"recent_ad": 3, "today_ad": 0, "lease_rows": 0}]}])
+pv = S.claim_preview(db, "commafinds")
+check("F10 claim_preview(dry) — 최근 10건 posted 광고 3건 → ok False · 7_3_wait · 읽기 전용 SQL(status='posted' · limit 10 · channel in ('commafinds') · lease key)",
+      pv.get("ok") is False and pv.get("queue_reason") == "7_3_wait" and pv.get("reason") == "7_3_wait"
+      and "status = 'posted'" in db.last and "limit 10" in db.last and "channel in ('commafinds')" in db.last
+      and "flyer_ad_slot where key = 'commafinds'" in db.last and "insert" not in db.last.lower()
+      and "update " not in db.last.lower() and "delete" not in db.last.lower(), pv)
+db = FakeDB([{"rows": [{"recent_ad": 1, "today_ad": 2, "lease_rows": 0}]}])
+pv = S.claim_preview(db, "commafinds")
+check("F11 claim_preview(dry) — 오늘 posted 광고 2건 → daily_cap (계정당 2건 · flyer_ad_claim v1.1 과 같은 값)",
+      pv.get("ok") is False and pv.get("queue_reason") == "daily_cap" and S.DAILY_AD_CAP_ACCOUNT == 2, pv)
+db = FakeDB([{"rows": [{"recent_ad": 0, "today_ad": 0, "lease_rows": 1}]}])
+pv = S.claim_preview(db, "commafinds")
+check("F12 claim_preview(dry) — 살아 있는 lease → ok False · lease_busy(queued 아님 · queue_reason '')",
+      pv.get("ok") is False and pv.get("queue_reason") == "" and pv.get("lease_busy") is True and pv.get("reason") == "lease_busy", pv)
+db = FakeDB([{"rows": [{"recent_ad": 2, "today_ad": 1, "lease_rows": 0}]}])
+pv = S.claim_preview(db, "comma")
+check("F13 claim_preview(dry) — 계정 comma → channel in ('comma','gakkeum') · key = 'comma' · 자리 있으면 ok True",
+      pv.get("ok") is True and pv.get("queue_reason") == "" and pv.get("reason") == ""
+      and "channel in ('comma','gakkeum')" in db.last and "flyer_ad_slot where key = 'comma'" in db.last, pv)
 
 # ====================================================================== G. fencing · 첫 댓글 실패 · hub_state
 db = FakeDB([{"id": "f1"}])
