@@ -161,7 +161,7 @@ try:
                   for s in db_lh.sqls)
               and not any("insert into public.sns_logs" in s for s in db_lh.sqls))
 
-        # (b) gakkeum — daily 후속 글에 URL 을 넣지 않는다(skipped_url 방지)
+        # (b) gakkeum — 2026-12-31 GK 오늘의 한 장은 Threads 게시 안 함: Threads 후속 초안을 만들지 않고 표시만 남긴다
         written.clear()
         link_calls.clear()
         task_gk = {"id": "22222222-2222-2222-2222-222222222222",
@@ -169,18 +169,15 @@ try:
                    "description": "- 채널: 오늘의 한 장 (gakkeum)\n- 업로드 영상 ID: 8izDzhOuWlM", "status": "pending"}
         db_gk = FakeQ(rows=[task_gk])
         n = S.process_promo_followups(db_gk)
-        check("followup gakkeum 초안 1건", n == 1 and len(written) == 1)
-        w = written[0] if written else {}
-        body = str(w.get("body") or "")
-        check("followup gakkeum daily 본문 URL 없음(validate_draft 'url' 회피)",
-              w.get("kind") == "daily" and "http" not in body and "👉" not in body and "전문몰" not in body)
-        check("followup gakkeum 링크 없음 — link_url '' · link_ok None · link_status None",
-              w.get("link_url") == "" and w.get("link_ok") is None and w.get("link_status") is None
-              and (w.get("evidence") or {}).get("link_check", {}).get("note") == "no_link_daily")
-        check("followup gakkeum 링크 점검 호출 없음", len(link_calls) == 0)
-        check("followup gakkeum validate_draft 통과", _validate_ok(w))
-        check("followup gakkeum [mw_sns] 블록에 '링크 없음'",
-              any("update public.tasks" in s and "링크 없음" in s and "[mw_sns]" in s for s in db_gk.sqls))
+        check("followup gakkeum Threads 게시 안 함 — 초안 0건", n == 0 and len(written) == 0)
+        check("followup gakkeum task 표시(재조회 제외) — [mw_sns] · Threads 게시 안 함 채널(gakkeum)",
+              any("update public.tasks" in s and "Threads 게시 안 함 채널(gakkeum)" in s and "[mw_sns]" in s
+                  for s in db_gk.sqls))
+        check("followup gakkeum sns_logs insert 0 · 링크 점검 호출 0",
+              not any("insert into public.sns_logs" in s for s in db_gk.sqls) and len(link_calls) == 0)
+        check("THREADS_OFF_CHANNELS = gakkeum 상수", S.THREADS_OFF_CHANNELS == ("gakkeum",))
+        check("gakkeum 은 sns_account_channels(Threads 계정 매핑)에는 그대로 남는다",
+              "gakkeum" in S.sns_account_channels())
 
         # (c) 쇼핑 채널(comma) — 기존 그대로 링크 있는 광고 초안
         written.clear()
