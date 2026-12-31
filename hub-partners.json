@@ -477,6 +477,26 @@
       "as_of": "2026-12-31",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-02-21"
+    },
+    {
+      "slug": "partner-coupang-travel-elysian-gangchon-lift",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "엘리시안강촌 리프트권 전기간 6시간 대인권 (~2027.02.28)",
+      "summary": [
+        "전기간 6시간 대인 리프트권 61,000원 (정가 101,000원 · 40% 할인)",
+        "강원 춘천 엘리시안강촌 · 유효기간 2026.12.19~2027.02.28 · 주말·평일 모두 사용"
+      ],
+      "price_text": "61,000원",
+      "orig_text": "101,000원",
+      "off_text": "40%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jUJVGxDG4O",
+      "image": "hub-img/affiliate/partner-coupang-travel-elysian-gangchon-lift-info-card.png",
+      "image_alt": "엘리시안강촌 리프트권 전기간 6시간 대인권 (~2027.02.28) 61,000원 정보 카드",
+      "as_of": "2026-12-31",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-02-28"
     }
   ],
   "group_order": [
