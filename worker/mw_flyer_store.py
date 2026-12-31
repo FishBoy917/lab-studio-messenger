@@ -56,6 +56,7 @@ DEDUPE_WINDOW_DAYS = 30           # 30일 중복 창
 AD_RATIO_WINDOW = 10              # 최근 10건
 AD_RATIO_MAX = 3                  # 광고 최대 3건
 DAILY_AD_CAP = 1                  # 하루 1건
+DAILY_AD_CAP_ACCOUNT = 2          # 2026-12-30 v1.1 — 계정당 하루 2건 (flyer_ad_claim v1.1 과 같은 값 · claim_preview 도 이 값)
 
 # ingest · refresh(json) 이 받는 입력 필드(설계서 §3-2 컬럼 목록과 같은 이름)
 ITEM_DATA_FIELDS = (
@@ -411,6 +412,35 @@ def today_ad_count(db, today: str | None = None) -> int:
            "and (created_at at time zone 'Asia/Seoul')::date = " + lit(day) + "::date) t")
     row = _one(db, sql) or {}
     return int(row.get("n") or 0)
+
+
+def claim_preview(db, account: str = ACCOUNT) -> dict:
+    """2026-12-31 DF — flyer_ad_claim dry 확인(읽기 전용 · 상태 변경 0). 자산(카드·영상) 제작 전에 먼저 본다.
+    flyer_ad_claim v1.1 과 같은 규칙: 최근 10건(status='posted' · daily+ad · 계정 채널 묶음) 광고 >= 3 → 7_3_wait ·
+    오늘(KST) posted 광고 >= 2 → daily_cap · 살아 있는 lease(같은 account key) → lease_busy.
+    반환 {ok, reason, queue_reason: ''|'7_3_wait'|'daily_cap', lease_busy, recent_ad, today_ad, account}."""
+    acct = str(account or ACCOUNT).strip() or ACCOUNT
+    chans = "('comma','gakkeum')" if acct == "comma" else "('" + acct.replace("'", "") + "')"
+    sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
+           "select (select count(*) filter (where kind = 'ad')::int from (select kind from public.sns_logs "
+           "where status = 'posted' and kind in ('daily','ad') and channel in " + chans + " "
+           "order by created_at desc limit 10) r) as recent_ad, "
+           "(select count(*)::int from public.sns_logs where channel in " + chans + " and kind = 'ad' and status = 'posted' "
+           "and (created_at at time zone 'Asia/Seoul')::date = (now() at time zone 'Asia/Seoul')::date) as today_ad, "
+           "(select count(*)::int from public.flyer_ad_slot where key = " + lit(acct) + " "
+           "and expires_at is not null and expires_at >= now()) as lease_rows) t")
+    row = _one(db, sql) or {}
+    recent_ad = int(row.get("recent_ad") or 0)
+    today_ad = int(row.get("today_ad") or 0)
+    lease_busy = int(row.get("lease_rows") or 0) > 0
+    reason = ""
+    if recent_ad >= AD_RATIO_MAX:
+        reason = "7_3_wait"
+    elif today_ad >= DAILY_AD_CAP_ACCOUNT:
+        reason = "daily_cap"
+    return {"ok": not reason and not lease_busy, "reason": reason or ("lease_busy" if lease_busy else ""),
+            "queue_reason": reason, "lease_busy": lease_busy,
+            "recent_ad": recent_ad, "today_ad": today_ad, "account": acct}
 
 
 # ---------------------------------------------------------------- 배정 큐 · 재고 (2026-12-30 v1.1)
