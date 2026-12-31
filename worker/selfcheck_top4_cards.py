@@ -121,10 +121,10 @@ check("CW/CD1 트래픽 카드 3장 배지 — 채널 조회 합계·SNS 활동 
       and '<div class="stat"><span>제휴 수익<b class="stat-when prev" title="제휴사 화면 확인값 — 어제까지 반영돼요 · 알리는 1~2일 늦게 보일 수 있어요">어제</b></span><strong id="tr-revenue">' in idx
       and 'id="tr-coupang"' not in idx and 'id="tr-ali"' not in idx
       and TR_GRID.count('class="stat"') == 3 and idx.count('<b class="stat-when') == 7)
-check("CW/CD1 알리 1~2일 지연 안내 — 제휴 수익 title + 트래픽 범례 + base.css v4(옛 v3 잔존 0)",
+check("CW/CD1 알리 1~2일 지연 안내 — 제휴 수익 title + 트래픽 범례 + base.css v5(옛 v4 잔존 0)",
       '알리는 1~2일 늦게 보일 수 있어요' in idx
       and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in idx
-      and 'css/base.css?v=4' in idx and 'css/base.css?v=3' not in idx)
+      and 'css/base.css?v=5' in idx and 'css/base.css?v=4' not in idx)
 
 # ================================================================ 5) SQL — get_channel_counts() · yt_finish_batch()
 check("SQL 파일 존재 · get_channel_counts 재정의", bool(sql) and "create or replace function public.get_channel_counts()" in sql)
