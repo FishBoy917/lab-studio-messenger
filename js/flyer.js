@@ -27,6 +27,15 @@ const STATUS_TONE = {
   posted: "ok", partial: "wait", posting: "wait", ready: "wait", queued: "wait",
   draft: "wait", blocked: "warn", expired: "off", hub_only: "info",
 };
+// 2026-12-31 FB — 채널별 보기 버튼 · 배정 채널 배지 · 게시일자별 묶음
+const CHANNEL_LABEL = { threads_a: "Threads", threads_b: "Threads", tistory: "티스토리", pinterest: "Pinterest", naver: "네이버" };
+const CHANNEL_VIEW = { tistory: "티스토리 보기", naver: "네이버 보기" };
+const PINTEREST_VIEW = "Pinterest 보기";
+const PINTEREST_BOARD_VIEW = "Pinterest 보드 보기";
+const PINTEREST_BOARD = "https://www.pinterest.com/comma_dealnote/";
+const WAIT_STATUS = { draft: 1, ready: 1, queued: 1, posting: 1, partial: 1 };   // 게시·확인 대기 묶음 + 배정 배지(닫힌 집합)
+const WAIT_GROUP_LABEL = "게시·확인 대기";
+const OTHER_GROUP_LABEL = "그 밖";
 const RECENT_SHOW_MAX = 20;        // 최근 전단지 최대 표시 건수(스냅샷도 20건까지)
 const AB_STALE_MS = 5 * 60 * 1000; // 제휴사 비교(A/B) 다시 읽기 간격
 const POLL_MS = 30000;             // 탭이 보일 때만 30초마다 다시 그린다(네트워크 0 — state 재사용)
@@ -75,6 +84,53 @@ function flyerSafeThumb(v) {
 function flyerSafeThreads(v) {
   const s = String(v || "").trim();
   return /^https:\/\/(www\.)?threads\.(com|net)\//.test(s) && s.includes("/post/") ? s : "";
+}
+
+// 2026-12-31 FB — 배정 채널의 게시물 링크만(티스토리·네이버·Pinterest 핀) · 아니면 빈 값
+function flyerSafePostUrl(v, ch) {
+  const s = String(v || "").trim();
+  if (!s.startsWith("https://") || s.includes("..") || s.length > 300) return "";
+  if (s.includes("?") || s.includes("#")) return "";        // 쿼리·프래그먼트(추적 파라미터)는 받지 않는다
+  if (ch === "tistory") return /^https:\/\/commadealnote\.tistory\.com\/\d+\/?$/.test(s) ? s : "";
+  if (ch === "naver") return /^https:\/\/(blog|m\.blog)\.naver\.com\/kangbh74\/\d+$/.test(s) ? s : "";
+  if (ch === "pinterest") return /^https:\/\/(www\.|kr\.)?pinterest\.com\/pin\/\d+\/?$/.test(s) ? s : "";
+  return "";
+}
+
+// 2026-12-31 FB — 게시일자별 묶음 (KST 날짜): 대기 먼저 → 오늘 → 어제 → 그 이전 날짜 최신순
+function flyerKstDayOf(ms) {
+  const d = new Date(ms + 9 * 60 * 60 * 1000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${mm}-${dd}`;
+}
+function flyerKstDay(iso) {
+  const t = Date.parse(iso || "");
+  return Number.isFinite(t) ? flyerKstDayOf(t) : "";
+}
+function flyerDayLabel(day, today, yday) {
+  const short = day.slice(5).replace("-", "/");
+  if (day === today) return `오늘 (${short})`;
+  if (day === yday) return `어제 (${short})`;
+  return day;
+}
+function flyerRecentGroups(recent) {
+  const now = Date.now();
+  const today = flyerKstDayOf(now), yday = flyerKstDayOf(now - 24 * 60 * 60 * 1000);
+  const wait = [], other = [], byDay = new Map();
+  for (const it of recent) {
+    const st = String(it.status || "");
+    if (WAIT_STATUS[st]) { wait.push(it); continue; }          // 닫힌 집합: draft·ready·queued·posting·partial
+    const day = st === "posted" ? flyerKstDay(it.posted_at) : "";
+    if (!day) { other.push(it); continue; }                     // 보류·만료·허브 등록·날짜 없는 게시 완료 → 맨 아래
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(it);
+  }
+  const groups = [];
+  if (wait.length) groups.push({ key: "wait", label: WAIT_GROUP_LABEL, items: wait });
+  [...byDay.keys()].sort().reverse().forEach((day) => groups.push({ key: day, label: flyerDayLabel(day, today, yday), items: byDay.get(day) }));
+  if (other.length) groups.push({ key: "other", label: OTHER_GROUP_LABEL, items: other });
+  return groups;
 }
 
 function flyerAbFresh() { return flyerAbAt > 0 && Date.now() - flyerAbAt < AB_STALE_MS; }
@@ -162,7 +218,7 @@ function renderFlyerAb(fl, viewsWaiting) {
 }
 
 /* ---------- ③ 최근 전단지 목록 ---------- */
-function flyerLinkBtn(label, href, kind) {
+function flyerLinkBtn(label, href, kind, tip) {
   if (!href) return null;                  // 2026-12-31 CD1 — 눌러도 아무 일 없는 비활성 버튼은 그리지 않는다
   const a = document.createElement("a");
   a.className = kind === "post" ? "btn small primary flyer-btn" : "btn small flyer-btn";
@@ -170,7 +226,7 @@ function flyerLinkBtn(label, href, kind) {
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   a.textContent = label;
-  a.title = kind === "post" ? "스레드에서 게시물 보기" : "자체 허브에서 보기";
+  a.title = tip || (kind === "post" ? "스레드에서 게시물 보기" : "자체 허브에서 보기");
   return a;
 }
 
@@ -215,6 +271,15 @@ function flyerCard(it) {
   badge.className = `flyer-badge ${STATUS_TONE[st] || "off"}`;
   badge.textContent = STATUS_LABEL[st] || "상태 미확인";
   meta.append(partner, badge);
+  // 2026-12-31 FB — 확인 대기·게시 대기 카드에 어느 채널 배정인지 짧은 배지(배정 전 포함)
+  if (WAIT_STATUS[st]) {
+    const wch = String(it.deliver_channel || "");
+    const waitBadge = document.createElement("span");
+    waitBadge.className = "flyer-badge info";
+    waitBadge.textContent = CHANNEL_LABEL[wch] ? `${CHANNEL_LABEL[wch]} 대기` : "배정 전";
+    waitBadge.title = CHANNEL_LABEL[wch] ? `${CHANNEL_LABEL[wch]}에 올릴 차례예요` : "아직 어느 채널에 올릴지 정하지 않았어요";
+    meta.append(waitBadge);
+  }
   if (it.kind === "manual") {
     const manual = document.createElement("span");
     manual.className = "flyer-badge info";
@@ -249,8 +314,20 @@ function flyerCard(it) {
   const btns = document.createElement("div");
   btns.className = "flyer-btns";
   const post = flyerLinkBtn("Threads 보기", flyerSafeThreads(it.threads_url), "post");
-  const hub = flyerLinkBtn("허브 보기", it.hub_url === "hub.html" ? "hub.html" : "", "hub");
   if (post) btns.append(post);
+  // 2026-12-31 FB — 배정 채널의 보기 버튼(티스토리·Pinterest·네이버) · Pinterest 는 핀 링크가 없으면 보드로
+  const ch = String(it.deliver_channel || "");
+  if (ch === "tistory" || ch === "naver") {
+    const cb = flyerLinkBtn(CHANNEL_VIEW[ch], flyerSafePostUrl(it.posted_url, ch), "post", `${CHANNEL_LABEL[ch]}에서 게시물 보기`);
+    if (cb) btns.append(cb);
+  } else if (ch === "pinterest") {
+    const pin = flyerSafePostUrl(it.posted_url, "pinterest");
+    const cb = pin
+      ? flyerLinkBtn(PINTEREST_VIEW, pin, "post", "Pinterest에서 핀 보기")
+      : flyerLinkBtn(PINTEREST_BOARD_VIEW, PINTEREST_BOARD, "post", "Pinterest 보드(게시물 아님) 열기");
+    if (cb) btns.append(cb);
+  }
+  const hub = flyerLinkBtn("허브 보기", it.hub_url === "hub.html" ? "hub.html" : "", "hub");
   if (hub) btns.append(hub);
   if (btns.children.length) info.append(btns);
   card.append(info);
@@ -263,7 +340,18 @@ function renderFlyerRecent(recent) {
   if (!box || !wrap) return;
   wrap.replaceChildren();
   if (!recent.length) { box.classList.add("hidden"); return; }
-  recent.forEach((it) => wrap.append(flyerCard(it)));
+  // 2026-12-31 FB — 쭉 나열 대신 게시일자별 묶음 머리글(건수 표시) + 그 아래 카드 그리드
+  for (const g of flyerRecentGroups(recent)) {
+    const day = document.createElement("div");
+    day.className = "flyer-day";
+    const name = document.createElement("strong");
+    name.textContent = g.label;
+    const count = document.createElement("span");
+    count.textContent = `· ${g.items.length}건`;
+    day.append(name, count);
+    wrap.append(day);
+    g.items.forEach((it) => wrap.append(flyerCard(it)));
+  }
   const meta = $("flyer-recent-meta");
   if (meta) meta.textContent = `최근 ${recent.length}건`;
   const empty = $("flyer-empty");
