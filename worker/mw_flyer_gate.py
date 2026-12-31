@@ -473,6 +473,8 @@ def evaluate(item: dict, *, today: date | None = None, dup: dict | None = None,
             errs.append("validity_invalid")
         elif valid_from > valid_until:
             errs.append("validity_invalid")
+        elif valid_from > today:
+            errs.append("not_started")       # 2026-12-31 DF — 시작일 전(valid_from > 오늘) 상품은 적재·배정·게시 금지
         elif valid_until < today:
             errs.append("already_expired")
         elif valid_until < today + timedelta(days=MIN_LEAD_DAYS):
