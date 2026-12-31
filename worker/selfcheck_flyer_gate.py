@@ -45,6 +45,8 @@ def mutate(base, **kw):
 DUP_OK = G.db_dup_facts()
 
 # ---------------------------------------------------------------- 실측 3건 fixture (2026-12-29 evidence 원문 값)
+# 2026-12-31 DF — G-06 에 시작일 전(valid_from > 오늘) 차단(not_started)이 붙어, 자체점검 고정일(TODAY 2026-12-29) 기준으로
+#   실측 원문 시작일(양주 2027-01-01 · 그랜드조선 2027-01-13)만 과거로 둔다(그 외 값은 원문 그대로).
 FIX_YANGJU = {
     "partner": "coupang_travel", "mall": "", "platform": "coupang_travel", "disclosure_key": "coupang",
     "platform_label": "쿠팡트래블",
@@ -59,7 +61,7 @@ FIX_YANGJU = {
     ],
     "price": 13000, "orig_price": 16000, "discount_pct": 19,
     "price_text": "13,000원~", "orig_text": "16,000원", "off_text": "19%",
-    "as_of": "2026-12-29", "valid_from": "2027-01-01", "valid_until": "2027-02-14",
+    "as_of": "2026-12-29", "valid_from": "2026-12-01", "valid_until": "2027-02-14",
     "ongoing": False, "revalidate_at": None,
     "season_tags": ["winter"], "season_fit": True, "season_reason": "겨울 · 눈썰매/눈꽃축제",
     "source_url": "https://trip.coupang.com/tp/products/30000011323134",
@@ -87,7 +89,7 @@ FIX_JOSUN = {
     ],
     "price": 230736, "orig_price": 528000, "discount_pct": 56,
     "price_text": "230,736원", "orig_text": "528,000원", "off_text": "56%",
-    "as_of": "2026-12-29", "valid_from": "2027-01-13", "valid_until": "2027-01-14",
+    "as_of": "2026-12-29", "valid_from": "2026-12-01", "valid_until": "2027-01-14",
     "ongoing": False, "revalidate_at": None,
     "season_tags": ["winter"], "season_fit": True, "season_reason": "겨울 · 호캉스(해운대 호텔)",
     "source_url": "https://kr.trip.com/hotels/detail/?hotelId=67688375&checkIn=2027-01-13&checkOut=2027-01-14&adult=2",
@@ -254,6 +256,11 @@ r = gate(mutate(ONGOING, as_of="2026-12-01", revalidate_at="2026-12-15"))
 check("G6 상시 재검증 기한 경과 → revalidate_due", failed(r, "G-06") and r["checks"]["G-06"]["reason"] == "revalidate_due", r["checks"]["G-06"])
 r = gate(mutate(ONGOING, valid_until="2027-02-01"))
 check("G7 상시인데 valid_until 있음 → validity_invalid", failed(r, "G-06") and r["checks"]["G-06"]["reason"] == "validity_invalid")
+r = gate(mutate(FIX_YANGJU, valid_from="2026-12-30"))
+check("G8 시작일 전(valid_from = 오늘+1) → G-06 not_started", failed(r, "G-06") and r["checks"]["G-06"]["reason"] == "not_started",
+      r["checks"]["G-06"])
+r = gate(mutate(FIX_YANGJU, valid_from="2026-12-29"))
+check("G9 시작일 = 오늘(valid_from == today) → G-06 통과", r["checks"]["G-06"]["pass"] is True, r["checks"]["G-06"])
 
 # ====================================================================== H. G-07 계절
 r = gate(mutate(FIX_YANGJU, season_fit=False))
@@ -358,6 +365,10 @@ r = G.regate(ONGOING, stored_row_hash=G.row_hash(ONGOING), today=date(2027, 1, 1
 check("N4 상시 상품 revalidate_at 경과 → blocked · code='revalidate_due'", r["ok"] is False and r["action"] == "blocked" and r["code"] == "revalidate_due", r)
 r = G.regate(FIX_YANGJU, stored_row_hash="", today=TODAY, dup=DUP_OK, draft=GOOD_DRAFT)
 check("N6 저장 row_hash 가 비어 있음 → action='draft' · code='row_hash_missing' (fail-closed)", r["ok"] is False and r["action"] == "draft" and r["code"] == "row_hash_missing", r)
+NOT_STARTED = mutate(FIX_YANGJU, valid_from="2027-01-05")
+r = G.regate(NOT_STARTED, stored_row_hash=G.row_hash(NOT_STARTED), today=TODAY, dup=DUP_OK, draft=GOOD_DRAFT)
+check("N7 시작일 전(valid_from > 오늘) 게시 직전 재게이트 → blocked · code='not_started'",
+      r["ok"] is False and r["action"] == "blocked" and r["code"] == "not_started", r)
 check("N5 row_hash — 가격 변경 시 달라지고 제목만 변경 시 같다",
       G.row_hash(mutate(FIX_YANGJU, price=12000)) != rh and G.row_hash(mutate(FIX_YANGJU, title="다른 제목")) == rh)
 
