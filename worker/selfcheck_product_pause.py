@@ -294,15 +294,18 @@ try:
               and any("update public.tasks" in s and "일반 상품 제휴 SNS 게시 일시 중지" in s for s in db_cf.sqls),
               f"n={n_cf}")
 
-        # (b) 중지 중이어도 비쇼핑(gakkeum) daily 후속은 그대로
+        # (b) 2026-12-31 GK — gakkeum 은 Threads 게시 안 함: 중지 여부와 무관하게 Threads 후속 초안 0 · Threads 제외 표시
         written.clear()
         MS.clear_cache()
         db_gk = PromoDB(PAUSE_ON, tasks=[task_gk])
         n_gk = S.process_promo_followups(db_gk)
-        check("followup 중지 중 gakkeum(daily) 후속은 그대로 처리(초안 1건 · kind daily)",
-              n_gk == 1 and len(written) == 1 and written[0].get("kind") == "daily", f"n={n_gk}")
-        check("followup 중지 중 gakkeum: 건너뜀 표시 없음",
-              not any("일반 상품 제휴 SNS 게시 일시 중지" in s for s in db_gk.sqls))
+        check("followup gakkeum — Threads 게시 안 함(초안 0 · sns_logs 0)",
+              n_gk == 0 and len(written) == 0 and not any("insert into public.sns_logs" in s for s in db_gk.sqls),
+              f"n={n_gk}")
+        check("followup gakkeum — [mw_sns] Threads 게시 안 함 채널 표시",
+              any("update public.tasks" in s and "Threads 게시 안 함 채널(gakkeum)" in s and "[mw_sns]" in s
+                  for s in db_gk.sqls)
+              and not any("일반 상품 제휴 SNS 게시 일시 중지" in s for s in db_gk.sqls))
 
         # (c) active — 쇼핑 채널 후속 기존대로 광고 초안
         written.clear()
