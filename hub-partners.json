@@ -497,6 +497,26 @@
       "as_of": "2026-12-31",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-02-28"
+    },
+    {
+      "slug": "partner-coupang-travel-oakvalley-lift",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "오크밸리 리프트 복합권 (~2027.02.21)",
+      "summary": [
+        "리프트 복합권 40,000원 (정가 80,000원 · 50% 할인) · 주간권·오야권 중 택 1",
+        "강원 원주 오크밸리 · 유효기간 2026.12.24~2027.02.21 · 주중·주말·대인·소인 구분 없음"
+      ],
+      "price_text": "40,000원",
+      "orig_text": "80,000원",
+      "off_text": "50%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jUJRlImK5c",
+      "image": "hub-img/affiliate/partner-coupang-travel-oakvalley-lift-info-card.png",
+      "image_alt": "오크밸리 리프트 복합권 (~2027.02.21) 40,000원 정보 카드",
+      "as_of": "2026-12-31",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-02-21"
     }
   ],
   "group_order": [
