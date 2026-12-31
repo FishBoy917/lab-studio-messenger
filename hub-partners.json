@@ -537,6 +537,26 @@
       "as_of": "2026-12-31",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-01-31"
+    },
+    {
+      "slug": "partner-adpick-trip-hill-suite-jeju",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "그랜드 조선 힐 스위트 가든뷰 트윈 (1박 543,804원)",
+      "summary": [
+        "2027.01.15~16 1박 · 605,000원 → 543,804원 (10% 할인) · 성인 2명",
+        "제주 서귀포 중문 · 89㎡ 트윈 · Heavenly Pool 사계절 온수풀 2매 포함"
+      ],
+      "price_text": "543,804원",
+      "orig_text": "605,000원",
+      "off_text": "10%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/aJ48u2",
+      "image": "hub-img/affiliate/partner-adpick-trip-hill-suite-jeju-info-card.png",
+      "image_alt": "그랜드 조선 힐 스위트 가든뷰 트윈 (1박 543,804원) 543,804원 정보 카드",
+      "as_of": "2026-12-31",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-04-30"
     }
   ],
   "group_order": [
