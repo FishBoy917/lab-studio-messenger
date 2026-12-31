@@ -950,6 +950,10 @@ def approval_step(db, state: dict, now: datetime, dry: bool = False) -> int:
 
 
 # ---------------------------------------------------------------- ② 날씨 변화·출동 잔소리
+# 앞으로 WEATHER_LOOKAHEAD_HOURS 시간 안에 비·눈 예보(강수 0.1mm↑ 또는 확률 65%↑)면 외출 잔소리·출근 준비 금지 (wx-20261231)
+WEATHER_LOOKAHEAD_HOURS = 3
+
+
 def fetch_weather(now: datetime | None = None) -> dict:
     """Open-Meteo 양촌 — 현재 + 이번 시간 강수확률 + 직전 2시간 강수 합(노면 젖음 판단).
 
@@ -974,6 +978,15 @@ def fetch_weather(now: datetime | None = None) -> dict:
         idx = min(24 + kst.hour, len(times) - 1) if times else 0
     prob_now = int(probs[idx] or 0) if 0 <= idx < len(probs) else 0
     prev_precip = sum(float(precs[i] or 0) for i in (idx - 1, idx - 2) if 0 <= i < len(precs))
+    # wx-20261231: 지금은 맑음으로 보여도 앞으로 3시간 안에 비·눈 예보가 있으면 알려 준다
+    ahead_wet, ahead_hour = False, ""
+    for j in range(idx + 1, idx + 1 + WEATHER_LOOKAHEAD_HOURS):
+        if j >= len(probs) or j >= len(precs):
+            break
+        if float(precs[j] or 0) >= 0.1 or int(probs[j] or 0) >= 65:
+            ahead_wet = True
+            ahead_hour = str(times[j])[11:13] if j < len(times) else ""
+            break
     return {
         "temp_c": float(cur.get("temperature_2m")),
         "precip_mm": float(cur.get("precipitation")),
@@ -981,6 +994,8 @@ def fetch_weather(now: datetime | None = None) -> dict:
         "weather_code": int(cur.get("weather_code")),
         "precip_prob": prob_now,
         "prev_precip_mm": round(prev_precip, 2),
+        "ahead_wet": ahead_wet,
+        "ahead_hour": ahead_hour,
     }
 
 
@@ -993,7 +1008,13 @@ def classify_weather(w: dict) -> dict:
     wind = float(w.get("wind_kmh") or 0)
     is_wet = (precip >= 0.1) or (code >= 51) or (prob >= 65)
     is_danger = (temp > 27.0) or (temp <= -5.0) or (wind >= 36.0)
-    return {"is_wet": is_wet, "is_danger": is_danger, "ride_ok": (not is_wet) and (not is_danger)}
+    ahead_wet = bool(w.get("ahead_wet"))
+    out = {"is_wet": is_wet, "is_danger": is_danger,
+           "ride_ok": (not is_wet) and (not is_danger) and (not ahead_wet)}
+    if ahead_wet:  # wx-20261231: 곧 비·눈 예보 — 운행 가능으로 보지 않는다(잔소리·출근 준비 금지)
+        out["ahead_wet"] = True
+        out["ahead_hour"] = str(w.get("ahead_hour") or "")
+    return out
 
 
 def weather_event(prev: dict, cur: dict, now: datetime, nag_slots: list | None = None) -> tuple:
@@ -1004,6 +1025,8 @@ def weather_event(prev: dict, cur: dict, now: datetime, nag_slots: list | None =
         return "danger_weather", f"기온 {cur.get('temp_c')}°C / 바람 {cur.get('wind_kmh')}km/h 위험 진입", ""
     if cur.get("is_wet") and not prev.get("is_wet"):
         return "rain_start", f"비·눈 시작 (강수확률 {cur.get('precip_prob')}%, {cur.get('precip_mm')}mm)", ""
+    if cur.get("ahead_wet") and not cur.get("is_wet") and not prev.get("ahead_wet"):
+        return "wet_coming", f"곧 비·눈 예보 ({cur.get('ahead_hour') or '?'}시경)", ""
     if cur.get("ride_ok") and prev.get("is_wet"):
         return "rain_cleared_ride_ok", f"비 그침 · 운행 가능 ({cur.get('temp_c')}°C)", ""
     if cur.get("ride_ok") and ((now.hour == 11 and now.minute >= 15) or (now.hour == 17 and now.minute >= 15)):
@@ -1022,20 +1045,28 @@ def weather_speak_text(event: str, w: dict) -> str:
         return "병호 님, 비가 그쳤어요. 오토바이 타기 좋은 날씨예요. 집에 계실 때가 아니라 돈 벌어 오셔야죠!"
     if event == "danger_weather":
         return f"병호 님, 양촌 지금 {temp}도에 바람 {wind}킬로. 오토바이 타기 위험한 날씨예요. 실내에서 쉬세요."
+    if event == "wet_coming":
+        hour = str(w.get("ahead_hour") or "").strip()
+        when = f" {hour}시경" if hour else " 곧"
+        return f"병호 님, 양촌에{when} 비나 눈이 온대요. 길이 미끄러우니 무리해서 나가지 마시고 조심하세요."
     return "병호 님, 날씨도 멀쩡해요. 슬슬 헬멧 쓰고 돈 벌어 오시죠!"
 
 
 def weather_chat_text(event: str, w: dict, reason: str) -> str:
-    label = {"rain_start": "비·눈 시작", "rain_cleared_ride_ok": "비 그침",
+    label = {"rain_start": "비·눈 시작", "rain_cleared_ride_ok": "비 그침", "wet_coming": "비·눈 예보",
              "danger_weather": "위험 날씨", "nag_good_weather": "출동 잔소리"}.get(event, event)
     return (f"🌦️ [날씨 방송·{label}] 양촌 {round(float(w.get('temp_c') or 0))}°C · 바람 "
             f"{round(float(w.get('wind_kmh') or 0))}km/h · 강수확률 {int(w.get('precip_prob') or 0)}% — {reason}")
 
 
 def _weather_state(cur: dict, now: datetime) -> dict:
-    return {"is_wet": bool(cur.get("is_wet")), "is_danger": bool(cur.get("is_danger")),
-            "ride_ok": bool(cur.get("ride_ok")), "date": now.strftime("%Y-%m-%d"),
-            "at": now.strftime("%Y-%m-%d %H:%M")}
+    st = {"is_wet": bool(cur.get("is_wet")), "is_danger": bool(cur.get("is_danger")),
+          "ride_ok": bool(cur.get("ride_ok")), "date": now.strftime("%Y-%m-%d"),
+          "at": now.strftime("%Y-%m-%d %H:%M")}
+    if cur.get("ahead_wet"):
+        st["ahead_wet"] = True
+        st["ahead_hour"] = str(cur.get("ahead_hour") or "")
+    return st
 
 
 def nag_allowed(db, now: datetime) -> tuple[bool, str]:
@@ -1065,6 +1096,7 @@ def weather_step(db, state: dict, now: datetime, dry: bool = False) -> int:
         return 0
     w = fetch_weather(now)
     cur = classify_weather(w)
+    cur["temp_c"] = w.get("temp_c")  # 로그 사유 문자열용(wx-20261231 · 상태 저장 제외)
     prev = state.get("weather") or {}
     if not prev:  # 첫 기준선은 조용히 저장
         if not dry:
@@ -1132,6 +1164,11 @@ def commute_texts(slot_key: str, w: dict, off_today: bool | None) -> tuple[str, 
         elif c["is_wet"]:
             why = "비·눈"
             speak = f"병호 님, 양촌 {temp}도에 비·눈이 와요. {label}은 운행 쉬어가는 게 좋겠어요."
+        elif c.get("ahead_wet"):  # wx-20261231: 지금은 맑아 보여도 곧 비·눈 예보
+            hour = str(c.get("ahead_hour") or "").strip()
+            when = f" {hour}시경" if hour else " 곧"
+            why = "비·눈 예보"
+            speak = f"병호 님, 양촌 {temp}도인데{when} 비나 눈이 온대요. {label}은 무리하지 말고 조심하세요."
         else:
             why = "노면 젖음"
             speak = f"병호 님, 양촌 {temp}도 노면이 아직 젖어 있어요. {label}은 운행 쉬어가는 게 좋겠어요."
