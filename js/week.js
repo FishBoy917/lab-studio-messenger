@@ -77,6 +77,7 @@ const state = {
   mp4Map: new Map(),   // 2026-12-19: mp4_reviews 상태 일괄 조회(셀마다 개별 await → 표 지연 방지)
   fmtMap: new Map(),   // 2026-12-24: mp4_reviews.format (S/L 표시용 — id → 'shorts'|'longform')
   pairNoMap: new Map(),   // 2026-12-24: 같은 날 같은 채널 제작↔홍보 짝 번호(#N) — '날짜|slot_key' → N
+  guidanceMap: new Map(), // 2027-01-01 EV: channel_guidance 활성 행(적용 지침 내용 1줄 표시용) — channel → {version, items}
   selectedDay: 0,
   loadSeq: 0,
   emg: { date: '', hour: 0, startMin: null, saving: false },
@@ -466,15 +467,19 @@ async function loadWeek() {
   const ws = state.weekStart;
   const we = addDaysStr(ws, 6);
   try {
-    const [rpcRes, planRes, runRes] = await Promise.all([
+    const [rpcRes, planRes, runRes, guidRes] = await Promise.all([
       supabase.rpc('get_schedule_week', { p_week_start: ws }),
       supabase.from('schedule_plan').select('slot_key,kind,layer,weekdays,start_min,end_min,title,detail,category,assignee,action_name,grace_min,judged,sort_order,once_date,enabled'),
-      supabase.from('schedule_runs').select('slot_key,run_date,attempt,status,started_at,finished_at,note,link_url,evidence,source,tries,next_retry_at').gte('run_date', ws).lte('run_date', we)
+      supabase.from('schedule_runs').select('slot_key,run_date,attempt,status,started_at,finished_at,note,link_url,evidence,source,tries,next_retry_at').gte('run_date', ws).lte('run_date', we),
+      // 2027-01-01 EV: 적용 지침 내용 표시용 — reject(네트워크 등)까지 catch로 잡아 null로 해소(추가 조회 1건이 기존 화면을 깨지 않게)
+      (async () => { try { return await supabase.from('channel_guidance').select('channel,version,items').eq('active', true); } catch (err) { return null; } })()
     ]);
     if (seq !== state.loadSeq) return;
     if (rpcRes.error) throw rpcRes.error;
     if (planRes.error) throw planRes.error;
     if (runRes.error) throw runRes.error;
+    // 2027-01-01 EV: 적용 지침 내용 표시용 — 조회 실패(error)든 reject(null)든 빈 맵으로 두고 화면은 그대로(기존 블록 그대로 그려짐)
+    state.guidanceMap = new Map((guidRes && !guidRes.error && Array.isArray(guidRes.data) ? guidRes.data : []).map((g) => [String(g.channel), g]));
 
     // 영상제작 전용 — get_schedule_week 결과 중 영상제작 파이프라인 행만 남긴다(planMap/runMap 은 상세 조회용으로 전체 유지).
     const allRows = Array.isArray(rpcRes.data) ? rpcRes.data : [];
@@ -1260,8 +1265,15 @@ function evictEvalHtml(ev, esc) {
     if (a.new_actions) s += `<div class="wk-d-row"><span>${e(n)} 신규 개선안</span>${a.new_actions.length ? `<ul class="wk-eval-list">${a.new_actions.map((x) => `<li>${e(x.channel_or_scope || '')}: ${e(x.action || '')}${x.evidence ? ` <span class="week-muted">(${e(x.evidence)})</span>` : ''}</li>`).join('')}</ul>` : '<b>신규 개선안 없음</b>'}</div>`;
     return s;
   };
-  const out = ['<div class="wk-eval"><div class="wk-d-row"><b>📋 모아·마크 퇴출 평가서</b></div>'];
-  if (em) out.push(who('모아', em.moa), who('마크', em.mark));
+  const out = ['<div class="wk-eval"><div class="wk-d-row"><b>🤖 자동 요약(뮤즈·마크)</b></div>'];
+  if (em) out.push(who('뮤즈', em.moa), who('마크', em.mark));
+  // 2027-01-01 EV: 이미 반영돼 제외된 기본 개선안(15개)을 접기로 보여 준다 — '신규 개선안 없음'의 이유가 화면에서 보이게
+  // (새로 그리는 모든 문자열 — 제외 목록·채널명·제목·진단·지침 action — 은 아래에서 e()=esc()를 거친다)
+  const skipped = em ? Array.from(new Set([].concat(
+    (em.moa && Array.isArray(em.moa.already_applied_skipped)) ? em.moa.already_applied_skipped : [],
+    (em.mark && Array.isArray(em.mark.already_applied_skipped)) ? em.mark.already_applied_skipped : []
+  ).filter((x) => typeof x === 'string' && x.trim()))) : [];
+  if (skipped.length) out.push(`<div class="wk-d-row"><span>제외된 기본 개선안</span><details class="wk-evidence wk-eval-more"><summary>이미 반영돼 제외된 기본 개선안 ${skipped.length}개</summary><ul class="wk-eval-list">${skipped.map((x) => `<li>${e(x)}</li>`).join('')}</ul></details></div>`);
   if (em && (em.merged || []).length) out.push(`<div class="wk-d-row"><span>공통 개선</span><ol class="wk-eval-list">${em.merged.map((x) => `<li>${e(typeof x === 'string' ? x : x.action)}</li>`).join('')}</ol></div>`);
   const list = ev.evict || [], evd = ev.evicted || [];
   if (list.length) out.push(`<div class="wk-d-row"><span>비공개 전환</span><ul class="wk-eval-list">${list.map((v) => { const h = evd.find((x) => x && x.id === v.id) || {}; return `<li>${e(v.channel)} · ${e(String(v.title || '').slice(0, 40))} (${e(v.id)}) · ${e(v.views)}회 · ${h.ok ? '✅ 비공개' : (h.error ? '⚠ ' + e(String(h.error).slice(0, 30)) : '–')}</li>`; }).join('')}</ul></div>`);
@@ -1273,7 +1285,32 @@ function evictEvalHtml(ev, esc) {
     const nc = Array.isArray(mu.no_change) ? mu.no_change : [];
     const verBits = Object.keys(va).map((k) => `${chName(k)} 지침 v${e(va[k])} 적용`).concat(nc.map((k) => `${chName(k)} 새 지침 없음`));
     out.push(`<div class="wk-d-row"><b>📮 뮤즈 퇴출 평가</b><b>${e(vmap[mu.verdict] || mu.verdict || '')}</b></div>`);
+    // 2027-01-01 EV: 뮤즈가 남긴 영상별 진단(evict_muse.muse_diagnosis) — 그동안 화면에 안 그려져 빈칸처럼 보였음
+    // 채널명·제목·진단 모두 LLM/DB 문자열이라 e()=esc()로 이스케이프한 뒤 innerHTML에 넣는다
+    const mDiag = Array.isArray(mu.muse_diagnosis) ? mu.muse_diagnosis.filter((d) => d && (d.diagnosis || d.video_id)) : [];
+    if (mDiag.length) {
+      const titleOf = (vid) => {
+        const all = [].concat(list, (em && Array.isArray(em.per_video)) ? em.per_video : [], (em && em.moa && Array.isArray(em.moa.per_video)) ? em.moa.per_video : []);
+        const hit = all.find((v) => v && String(v.id || v.video_id || '') === String(vid));
+        return hit ? String(hit.title || '').replace(/^\[[^\]]+\]\s*/, '') : String(vid || '');
+      };
+      out.push(`<div class="wk-d-row"><span>뮤즈 영상별 진단</span><ul class="wk-eval-list">${mDiag.map((d) => `<li>${e(chName(d.channel))} · ${e(titleOf(d.video_id))} — ${e(d.diagnosis || '자료 없음')}</li>`).join('')}</ul></div>`);
+    }
     if (verBits.length) out.push(`<div class="wk-d-row"><span>적용 지침</span><b>${verBits.join(' · ')}</b></div>`);
+    // 2027-01-01 EV: 이번에 적용된 channel_guidance.items 최신 지침 1줄씩(조회 실패·버전 불일치·적용 0개면 표시 안 함)
+    const gRows = [];
+    Object.keys(va).forEach((k) => {
+      const g = state.guidanceMap.get(String(k));
+      if (!g || Number(g.version) !== Number(va[k]) || !Array.isArray(g.items) || !g.items.length) return;
+      const chInfo = (mu.channels && typeof mu.channels === 'object') ? mu.channels[k] : null;
+      const cnt = Number(chInfo && chInfo.applied);
+      if (!Number.isFinite(cnt) || cnt <= 0) return;   // 이번에 적용된 항목이 0개면 옛 지침을 최신처럼 보이지 않게 생략
+      const items = g.items.slice(-cnt).map((x) => (x && typeof x === 'object') ? x.action : x).filter((x) => typeof x === 'string' && x.trim());
+      if (!items.length) return;
+      const act = items[items.length - 1];
+      gRows.push(`<li>${e(chName(k))}: ${e(act.length > 160 ? act.slice(0, 160) + '…' : act)}</li>`);
+    });
+    if (gRows.length) out.push(`<div class="wk-d-row"><span>적용 지침 내용</span><ul class="wk-eval-list">${gRows.join('')}</ul></div>`);
     const mEdits = Array.isArray(mu.edit_candidates) ? mu.edit_candidates : [];
     if (mEdits.length) out.push(`<div class="wk-d-row"><span>편집 후보(2단계 · 미반영)</span><ul class="wk-eval-list">${mEdits.slice(0, 3).map((x) => `<li>${e(typeof x === 'string' ? x : ((x.channel ? chName(x.channel) + ' · ' : '') + (x.action || '')))}</li>`).join('')}</ul></div>`);
     const muUrl = String(mu.result_url || '');
