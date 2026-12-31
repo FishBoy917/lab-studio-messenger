@@ -95,9 +95,11 @@ class FakeStore:
 
 
 def row(i, partner="coupang_travel", mall="", valid_until="2027-02-28", ongoing=False, title=None,
-        status="draft", assigned_on=None, deliver_channel="", account="commafinds", raw=None, queue_reason=""):
+        status="draft", assigned_on=None, deliver_channel="", account="commafinds", raw=None, queue_reason="",
+        valid_from="2026-12-01"):
     return {"id": "f%02d" % i, "hub_slug": "partner-%s-slug-%02d" % (partner, i), "partner": partner, "mall": mall,
-            "title": title or ("테스트 특가 %02d" % i), "valid_until": None if ongoing else valid_until,
+            "title": title or ("테스트 특가 %02d" % i), "valid_from": valid_from,
+            "valid_until": None if ongoing else valid_until,
             "ongoing": ongoing, "as_of": "2026-12-29", "status": status, "assigned_on": assigned_on,
             "deliver_channel": deliver_channel, "account": account, "created_at": "2026-12-29T09:%02d:00+09:00" % i,
             "raw": raw or {}, "queue_reason": queue_reason}
@@ -129,6 +131,10 @@ check("B3 stock_eligible — D-2(오늘+2) 경계 통과 · 그 아래 0 · ongo
       PL.stock_eligible(row(1, valid_until="2027-01-01"), TODAY) is True
       and PL.stock_eligible(row(1, valid_until="2026-12-31"), TODAY) is False
       and PL.stock_eligible(row(1, ongoing=True, valid_until=None), TODAY) is True)
+check("B4 stock_eligible — 시작일 전(valid_from > 오늘) 0 · 시작일 == 오늘 통과 · valid_from 없음 통과",
+      PL.stock_eligible(row(1, valid_until="2027-01-01", valid_from="2026-12-31"), TODAY) is False
+      and PL.stock_eligible(row(1, valid_until="2027-01-01", valid_from="2026-12-30"), TODAY) is True
+      and PL.stock_eligible({k: v for k, v in row(1, valid_until="2027-01-01").items() if k != "valid_from"}, TODAY) is True)
 
 
 def wire(rows):
@@ -248,12 +254,31 @@ got = [a["channel"] for a in res["evidence"]["assigned"]]
 check("D6 오늘 threads_a 2건이 이미 배정 → threads_a 새 배정 0 · 나머지 슬롯만(6건)",
       got.count("threads_a") == 0 and len(got) == 6, got)
 
+# 2026-12-31 DF — 시작일 전(valid_from > 오늘) 상품: 어제 배정은 폐기(expired)가 아니라 배정만 해제 · 오늘 풀에서도 제외
+rows_f = ([row(1, "coupang_travel", assigned_on="2026-12-29", deliver_channel="threads_a", valid_from="2027-01-03")]
+          + [row(i, "coupang_travel", valid_from="2027-01-03") for i in range(2, 6)]
+          + [row(i, p) for i, p in enumerate(["adpick", "ohou", "tenping", "coupang_travel", "adpick", "ohou",
+                                              "tenping", "coupang_travel", "adpick"], 10)])
+st = wire(rows_f)
+res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 30, 7, 55, tzinfo=PL.KST))
+ev = res["evidence"]
+check("D7 시작일 전 상품 지난 배정 → expired 아님 · 배정 해제(draft·assigned_on null) · 오늘 재배정 0",
+      st.rows["f01"]["status"] == "draft" and st.rows["f01"]["assigned_on"] is None
+      and not any(a["flyer_id"] == "f01" for a in ev["assigned"])
+      and not any(str(x).endswith("slug-01") for x in ev["expired"]), (st.rows["f01"]["status"], ev["expired"]))
+check("D8 시작일 전 상품(f02~f05)은 오늘 풀에서도 제외 — 배정 0 · 폐기 0",
+      all(st.rows["f0%d" % i]["assigned_on"] is None and st.rows["f0%d" % i]["status"] == "draft" for i in range(2, 6)))
+
 # ====================================================================== E. 정적
 src = (HERE / "mw_flyer_plan.py").read_text(encoding="utf-8")
 check("E1 정적 — 외부 게시·네트워크 호출 0 (urllib·requests·publish_threads 0)",
       "urllib" not in src and "requests" not in src and "publish_threads" not in src)
 check("E2 정적 — 새 표·직접 INSERT/UPDATE 없음(store 함수만 사용)",
       "insert into" not in src.lower() and "update public." not in src.lower())
+check("E3 정적 — run_plan 배정(슬롯 채우기) 전에 run_daily_fill_shortage 호출 · 실패해도 배정은 계속(try/except)",
+      "from mw_sns import run_daily_fill_shortage" in src
+      and src.index("run_daily_fill_shortage(db, now)") < src.index("# 2) 슬롯 채우기")
+      and "except Exception as error" in src and '"daily_fill"' in src)
 
 if fails:
     print("FAIL · %d / %d" % (len(fails), len(CHECKED)))
