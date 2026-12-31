@@ -160,18 +160,18 @@ check("B8 hub-partners.json 에 products 없음 → []",
 # ====================================================================== C. 최근 목록
 FLYER_ROWS = [
     {"partner": "coupang_travel", "title": "양주눈꽃축제 새 전단지", "status": "draft", "card_path": "", "media_path": "",
-     "posted_url": "", "posted_at": None, "updated_at": "2026-12-29T19:00:00+09:00",
+     "posted_url": "", "deliver_channel": "pinterest", "posted_at": None, "updated_at": "2026-12-29T19:00:00+09:00",
      "created_at": "2026-12-29T19:00:00+09:00", "hub_active": False, "as_of": "2026-12-29"},
     {"partner": "adpick", "title": "부산 호텔 전단지", "status": "posted",
      "card_path": "hub-img/affiliate/x-info-card.png", "media_path": "hub-img/affiliate/x-official-1.mp4",
-     "posted_url": "https://www.threads.com/@alzzajikgu/post/Dhg_4FImhmZ", "posted_at": "2026-12-29T11:00:00+09:00",
+     "posted_url": "https://www.threads.com/@alzzajikgu/post/Dhg_4FImhmZ", "deliver_channel": "threads_a", "posted_at": "2026-12-29T11:00:00+09:00",
      "updated_at": "2026-12-29T12:00:00+09:00", "created_at": "2026-12-29T10:00:00+09:00", "hub_active": True, "as_of": "2026-12-29"},
     {"partner": "coupang_travel", "title": "영상만 있는 전단지", "status": "expired", "card_path": "",
-     "media_path": "hub-img/affiliate/v-official-1.mp4", "posted_url": "https://evil.example/post/x",
+     "media_path": "hub-img/affiliate/v-official-1.mp4", "posted_url": "https://evil.example/post/x", "deliver_channel": "naver",
      "posted_at": "2026-12-20T10:00:00+09:00", "updated_at": "2026-12-28T10:00:00+09:00",
      "created_at": "2026-12-20T09:00:00+09:00", "hub_active": False, "as_of": "2026-12-20"},
     {"partner": "coupang_travel", "title": "미리보기 없는 준비 건", "status": "ready", "card_path": "https://evil.example/x.png",
-     "media_path": "", "posted_url": "", "posted_at": None, "updated_at": "2026-12-29T18:00:00+09:00",
+     "media_path": "", "posted_url": "", "deliver_channel": "tistory", "posted_at": None, "updated_at": "2026-12-29T18:00:00+09:00",
      "created_at": "2026-12-29T18:00:00+09:00", "hub_active": False, "as_of": "2026-12-29"},
 ]
 ROWS_RULE = ("from public.flyer_items order by coalesce(posted_at, updated_at, created_at) desc", row_ins(FLYER_ROWS))
@@ -187,6 +187,8 @@ check("C2 게시 완료 자동 전단지 — kind flyer · card_path 썸네일 �
       posted.get("kind") == "flyer" and posted.get("status") == "posted" and posted.get("partner") == "adpick"
       and posted.get("thumb") == "hub-img/affiliate/x-info-card.png"
       and posted.get("threads_url") == "https://www.threads.com/@alzzajikgu/post/Dhg_4FImhmZ"
+      and posted.get("deliver_channel") == "threads_a"
+      and posted.get("posted_url") == "https://www.threads.com/@alzzajikgu/post/Dhg_4FImhmZ"
       and posted.get("hub_url") == "hub.html" and posted.get("posted_at") == "2026-12-29T11:00:00+09:00", posted)
 exp = next(x for x in recent if x["title"] == "영상만 있는 전단지")
 check("C3 영상만 있는 건 썸네일 없음(미리보기 없음) · 외부 호스트 링크는 None · 허브 비활성이면 허브 링크 None",
@@ -203,8 +205,9 @@ check("C5 확인 대기(draft) 건 — 상태·제휴사 그대로 · 썸네일�
       and draft.get("waiting_since") == "2026-12-29T19:00:00+09:00", draft)
 small = R.recent_flyers(FakeDB([ROWS_RULE]), NOW, repo_root=str(HERE), limit=2)
 check("C6 최대 건수 제한(limit 2 → 2건) · hub 없으면 레거시 0", len(small) == 2 and small[0]["title"] == "양주눈꽃축제 새 전단지")
-ALLOWED = {"kind", "title", "partner", "status", "thumb", "threads_url", "hub_url", "posted_at", "as_of", "waiting_since"}
-check("C7 허용 필드만 — 모든 항목의 키가 표시용 10개 안(민감·내부 값 0)",
+ALLOWED = {"kind", "title", "partner", "status", "thumb", "threads_url", "hub_url", "posted_at", "as_of", "waiting_since",
+           "deliver_channel", "posted_url"}
+check("C7 허용 필드만 — 모든 항목의 키가 표시용 12개 안(민감·내부 값 0)",
       all(set(x.keys()) <= ALLOWED for x in recent), [sorted(x.keys()) for x in recent])
 long_title = "가" * 300
 long_rows = row_ins([dict(FLYER_ROWS[0], title=long_title)])
@@ -216,6 +219,12 @@ check("C10 2026-12-31 CD1 — waiting_since 는 게시 전 건만(확인 대기�
       and ready.get("waiting_since") == "2026-12-29T18:00:00+09:00"
       and posted.get("waiting_since") is None and posted.get("posted_at") == "2026-12-29T11:00:00+09:00"
       and exp.get("waiting_since") is None)
+check("C11 2026-12-31 FB — 배정 채널·채널 게시 링크: 확인 대기 pinterest 는 posted_url None · 준비 tistory 도 None · 게시 threads_a 는 threads 링크 그대로",
+      draft.get("deliver_channel") == "pinterest" and draft.get("posted_url") is None
+      and ready.get("deliver_channel") == "tistory" and ready.get("posted_url") is None
+      and exp.get("deliver_channel") == "naver" and exp.get("posted_url") is None
+      and posted.get("deliver_channel") == "threads_a"
+      and posted.get("posted_url") == "https://www.threads.com/@alzzajikgu/post/Dhg_4FImhmZ")
 
 # ====================================================================== D. 레거시 게시 수
 lc = R.legacy_counts([
@@ -276,8 +285,8 @@ main_v = re.search(r"\./js/main\.js\?v=(\d+)", IDX).group(1)
 check("F1 index.html — 새 최상위 탭 버튼(🧾 전단지 · data-tab=flyer) · 탭 9개 · tab-flyer 섹션",
       'id="tab-btn-flyer" class="tab" type="button" role="tab" aria-selected="false" data-tab="flyer">🧾 전단지</button>' in IDX
       and IDX.count('class="tab"') == 9 and '<section id="tab-flyer" class="tabpane hidden">' in IDX)
-check("F2 index.html — css/flyer.css?v=4 · main.js v=" + main_v + " · 새 탭은 트래픽 다음",
-      '<link rel="stylesheet" href="css/flyer.css?v=4">' in IDX
+check("F2 index.html — css/flyer.css?v=5 · main.js v=" + main_v + " · 새 탭은 트래픽 다음",
+      '<link rel="stylesheet" href="css/flyer.css?v=5">' in IDX
       and f'./js/main.js?v={main_v}' in IDX and IDX.find("tab-btn-flyer") > IDX.find("tab-btn-traffic")
       and IDX.find("tab-btn-flyer") < IDX.find("tab-btn-week"))
 need_ids = ["flyer-headmeta", "flyer-summary", "flyer-sum-posts", "flyer-sum-posts-sub", "flyer-sum-views", "flyer-sum-hub",
@@ -287,11 +296,11 @@ check("F3 index.html — 요약·제휴사 비교·최근 목록·빈 상태·�
       all(('id="' + i + '"') in IDX for i in need_ids), [i for i in need_ids if ('id="' + i + '"') not in IDX])
 check("F4 index.html — 빈 상태 안내 문구(데이터 0건일 때 깔끔한 안내)",
       "아직 전단지 제휴 결과가 없어요." in IDX and "첫 전단지가 등록·게시되면 여기에 요약과 최근 목록이 보여요." in IDX)
-check("F5 tabs.js — TABS 에 flyer · tab-flyer 토글 · renderFlyerTab 호출 · flyer.js?v=4 import",
+check("F5 tabs.js — TABS 에 flyer · tab-flyer 토글 · renderFlyerTab 호출 · flyer.js?v=5 import",
       '"office", "traffic", "flyer", "week", "mp4"' in TABS
       and '$("tab-flyer")?.classList.toggle("hidden", state.tab !== "flyer");' in TABS
       and 'if (state.tab === "flyer") renderFlyerTab();' in TABS
-      and "import { renderFlyerTab } from './flyer.js?v=4';" in TABS)
+      and "import { renderFlyerTab } from './flyer.js?v=5';" in TABS)
 check("F6 tabs.js importers 5곳 모두 v=23 (새 탭 코드가 바로 적용되게 캐시 버프)",
       sum(1 for p in (ROOT / "js").glob("*.js") for _ in re.finditer(r"tabs\.js\?v=(\d+)", p.read_text(encoding="utf-8")))
       == 5 and all(int(m.group(1)) == 23 for p in (ROOT / "js").glob("*.js")
@@ -345,8 +354,8 @@ check("F19 2026-12-30 LV — 푸시 처리 — 최신 스냅샷 1건만 다시 �
       and "if (!state.session || flyerChannel) return;" in FLYER and "startFlyerLive();" in FLYER
       and "stopFlyerLive();" in FLYER and "if (document.hidden) return;" in FLYER
       and 'document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleFlyerLiveRefresh(); });' in FLYER)
-check("F20 캐시 버프 flyer.js?v=4 · 옛 v3 잔존 0 · data.js 무수정(F16 계약 유지)",
-      "import { renderFlyerTab } from './flyer.js?v=4';" in TABS and "flyer.js?v=3" not in TABS
+check("F20 캐시 버프 flyer.js?v=5 · 옛 v4 잔존 0 · data.js 무수정(F16 계약 유지)",
+      "import { renderFlyerTab } from './flyer.js?v=5';" in TABS and "flyer.js?v=4" not in TABS
       and "renderFlyerTab" not in (ROOT / "js" / "data.js").read_text(encoding="utf-8"))
 
 # ====================================================================== G. 2026-12-30 US — 바로가기 · 카운터 표기
@@ -480,13 +489,13 @@ check("I8 버튼 균일 — 전단지 바로가기 고정 폭 104px 플렉스 �
       and "@media (max-width: 900px)" in CSS and ".quick-links-label { flex: 1 0 100%; }" in CSS
       and 'class="quick-links-row quick-links-row-7"' in IDX
       and "grid-template-columns: 76px repeat" not in CSS)
-check("I9 css/flyer.css — 최소 12px · 경과시간 .flyer-elapsed(노랑 = 확인 대기) · 빈 미리보기 상자 제거 · flyer.css?v=4",
+check("I9 css/flyer.css — 최소 12px · 경과시간 .flyer-elapsed(노랑 = 확인 대기) · 빈 미리보기 상자 제거 · flyer.css?v=5",
       ".flyer-elapsed { font-size: 12px; font-weight: 700; color: var(--warn);" in CSS
       and ".flyer-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 12px;" in CSS
       and ".flyer-when { font-size: 12px;" in CSS
       and ".flyer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px;" in CSS
       and ".flyer-thumb-empty" not in CSS
-      and '<link rel="stylesheet" href="css/flyer.css?v=4">' in IDX and 'css/flyer.css?v=3' not in IDX)
+      and '<link rel="stylesheet" href="css/flyer.css?v=5">' in IDX and 'css/flyer.css?v=4' not in IDX)
 
 # ====================================================================== J. 2026-12-31 CD1b — 요약 카드 슬림 · 바로가기 버튼 고정 폭
 check("J1 css/base.css — 트래픽·전단지 요약 카드 슬림(플렉스 가로 정렬 · 패딩 8px 12px · 라벨 줄 전체 · strong 1.1 · em 1.25)",
@@ -506,13 +515,81 @@ check("J3 css/flyer.css — 바로가기 고정 폭(104px · padding 6px 10px) �
       and ".quick-links-label { flex: 1 0 100%; }" in CSS
       and "grid-template-columns: repeat(auto-fit" not in CSS
       and IDX.count('class="btn small quick-link"') == 11)
-check("J4 index.html — css/base.css?v=6 · css/flyer.css?v=4 (CD1b 캐시 버프 · 옛 버전 잔존 0)",
+check("J4 index.html — css/base.css?v=6 · css/flyer.css?v=5 (CD1b 캐시 버프 · 옛 버전 잔존 0)",
       'css/base.css?v=6' in IDX and 'css/base.css?v=5' not in IDX
-      and 'css/flyer.css?v=4' in IDX and 'css/flyer.css?v=3' not in IDX)
+      and 'css/flyer.css?v=5' in IDX and 'css/flyer.css?v=4' not in IDX)
 check("J5 CD1b 는 CSS·index.html 만(JS·SQL 0) — 채널 카드 '열기 ↗' 버튼은 quick-links 밖이라 폭 영향 0",
       "open.className = \"btn small quick-link ch-open\";" in TRAFFIC
       and ".quick-links a.quick-link {" in CSS and "\na.quick-link {" in CSS
       and "ch-open" in TRAFFIC)
+
+# ====================================================================== K. 2026-12-31 FB — 채널별 보기 버튼 · 배정 배지 · 게시일자 묶음
+check("K1 채널 게시 링크 — 티스토리(commadealnote.tistory.com/숫자)만 허용 · http·다른 호스트·숫자 아님·.. 는 None",
+      R._safe_post_url("https://commadealnote.tistory.com/12", "tistory") == "https://commadealnote.tistory.com/12"
+      and R._safe_post_url("http://commadealnote.tistory.com/12", "tistory") is None
+      and R._safe_post_url("https://evil.example/12", "tistory") is None
+      and R._safe_post_url("https://commadealnote.tistory.com/manage", "tistory") is None
+      and R._safe_post_url("https://commadealnote.tistory.com/1/../x", "tistory") is None
+      and R._safe_post_url("https://commadealnote.tistory.com/12?utm_source=x", "tistory") is None
+      and R._safe_post_url("https://commadealnote.tistory.com/12/extra", "tistory") is None)
+check("K2 채널 게시 링크 — 네이버(blog.naver.com·m.blog.naver.com/kangbh74/숫자)만 · 다른 호스트·다른 블로그ID·쿼리·# 는 None",
+      R._safe_post_url("https://blog.naver.com/kangbh74/223456789", "naver") == "https://blog.naver.com/kangbh74/223456789"
+      and R._safe_post_url("https://m.blog.naver.com/kangbh74/1", "naver") == "https://m.blog.naver.com/kangbh74/1"
+      and R._safe_post_url("https://evil.example/kangbh74/1", "naver") is None
+      and R._safe_post_url("https://blog.naver.com", "naver") is None
+      and R._safe_post_url("https://blog.naver.com/otherid/223456789", "naver") is None
+      and R._safe_post_url("https://blog.naver.com/kangbh74/223456789?x=1", "naver") is None
+      and R._safe_post_url("https://m.blog.naver.com/kangbh74/1#top", "naver") is None)
+check("K3 채널 게시 링크 — Pinterest 는 /pin/숫자 링크만 · 보드 주소·쿼리·다른 호스트는 None(화면은 보드 버튼으로 보낸다)",
+      R._safe_post_url("https://www.pinterest.com/pin/123456789/", "pinterest") == "https://www.pinterest.com/pin/123456789/"
+      and R._safe_post_url("https://kr.pinterest.com/pin/1/", "pinterest") == "https://kr.pinterest.com/pin/1/"
+      and R._safe_post_url("https://www.pinterest.com/comma_dealnote/", "pinterest") is None
+      and R._safe_post_url("https://evil.example/pin/1/", "pinterest") is None
+      and R._safe_post_url("https://www.pinterest.com/pin/123456789/?utm=1", "pinterest") is None
+      and R._safe_post_url("https://www.pinterest.com/pin/abc/", "pinterest") is None)
+check("K4 채널과 링크가 다르면 None — threads_a 는 threads /post/ 만 · tistory 에 threads 링크는 None · 빈 채널은 threads 만 · 모르는 채널은 ''",
+      R._safe_post_url("https://www.threads.com/@a/post/XYZ", "threads_a") == "https://www.threads.com/@a/post/XYZ"
+      and R._safe_post_url("https://commadealnote.tistory.com/3", "threads_a") is None
+      and R._safe_post_url("https://www.threads.com/@a/post/XYZ", "tistory") is None
+      and R._safe_post_url("https://www.threads.com/@a/post/XYZ", "") == "https://www.threads.com/@a/post/XYZ"
+      and R._deliver_channel("tistory") == "tistory" and R._deliver_channel("bogus") == ""
+      and R._deliver_channel(None) == "")
+TISTORY_ROW = row_ins([{"partner": "coupang_travel", "title": "티스토리 게시 건", "status": "posted", "card_path": "",
+                        "media_path": "", "posted_url": "https://commadealnote.tistory.com/4", "deliver_channel": "tistory",
+                        "posted_at": "2026-12-29T15:00:00+09:00", "updated_at": "2026-12-29T15:01:00+09:00",
+                        "created_at": "2026-12-29T14:00:00+09:00", "hub_active": True, "as_of": "2026-12-29"}])
+tl = R.recent_flyers(FakeDB([("from public.flyer_items order by", TISTORY_ROW)]), NOW, repo_root=str(HERE))
+check("K5 게시 완료 티스토리 건 — deliver_channel tistory · posted_url 티스토리 링크 · threads_url None",
+      len(tl) == 1 and tl[0].get("deliver_channel") == "tistory"
+      and tl[0].get("posted_url") == "https://commadealnote.tistory.com/4"
+      and tl[0].get("threads_url") is None, tl)
+check("K6 flyer.js — 채널별 보기 버튼(Threads 보기 · 티스토리 보기 · 네이버 보기 · Pinterest 보기/보드 보기) · 채널 정규 경로 검증(쿼리·# 거부)",
+      all(s in FLYER for s in ('"Threads 보기"', '"티스토리 보기"', '"네이버 보기"', '"Pinterest 보기"'))
+      and 'const PINTEREST_BOARD_VIEW = "Pinterest 보드 보기";' in FLYER
+      and 'Pinterest 보드(게시물 아님) 열기' in FLYER and 'Pinterest에서 핀 보기' in FLYER
+      and 'const PINTEREST_BOARD = "https://www.pinterest.com/comma_dealnote/";' in FLYER
+      and 'function flyerSafePostUrl(v, ch)' in FLYER
+      and 'if (s.includes("?") || s.includes("#")) return "";' in FLYER
+      and 'commadealnote\\.tistory\\.com' in FLYER and 'kangbh74' in FLYER and 'pinterest\\.com\\/pin\\/\\d+' in FLYER
+      and 'flyerLinkBtn(CHANNEL_VIEW[ch], flyerSafePostUrl(it.posted_url, ch), "post"' in FLYER
+      and 'flyerLinkBtn(PINTEREST_BOARD_VIEW, PINTEREST_BOARD, "post"' in FLYER)
+check("K7 flyer.js — 확인 대기·게시 대기 카드에 배정 채널 배지(Pinterest 대기 · 티스토리 대기 · Threads 대기 · 배정 전)",
+      'const WAIT_STATUS = { draft: 1, ready: 1, queued: 1, posting: 1, partial: 1 };' in FLYER
+      and 'waitBadge.textContent = CHANNEL_LABEL[wch] ? `${CHANNEL_LABEL[wch]} 대기` : "배정 전";' in FLYER
+      and 'threads_a: "Threads", threads_b: "Threads", tistory: "티스토리", pinterest: "Pinterest", naver: "네이버"' in FLYER
+      and 'meta.append(waitBadge);' in FLYER)
+check("K8 flyer.js — 게시일자별 묶음(게시·확인 대기 먼저 → 오늘 → 어제 → 그 이전 날짜 최신순 → 그 밖) · 닫힌 상태 집합 · 묶음 머리글에 건수",
+      'const WAIT_GROUP_LABEL = "게시·확인 대기";' in FLYER and 'const OTHER_GROUP_LABEL = "그 밖";' in FLYER
+      and 'if (WAIT_STATUS[st]) { wait.push(it); continue; }' in FLYER
+      and 'if (other.length) groups.push({ key: "other", label: OTHER_GROUP_LABEL, items: other });' in FLYER
+      and 'if (day === today) return `오늘 (${short})`;' in FLYER
+      and 'if (day === yday) return `어제 (${short})`;' in FLYER
+      and 'function flyerRecentGroups(recent)' in FLYER
+      and 'count.textContent = `· ${g.items.length}건`;' in FLYER
+      and 'day.className = "flyer-day";' in FLYER)
+check("K9 css/flyer.css — 묶음 머리글 .flyer-day(그리드 한 줄 전체 · 첫 묶음 위 줄 없음) · flyer.css?v=5 · tabs.js flyer.js?v=5",
+      ".flyer-day { grid-column: 1 / -1;" in CSS and ".flyer-day:first-child {" in CSS
+      and "css/flyer.css?v=5" in IDX and "flyer.js?v=5" in TABS)
 
 # ====================================================================== 결과
 if fails:
