@@ -2,11 +2,15 @@
 """mw_comment_bot.py — 유튜브 6채널 시청자 댓글 봇 (자동 답글·보류 알림·중복 방지) (2026-12-23)
 
 역할
-  · 1시간(POLL_GAP_SEC=3600)마다 6채널 commentThreads.list 를 읽어 새 스레드를 public.yt_comment_bot 에 기록.
+  · 1시간(POLL_GAP_SEC=3600)마다 6채널 commentThreads.list 를 읽어 새 스레드(최상위 댓글)와, 각 스레드 replies 중
+    우리 채널이 아닌 작성자의 새 대댓글(REPLY_MAX_AGE_HOURS 이내)을 public.yt_comment_bot 에 기록. (2027-01-01 RF)
   · 단순 감사·인사·확인된 정보 안의 단순 질문 → 채널 말투 1~2문장 자동 답글(comments.insert, parentId=최상위 댓글).
   · 환불·결제·협찬·개인정보·비방·법적·불확실한 질문 → 자동 답글 금지, held + 대표님(루다) 알림 1회.
   · 스팸·광고·맞구독·연락처 / 우리 채널 댓글(고정댓글) / 이미 답한 스레드 → skipped(기록만).
-  · 같은 스레드에 두 번 답하지 않는다 — thread_id UNIQUE + 게시 전 _thread_has_our_reply 확인(fail-closed).
+  · 같은 스레드에 두 번 답하지 않는다 — comment_id UNIQUE(최상위=thread_id · 대댓글=replies[].id) + 게시 전 _thread_has_our_reply 확인(fail-closed).
+    단, 최상위가 우리 채널인 고정댓글 스레드의 대댓글 후보는 새 대댓글마다 답한다(중복은 comment_id 와 같은 문구 답글 존재로만 본다 · 2027-01-01 RF v1.1).
+  · commentThreads 의 replies 가 잘려(totalReplyCount > 반환 수) 오면 comments.list(parentId) 로 보충한다(추가 호출은 잘린 스레드만).
+  · 답글의 parentId 는 언제나 최상위 댓글(thread_id) — YouTube Data API v3 는 대댓글 ID 를 parentId 로 거부한다(HTTP 400).
 
 주요 함수
   tick_comment_bot(db, now) — mw_routines.tick 에서 20초마다 호출(내부 1시간 간격 게이트·enabled 옵트인).
@@ -44,6 +48,7 @@ MAX_LLM_PER_DAY = 60
 MAX_REPLIES_PER_CHANNEL_POLL = 2
 MAX_REPLIES_PER_POLL = 5
 NEW_MAX_AGE_HOURS = 24        # new 가 이보다 오래되면 held(expired)
+REPLY_MAX_AGE_HOURS = 24      # 2027-01-01 RF — 이보다 오래된 대댓글은 후보로 수집하지 않는다(과거 대댓글 소급 0 · new 만료와 같은 기준)
 STATE_KEY = "comment_bot.state"
 ENABLED_KEY = "comment_bot.enabled"
 COMMENT_THREADS_API = "https://www.googleapis.com/youtube/v3/commentThreads"
@@ -163,7 +168,7 @@ def _reply_profile(channel: str) -> dict:
 
 
 _TS_FIELDS = ("commented_at", "llm_used_at", "notified_at", "replied_at")
-_INSERT_COLS = ("channel", "video_id", "video_title", "thread_id", "author_channel_id", "author_name",
+_INSERT_COLS = ("channel", "video_id", "video_title", "thread_id", "comment_id", "author_channel_id", "author_name",
                 "comment_text", "commented_at", "verdict", "reason", "status", "reply_text", "llm_used_at")
 _OUTCOMES = ("new", "replied", "held", "skipped", "failed")
 
@@ -248,16 +253,18 @@ def _update(db, row_id, **fields) -> None:
 
 
 def _insert_row(db, row: dict):
-    """새 스레드 1건 insert (on conflict (thread_id) do nothing) → 새 id 또는 None."""
+    """새 후보 1건 insert — comment_id 중복(또는 최상위 thread_id 중복)이면 do nothing → 새 id 또는 None."""
     vals = []
     for col in _INSERT_COLS:
         value = row.get(col)
+        if col == "comment_id" and not value:  # 2027-01-01 RF — comment_id 없는 호출은 최상위 댓글(thread_id)로 본다
+            value = row.get("thread_id") or ""
         if col in ("commented_at", "llm_used_at"):
             vals.append(lit(value) + "::timestamptz" if value else "null")
         else:
             vals.append(lit(value if value is not None else ""))
     sql = ("insert into public.yt_comment_bot (" + ", ".join(_INSERT_COLS) + ") values (" + ", ".join(vals) + ") "
-           "on conflict (thread_id) do nothing returning id::text as id")
+           "on conflict do nothing returning id::text as id")
     out = db.q(sql)
     if isinstance(out, list) and out and isinstance(out[0], dict) and out[0].get("id"):
         return str(out[0]["id"])
@@ -322,15 +329,71 @@ def _thread_has_our_reply(api_key: str, channel_id: str, thread_id: str) -> tupl
     return "", ""
 
 
-def _existing_threads(db, thread_ids) -> set:
-    ids = [str(x) for x in thread_ids if x]
+def _thread_has_our_text(api_key: str, channel_id: str, thread_id: str, text: str) -> tuple[str, str]:
+    """comments.list?parentId=<thread_id> — 우리 채널 답글 중 본문이 text 와 같은 것 (id, publishedAt) 또는 ("","").
+    2027-01-01 RF v1.1 — 고정댓글 스레드의 대댓글 후보는 과거 우리 답글 존재로 막지 않고, 같은 문구(응답 유실 재시도)만 중복으로 본다."""
+    query = urllib.parse.urlencode({
+        "part": "snippet", "parentId": thread_id, "maxResults": "100", "key": api_key, "textFormat": "plainText",
+    })
+    req = urllib.request.Request(COMMENTS_API + "?" + query, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    want = re.sub(r"\s+", " ", str(text or "")).strip()
+    for item in data.get("items") or []:
+        sn = item.get("snippet") or {}
+        author = str((sn.get("authorChannelId") or {}).get("value") or "")
+        got = re.sub(r"\s+", " ", str(sn.get("textOriginal") or sn.get("textDisplay") or "")).strip()
+        if author == channel_id and got == want:
+            return str(item.get("id") or ""), str(sn.get("publishedAt") or "")
+    return "", ""
+
+
+def _thread_top_is_own(api_key: str, channel_id: str, thread_id: str) -> bool:
+    """스레드 최상위 댓글의 작성자가 우리 채널인가 — 고정댓글 스레드 판별 (comments.list?id=<thread_id>)."""
+    query = urllib.parse.urlencode({"part": "snippet", "id": thread_id, "maxResults": "1", "key": api_key})
+    req = urllib.request.Request(COMMENTS_API + "?" + query, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    for item in data.get("items") or []:
+        sn = item.get("snippet") or {}
+        author = str((sn.get("authorChannelId") or {}).get("value") or "")
+        return author == channel_id
+    return False
+
+
+def fetch_replies(api_key: str, thread_id: str) -> list[dict]:
+    """comments.list?parentId=<thread_id> — 스레드의 모든 대댓글(100건씩 페이지네이션 · 최대 500건).
+    2027-01-01 RF v1.1: commentThreads 의 replies 는 일부(최대 5건)만 올 수 있어, 잘린 스레드만 이것으로 보충한다."""
+    out: list[dict] = []
+    token = ""
+    while True:
+        params = {"part": "snippet", "parentId": thread_id, "maxResults": "100", "key": api_key}
+        if token:
+            params["pageToken"] = token
+        query = urllib.parse.urlencode(params)
+        req = urllib.request.Request(COMMENTS_API + "?" + query, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        out.extend(data.get("items") or [])
+        token = str(data.get("nextPageToken") or "")
+        if not token or len(out) >= 500:
+            break
+    return out
+
+
+def _existing_comments(db, comment_ids) -> set:
+    """이미 DB에 있는 후보 댓글 ID(comment_id) — 최상위 댓글은 thread_id 와 같다. 2027-01-01 RF."""
+    ids = [str(x) for x in comment_ids if x]
     out = set()
     for i in range(0, len(ids), 50):
         chunk = ids[i:i + 50]
-        sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (select thread_id from "
-               "public.yt_comment_bot where thread_id in (" + ", ".join(lit(x) for x in chunk) + ")) t")
+        inlist = ", ".join(lit(x) for x in chunk)
+        sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from (select comment_id, thread_id from "
+               "public.yt_comment_bot where comment_id in (" + inlist + ") or thread_id in (" + inlist + ")) t")
         for row in _rows(db, sql):
-            out.add(str(row.get("thread_id") or ""))
+            cid = str(row.get("comment_id") or "")
+            # comment_id 가 빈 옛 행(RF 이전 코드가 넣은 행)은 thread_id 로 본다
+            out.add(cid if cid else str(row.get("thread_id") or ""))
     return out
 
 
@@ -568,7 +631,9 @@ def tick_comment_bot(db, now=None) -> dict:
             result[_auto_outcome(db, row, str(row.get("reply_text") or ""), counters, now_dt, today_start, api_key, cid)] += 1
             continue
 
-    # ---- [B] 신규 수집 — 6채널 commentThreads.list → DB에 없는 thread_id 만
+    # ---- [B] 신규 수집 — 6채널 commentThreads.list → DB에 없는 comment_id 만
+    #      2027-01-01 RF — 최상위 댓글 뿐 아니라 각 스레드 replies 의 '우리 채널이 아닌 작성자의 새 대댓글' 도 후보로 등록.
+    #      (최상위가 우리 채널인 고정댓글 스레드·이미 최상위 행이 있는 기존 스레드도 replies 는 계속 본다.)
     for c in channels:
         ch = str(c.get("key") or "")
         cid = str(c.get("channel_id") or "")
@@ -577,34 +642,87 @@ def tick_comment_bot(db, now=None) -> dict:
         items = fetch_threads(api_key, cid)
         if not items:
             continue
-        existing = _existing_threads(db, [str(it.get("id") or "") for it in items])
+        # 2027-01-01 RF v1.1 — commentThreads 의 replies 는 일부(최대 5건)만 온다. totalReplyCount 보다 적으면 comments.list 로 보충.
+        thread_replies: dict = {}
+        for it in items:
+            tid1 = str(it.get("id") or "")
+            if not tid1:
+                continue
+            sn1 = it.get("snippet") or {}
+            reps1 = ((it.get("replies") or {}).get("comments") or [])
+            try:
+                total1 = int(sn1.get("totalReplyCount") or 0)
+                if total1 > len(reps1):
+                    reps1 = fetch_replies(api_key, tid1)
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"[댓글 봇] replies 보충 실패({tid1[:12]}): {str(error)[:120]}")
+            thread_replies[tid1] = reps1
+        wanted = []
+        for it in items:
+            tid0 = str(it.get("id") or "")
+            if tid0:
+                wanted.append(tid0)
+            for r in (thread_replies.get(tid0) or []):
+                rid0 = str(r.get("id") or "")
+                if rid0:
+                    wanted.append(rid0)
+        existing = _existing_comments(db, wanted)
         parsed = []
         for it in items:
             sn = it.get("snippet") or {}
             top = ((sn.get("topLevelComment") or {}).get("snippet") or {})
             thread_id = str(it.get("id") or "")
-            if not thread_id or thread_id in existing:
+            if not thread_id:
                 continue
+            video_id = str(sn.get("videoId") or "")
+            replies = thread_replies.get(thread_id) or []
             author = str((top.get("authorChannelId") or {}).get("value") or "")
-            replies = ((it.get("replies") or {}).get("comments") or [])
             has_own = any(str(((r.get("snippet") or {}).get("authorChannelId") or {}).get("value") or "") == cid
                           for r in replies)
-            parsed.append({
-                "thread_id": thread_id,
-                "video_id": str(sn.get("videoId") or ""),
-                "author_channel_id": author,
-                "author_name": str(top.get("authorDisplayName") or ""),
-                "comment_text": str(top.get("textOriginal") or top.get("textDisplay") or ""),
-                "commented_at": str(top.get("publishedAt") or "") or None,
-                "has_own": has_own,
-            })
+            # (1) 최상위 댓글 후보 — 기존과 동일 (thread_id == comment_id)
+            if thread_id not in existing:
+                parsed.append({
+                    "thread_id": thread_id,
+                    "comment_id": thread_id,
+                    "video_id": video_id,
+                    "author_channel_id": author,
+                    "author_name": str(top.get("authorDisplayName") or ""),
+                    "comment_text": str(top.get("textOriginal") or top.get("textDisplay") or ""),
+                    "commented_at": str(top.get("publishedAt") or "") or None,
+                    "has_own": has_own,
+                })
+            # (2) 대댓글 후보 — 우리 채널이 아닌 작성자의 새 대댓글(REPLY_MAX_AGE_HOURS 이내)만
+            #     RF v1.1 — 최상위가 우리 채널인 스레드(고정댓글)는 과거 우리 답글이 있어도 막지 않는다(계속 창구).
+            for r in replies:
+                rid = str(r.get("id") or "")
+                rs = r.get("snippet") or {}
+                if not rid or rid in existing:
+                    continue
+                rauthor = str((rs.get("authorChannelId") or {}).get("value") or "")
+                if rauthor in ("", cid):
+                    continue
+                rpub = str(rs.get("publishedAt") or "")
+                rpub_dt = _parse_ts(rpub)
+                if rpub_dt is not None and (now_dt - rpub_dt) > timedelta(hours=REPLY_MAX_AGE_HOURS):
+                    continue
+                parsed.append({
+                    "thread_id": thread_id,
+                    "comment_id": rid,
+                    "video_id": video_id,
+                    "author_channel_id": rauthor,
+                    "author_name": str(rs.get("authorDisplayName") or ""),
+                    "comment_text": str(rs.get("textOriginal") or rs.get("textDisplay") or ""),
+                    "commented_at": rpub or None,
+                    "has_own": has_own and author != cid,
+                })
         infos = _video_info(db, [p["video_id"] for p in parsed])
         for p in parsed:
             info = infos.get(p["video_id"]) or {}
             title = str(info.get("title") or "")
             base = {"channel": ch, "video_id": p["video_id"], "video_title": title, "thread_id": p["thread_id"],
-                    "author_channel_id": p["author_channel_id"], "author_name": p["author_name"],
-                    "comment_text": p["comment_text"], "commented_at": p["commented_at"]}
+                    "comment_id": p["comment_id"], "author_channel_id": p["author_channel_id"],
+                    "author_name": p["author_name"], "comment_text": p["comment_text"],
+                    "commented_at": p["commented_at"]}
 
             # 0) 우리 채널(고정댓글 포함)·작성자 없는 댓글 → 기록만
             if p["author_channel_id"] in ("", cid):
@@ -758,6 +876,10 @@ def _post_reply(db, row, reply_text, counters, now_dt, today_start, api_key, cha
     """모든 게시 경로의 단일 관문 — ①검증 ②중복 확인(fail-closed) ③상한 재확인 ④게시·오류 분기."""
     ch = str(row.get("channel") or "")
     thread_id = str(row.get("thread_id") or "")
+    # 2027-01-01 RF — parentId 는 언제나 이 스레드의 최상위 댓글 ID(thread_id).
+    # 대댓글 후보(comment_id != thread_id)도 같은 스레드의 답글로 단다 — YouTube Data API v3 comments.insert 는
+    # 최상위 댓글 ID 만 parentId 로 받는다(대댓글 ID 를 주면 HTTP 400 processingFailure · Google issuetracker 573256239).
+    parent_id = thread_id
     text = str(reply_text or "").strip()
     row_id = row.get("id")
     attempts = int(row.get("attempts") or 0)
@@ -769,10 +891,20 @@ def _post_reply(db, row, reply_text, counters, now_dt, today_start, api_key, cha
         return "held"
 
     # ② 이미 우리 답글이 있는지 — 모든 경로 공통, 확인 자체가 실패하면 게시 금지(fail-closed)
+    is_reply_row = bool(str(row.get("comment_id") or "")) and str(row.get("comment_id") or "") != thread_id
     try:
         if not api_key or not channel_id:
             raise RuntimeError("api_key 또는 channel_id 없음")
         found_id, found_at = _thread_has_our_reply(api_key, channel_id, thread_id)
+        if found_id and is_reply_row:
+            # 2027-01-01 RF v1.1 — 대댓글 후보는 '스레드에 우리 답글이 있다'만으로 막지 않는다(고정댓글 스레드 재질문 차단 방지).
+            #   같은 문구(reply_text)의 우리 답글이 이미 있으면 응답 유실 재시도로 보고 게시하지 않는다.
+            #   시청자 최상위 스레드(고정댓글 아님)는 지금처럼 한 번 원칙으로 막는다.
+            same_id, same_at = _thread_has_our_text(api_key, channel_id, thread_id, text)
+            if same_id:
+                found_id, found_at = same_id, same_at
+            elif _thread_top_is_own(api_key, channel_id, thread_id):
+                found_id, found_at = "", ""
     except Exception as error:  # noqa: BLE001
         attempts += 1
         err = ("reply_check_failed: " + type(error).__name__ + ": " + str(error))[:200]
@@ -816,7 +948,7 @@ def _post_reply(db, row, reply_text, counters, now_dt, today_start, api_key, cha
                 return "held"
             _update(db, row_id, status="failed", verdict="auto", attempts=attempts, error=err, reply_text=text)
             return "failed"
-        new_id = insert_reply(token, thread_id, text)
+        new_id = insert_reply(token, parent_id, text)
     except YouTubeOAuthError as error:
         code = int(getattr(error, "code", 0) or 0)
         why = str(getattr(error, "reason", "") or "")
