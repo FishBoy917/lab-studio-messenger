@@ -1120,6 +1120,52 @@ def run_daily_fill(db, now: datetime | None = None) -> dict:
     return {"status": "done", "note": note[:1500], "link": "", "evidence": ev}
 
 
+def run_daily_fill_shortage(db, now: datetime | None = None) -> dict:
+    """2026-12-31 DF — 전단지 배정(flyer-plan 07:40) 전 7:3 자리 미리 열기.
+    계정별 최근 10건(posted) 광고가 3건 이상이면 부족분(max(0, 광고수 − 2))만큼 일상 글 초안을 지금 만든다.
+    스위치 sns.daily_fill OFF 면 동작 0 · 2시간 간격 면제(만든 초안은 created_at 이 잡혀 다음 run_daily_fill 간격에 반영) ·
+    오늘 목표(5건 · 막힌 날 6건) 안에서만(초과 생성 0) · 링크 0 · 광고 0 · 생성은 generate_daily_drafts(무료 LLM) 1건씩."""
+    now = now or datetime.now(KST)
+    now = now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)
+    today = now.date().isoformat()
+    ev = {"date": today, "accounts": [], "created": []}
+    if not daily_fill_enabled(db):
+        return {"status": "done", "skipped": True, "reason": "switch_off", "note": "일상 보충(사전) — 스위치 OFF", "evidence": ev}
+    for channel in DAILY_FILL_CHANNELS:
+        try:
+            recent_ad = int(recent_kind_counts(db, channel).get("ad") or 0)
+            need = max(0, recent_ad - (AD_RATIO_MAX - 1))       # 7:3 — 최근 10건 광고를 2건까지 남기고 일상 글이 밀어낸다
+            room = max(0, _daily_fill_target(db, channel) - len(_daily_created_times(db, channel, today)))
+            n = min(need, room)
+            row = {"channel": channel, "recent_ad": recent_ad, "need": need, "room": room, "created": 0, "action": ""}
+            if n <= 0:
+                row["action"] = "enough" if need <= 0 else "target_full"
+                ev["accounts"].append(row)
+                continue
+            for _ in range(n):
+                drafts = generate_daily_drafts(db, 1, channel)
+                if not drafts:
+                    break
+                d = drafts[0]
+                log_id = write_log(db, source="routine", slot_key=DAILY_FILL_SLOT_KEY, channel=channel, platform="threads",
+                                   kind="daily", topic=d.get("topic", ""), body=d.get("body", ""),
+                                   link_url="", link_status=None, link_ok=None, status="draft",
+                                   evidence={"fill": "daily_fill_shortage", "run_date": today, "model": d.get("model"),
+                                             "account": _daily_fill_account(channel)})
+                row["created"] += 1
+                ev["created"].append(log_id)
+            row["action"] = "created" if row["created"] else "generate_failed"
+            ev["accounts"].append(row)
+        except Exception as error:  # noqa: BLE001 - 한 계정 실패가 다른 계정·배정을 막지 않는다
+            ev["accounts"].append({"channel": channel, "action": "error", "error": str(error)[:120]})
+    note = "일상 보충(사전) — " + (" · ".join(
+        f"{r['channel']} 광고 {r.get('recent_ad', 0)}·부족 {r.get('need', 0)}·생성 {r.get('created', 0)}" for r in ev["accounts"])
+        or "변화 없음")
+    if ev["created"]:
+        log("INFO", "[일상 보충] " + note[:160])
+    return {"status": "done", "note": note[:1500], "link": "", "evidence": ev}
+
+
 # ---------------------------------------------------------------- 일상 SNS 7:3 백그라운드 루틴 (2026-12-21)
 BG_PROMO_SLOTS = (("promo-bg-1000", "comma", 600), ("promo-bg-1600", "commafinds", 960))
 
