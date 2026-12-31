@@ -309,7 +309,24 @@ header.top .spacer { flex: 1; }
 .stat .stat-when { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--tint-2); color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; vertical-align: 1.5px; white-space: nowrap; box-shadow: inset 0 -1px 0 rgba(16, 24, 40, .06); }
 .stat .stat-when.live { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
 .stat .stat-when.prev { border-color: var(--line); background: var(--tint-2); color: var(--muted); }
-.stat-legend { margin: -4px 2px 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.stat-legend { margin: -6px 2px 0; font-size: 12px; line-height: 1.3; color: var(--muted); }
+/* 2026-12-31 CD1b — 트래픽·전단지 요약 카드 슬림: 라벨 줄 + 숫자·보조 가로 정렬(높이 절반 · 패딩 최소) */
+.page-traffic .stat-grid .stat,
+#flyer-summary .stat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; padding: 9px 12px; }
+.page-traffic .stat-grid .stat > span:first-child,
+#flyer-summary .stat > span:first-child { flex: 1 0 100%; line-height: 1.3; }
+.page-traffic .stat-grid .stat > strong,
+#flyer-summary .stat > strong { line-height: 1.15; }
+.page-traffic .stat-grid .stat > em,
+#flyer-summary .stat > em { margin-top: 0; line-height: 1.3; }
+.page-traffic .stat-grid .stat > em.stat-count { margin-top: 0; padding-top: 0; border-top: 0; }
+.page-traffic .stat-grid .stat > .delta-line,
+#flyer-summary .stat > .delta-line { margin-top: 0; }
+.page-traffic .stat-grid .stat > .delta-line:empty,
+#flyer-summary .stat > .delta-line:empty { display: none; }
+/* 2026-12-31 CD1b — '— 0' 빈 줄 제거: 변동 0 칸은 슬림 요약 카드에서 숨긴다 */
+.page-traffic .stat-grid .stat .delta.flat,
+#flyer-summary .stat .delta.flat { display: none; }
 .iot-alert { background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad); border-radius: var(--r-md); padding: 10px 12px; font-size: 12.5px; line-height: 1.5; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-2); padding: 13px 14px; min-width: 0; }
 .card h3 { font-size: 12.5px; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; letter-spacing: -.01em; }
