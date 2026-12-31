@@ -513,6 +513,55 @@ try:
           and "schedule_plan" not in inspect.getsource(S.run_daily_fill).replace("새 schedule_plan 슬롯 0", "")
           and "generate_failed" in inspect.getsource(S.run_daily_fill))
 
+    # ------------------------------------------------ 10) 2026-12-31 DF — 배정 전 사전 보충(run_daily_fill_shortage)
+    S.generate_daily_drafts = lambda db_, n=1, channel="comma": (made.append(channel) or
+        [{"topic": "테스트 주제", "body": "테스트 본문입니다.", "model": "groq:test"}])
+    S.write_log = lambda db_, **kw: (logged.append(kw) or "fill-log-x")
+    made.clear(); logged.clear()
+    db_off_s = FillDB(switch=None)
+    res_so = S.run_daily_fill_shortage(db_off_s, now_t)
+    check("DF1 run_daily_fill_shortage — 스위치 없음(OFF) → skipped switch_off · 생성 0(fail-closed)",
+          res_so.get("skipped") is True and res_so.get("reason") == "switch_off" and not res_so["evidence"]["created"]
+          and db_off_s.writes == 0)
+    made.clear(); logged.clear()
+    db_short = FillDB(switch={"v": 1, "on": True}, ad=4,
+                      daily_times={"comma": ["2026-12-30T04:00:00", "2026-12-30T06:00:00"],
+                                   "commafinds": ["2026-12-30T04:00:00", "2026-12-30T06:00:00"]})
+    res_s = S.run_daily_fill_shortage(db_short, now_t)
+    acts = {a["channel"]: a["action"] for a in res_s["evidence"]["accounts"]}
+    check("DF2 사전 보충 — 최근 10건 광고 4건(부족 2) · 07:40 간격 무시 · 목표 6건 안에서 계정별 2건 → 4건 생성 · fill evidence",
+          len(res_s["evidence"]["created"]) == 4 and acts == {"comma": "created", "commafinds": "created"}
+          and len(made) == 4 and all(k["evidence"]["fill"] == "daily_fill_shortage" for k in logged)
+          and all(k["status"] == "draft" and k["slot_key"] == "daily-fill" and k["kind"] == "daily" for k in logged),
+          (acts, len(made), res_s.get("note")))
+    made.clear(); logged.clear()
+    db_s3 = FillDB(switch={"v": 1, "on": True}, ad=3,
+                   daily_times={"comma": ["2026-12-30T0%d:00:00" % i for i in range(5)],
+                                "commafinds": ["2026-12-30T0%d:00:00" % i for i in range(5)]})
+    res_s3 = S.run_daily_fill_shortage(db_s3, now_t)
+    check("DF3 사전 보충 — 광고 3건(부족 1) · 오늘 5건 → 막힌 날 목표 6건까지 계정별 1건만(초과 생성 0)",
+          len(res_s3["evidence"]["created"]) == 2 and len(made) == 2
+          and all(a.get("room") == 1 for a in res_s3["evidence"]["accounts"]), res_s3.get("note"))
+    made.clear(); logged.clear()
+    db_s4 = FillDB(switch={"v": 1, "on": True}, ad=2,
+                   daily_times={"comma": ["2026-12-30T04:00:00"], "commafinds": ["2026-12-30T04:00:00"]})
+    res_s4 = S.run_daily_fill_shortage(db_s4, now_t)
+    check("DF4 사전 보충 — 최근 10건 광고 2건(7:3 자리 있음) → need 0 · 생성 0(억지 생성 0)",
+          res_s4["evidence"]["created"] == [] and [a["action"] for a in res_s4["evidence"]["accounts"]] == ["enough", "enough"])
+    made.clear(); logged.clear()
+    db_s5 = FillDB(switch={"v": 1, "on": True}, ad=4,
+                   daily_times={"comma": ["2026-12-30T0%d:00:00" % i for i in range(6)],
+                                "commafinds": ["2026-12-30T0%d:00:00" % i for i in range(6)]})
+    res_s5 = S.run_daily_fill_shortage(db_s5, now_t)
+    check("DF5 사전 보충 — 광고 4건이어도 오늘 목표(6건) 이미 채움 → room 0 · target_full · 생성 0",
+          res_s5["evidence"]["created"] == [] and [a["action"] for a in res_s5["evidence"]["accounts"]] == ["target_full", "target_full"])
+    src_short = inspect.getsource(S.run_daily_fill_shortage)
+    check("DF6 정적 — 사전 보충은 스위치(sns.daily_fill) 확인 · 간격(DAILY_FILL_GAP_MINUTES) 무시 · 부족분=광고−(7:3 한계−1) · 목표 안(min(need, room))",
+          "daily_fill_enabled(db)" in src_short and "DAILY_FILL_GAP_MINUTES" not in src_short
+          and "AD_RATIO_MAX - 1" in src_short and "min(need, room)" in src_short
+          and "schedule_plan" not in src_short and "urllib" not in src_short)
+    S.generate_daily_drafts, S.write_log = orig_gen, orig_log
+
 except Exception as e:  # noqa: BLE001
     check("run", False, f"{type(e).__name__}: {e}")
 
