@@ -72,6 +72,8 @@ YANGJU_IMG = REPO_ROOT / "hub-img" / "affiliate" / "coupang-travel-yangju-snow-f
 YANGJU_SHA = "294c4708f72958dd4155defda16e7347fa467c9faa84d0160d8f0ddb7baacfb6"
 
 # 게이트 G-01~G-12 를 통과하는 합성 신규 상품(실제 hub-partners.json 과 겹치지 않는 제목·slug·링크)
+# 2026-12-31 DF — G-06 not_started(valid_from > 오늘) 추가로 고정일(TODAY 2026-12-29) 기준 시작일 전이면 B3 게이트가 막힌다 →
+#   합성 fixture FIX_NEW 의 valid_from 만 과거(2026-12-01)로 둔다(그 외 값·다른 fixture 원문 그대로).
 FIX_NEW = {
     "id": FID, "partner": "coupang_travel", "mall": "", "platform": "coupang_travel", "disclosure_key": "coupang",
     "platform_label": "쿠팡트래블", "title": "테스트 신규 전동 눈썰매 체험권 2027",
@@ -79,7 +81,7 @@ FIX_NEW = {
     "body_facts": ["평일 10,000원 (정가 20,000원 · 50% 할인)", "기간 2027.01.01 ~ 2027.02.28"],
     "price": 10000, "orig_price": 20000, "discount_pct": 50,
     "price_text": "10,000원", "orig_text": "20,000원", "off_text": "50%",
-    "as_of": "2026-12-29", "valid_from": "2027-01-01", "valid_until": "2027-02-28",
+    "as_of": "2026-12-29", "valid_from": "2026-12-01", "valid_until": "2027-02-28",
     "ongoing": False, "revalidate_at": None,
     "season_tags": ["winter"], "season_fit": True, "season_reason": "겨울 · 눈썰매",
     "source_url": "https://trip.coupang.com/tp/products/99900000001",
