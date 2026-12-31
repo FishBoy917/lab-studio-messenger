@@ -65,6 +65,8 @@ AD_RATIO_MAX = 3              # 광고 최대 3건
 MIN_GAP_HOURS = 2             # 게시 최소 간격 안내 기준
 # 2026-12-25 SHP — 채널-몰 짝(국내=쿠팡 · 직구=알리). mw_hub_register.HUB_PLATFORM 과 같은 짝.
 CHANNEL_AFFILIATE_PLATFORM = {"comma": "coupang", "commafinds": "aliexpress"}
+# 2026-12-31 GK — 오늘의 한 장(gakkeum)은 Threads 게시 안 함(대표님 지시) — 인스타(카드뉴스 캐러셀·영상 릴스)만.
+THREADS_OFF_CHANNELS = ("gakkeum",)
 
 
 def channel_affiliate_platform(channel: str) -> str:
@@ -938,6 +940,16 @@ def process_promo_followups(db, limit: int = 3) -> int:
                      + FOLLOWUP_MARKER + "%'")
             except Exception as error:  # noqa: BLE001 - 표시 실패가 다른 채널 처리까지 막지 않는다
                 log("WARN", f"[홍보 후속] 채널 제외 표시 실패 {tid[:8]}: {str(error)[:120]}")
+            continue
+        if ch in THREADS_OFF_CHANNELS:   # 2026-12-31 GK — Threads 게시 안 함 채널: Threads 후속 초안을 만들지 않는다
+            note = (f"\n\n{FOLLOWUP_MARKER} 건너뜀 {datetime.now(KST):%Y-%m-%d %H:%M} — "
+                    f"Threads 게시 안 함 채널({ch})이라 Threads 후속 초안을 만들지 않습니다.\n")
+            try:
+                db.q("update public.tasks set description = coalesce(description,'') || " + lit(note) +
+                     ", updated_at = now() where id = " + lit(tid) + "::uuid and coalesce(description,'') not like '%"
+                     + FOLLOWUP_MARKER + "%'")
+            except Exception as error:  # noqa: BLE001 - 표시 실패가 다른 채널 처리까지 막지 않는다
+                log("WARN", f"[홍보 후속] Threads 제외 표시 실패 {tid[:8]}: {str(error)[:120]}")
             continue
         if ch in SHOPPING_CHANNELS and product_paused:
             # 2026-12-30 PPAUSE — 일반 상품 제휴(내수·직구) SNS 게시 일시 중지: 상품 [홍보 후속] 초안을 만들지 않고 표시만 남긴다
