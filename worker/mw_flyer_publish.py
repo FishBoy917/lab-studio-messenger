@@ -415,6 +415,14 @@ def publish_ready(db, row: dict, *, now=None, repo_root=None, claimed_by: str = 
                     "reason": "recovered_recent_post", "flyer_id": fid, "recovered": True,
                     "posted_url": str(found.get("permalink") or ""),
                     "first_comment_ok": bool(fresh.get("first_comment_ok"))}
+    # 2026-12-31 DF — 자산(카드·영상) 제작 전에 flyer_ad_claim dry 확인 — 막히면(7_3_wait·daily_cap) 자산 0건으로 즉시 보류
+    pv = STORE.claim_preview(db, acct)
+    if not pv.get("ok"):
+        reason = str(pv.get("reason") or pv.get("queue_reason") or "claim_blocked")
+        if reason in STORE.QUEUE_REASONS:
+            STORE.mark_queued(db, fid, reason)
+            return {"ok": False, "stage": "queued", "reason": reason, "flyer_id": fid, "queued": True}
+        return {"ok": False, "stage": "claim_failed", "reason": reason, "flyer_id": fid}
     a = ensure_assets(db, item, repo_root, today=today)
     if not a.get("ok"):
         return {"ok": False, "stage": "assets_failed", "reason": str(a.get("reason") or ""), "flyer_id": fid}
@@ -568,6 +576,15 @@ def run_daily(db, *, now=None, repo_root=None) -> dict:
             if published >= PUBLISH_PER_ACCOUNT:
                 break
             item = STORE.get(db, row.get("id")) or row
+            # 2026-12-31 DF — 자산 제작 전에 flyer_ad_claim dry 확인(계정 7:3·하루 상한·lease) — 막히면 자산 0건으로 그 계정 중단
+            pv = STORE.claim_preview(db, acct)
+            if not pv.get("ok"):
+                reason = str(pv.get("reason") or pv.get("queue_reason") or "claim_blocked")
+                if reason in STORE.QUEUE_REASONS:
+                    STORE.mark_queued(db, item.get("id"), reason)
+                ev["publish"].append({"ok": False, "stage": "queued" if reason in STORE.QUEUE_REASONS else "claim_failed",
+                                      "reason": reason, "flyer_id": item.get("id"), "assets_skipped": True})
+                break
             a = ensure_assets(db, item, repo_root, today=today)
             ev["assets"].append({"flyer_id": item.get("id"), "ok": bool(a.get("ok")),
                                  "skipped": bool(a.get("skipped")), "reason": str(a.get("reason") or "")[:120]})
