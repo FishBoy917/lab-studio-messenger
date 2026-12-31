@@ -276,8 +276,8 @@ main_v = re.search(r"\./js/main\.js\?v=(\d+)", IDX).group(1)
 check("F1 index.html — 새 최상위 탭 버튼(🧾 전단지 · data-tab=flyer) · 탭 9개 · tab-flyer 섹션",
       'id="tab-btn-flyer" class="tab" type="button" role="tab" aria-selected="false" data-tab="flyer">🧾 전단지</button>' in IDX
       and IDX.count('class="tab"') == 9 and '<section id="tab-flyer" class="tabpane hidden">' in IDX)
-check("F2 index.html — css/flyer.css?v=3 · main.js v=" + main_v + " · 새 탭은 트래픽 다음",
-      '<link rel="stylesheet" href="css/flyer.css?v=3">' in IDX
+check("F2 index.html — css/flyer.css?v=4 · main.js v=" + main_v + " · 새 탭은 트래픽 다음",
+      '<link rel="stylesheet" href="css/flyer.css?v=4">' in IDX
       and f'./js/main.js?v={main_v}' in IDX and IDX.find("tab-btn-flyer") > IDX.find("tab-btn-traffic")
       and IDX.find("tab-btn-flyer") < IDX.find("tab-btn-week"))
 need_ids = ["flyer-headmeta", "flyer-summary", "flyer-sum-posts", "flyer-sum-posts-sub", "flyer-sum-views", "flyer-sum-hub",
@@ -373,11 +373,11 @@ check("G4 2026-12-30 YL — 트래픽 탭 6줄 막대(tr-yt-links) 제거 · 유
       and 'open.target = "_blank";' in TRAFFIC and 'open.rel = "noopener noreferrer";' in TRAFFIC
       and 'open.textContent = "열기 ↗";' in TRAFFIC
       and 'head.append(open);' in TRAFFIC and 'if (ch.channel_id) {' in TRAFFIC)
-check("G5 css/flyer.css — 바로가기 버튼 스타일(quick-links · 균등 그리드 4칸/7칸 · a.quick-link text-decoration none · 좁은 화면 줄바꿈)",
+check("G5 css/flyer.css — 바로가기 버튼 스타일(quick-links · CD1b 고정 폭 플렉스 줄바꿈 · a.quick-link text-decoration none · 좁은 화면 줄바꿈)",
       ".quick-links {" in CSS and ".quick-links-row {" in CSS and ".quick-links-label {" in CSS
       and "a.quick-link {" in CSS and "text-decoration: none" in CSS
-      and "grid-template-columns: 76px repeat(4, minmax(0, 1fr));" in CSS
-      and ".quick-links-row.quick-links-row-7" in CSS)
+      and ".quick-links-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }" in CSS
+      and ".quick-links a.quick-link { flex: 0 0 104px; width: 104px; padding: 6px 10px; font-size: 12px; }" in CSS)
 check("G6 flyer.js — 조회 모르면 7일 안은 '집계 대기'(D+1 전) · 7일 지나도 없으면 '미확인' · 미확인은 제휴사 클릭·수익에만",
       'function flyerViewsWaiting(recent)' in FLYER and '(waiting ? "집계 대기" : "미확인")' in FLYER
       and '$("flyer-sum-views").textContent = flyerViews(fl.views, viewsWaiting);' in FLYER
@@ -417,9 +417,9 @@ check("H4 알리 1~2일 지연 안내 — 제휴 수익·제휴사 확인값 tit
       IDX.count("알리는 1~2일 늦게 보일 수 있어요") >= 2
       and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in IDX
       and '<p class="stat-legend">● 실시간 = 지금 바로 반영 · 어제 = 어제까지 반영된 값(스레드 조회는 게시 다음 날부터, 알리 주문은 1~2일 늦게 보일 수 있어요)</p>' in IDX)
-check("H5 css/base.css — .stat .stat-when(초록 점 live · 회색 prev) + .stat-legend · base.css?v=4 캐시 버프(옛 v3 잔존 0)",
+check("H5 css/base.css — .stat .stat-when(초록 점 live · 회색 prev) + .stat-legend · base.css?v=5 캐시 버프(옛 v4 잔존 0)",
       ".stat .stat-when {" in BASE_CSS and ".stat .stat-when.live {" in BASE_CSS and ".stat .stat-when.prev {" in BASE_CSS
-      and ".stat-legend {" in BASE_CSS and 'css/base.css?v=4' in IDX and 'css/base.css?v=3' not in IDX)
+      and ".stat-legend {" in BASE_CSS and 'css/base.css?v=5' in IDX and 'css/base.css?v=4' not in IDX)
 
 # ====================================================================== I. 2026-12-31 CD1 — 1차 정리·디자인 (전단지·트래픽)
 check("I1 트래픽 — 고정 문구('10분마다 자동 갱신') 줄 삭제 → 머리줄로 흡수 · 확정/예상 나눠 표시(예상엔 초록 금지)",
@@ -469,23 +469,49 @@ check("I7 css/base.css — 핵심 숫자 19→27px · 4색 뜻 고정(초록 확
       and ".stat strong.val-brand { color: var(--brand); }" in BASE_CSS
       and "#tr-ali-sub { color: var(--info); font-weight: 600; }" in BASE_CSS
       and ".eval-est { margin-left: 6px; font-size: 12px; font-weight: 700; color: var(--info);" in BASE_CSS
-      and ".stat-legend { margin: -4px 2px 0; font-size: 12px;" in BASE_CSS
+      and ".stat-legend { margin: -6px 2px 0; font-size: 12px;" in BASE_CSS
       and ".stat em { font-style: normal; font-size: 12px;" in BASE_CSS
       and ".stat em.stat-count { font-size: 12px;" in BASE_CSS
       and ".eval-k { font-size: 12px;" in BASE_CSS)
-check("I8 버튼 균일 — 전단지 바로가기 4칸/7칸 균등 그리드 · 라벨 단축(원래 이름 title) · 높이 32px · 12.5px · 좁은 화면 줄바꿈",
-      ".quick-links-row { display: grid; grid-template-columns: 76px repeat(4, minmax(0, 1fr));" in CSS
-      and ".quick-links-row.quick-links-row-7 { grid-template-columns: 76px repeat(7, minmax(0, 1fr)); }" in CSS
+check("I8 버튼 균일 — 전단지 바로가기 고정 폭 104px 플렉스 줄바꿈(CD1b) · 라벨 단축(원래 이름 title) · 높이 32px · 좁은 화면 라벨 전체 줄",
+      ".quick-links-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }" in CSS
+      and ".quick-links a.quick-link { flex: 0 0 104px; width: 104px; padding: 6px 10px; font-size: 12px; }" in CSS
       and "min-height: 32px; padding: 4px 8px; font-size: 12.5px;" in CSS
-      and "@media (max-width: 900px)" in CSS and ".quick-links-label { grid-column: 1 / -1; }" in CSS
-      and 'class="quick-links-row quick-links-row-7"' in IDX)
-check("I9 css/flyer.css — 최소 12px · 경과시간 .flyer-elapsed(노랑 = 확인 대기) · 빈 미리보기 상자 제거 · flyer.css?v=3",
+      and "@media (max-width: 900px)" in CSS and ".quick-links-label { flex: 1 0 100%; }" in CSS
+      and 'class="quick-links-row quick-links-row-7"' in IDX
+      and "grid-template-columns: 76px repeat" not in CSS)
+check("I9 css/flyer.css — 최소 12px · 경과시간 .flyer-elapsed(노랑 = 확인 대기) · 빈 미리보기 상자 제거 · flyer.css?v=4",
       ".flyer-elapsed { font-size: 12px; font-weight: 700; color: var(--warn);" in CSS
       and ".flyer-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 12px;" in CSS
       and ".flyer-when { font-size: 12px;" in CSS
       and ".flyer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px;" in CSS
       and ".flyer-thumb-empty" not in CSS
-      and '<link rel="stylesheet" href="css/flyer.css?v=3">' in IDX and 'css/flyer.css?v=2' not in IDX)
+      and '<link rel="stylesheet" href="css/flyer.css?v=4">' in IDX and 'css/flyer.css?v=3' not in IDX)
+
+# ====================================================================== J. 2026-12-31 CD1b — 요약 카드 슬림 · 바로가기 버튼 고정 폭
+check("J1 css/base.css — 트래픽·전단지 요약 카드 슬림(플렉스 가로 정렬 · 패딩 9px 12px · 라벨 줄 전체)",
+      ".page-traffic .stat-grid .stat,\n#flyer-summary .stat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; padding: 9px 12px; }" in BASE_CSS
+      and ".page-traffic .stat-grid .stat > span:first-child,\n#flyer-summary .stat > span:first-child { flex: 1 0 100%; line-height: 1.3; }" in BASE_CSS
+      and ".page-traffic .stat-grid .stat > em,\n#flyer-summary .stat > em { margin-top: 0; line-height: 1.3; }" in BASE_CSS
+      and ".page-traffic .stat-grid .stat > em.stat-count { margin-top: 0; padding-top: 0; border-top: 0; }" in BASE_CSS
+      and ".page-traffic .stat-grid .stat > .delta-line:empty,\n#flyer-summary .stat > .delta-line:empty { display: none; }" in BASE_CSS)
+check("J2 css/base.css — '— 0' 빈 줄 제거(슬림 요약 카드의 변동 0 칸 숨김) · 범례 컴팩트(margin -6px · line-height 1.3)",
+      ".page-traffic .stat-grid .stat .delta.flat,\n#flyer-summary .stat .delta.flat { display: none; }" in BASE_CSS
+      and ".stat-legend { margin: -6px 2px 0; font-size: 12px; line-height: 1.3; color: var(--muted); }" in BASE_CSS)
+check("J3 css/flyer.css — 바로가기 고정 폭(104px · padding 6px 10px) · 플렉스 줄바꿈 · 1fr 가로 늘림 해제 · 3D .btn 클래스 유지",
+      ".quick-links a.quick-link { flex: 0 0 104px; width: 104px; padding: 6px 10px; font-size: 12px; }" in CSS
+      and ".quick-links-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }" in CSS
+      and ".quick-links-label { flex: 0 0 76px;" in CSS
+      and ".quick-links-label { flex: 1 0 100%; }" in CSS
+      and "grid-template-columns: repeat(auto-fit" not in CSS
+      and IDX.count('class="btn small quick-link"') == 11)
+check("J4 index.html — css/base.css?v=5 · css/flyer.css?v=4 (CD1b 캐시 버프 · 옛 버전 잔존 0)",
+      'css/base.css?v=5' in IDX and 'css/base.css?v=4' not in IDX
+      and 'css/flyer.css?v=4' in IDX and 'css/flyer.css?v=3' not in IDX)
+check("J5 CD1b 는 CSS·index.html 만(JS·SQL 0) — 채널 카드 '열기 ↗' 버튼은 quick-links 밖이라 폭 영향 0",
+      "open.className = \"btn small quick-link ch-open\";" in TRAFFIC
+      and ".quick-links a.quick-link {" in CSS and "\na.quick-link {" in CSS
+      and "ch-open" in TRAFFIC)
 
 # ====================================================================== 결과
 if fails:
