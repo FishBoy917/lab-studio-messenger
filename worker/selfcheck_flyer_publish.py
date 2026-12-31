@@ -63,7 +63,7 @@ FIX = {
                    "경기도 양주시 · 주차 무료", "운영 10:00~17:00"],
     "price": 10000, "orig_price": 20000, "discount_pct": 50,
     "price_text": "10,000원", "orig_text": "20,000원", "off_text": "50%",
-    "as_of": "2026-12-29", "valid_from": "2027-01-01", "valid_until": "2027-02-28",
+    "as_of": "2026-12-29", "valid_from": "2026-12-01", "valid_until": "2027-02-28",
     "ongoing": False, "revalidate_at": None,
     "season_tags": ["winter"], "season_fit": True, "season_reason": "겨울 · 눈썰매",
     "source_url": "https://trip.coupang.com/tp/products/30000000001",
@@ -142,11 +142,13 @@ class FakeStore:
     """mw_flyer_store 대체 — in-memory 행 + 상태 전이·RPC 응답."""
 
     DELIVER_THREADS = ("threads_a", "threads_b")
+    QUEUE_REASONS = ("7_3_wait", "daily_cap")
 
     def __init__(self, rows=None):
         self.rows = {str(r["id"]): copy.deepcopy(r) for r in (rows or [])}
         self.calls = []
         self.claim_plan = {}
+        self.preview_plan = {}
         self.record_fail = {}
         self._seq = 0
 
@@ -215,6 +217,23 @@ class FakeStore:
         r["blocked_reason"] = reason
         if report is not None:
             r["gate_report"] = report
+        return True
+
+    def claim_preview(self, db, account="commafinds"):
+        self.calls.append(("claim_preview", str(account)))
+        plan = self.preview_plan.get(str(account))
+        if plan is not None:
+            return dict(plan)
+        return {"ok": True, "reason": "", "queue_reason": "", "lease_busy": False,
+                "recent_ad": 0, "today_ad": 0, "account": str(account)}
+
+    def mark_queued(self, db, fid, reason):
+        self.calls.append(("mark_queued", str(fid), str(reason)))
+        r = self._row(fid)
+        if not r or r.get("status") not in ("ready", "queued"):
+            return False
+        r["status"] = "queued"
+        r["queue_reason"] = reason
         return True
 
     def claim(self, db, fid, claimed_by="worker"):
@@ -865,6 +884,55 @@ check("V12 publish_ready — 계정별 acct 를 Threads API·최근 글 확인·
 check("V13 R-4/R-5/R-6/R-7 — 행 account 사용(_acct) · ACCOUNT 상수 직접 호출 0",
       _src.count("_acct(row)") >= 4 and "MA.threads_first_comment(ACCOUNT" not in _src
       and "SNS.log_flyer_post(db, channel=ACCOUNT" not in _src and "MA.threads_recent_posts(ACCOUNT" not in _src)
+
+# ====================================================================== W. 2026-12-31 DF — 자산 제작 전 claim_preview(dry) — 막히면 자산 0건
+PV_73 = {"ok": False, "reason": "7_3_wait", "queue_reason": "7_3_wait", "lease_busy": False, "recent_ad": 3, "today_ad": 0}
+st_w1 = FakeStore([make_row(hub_state="none", card_path="", media_path="")])
+hub_w1, ma_w1, _ = wire(st_w1)
+st_w1.preview_plan["commafinds"] = PV_73
+res_w1 = P.publish_ready(db_off, st_w1.get(db_off, FID), now=NOW, repo_root=REPO, claimed_by="flyer_daily")
+check("W1 preview 7_3_wait → stage queued · 자산(commit_assets) 0 · claim 0 · 게시 0 · mark_queued",
+      res_w1.get("stage") == "queued" and res_w1.get("reason") == "7_3_wait" and res_w1.get("queued") is True
+      and not any(c[0] == "commit_assets" for c in hub_w1.calls)
+      and not any(c[0] == "claim" for c in st_w1.calls) and ma_w1.calls == []
+      and any(c[0] == "mark_queued" and c[2] == "7_3_wait" for c in st_w1.calls)
+      and st_w1.rows[FID]["status"] == "queued" and st_w1.rows[FID]["queue_reason"] == "7_3_wait", res_w1)
+st_w2 = FakeStore([make_row(hub_state="none", card_path="", media_path="")])
+hub_w2, ma_w2, _ = wire(st_w2)
+st_w2.preview_plan["commafinds"] = {"ok": False, "reason": "daily_cap", "queue_reason": "daily_cap",
+                                    "lease_busy": False, "recent_ad": 1, "today_ad": 2}
+res_w2 = P.publish_ready(db_off, st_w2.get(db_off, FID), now=NOW, repo_root=REPO, claimed_by="flyer_daily")
+check("W2 preview daily_cap → stage queued · 자산 0 · mark_queued daily_cap",
+      res_w2.get("stage") == "queued" and res_w2.get("reason") == "daily_cap"
+      and not any(c[0] == "commit_assets" for c in hub_w2.calls) and ma_w2.calls == []
+      and st_w2.rows[FID]["queue_reason"] == "daily_cap", res_w2)
+st_w3 = FakeStore([make_row(hub_state="none", card_path="", media_path="")])
+hub_w3, ma_w3, _ = wire(st_w3)
+st_w3.preview_plan["commafinds"] = {"ok": False, "reason": "lease_busy", "queue_reason": "", "lease_busy": True,
+                                    "recent_ad": 0, "today_ad": 0}
+res_w3 = P.publish_ready(db_off, st_w3.get(db_off, FID), now=NOW, repo_root=REPO, claimed_by="flyer_daily")
+check("W3 preview lease_busy → stage claim_failed · 자산 0 · queued 로 바꾸지 않음",
+      res_w3.get("stage") == "claim_failed" and res_w3.get("reason") == "lease_busy"
+      and not any(c[0] == "commit_assets" for c in hub_w3.calls)
+      and not any(c[0] == "mark_queued" for c in st_w3.calls) and st_w3.rows[FID]["status"] == "ready", res_w3)
+FIX_W = copy.deepcopy(FIX)
+FIX_W.update({"status": "draft", "row_hash": "", "hub_state": "none", "card_path": "", "media_path": ""})
+st_w4 = FakeStore([make_row(base=FIX_W, status="draft", hub_state="none", card_path="", media_path="", row_hash="",
+                            deliver_channel="threads_a")])
+hub_w4, ma_w4, _ = wire(st_w4)
+st_w4.preview_plan["commafinds"] = PV_73
+ev_w4 = P.run_daily(db_on, now=NOW, repo_root=REPO)["evidence"]
+check("W4 run_daily — 자산 전 preview 7_3_wait → 자산 0 · queued · 게시 evidence 1건(assets_skipped)",
+      st_w4.rows[FID]["status"] == "queued" and st_w4.rows[FID]["queue_reason"] == "7_3_wait"
+      and not any(c[0] == "commit_assets" for c in hub_w4.calls) and ma_w4.calls == []
+      and ev_w4["assets"] == [] and len(ev_w4["publish"]) == 1
+      and ev_w4["publish"][0]["stage"] == "queued" and ev_w4["publish"][0].get("assets_skipped") is True,
+      (ev_w4.get("publish"), st_w4.rows[FID]["status"]))
+pr_src = _src[_src.index("def publish_ready("):_src.index("def _ready_rows(")]
+rd_src = _src[_src.index("def run_daily("):_src.index("def _note_daily(")]
+check("W5 정적 — publish_ready·run_daily 둘 다 ensure_assets 전에 STORE.claim_preview(dry) 확인",
+      "STORE.claim_preview(db, acct)" in pr_src and pr_src.index("STORE.claim_preview(db, acct)") < pr_src.index("a = ensure_assets(")
+      and "STORE.claim_preview(db, acct)" in rd_src and rd_src.index("STORE.claim_preview(db, acct)") < rd_src.index("a = ensure_assets("))
 
 # ====================================================================== M. 정적 단언 (소스)
 src = (HERE / "mw_flyer_publish.py").read_text(encoding="utf-8")
