@@ -86,7 +86,7 @@ def _ask_evict(db, evict: list, joined: dict, role: str) -> dict:
         lines.append(f"- [{v.get('channel')}] {v.get('title')} ({v.get('id')}) · {v.get('views')}회 · {v.get('duration_sec')}초 · 게시 {v.get('published')} · D+3 {v.get('d3')}")
         ex = joined.get(str(v.get("id") or ""))
         lines.append("  조인 자료: " + (json.dumps(ex, ensure_ascii=False)[:420] if ex else "자료 없음(업로드 기록 미매칭 — 추정 금지)"))
-    who = "모아(운영·기획·소싱 관점)" if role == "moa" else "마크(검수·분석·편집 관점)"
+    who = "뮤즈(운영·기획·소싱 관점)" if role == "moa" else "마크(검수·분석·편집 관점)"
     persona = f"당신은 Lab Studio의 퇴출 영상 분석 담당 '{who}'다. 실측 수치와 조인 자료만 근거로 진단과 새 액션만 낸다. 추측하지 않는다."
     prompt = ("퇴출 영상 실측:\n" + "\n".join(lines) + "\n\n"
               "이미 제작·소싱 파이프라인에 반영된 항목(금지 목록 — 개선안에 쓰지 말 것): " + ", ".join(BANNED_ACTIONS[:15]) + " 등\n"
@@ -163,8 +163,8 @@ def run_evict_review(db, now: datetime, run_date: str, *, videos: list, evict: l
             improve_label = str(merged[0] if merged else "신규 개선안 없음").replace("|", "/")[:80]
             f.write(f"| {v['channel']} | {v['title'][:40].replace('|', '/')} | {v['id']} | {v['published']} | {v['views']} | {status} | {main_label} | {improve_label} |\n")
         
-        f.write("\n## ② 영상별 진단 (모아·마크)\n")
-        for who_label, a in (("모아(운영·기획)", moa), ("마크(검수·분석)", mark)):
+        f.write("\n## ② 영상별 진단 (뮤즈·마크)\n")
+        for who_label, a in (("뮤즈(운영·기획)", moa), ("마크(검수·분석)", mark)):
             f.write(f"### {who_label}\n")
             for pv in (a.get("per_video") or []):
                 if isinstance(pv, dict):
