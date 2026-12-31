@@ -437,6 +437,26 @@
       "as_of": "2026-12-30",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-04-30"
+    },
+    {
+      "slug": "partner-coupang-travel-wonmount-snowpark",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "원마운트 스노우파크 종일권 1인권 (~2027.01.31)",
+      "summary": [
+        "종일권 1인권 24,900원 (정가 60,000원 · 59% 할인)",
+        "경기 고양 일산 · 유효기간 2026.12.30~2027.01.31 · 3인 73,900원 · 4인 96,900원"
+      ],
+      "price_text": "24,900원",
+      "orig_text": "60,000원",
+      "off_text": "59%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jTEZgswjAG",
+      "image": "hub-img/affiliate/partner-coupang-travel-wonmount-snowpark-info-card.png",
+      "image_alt": "원마운트 스노우파크 종일권 1인권 (~2027.01.31) 24,900원 정보 카드",
+      "as_of": "2026-12-30",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-01-31"
     }
   ],
   "group_order": [
