@@ -457,6 +457,26 @@
       "as_of": "2026-12-30",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-01-31"
+    },
+    {
+      "slug": "partner-coupang-travel-high1-lift",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "하이원리조트 리프트권 종일권 (~2027.02.21)",
+      "summary": [
+        "기간B 종일권 77,700원 (정가 111,000원 · 30% 할인) · 대인·소인 구분 없음",
+        "강원 정선 하이원리조트 · 유효기간 2026.12.18~2027.02.21 · 주간 09:00~16:00 · 야간 18:00~22:00"
+      ],
+      "price_text": "77,700원",
+      "orig_text": "111,000원",
+      "off_text": "30%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jUJLorXK9I",
+      "image": "hub-img/affiliate/partner-coupang-travel-high1-lift-info-card.png",
+      "image_alt": "하이원리조트 리프트권 종일권 (~2027.02.21) 77,700원 정보 카드",
+      "as_of": "2026-12-31",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-02-21"
     }
   ],
   "group_order": [
