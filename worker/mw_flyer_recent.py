@@ -14,8 +14,12 @@
 
 정직성·보안 규칙
   · 표시에 필요한 값만: title · partner · status · thumb(저장소 상대경로 hub-img/…) · threads_url(Threads 게시물만) ·
-    hub_url('hub.html' 만) · posted_at · as_of · waiting_since(2026-12-31 CD1 — 확인 대기 시작 시각 · 게시된 건은 None).
+    hub_url('hub.html' 만) · posted_at · as_of · waiting_since(2026-12-31 CD1 — 확인 대기 시작 시각 · 게시된 건은 None) ·
+    deliver_channel(배정 채널 5값만 · 아니면 '') · posted_url(배정 채널의 게시물 링크만 · 아니면 None — 2026-12-31 FB).
     추적 링크 · 원가 · 내부 id · raw · gate_report · 토큰 0.
+  · posted_url 은 채널별 정규 경로만: threads(threads.com/threads.net · /post/) · tistory(commadealnote.tistory.com/숫자) ·
+    naver(blog.naver.com·m.blog.naver.com/kangbh74/숫자) · pinterest(pinterest.com/pin/숫자) — 쿼리(?·#)·
+    다른 경로·다른 호스트는 None(화면은 버튼을 그리지 않는다).
   · 썸네일 경로는 'hub-img/' 로 시작하는 이미지 파일만(외부 URL · '..' 거부) — 없으면 None(화면은 썸네일 자리를 그리지 않는다).
   · Threads 링크는 https + threads.com/threads.net 호스트만 — 아니면 None(버튼 비활성).
   · 허브 링크는 hub_active=true 인 전단지(또는 지금 hub-partners.json 에 살아 있는 카드)만 'hub.html' — 아니면 None.
@@ -46,6 +50,12 @@ STATUS_HUB_ONLY = "hub_only"          # hub-partners.json 에만 있고 Threads 
 THUMB_PREFIX = "hub-img/"
 THUMB_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 THREADS_HOSTS = ("www.threads.com", "threads.com", "www.threads.net", "threads.net")
+# 2026-12-31 FB — 배정 채널(관제실 채널별 보기 버튼) · 채널별 게시물 링크 호스트
+CHANNEL_VALUES = ("threads_a", "threads_b", "tistory", "pinterest", "naver")
+TISTORY_HOST = "commadealnote.tistory.com"
+NAVER_HOSTS = ("blog.naver.com", "m.blog.naver.com")
+NAVER_BLOG_ID = "kangbh74"
+PINTEREST_HOSTS = ("www.pinterest.com", "pinterest.com", "kr.pinterest.com")
 TITLE_MAX = 160
 SNS_LOG_TOPIC_LIMIT = 50
 POSTED_WINDOW_DAYS = 7
@@ -121,6 +131,37 @@ def _safe_threads_url(value):
     if "/post/" not in text:
         return None
     return text[:300]
+
+
+def _deliver_channel(value):
+    """배정 채널 — 정해진 5값(threads_a·threads_b·tistory·pinterest·naver)만, 아니면 ''(배정 전)."""
+    text = str(value or "").strip()
+    return text if text in CHANNEL_VALUES else ""
+
+
+def _safe_post_url(value, channel):
+    """배정 채널의 게시물 링크만 허용 — 채널별 정규 경로만 · 쿼리·프래그먼트·.. 거부 · 아니면 None."""
+    text = str(value or "").strip()
+    if not text.startswith("https://") or ".." in text or len(text) > 300:
+        return None
+    if "?" in text or "#" in text:
+        return None
+    rest = text[len("https://"):]
+    host = rest.split("/", 1)[0].lower()
+    path = rest.split("/", 1)[1] if "/" in rest else ""
+    if channel in ("threads_a", "threads_b", ""):
+        return _safe_threads_url(text)
+    if channel == "tistory":
+        return text if (host == TISTORY_HOST and path.rstrip("/").isdigit()) else None
+    if channel == "naver":
+        parts = path.split("/")
+        return text if (host in NAVER_HOSTS and len(parts) == 2
+                        and parts[0] == NAVER_BLOG_ID and parts[1].isdigit()) else None
+    if channel == "pinterest":
+        parts = [p for p in path.split("/") if p]
+        return text if (host in PINTEREST_HOSTS and len(parts) == 2
+                        and parts[0] == "pin" and parts[1].isdigit()) else None
+    return None
 
 
 def _hub_file(repo_root=None) -> Path:
@@ -222,7 +263,9 @@ def _flyer_item_view(row) -> dict:
     """flyer_items 1행 → 관제실 표시용 (허용 필드만)."""
     partner = str(row.get("partner") or "").strip()
     status = str(row.get("status") or "").strip()
-    posted_url = _safe_threads_url(row.get("posted_url"))
+    channel = _deliver_channel(row.get("deliver_channel"))
+    threads_url = _safe_threads_url(row.get("posted_url"))
+    posted_url = _safe_post_url(row.get("posted_url"), channel)
     thumb = _safe_thumb(row.get("card_path")) or _safe_thumb(row.get("media_path"))
     posted_at = _parse_dt(row.get("posted_at"))
     created_at = _parse_dt(row.get("created_at")) or _parse_dt(row.get("updated_at"))
@@ -233,7 +276,10 @@ def _flyer_item_view(row) -> dict:
         "partner": partner,
         "status": status,
         "thumb": thumb,
-        "threads_url": posted_url,
+        "threads_url": threads_url,
+        # 2026-12-31 FB — 배정 채널과 그 채널의 게시물 링크(채널별 보기 버튼용 · 없으면 ''/None)
+        "deliver_channel": channel,
+        "posted_url": posted_url,
         "hub_url": HUB_PAGE if row.get("hub_active") is True else None,
         "posted_at": _iso(posted_at) if posted_at else None,
         # 2026-12-31 CD1 — 확인 대기 경과시간용: 게시 전 건만 '확인 대기 시작 시각'(없으면 None)
@@ -251,6 +297,7 @@ def recent_flyers(db, now=None, repo_root=None, limit: int = RECENT_LIMIT, legac
     rows = _rows(db, "select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
                      "select partner, title, status, coalesce(card_path, '') as card_path, "
                      "coalesce(media_path, '') as media_path, coalesce(posted_url, '') as posted_url, "
+                     "coalesce(deliver_channel, '') as deliver_channel, "
                      "posted_at::text as posted_at, updated_at::text as updated_at, "
                      "created_at::text as created_at, hub_active, as_of::text as as_of "
                      "from public.flyer_items order by coalesce(posted_at, updated_at, created_at) desc "
