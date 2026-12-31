@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_comment_bot.py — 유튜브 6채널 댓글 봇(mw_comment_bot.py) 오프라인 자체 점검(30항목).
+"""selfcheck_comment_bot.py — 유튜브 6채널 댓글 봇(mw_comment_bot.py) 오프라인 자체 점검(38항목).
 
 네트워크·실 DB·실 YouTube 호출 없음 — FakeDB 와 unittest.mock.patch 만 사용한다.
-patch 대상: C.fetch_threads · C.classify_llm · C._thread_has_our_reply · C.get_access_token ·
+patch 대상: C.fetch_threads · C.fetch_replies · C.classify_llm · C._thread_has_our_reply ·
+            C._thread_has_our_text · C._thread_top_is_own · C.get_access_token ·
             C.verify_channel · C.insert_reply · C.invalidate_token_cache · C.insert_message
-통과 → SELFCHECK OK 30/30 · exit 0, 실패 → FAIL (n건 ...) · exit 1
+통과 → SELFCHECK OK 38/38 · exit 0, 실패 → FAIL (n건 ...) · exit 1
+(2027-01-01 RF: ㉛~㊳ 대댓글 후보 — comment_id 중복 방지 · parentId=최상위 댓글 ID · 고정댓글 스레드 재질문 · 절단 replies 보충)
 """
 import json
 import os
@@ -135,8 +137,14 @@ class FakeDB:
             cols = [c.strip() for c in m.group(1).split(",")]
             vals = [_decode_token(t) for t in _split_values(m.group(2))]
             row = dict(zip(cols, vals))
-            if any(str(r.get("thread_id")) == str(row.get("thread_id")) for r in self.rows):
-                return []  # on conflict (thread_id) do nothing
+            cid_new = str(row.get("comment_id") or "")
+            top_new = bool(cid_new) and cid_new == str(row.get("thread_id") or "")
+            for r in self.rows:
+                cid_old = str(r.get("comment_id") or r.get("thread_id") or "")
+                if cid_new and cid_old == cid_new:
+                    return []  # comment_id 부분 유니크 (on conflict do nothing)
+                if top_new and str(r.get("thread_id")) == str(row.get("thread_id")) and cid_old == str(r.get("thread_id")):
+                    return []  # 최상위 행 thread_id 부분 유니크
             self.seq += 1
             row["id"] = "r%03d" % self.seq
             self.rows.append(row)
@@ -178,10 +186,12 @@ class FakeDB:
             cutoff = _unlit(m.group(1)) if m else ""
             n = sum(1 for r in self.rows if r.get("llm_used_at") and str(r["llm_used_at"]) >= cutoff)
             return [{"n": n}]
-        if "select thread_id from public.yt_comment_bot where thread_id in" in sql:
-            m = re.search(r"where thread_id in \((.*)\)\) t", sql)
+        if "select comment_id, thread_id from public.yt_comment_bot where comment_id in" in sql:
+            m = re.search(r"where comment_id in \((.*?)\) or thread_id in \(", sql, re.S)
             ids = [_decode_token(t) for t in _split_values(m.group(1))] if m else []
-            out = [{"thread_id": r.get("thread_id")} for r in self.rows if r.get("thread_id") in ids]
+            out = [{"comment_id": r.get("comment_id") or "", "thread_id": r.get("thread_id") or ""}
+                   for r in self.rows
+                   if str(r.get("comment_id") or "") in ids or str(r.get("thread_id") or "") in ids]
             return [{"rows": out}]
         if "from public.mp4_reviews where upload_video_id in" in sql:
             m = re.search(r"where upload_video_id in \((.*)\)\) t", sql)
@@ -192,7 +202,7 @@ class FakeDB:
 
 # ---------------------------------------------------------------- 시험 재료
 def _thread(tid, author, text, channel_id="UC_vector", video_id="vid1", replies=None,
-            published="2026-12-23T05:00:00Z", name="시청자"):
+            published="2026-12-23T05:00:00Z", name="시청자", total_replies=None):
     item = {
         "id": tid,
         "snippet": {
@@ -206,8 +216,18 @@ def _thread(tid, author, text, channel_id="UC_vector", video_id="vid1", replies=
         },
     }
     if replies is not None:
-        item["replies"] = {"comments": [
-            {"snippet": {"authorChannelId": {"value": a}, "publishedAt": p}} for a, p in replies]}
+        comments = []
+        for r in replies:
+            if isinstance(r, dict):
+                comments.append({"id": r.get("id", ""), "snippet": {
+                    "authorChannelId": {"value": r.get("author", "")}, "publishedAt": r.get("published", ""),
+                    "textOriginal": r.get("text", ""), "authorDisplayName": r.get("name", "시원2")}})
+            else:
+                a, p = r
+                comments.append({"snippet": {"authorChannelId": {"value": a}, "publishedAt": p}})
+        item["replies"] = {"comments": comments}
+    if total_replies is not None:
+        item["snippet"]["totalReplyCount"] = total_replies
     return item
 
 
@@ -222,6 +242,8 @@ def _row(rid, **kw):
         "llm_used_at": None, "notified_at": None, "replied_at": None,
     }
     base.update(kw)
+    if "comment_id" not in kw:
+        base["comment_id"] = base.get("thread_id") or ""  # 2027-01-01 RF — 최상위 행은 comment_id = thread_id
     return base
 
 
@@ -236,9 +258,9 @@ def _oauth(code, reason):
 
 
 def run_tick(db, now=NOW, fetch=None, llm=None, has_reply=None, insert=None, send=None,
-             verify=None, token="tok"):
+             verify=None, token="tok", full_replies=None, own_text=None, own_top=None):
     """tick_comment_bot 1회 — 바깥 호출 전부 모의. 반환 (결과, 호출기록)."""
-    calls = {"llm": [], "insert": [], "invalidate": [], "send": []}
+    calls = {"llm": [], "insert": [], "invalidate": [], "send": [], "replies_full": []}
 
     def _fetch(api_key, cid):
         return fetch(api_key, cid) if callable(fetch) else (fetch or {}).get(cid, [])
@@ -257,6 +279,24 @@ def run_tick(db, now=NOW, fetch=None, llm=None, has_reply=None, insert=None, sen
         if isinstance(has_reply, tuple):
             return has_reply
         return ("", "")
+
+    def _own_text(api_key, channel_id, thread_id, text):
+        if callable(own_text):
+            return own_text(api_key, channel_id, thread_id, text)
+        if isinstance(own_text, tuple):
+            return own_text
+        return ("", "")
+
+    def _own_top(api_key, channel_id, thread_id):
+        if callable(own_top):
+            return own_top(api_key, channel_id, thread_id)
+        return bool(own_top)
+
+    def _replies(api_key, thread_id):
+        calls["replies_full"].append(thread_id)
+        if callable(full_replies):
+            return full_replies(api_key, thread_id)
+        return full_replies or []
 
     def _insert(_token, parent_id, text):
         calls["insert"].append((parent_id, text))
@@ -278,8 +318,11 @@ def run_tick(db, now=NOW, fetch=None, llm=None, has_reply=None, insert=None, sen
         calls["invalidate"].append(channel)
 
     with patch.object(C, "fetch_threads", side_effect=_fetch), \
+         patch.object(C, "fetch_replies", side_effect=_replies), \
          patch.object(C, "classify_llm", side_effect=_llm), \
          patch.object(C, "_thread_has_our_reply", side_effect=_has), \
+         patch.object(C, "_thread_has_our_text", side_effect=_own_text), \
+         patch.object(C, "_thread_top_is_own", side_effect=_own_top), \
          patch.object(C, "get_access_token", return_value=token), \
          patch.object(C, "verify_channel", return_value=verify or {"ok": True}), \
          patch.object(C, "insert_reply", side_effect=_insert), \
@@ -684,6 +727,130 @@ def t30_pending_auto_wait_then_no_llm():
           ok1 and ok2, f"{ok1} {ok2} {str(row)[:140]}")
 
 
+def t31_reply_candidate_own_thread():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-own", "UC_vector", "고정댓글입니다", replies=[
+        {"id": "t-own.A1", "author": "UC_viewer2", "published": "2026-12-23T05:00:00Z",
+         "text": "How do the two squares look the same?", "name": "@viewer2"}])]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN})
+    top = next((r for r in db.rows if r.get("comment_id") == "t-own"), {})
+    rep = next((r for r in db.rows if r.get("comment_id") == "t-own.A1"), {})
+    ok = (top.get("status") == "skipped" and top.get("reason") == "own_channel"
+          and rep.get("thread_id") == "t-own" and rep.get("status") == "replied"
+          and len(calls["insert"]) == 1 and calls["insert"][0][0] == "t-own"
+          and calls["insert"][0][1] == GOOD_EN and rep.get("reply_text") == GOOD_EN)
+    check("㉛ 고정댓글(우리 채널) 스레드 아래 시원 새 대댓글 → 후보 등록·auto 답글 · parentId=최상위 댓글 ID", ok,
+          f"{str(top)[:100]} {str(rep)[:160]} {calls['insert']}")
+
+
+def t32_reply_comment_id_dedupe():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-own", "UC_vector", "고정댓글입니다", replies=[
+        {"id": "t-own.A1", "author": "UC_viewer2", "published": "2026-12-23T05:00:00Z",
+         "text": "How do the two squares look the same?"}])]}
+    run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN})
+    n1 = len(db.rows)
+    out2, c2 = run_tick(db, now=NOW + HOUR, fetch=fetch)
+    out3, c3 = run_tick(db, now=NOW + 2 * HOUR, fetch=fetch)
+    ok = (n1 == 2 and len(db.rows) == 2 and not c2["insert"] and not c3["insert"]
+          and not c2["llm"] and not c3["llm"])
+    check("㉜ 같은 대댓글 comment_id 는 다시 등록되지 않는다(중복 방지)", ok,
+          f"n1={n1} n={len(db.rows)} i2={len(c2['insert'])} i3={len(c3['insert'])} llm2={len(c2['llm'])}")
+
+
+def t33_our_reply_not_candidate():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-mine", "UC_visitor", "질문 있습니다", replies=[
+        {"id": "t-mine.R1", "author": "UC_vector", "published": "2026-12-23T05:00:00Z",
+         "text": "감사합니다! 안전 운행하세요 🛵"}])]}
+    out, calls = run_tick(db, fetch=fetch)
+    own = [r for r in db.rows if r.get("comment_id") == "t-mine.R1"]
+    top = next((r for r in db.rows if r.get("comment_id") == "t-mine"), {})
+    check("㉝ 우리 채널이 쓴 대댓글은 후보가 아니다(답글만 이미 있음 → 최상위 skipped)",
+          not own and top.get("status") == "skipped" and top.get("reason") == "already_answered"
+          and not calls["insert"] and not calls["llm"], f"own={own} top={str(top)[:120]}")
+
+
+def t34_reply_in_answered_thread_skipped():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-ans2", "UC_visitor", "감사합니다!", replies=[
+        {"id": "t-ans2.R0", "author": "UC_vector", "published": "2026-12-23T04:00:00Z", "text": "감사합니다!"},
+        {"id": "t-ans2.R1", "author": "UC_viewer2", "published": "2026-12-23T05:20:00Z",
+         "text": "How do the two squares look the same?"}])]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN})
+    rep = next((r for r in db.rows if r.get("comment_id") == "t-ans2.R1"), {})
+    check("㉞ 이미 우리 답글이 달린 스레드의 대댓글 → skipped(already_answered) · 답글 0",
+          rep.get("status") == "skipped" and rep.get("reason") == "already_answered"
+          and not calls["insert"] and not calls["llm"], str(rep)[:160])
+
+
+def t35_old_reply_not_collected():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-oldr", "UC_vector", "고정댓글입니다", replies=[
+        {"id": "t-oldr.R1", "author": "UC_viewer2", "published": "2026-12-20T05:00:00Z",
+         "text": "How do the two squares look the same?"}])]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN})
+    old = [r for r in db.rows if r.get("comment_id") == "t-oldr.R1"]
+    check("㉟ 24시간 지난 대댓글은 수집하지 않는다(과거 대댓글 소급 0)",
+          not old and len(db.rows) == 1 and not calls["llm"] and not calls["insert"],
+          f"rows={len(db.rows)} old={old}")
+
+
+def t36_own_thread_after_first_answer():
+    # RF v1.1 필수 보완 1 — 고정댓글 스레드에 우리 답글이 이미 1건 있어도 새 시원 대댓글은 후보·게시된다
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-pin", "UC_vector", "고정댓글입니다", total_replies=2, replies=[
+        {"id": "t-pin.R0", "author": "UC_vector", "published": "2026-12-23T04:00:00Z", "text": "Old answer 👀"},
+        {"id": "t-pin.R1", "author": "UC_viewer2", "published": "2026-12-23T05:10:00Z",
+         "text": "Why do the two squares look different?"}])]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN},
+                          has_reply=("rc-old", "2026-12-23T04:00:00Z"), own_top=True)
+    rep = next((r for r in db.rows if r.get("comment_id") == "t-pin.R1"), {})
+    ok = (rep.get("status") == "replied" and rep.get("reply_comment_id") == "rc-1"
+          and len(calls["insert"]) == 1 and calls["insert"][0][0] == "t-pin"
+          and calls["insert"][0][1] == GOOD_EN)
+    check("㊱ 고정댓글 스레드에 우리 답글 1건이 이미 있어도 새 대댓글 후보 등록·게시(parentId=최상위)", ok,
+          f"{str(rep)[:160]} {calls['insert']}")
+
+
+def t37_reply_dup_text_retry():
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-pin2", "UC_vector", "고정댓글입니다", replies=[
+        {"id": "t-pin2.R1", "author": "UC_viewer2", "published": "2026-12-23T05:00:00Z",
+         "text": "Why do the two squares look different?"}])]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN},
+                          has_reply=("rc-same", "2026-12-23T06:30:00Z"),
+                          own_text=("rc-same", "2026-12-23T06:30:00Z"), own_top=True)
+    rep = next((r for r in db.rows if r.get("comment_id") == "t-pin2.R1"), {})
+    check("㊲ 대댓글 후보 — 같은 문구의 우리 답글이 이미 있으면(응답 유실) 게시 없이 replied",
+          rep.get("status") == "replied" and rep.get("reply_comment_id") == "rc-same"
+          and not calls["insert"], str(rep)[:160])
+
+
+def t38_truncated_replies_backfill():
+    # RF v1.1 필수 보완 2 — totalReplyCount 7 인데 인라인 replies 5개(최신 대댓글 없음) → comments.list 보충으로 후보
+    inline = [{"id": "t-cut.old%d" % i, "author": "UC_old", "published": "2026-12-20T05:00:00Z",
+               "text": "old reply %d" % i} for i in range(5)]
+    full = inline + [
+        {"id": "t-cut.new6", "snippet": {"authorChannelId": {"value": "UC_viewer2"},
+         "publishedAt": "2026-12-23T05:00:00Z", "textOriginal": "Why do the two squares look different?",
+         "authorDisplayName": "@viewer2"}},
+        {"id": "t-cut.new7", "snippet": {"authorChannelId": {"value": "UC_viewer3"},
+         "publishedAt": "2026-12-23T05:05:00Z", "textOriginal": "환불 문의드려요",
+         "authorDisplayName": "@viewer3"}},
+    ]
+    db = FakeDB(settings=_enabled())
+    fetch = {"UC_vector": [_thread("t-cut", "UC_vector", "고정댓글입니다", replies=inline, total_replies=7)]}
+    out, calls = run_tick(db, fetch=fetch, llm={"verdict": "auto", "reason": "질문", "reply": GOOD_EN},
+                          full_replies=full)
+    rep = next((r for r in db.rows if r.get("comment_id") == "t-cut.new6"), {})
+    ok = (calls["replies_full"] == ["t-cut"] and rep.get("thread_id") == "t-cut"
+          and rep.get("status") == "replied" and len(calls["insert"]) == 1
+          and calls["insert"][0][0] == "t-cut")
+    check("㊳ replies 가 잘렸(totalReplyCount 7 > 반환 5) → comments.list 보충 수집으로 최신 대댓글이 후보가 된다",
+          ok, f"full={calls['replies_full']} rep={str(rep)[:140]} ins={calls['insert']}")
+
+
 def main():
     tests = [
         t01_optin, t02_gap, t03_own_channel, t04_already_answered, t05_sensitive_before_spam,
@@ -695,6 +862,9 @@ def main():
         t23_daily_19_4, t24_new_auto_dup_found_published_at, t25_reply_check_fail_closed,
         t26_new_llm_row_records_llm_used_at, t27_llm_59_then_one, t28_dup_found_counter_counts,
         t29_failed_capped_to_new, t30_pending_auto_wait_then_no_llm,
+        t31_reply_candidate_own_thread, t32_reply_comment_id_dedupe, t33_our_reply_not_candidate,
+        t34_reply_in_answered_thread_skipped, t35_old_reply_not_collected,
+        t36_own_thread_after_first_answer, t37_reply_dup_text_retry, t38_truncated_replies_backfill,
     ]
     for fn in tests:
         try:
@@ -707,10 +877,10 @@ def main():
         for item in fails:
             print(" - " + item)
         return 1
-    if total != 30:
-        print(f"FAIL — 항목 수가 30이 아님({total})")
+    if total != 38:
+        print(f"FAIL — 항목 수가 38이 아님({total})")
         return 1
-    print("SELFCHECK OK 30/30")
+    print("SELFCHECK OK 38/38")
     return 0
 
 
