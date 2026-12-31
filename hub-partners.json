@@ -517,6 +517,26 @@
       "as_of": "2026-12-31",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-02-21"
+    },
+    {
+      "slug": "partner-coupang-travel-shinbuk-hotspring",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "신북온천 온천스파 이용권 (~2027.01.31)",
+      "summary": [
+        "온천 이용권 [C].대소공통 15,000원 (정가 17,000원 · 12% 할인) · 대인·소인 공통",
+        "경기 포천 신북온천 스프링폴 · 유효기간 2026.11.10~2027.01.31 · 매주 화·수 휴장"
+      ],
+      "price_text": "15,000원",
+      "orig_text": "17,000원",
+      "off_text": "12%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jVmJoVGkO4",
+      "image": "hub-img/affiliate/partner-coupang-travel-shinbuk-hotspring-info-card.png",
+      "image_alt": "신북온천 온천스파 이용권 (~2027.01.31) 15,000원 정보 카드",
+      "as_of": "2026-12-31",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-01-31"
     }
   ],
   "group_order": [
