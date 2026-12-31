@@ -8,12 +8,13 @@
 
 /* ---------- 2026-12-30 US — 바로가기 3D 링크 버튼 (전단지 탭 · 채널 트래픽 탭 공통) ---------- */
 .quick-links { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--sh-1); }
-/* 2026-12-31 CD1 — 같은 줄 버튼은 같은 너비(제휴사 4칸 · 배포 7칸 균등 그리드) · 높이 32px · 12.5px */
-.quick-links-row { display: grid; grid-template-columns: 76px repeat(4, minmax(0, 1fr)); align-items: center; gap: 6px; }
-.quick-links-row.quick-links-row-7 { grid-template-columns: 76px repeat(7, minmax(0, 1fr)); }
-.quick-links-label { min-width: 0; margin-right: 0; font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: -.01em; white-space: nowrap; }
+/* 2026-12-31 CD1b — 화면 폭에 늘어나지 않는 고정 폭 컴팩트 버튼(왼쪽 정렬 · 줄바꿈) · 높이 32px · 12.5px */
+.quick-links-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.quick-links-label { flex: 0 0 76px; min-width: 0; margin-right: 0; font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: -.01em; white-space: nowrap; }
 /* a.btn · button.btn — 기존 .btn 3D 스타일(양각·누름·비활성 평면 회색)을 그대로 입힌다 */
 a.quick-link { display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 32px; padding: 4px 8px; font-size: 12.5px; line-height: 1.15; border-radius: 10px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 2026-12-31 CD1b — 전단지 바로가기만 같은 고정 폭(104px · padding 6px 10px): 모바일·PC 같은 단추 크기 · 1fr 가로 늘림 해제 */
+.quick-links a.quick-link { flex: 0 0 104px; width: 104px; padding: 6px 10px; font-size: 12px; }
 
 /* ---------- ② 제휴사 비교 ---------- */
 .flyer-ab { display: flex; flex-direction: column; gap: 8px; }
@@ -54,10 +55,9 @@ a.flyer-btn, button.flyer-btn { display: inline-flex; align-items: center; justi
 .flyer-none { display: flex; flex-direction: column; gap: 4px; padding: 22px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-lg); background: var(--panel); color: var(--muted); font-size: 12.5px; text-align: center; }
 .flyer-none strong { color: var(--ink-2); font-size: 13.5px; }
 
-/* 좁은 화면(900px 이하) — 바로가기 라벨은 한 줄 전체 · 버튼은 저절로 줄바꿈되는 균등 칸 */
+/* 좁은 화면(900px 이하) — 바로가기 라벨은 한 줄 전체, 버튼은 고정 폭 그대로 왼쪽부터 줄바꿈 */
 @media (max-width: 900px) {
-  .quick-links-row, .quick-links-row.quick-links-row-7 { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
-  .quick-links-label { grid-column: 1 / -1; }
+  .quick-links-label { flex: 1 0 100%; }
 }
 
 @media (max-width: 640px) {
