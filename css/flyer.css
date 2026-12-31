@@ -31,6 +31,11 @@ a.quick-link { display: inline-flex; align-items: center; justify-content: cente
 .flyer-recent-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
 .flyer-recent-head strong { font-size: 13px; letter-spacing: -.02em; color: var(--ink); }
 .flyer-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+/* 2026-12-31 FB — 게시일자별 묶음 머리글(그리드 한 줄 전체 · 오늘/어제/날짜/게시·확인 대기 + 건수) */
+.flyer-day { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 6px; margin: 4px 0 -2px; padding-top: 8px; border-top: 1px solid var(--line); }
+.flyer-day:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.flyer-day strong { font-size: 13px; letter-spacing: -.02em; color: var(--ink-2); }
+.flyer-day span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .flyer-card { display: flex; gap: 10px; align-items: stretch; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .flyer-thumb { width: 78px; flex: 0 0 78px; aspect-ratio: 4 / 5; border-radius: 8px; object-fit: cover; background: var(--tint-2); border: 1px solid var(--line); display: block; }
 .flyer-info { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 auto; }
