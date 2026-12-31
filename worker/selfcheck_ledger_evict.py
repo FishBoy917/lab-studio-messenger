@@ -109,7 +109,7 @@ def test_run_evict_review():
                 
                 content = report_path.read_text(encoding="utf-8")
                 assert "## ① 결과 (수집·비공개 처리 현황)" in content
-                assert "## ② 영상별 진단 (모아·마크)" in content
+                assert "## ② 영상별 진단 (뮤즈·마크)" in content
                 assert "## ③ 공통 신규 액션" in content
                 assert "| 채널 | 제목 | 영상ID | 게시일 | 조회수 | 비공개 처리 | 원인 분류 | 개선 방향 |" in content
                 assert " | | |" not in content, "빈칸 없어야 함"
