@@ -637,6 +637,26 @@
       "as_of": "2027-01-01",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-06-30"
+    },
+    {
+      "slug": "partner-adpick-trip-yeosu-calacatta",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "여수 깔라까따 호텔 & 리조트 더스위트 (1박 158,354원)",
+      "summary": [
+        "2027.01.16~17 1박 · 217,350원 → 158,354원 (27% 할인)",
+        "전남 여수 돌산 · 50㎡ 킹침대 오션뷰 스위트 · 무료 취소 01.09 23:59 전"
+      ],
+      "price_text": "158,354원",
+      "orig_text": "217,350원",
+      "off_text": "27%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/OTolwc",
+      "image": "hub-img/affiliate/partner-adpick-trip-yeosu-calacatta-info-card.png",
+      "image_alt": "여수 깔라까따 호텔 & 리조트 더스위트 (1박 158,354원) 158,354원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-06-30"
     }
   ],
   "group_order": [
