@@ -9,9 +9,11 @@
     tick_instagram_reels 후보 SQL 제외. 호출부는 카드뉴스 content_type="info" · 릴스 tick content_type=ctype(product 기본)
   · 2026-12-29 SEP — Threads 자기 첫 댓글 안정화: 컨테이너 준비(FINISHED) 대기 뒤 publish · 같은 컨테이너 publish 재시도 1회 ·
     재시도 전 /replies 로 내 댓글 확인(중복 게시 0)
-  · 2026-12-30 PPAUSE — 일반 상품 제휴(내수·직구 상품) Instagram 릴스 일시 중지 스위치(lab_settings 'sns.product_pause'):
-    tick_instagram_reels 가 후보 SQL(reels_candidate_sql(exclude_product=True))과 2차 가드로 product(content_type 없음 포함) 릴스를 건너뛴다.
-    전단지(flyer·travel) 제외 · 오늘의 한 장 카드뉴스(info)·Threads 는 그대로. 스위치를 못 읽으면 중지(fail-closed).
+  · 01-01 PRA — 일반 상품 제휴 Threads 게시 차단(sns.product_pause) 유지 · 쇼핑 2채널 Instagram 릴스 재개:
+    tick_instagram_reels 는 sns.product_pause 를 보지 않는다(후보 SQL exclude_product·2차 가드 제거) — product(내수·직구) 릴스도
+    SNS_REELS_ENABLED=1 이면 게시한다. Threads 상품 제휴 차단은 mw_sns·mw_sns_post 의 PPAUSE 그대로(0줄 변경).
+    전단지(flyer·travel) Instagram 제외 · 오늘의 한 장 카드뉴스(info) 릴스는 그대로.
+  · 2026-12-30 PPAUSE — 일반 상품 제휴 Threads 게시 일시 중지 스위치(lab_settings 'sns.product_pause') — 01-01 PRA 로 Instagram 릴스 게이트는 해제(Threads 전용).
   · Threads 장기 토큰: 60일 만료 → 만료 10일 전(발급·연장 50일 뒤) /refresh_access_token 으로 자동 연장 + 실패/만료 임박 알림
   · 오늘의 한 장 카드뉴스 7장: life_card_01~07.jpg → Supabase Storage 공개 URL → Threads·Instagram 캐러셀 게시
 
@@ -1526,17 +1528,14 @@ _REELS_DUE_EXPR = ("coalesce((meta->>'publish_at_utc')::timestamptz, uploaded_at
 _REELS_NOTICE = {"date": "", "key": ""}
 
 
-def reels_candidate_sql(since: datetime | None = None, exclude_product: bool = False) -> str:
+def reels_candidate_sql(since: datetime | None = None) -> str:
     """릴스 게시 후보 1건 — 업로드 완료(upload_status='uploaded') · 미게시 · 시도<3 · 공개(due) 뒤 24시간 창 안.
     since 가 있으면 그 시각 이후에 업로드된 영상만(소급 게시 방지).
-    2026-12-30 PPAUSE — exclude_product=True(일반 상품 제휴 SNS 일시 중지)면 product(content_type 없음 포함) 행을 후보에서 뻔다."""
+    01-01 PRA — sns.product_pause(상품 제휴 Threads 중지)는 Instagram 릴스 후보를 막지 않는다(exclude_product 삭제)."""
     since_sql = ""
     if since is not None:
         since_sql = ("   and uploaded_at >= "
                      + lit(since.astimezone(KST).isoformat(timespec="seconds")) + "::timestamptz\n")
-    pause_sql = ""
-    if exclude_product:   # 2026-12-30 PPAUSE — 상품(내수·직구 · content_type 없음 포함) 릴스는 후보에서 뻔다
-        pause_sql = "   and coalesce(nullif(trim(meta->>'content_type'),''),'product') <> 'product'\n"
     return (
         "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
         " select id::text as id, channel, coalesce(title,'') as title, coalesce(slot_key,'') as slot_key,"
@@ -1549,7 +1548,7 @@ def reels_candidate_sql(since: datetime | None = None, exclude_product: bool = F
         "   and coalesce(meta->>'sns_reels_status','') in ('', 'failed')"
         "   and coalesce((meta->>'sns_reels_attempts')::int, 0) < 3"
         "   and " + _REELS_DUE_EXPR + " between now() - interval '24 hours' and now()"
-        + since_sql + pause_sql +
+        + since_sql +
         "   and (meta->>'sns_reels_next_at' is null or (meta->>'sns_reels_next_at')::timestamptz <= now())"
         " order by due_at asc limit 1) x"
     )
@@ -1778,13 +1777,7 @@ def tick_instagram_reels(db, now: datetime | None = None) -> int:
     if not reels_enabled():
         return 0
     atom = _as_kst(now)
-    # 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 일시 중지 스위치(못 읽으면 중지 · fail-closed)
-    try:
-        from mw_settings import product_sns_paused
-        product_paused = bool(product_sns_paused(db))
-    except Exception as error:  # noqa: BLE001 - 스위치 확인 실패 = 상품 릴스 게시 보류
-        log("WARN", f"[쇼핑 릴스] 상품 제휴 중지 스위치 확인 실패 — 상품 릴스 게시 보류: {str(error)[:120]}")
-        product_paused = True
+    # 01-01 PRA — 상품 제휴 Threads 중지 스위치(sns.product_pause)는 여기서 보지 않는다: 쇼핑 2채널 Instagram 릴스는 계속 게시
     try:
         _recover_reels_stale_claims(db, atom)
     except Exception as error:  # noqa: BLE001 - 정리 실패가 게시를 막지 않는다
@@ -1799,17 +1792,12 @@ def tick_instagram_reels(db, now: datetime | None = None) -> int:
                       f"[SNS] 쇼핑 릴스 게시 보류 — 소급 기준 시각(SNS_REELS_SINCE·meta_reels.json) 문제: "
                       f"{since_error[:160]}. 고치기 전까지 릴스를 게시하지 않습니다.")
         return 0
-    rows = _rows(db, reels_candidate_sql(since, exclude_product=product_paused))
+    rows = _rows(db, reels_candidate_sql(since))
     for row in rows[:1]:
         rid = str(row.get("id") or "")
         meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
         # mp4_reviews 의 comma·commafinds 업로드 영상은 전부 소싱 상품 영상(product) — content_type 미기재 기존 행은 product 로 해석
         ctype = str(meta.get("content_type") or "product").strip()
-        if product_paused and ctype.lower() in ("", "product"):
-            # 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 일시 중지: 상품(content_type 없음 포함) 릴스는 게시하지 않는다
-            #   (상태는 그대로 둔다 — 재개 뒤 24시간 창 안이면 게시 · 창 밖이면 소급 게시 없음)
-            log("INFO", f"[쇼핑 릴스] 상품 제휴 SNS 일시 중지 — 게시 건너뜀 {rid[:8]}")
-            continue
         if _instagram_content_blocked(ctype):
             # 2026-12-29 SEP — 전단지·제휴(flyer·travel) 유형은 Instagram 게시 제외(후보 SQL 제외 + 여기 2차 방어)
             _patch_meta(db, rid, {"sns_reels_status": "blocked_instagram_excluded",
