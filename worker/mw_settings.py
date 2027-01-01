@@ -6,14 +6,15 @@
 · 60초 TTL 캐시 — 워커 루틴 tick 안에서 만료 시 1회만 조회한다(재기동 불필요).
 · 비밀값(API 키·토큰)은 이 테이블에 넣지 않는다.
 · 2026-12-26 P2: 게시 스위치 post.switches — '수동 승인(off·기본) ↔ 자동 승인(on)' 전환 스위치. 값 모양 {"v": 2, "video": bool, "sns": bool} (v 없음·1단계 값 → 수동).
-· 2026-12-30 PPAUSE: 일반 상품 제휴 SNS 게시 일시 중지 스위치 sns.product_pause — {"v": 1, "paused": true} 이면
-  일반 상품(내수·직구)·상품 광고와 상품 Instagram 릴스 게시만 막는다(전단지·일상·정보·유튜브는 그대로).
+· 2026-12-30 PPAUSE: 일반 상품 제휴 Threads 게시 일시 중지 스위치 sns.product_pause — {"v": 1, "paused": true} 이면
+  일반 상품(내수·직구)의 Threads 상품 광고·[홍보 후속] 초안을 막는다(전단지·일상·정보·유튜브는 그대로).
+  2027-01-01 PRA: 쇼핑 2채널 Instagram 릴스는 이 스위치와 무관하게 계속 게시한다(tick_instagram_reels 는 스위치를 보지 않는다).
   되돌리기 = lab_settings 값만 {"v": 1, "paused": false} 로 바꾸면 된다(코드 변경 0 · 최대 60초 캐시 뒤 적용).
 
 연결: mw_routine_handlers.handle_news(news.channels · news.max_per_run)
       mw_sourcing_agent / mw_routine_handlers.handle_pre_source(sourcing.categories)
       mw_a1_followup(영상 게시 스위치) · mw_sns_post(SNS 게시 스위치 · 상품 제휴 일시 중지 스위치)
-      mw_sns(run_promo · process_promo_followups) · mw_meta_api(Instagram 릴스) — 상품 제휴 일시 중지 스위치
+      mw_sns(run_promo · process_promo_followups) — 상품 제휴 일시 중지 스위치(Threads 전용 · Instagram 릴스는 2027-01-01 PRA 로 분리)
 """
 
 import json
@@ -96,17 +97,18 @@ def post_switch(db, name: str) -> bool:
     return post_switch_state(db, name) == "on"
 
 
-# ---------------------------------------------------------------- 2026-12-30 PPAUSE — 일반 상품 제휴 SNS 게시 일시 중지 스위치
-PRODUCT_PAUSE_KEY = "sns.product_pause"   # lab_settings — {"v":1,"paused":true} 일 때만 일반 상품 제휴 SNS 게시 중지
+# ---------------------------------------------------------------- 2026-12-30 PPAUSE — 일반 상품 제휴 Threads 게시 일시 중지 스위치
+PRODUCT_PAUSE_KEY = "sns.product_pause"   # lab_settings — {"v":1,"paused":true} 일 때만 일반 상품 제휴 Threads 게시 중지(Instagram 릴스는 2027-01-01 PRA 로 무관)
 PRODUCT_PAUSE_V = 1
 
 
 def product_sns_pause_state(db) -> str:
-    """일반 상품 제휴(내수·직구 유튜브 상품 promo) SNS 게시 중지 스위치 상태 — 'paused' | 'active' | 'unknown'.
+    """일반 상품 제휴(내수·직구 유튜브 상품 promo) Threads 게시 중지 스위치 상태 — 'paused' | 'active' | 'unknown'.
+    (2027-01-01 PRA — Threads 경로 mw_sns·mw_sns_post 만 본다 · Instagram 릴스는 이 스위치와 무관하게 계속 게시)
 
     2026-12-30 PPAUSE — 대표님 지시("상품 제휴건은 일단 sns 게시하지 않고 전단지만 게시"):
     · 읽기 성공 + 키·행 없음(기본) → 'active' (기존처럼 게시)
-    · 읽기 성공 + {"v": 1, "paused": true} → 'paused' (일반 상품 제휴 SNS 게시 중지)
+    · 읽기 성공 + {"v": 1, "paused": true} → 'paused' (일반 상품 제휴 Threads 게시 중지)
     · 읽기 성공 + {"v": 1, "paused": false} → 'active' (재개 — 1줄로 되돌리기)
     · 읽지 못함(DB 오류·응답 이상·db 없음) → 'unknown' · 깨진 값·모르는 모양(v 없음 등)·paused 비bool 이상값 → 'unknown'
       (호출자는 'unknown' 도 중지로 본다 — fail-closed: 스위치를 확인 못 하면 상품 광고를 올리지 않는다)
@@ -133,7 +135,7 @@ def product_sns_pause_state(db) -> str:
 
 
 def product_sns_paused(db) -> bool:
-    """일반 상품 제휴 SNS 게시가 지금 중지 상태인가 — 'active' 만 False(게시) · 'paused'·'unknown' 은 True(중지 · fail-closed)."""
+    """일반 상품 제휴 Threads 게시가 지금 중지 상태인가 — 'active' 만 False(게시) · 'paused'·'unknown' 은 True(중지 · fail-closed)."""
     return product_sns_pause_state(db) != "active"
 
 
