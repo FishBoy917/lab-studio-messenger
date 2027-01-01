@@ -657,6 +657,26 @@
       "as_of": "2027-01-01",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-06-30"
+    },
+    {
+      "slug": "partner-coupang-travel-groundplanet-gwacheon",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "과천 그라운드플래닛 이용권 (~2027.02.28)",
+      "summary": [
+        "(특가)(주중) 어린이 종일권 11,500원 (정가 23,000원 · 50% 할인) · 주말·공휴일 14,000원",
+        "경기 과천 서울대공원점 실내 키즈멀티체험관 · 유효기간 2027.01.01~2027.02.28"
+      ],
+      "price_text": "11,500원",
+      "orig_text": "23,000원",
+      "off_text": "50%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jWXR2nmuxU",
+      "image": "hub-img/affiliate/partner-coupang-travel-groundplanet-gwacheon-info-card.png",
+      "image_alt": "과천 그라운드플래닛 이용권 (~2027.02.28) 11,500원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-02-28"
     }
   ],
   "group_order": [
