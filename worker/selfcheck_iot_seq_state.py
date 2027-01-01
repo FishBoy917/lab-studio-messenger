@@ -82,7 +82,8 @@ check("3D 입체 — 아래 베벨·눌림 이동", "box-shadow: 0 2px 0 #bfc9db
 check("꺼짐(비활성)은 납작한 흐린 상태", ".seq-tile .seq-btn:disabled { opacity: .45; box-shadow: none; transform: none;" in css)
 check("다크 — 버튼 3D 토큰", '[data-theme="dark"] .seq-tile .seq-btn { border-color: #3a4a66; background: linear-gradient(180deg, #2a3854 0%, #1c2940 100%);' in css)
 check("다크 — 켜기/끄기 현재 상태 버튼", '[data-theme="dark"] .seq-btn.on.cur:not(:disabled)' in css and '[data-theme="dark"] .seq-btn.off.cur:not(:disabled)' in css)
-check("다크 — 배지 off/unknown 토큰 유지", '[data-theme="dark"] .seq-tile[data-state="on"] { border-color: #2f8a58;' in css)
+check("다크 — 배지 off/unknown 가독", '[data-theme="dark"] .seq-tile[data-state="on"] { border-color: #2f8a58;' in css
+      and '[data-theme="dark"] .seq-state.off { color: #cbd6e8; border-color: #44546f; background: #26324a; }' in css)
 check("옛 밋밋한 켜기/끄기 색 규칙 제거", ".seq-btn.on { border-color: var(--on-line); background: var(--on-bg); color: var(--on-ink); }" not in css)
 
 
