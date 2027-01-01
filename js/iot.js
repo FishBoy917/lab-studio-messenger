@@ -37,14 +37,46 @@ export const IOT_LIFE_MODES = [
 ];
 
 // ⚡ 기기 원클릭 순차 제어 — 멀티탭 전원 + IR 리모컨 + 회전까지 VM이 한 번에 실행한다.
+// 2027-01-01 IS-1: 현재 켜짐/꺼짐을 실시간 스냅샷에서 읽는다.
+//   seat = 멀티탭 구 번호(2-1 등) · plug = 온열·환기 플러그 이름 · 둘 다 없으면 단방향 IR(헤이홈)이라 확인 불가.
 export const IOT_DEVICE_SEQS = [
-  { key: "sub_fan", label: "보조 선풍기", hint: "2-2 전원 → IR → 회전 4회" },
-  { key: "main_fan", label: "메인 선풍기", hint: "2-1 전원 → IR → 회전" },
-  { key: "heater", label: "온풍기", hint: "플러그 → IR 모드·풍량" },
-  { key: "room_light", label: "방 조명", hint: "2-4 조명 · 끌 때 3-USB 리셋" },
+  { key: "sub_fan", label: "보조 선풍기", hint: "2-2 전원 → IR → 회전 4회", seat: "2-2" },
+  { key: "main_fan", label: "메인 선풍기", hint: "2-1 전원 → IR → 회전", seat: "2-1" },
+  { key: "heater", label: "온풍기", hint: "플러그 → IR 모드·풍량", plug: "온풍기" },
+  { key: "room_light", label: "방 조명", hint: "2-4 조명 · 끌 때 3-USB 리셋", seat: "2-4" },
   { key: "bath_fan", label: "화장실 선풍기", hint: "헤이홈 IR" },
-  { key: "blanket", label: "전기장판", hint: "SmartThings 플러그" }
+  { key: "blanket", label: "전기장판", hint: "SmartThings 플러그", plug: "전기장판" }
 ];
+
+// 기기 1개의 현재 상태 → "on" | "off" | "unknown"
+//   멀티탭 구: 그 구의 on 값(탭이 읽기 실패면 모름) · 플러그: plugs 의 state(응답 없음이면 모름)
+//   단방향 IR(화장실 선풍기): 보내기만 하고 되돌아오는 신호가 없어 모름
+export function iotDeviceState(dev, payload) {
+  if (!dev || !payload) return "unknown";
+  if (dev.seat) {
+    for (const strip of payload.strips || []) {
+      if (!strip || strip.online === false) continue;
+      for (const o of strip.outlets || []) {
+        if (o && o.seat === dev.seat) {
+          if (o.on === true) return "on";
+          if (o.on === false) return "off";
+          return "unknown";
+        }
+      }
+    }
+    return "unknown";
+  }
+  if (dev.plug) {
+    const p = (payload.plugs || []).find((x) => x && x.name === dev.plug);
+    if (!p || p.ok === false) return "unknown";
+    if (p.state === "on" || p.state === true) return "on";
+    if (p.state === "off" || p.state === false) return "off";
+  }
+  return "unknown";
+}
+
+// 상태 배지 문구 — 쉬운 한글만.
+export const IOT_SEQ_STATE_TEXT = { on: "● 켜짐", off: "○ 꺼짐", unknown: "? 상태 미확인" };
 
 export const IOT_KIND_LABELS = {
   outlet: "구별 전원", life_mode: "생활모드", device_seq: "기기 순차",
@@ -148,30 +180,62 @@ export function toggleIotDevice(target, power) {
 
 export function renderIotDeviceSeq() {
   const wrap = $("seq-btns");
-  if (!wrap || wrap.childElementCount) return;
-  for (const dev of IOT_DEVICE_SEQS) {
-    const tile = document.createElement("div");
-    tile.className = "seq-tile";
-    const name = document.createElement("b");
-    name.className = "n";
-    name.textContent = dev.label;
-    const hint = document.createElement("span");
-    hint.className = "h";
-    hint.textContent = dev.hint;
-    const acts = document.createElement("div");
-    acts.className = "a";
-    for (const on of [true, false]) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "seq-btn " + (on ? "on" : "off");
-      btn.dataset.target = dev.key;
-      btn.dataset.power = on ? "true" : "false";
-      btn.textContent = on ? "켜기" : "끄기";
-      btn.title = `${dev.label} ${on ? "켜기" : "끄기"} — ${dev.hint}`;
-      acts.append(btn);
+  if (!wrap) return;
+  const payload = state.iot?.payload ?? null;
+
+  // 타일 6장은 한 번만 만들고, 매 갱신마다 상태 배지·버튼 강조만 바꾼다.
+  if (!wrap.childElementCount) {
+    for (const dev of IOT_DEVICE_SEQS) {
+      const tile = document.createElement("div");
+      tile.className = "seq-tile";
+      tile.dataset.target = dev.key;
+      const top = document.createElement("div");
+      top.className = "seq-top";
+      const name = document.createElement("b");
+      name.className = "n";
+      name.textContent = dev.label;
+      const badge = document.createElement("span");
+      badge.className = "seq-state unknown";
+      top.append(name, badge);
+      const hint = document.createElement("span");
+      hint.className = "h";
+      hint.textContent = dev.hint;
+      const acts = document.createElement("div");
+      acts.className = "a";
+      for (const on of [true, false]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "seq-btn " + (on ? "on" : "off");
+        btn.dataset.target = dev.key;
+        btn.dataset.power = on ? "true" : "false";
+        btn.textContent = on ? "켜기" : "끄기";
+        btn.title = `${dev.label} ${on ? "켜기" : "끄기"} — ${dev.hint}`;
+        acts.append(btn);
+      }
+      tile.append(top, hint, acts);
+      wrap.append(tile);
     }
-    tile.append(name, hint, acts);
-    wrap.append(tile);
+  }
+
+  for (const tile of wrap.querySelectorAll(".seq-tile")) {
+    const dev = IOT_DEVICE_SEQS.find((d) => d.key === tile.dataset.target);
+    if (!dev) continue;
+    const st = iotDeviceState(dev, payload);
+    tile.dataset.state = st;
+    const badge = tile.querySelector(".seq-state");
+    if (badge) {
+      badge.className = "seq-state " + st;
+      badge.textContent = IOT_SEQ_STATE_TEXT[st] || IOT_SEQ_STATE_TEXT.unknown;
+      badge.title = st === "on" ? `${dev.label} — 지금 켜져 있습니다`
+        : st === "off" ? `${dev.label} — 지금 꺼져 있습니다`
+        : (dev.seat || dev.plug ? `${dev.label} — 지금은 상태를 읽지 못했습니다`
+          : `${dev.label} — 보내기만 하는 리모컨이라 켜짐·꺼짐을 확인할 수 없습니다`);
+    }
+    for (const btn of tile.querySelectorAll(".seq-btn")) {
+      const isOn = btn.dataset.power === "true";
+      btn.classList.toggle("cur", st !== "unknown" && ((st === "on" && isOn) || (st === "off" && !isOn)));
+      btn.disabled = Boolean(state.iotSendBusy);
+    }
   }
 }
 
