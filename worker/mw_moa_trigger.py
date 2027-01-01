@@ -52,13 +52,22 @@ _REVIEW_SQL = (
     "and created_at>now()-interval '15 minutes' "
     "order by created_at limit 20"
 )
+# 2027-01-01 R-12 — [버그] 예전 `order by created_at limit 20` 은 '오래된 순 20건' 이라 24h 창 pending 이 20건을 넘으면
+#   뒤에 쌓인 최신 긴급 재입고 요청이 잘렸다. 최신순(desc)으로 바꾸고 + 채널별(comma/commafinds) 최신 1건은
+#   전역 20건에 밀려도 반드시 포함한다(window row_number). 같은 규칙을 fetch_restock_tasks 의 select_restock_rows 가 한 번 더 보장한다.
 _RESTOCK_SQL = (
-    "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
-    "from public.tasks where assignee='모아' and status in ('pending','in_progress') "
-    "and description like '%[CABINET_RESTOCK]%' "
-    "and created_at>now()-interval '24 hours' "
-    "order by created_at limit 20"
+    "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at from ("
+    " select t.id,t.title,t.description,t.status,t.created_at,"
+    "   row_number() over (order by t.created_at desc) as rn_all,"
+    "   row_number() over (partition by (case when t.title like '%직구%' or t.description like '%\"channel\": \"commafinds\"%' then 'commafinds'"
+    "     when t.title like '%국내%' or t.title like '%쉼표의자리%' or t.description like '%\"channel\": \"comma\"%' then 'comma'"
+    "     else 'other' end) order by t.created_at desc) as rn_ch"
+    " from public.tasks t where t.assignee='모아' and t.status in ('pending','in_progress') "
+    " and t.description like '%[CABINET_RESTOCK]%' and t.created_at>now()-interval '24 hours'"
+    ") x where rn_all <= 20 or rn_ch = 1 order by created_at desc limit 24"
 )
+RESTOCK_LIST_LIMIT = 20
+RESTOCK_CHANNELS = ("comma", "commafinds")
 
 _EVICT_SQL = (
     "select id::text as id,title,coalesce(description,'') as description,status,created_at::text as created_at "
@@ -564,8 +573,100 @@ def fetch_review_tasks(db):
     return _q_rows(db, _REVIEW_SQL)
 
 
+def restock_channel_of(row) -> str:
+    """[CABINET_RESTOCK] 행의 채널 — 제목 우선('직구'/'국내'/'쉼표의자리') → 본문 JSON "channel" → 모르면 ''. """
+    row = row if isinstance(row, dict) else {}
+    title = str(row.get("title") or "")
+    if "직구" in title:
+        return "commafinds"
+    if "국내" in title or "쉼표의자리" in title:
+        return "comma"
+    desc = str(row.get("description") or "")
+    m = re.search(r'"channel"\s*:\s*"(comma|commafinds)"', desc)
+    if m:
+        return m.group(1)
+    if "직구" in desc:
+        return "commafinds"
+    if "국내" in desc:
+        return "comma"
+    return ""
+
+
+def select_restock_rows(rows, limit: int = RESTOCK_LIST_LIMIT, channels=RESTOCK_CHANNELS) -> list:
+    """R-12 — 최신순 limit 20 + 채널별 최신 1건 보장(뮤즈 TASK-547 필수 ①).
+
+    전역 20건에 밀려도 채널(comma/commafinds) 한 곳의 again 폭주가 다른 채널의 최신 긴급을 지우지 못한다.
+    """
+    ordered = sorted([r for r in (rows or []) if isinstance(r, dict)],
+                     key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    picked = list(ordered[:max(0, int(limit or 0))])
+    have = {str(r.get("id") or "") for r in picked}
+    for ch in (channels or ()):
+        top = next((r for r in ordered if restock_channel_of(r) == ch), None)
+        if top is not None and str(top.get("id") or "") not in have:
+            picked.append(top)
+            have.add(str(top.get("id") or ""))
+    picked.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return picked
+
+
+def cleanup_restock_pending(db, now=None, keep_recent_min: int = 120) -> dict:
+    """R-12 — 중복·오래된 [CABINET_RESTOCK] pending 행 자동 on_hold(한 문장 규칙 · 뮤즈 TASK-547 ①).
+
+    "같은 채널 직전 중복 pending 1건은 연령 무관 on_hold, 그 외 오래된 중복은 24시간 초과만 on_hold,
+     in_progress·최근 편집 행은 보존."
+    반환: {"held": [task_id...], "kept": n, "by_channel": {ch: held_count}}
+    """
+    now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    sql = ("select id::text as id,title,created_at::text as created_at,updated_at::text as updated_at "
+           "from public.tasks where assignee='모아' and status='pending' "
+           "and description like '%[CABINET_RESTOCK]%' order by created_at desc limit 200")
+    rows = _q_rows(db, sql)
+    groups: dict = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        ch = restock_channel_of(row) or "other"
+        groups.setdefault(ch, []).append(row)
+    held: list = []
+    by_channel: dict = {}
+    for ch, items in groups.items():
+        items.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        for idx, row in enumerate(items):
+            if idx == 0:
+                continue                       # 채널 최신 1건은 항상 보존
+            edited = _minutes_between(row.get("created_at"), row.get("updated_at")) > 5
+            if edited and _minutes_between(row.get("updated_at"), now.isoformat(timespec="seconds")) <= keep_recent_min:
+                continue                       # 뮤즈가 최근에 손댄 행(진행 중) 보존
+            age_min = _minutes_between(row.get("created_at"), now.isoformat(timespec="seconds"))
+            if idx == 1 or age_min > 24 * 60:
+                held.append(str(row.get("id") or ""))
+                by_channel[ch] = int(by_channel.get(ch) or 0) + 1
+    held = [h for h in held if h]
+    if held:
+        db.q("update public.tasks set status='on_hold', updated_at=now() where status='pending' and id in ("
+             + ", ".join(lit(h) + "::uuid" for h in held) + ")")
+    return {"held": held, "kept": max(0, len(rows or []) - len(held)), "by_channel": by_channel}
+
+
+def _minutes_between(a, b) -> float:
+    """두 시각 문자열의 차이(분, b − a). 파싱 실패면 0."""
+    try:
+        da = datetime.fromisoformat(str(a or "").replace("Z", "+00:00"))
+        db_ = datetime.fromisoformat(str(b or "").replace("Z", "+00:00"))
+        if da.tzinfo is None:
+            da = da.replace(tzinfo=KST)
+        if db_.tzinfo is None:
+            db_ = db_.replace(tzinfo=KST)
+        return (db_.astimezone(KST) - da.astimezone(KST)).total_seconds() / 60.0
+    except (ValueError, TypeError):
+        return 0.0
+
+
 def fetch_restock_tasks(db):
-    return _q_rows(db, _RESTOCK_SQL)
+    return select_restock_rows(_q_rows(db, _RESTOCK_SQL))
 
 
 def fetch_evict_tasks(db):

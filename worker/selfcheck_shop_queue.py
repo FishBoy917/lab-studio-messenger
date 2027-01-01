@@ -92,9 +92,11 @@ def _set(need=None, stock=None):
         "commafinds": {"usable": (STOCK if stock is None else stock).get("commafinds", 0)}}}
 
 
-def _restock(channel, rejected=None, deferred=None, source="", today=None, now=None, db=None, stock_fn=None):
-    RESTOCK.append({"channel": channel, "source": source, "today": today})
-    return {"requested": True, "reason": "requested", "need": 1}
+def _restock(channel, rejected=None, deferred=None, source="", today=None, now=None, db=None, stock_fn=None,
+             urgent=False, deadline=""):
+    RESTOCK.append({"channel": channel, "source": source, "today": today, "urgent": bool(urgent), "deadline": deadline})
+    return {"requested": True, "reason": "urgent_requested" if urgent else "requested", "need": 1,
+            "task_id": "tid-" + str(channel), "urgent": bool(urgent)}
 
 
 mw_restock.request_restock = _restock
@@ -164,20 +166,33 @@ check("tick seq3 comma", made == 1 and db.spawned[-1]["slot_key"] == "shopq-2026
       and '"channel": "comma"' in db.plan_inserts[-1])
 check("spawn start_min now", ", 66, 126, " in db.plan_inserts[-1], db.plan_inserts[-1][:200])
 
-# ================================================================ 5) 05:00 상한 — 새 편 없이 종료 + 남은 편수 기록(partial)
+# ================================================================ 5) 05:00 상한 — 2027-01-01 v2: 종료가 아니라 낮 대기 전환(캐치업이 이어 간다)
 _set({"comma": 1, "commafinds": 1}, STOCK)
 db.spawned[-1]["run_status"] = "skipped"
 n_before = len(db.plan_inserts)
 made = Q.tick(db, datetime(2026, 12, 27, 5, 0, tzinfo=KST))
-check("cutoff no spawn", made == 0 and len(db.plan_inserts) == n_before)
-check("cutoff state inactive partial",
-      db.state.get("active") is False and db.state.get("stop_reason") == "cutoff", str(db.state)[:200])
-up = db.runs_updates[-1]
-check("cutoff runs update partial", "status = 'partial'" in up, up[:200])
-check("cutoff runs note 05:00 상한", "05:00 상한 도달" in up and "남은 2편" in up, up[:300])
-check("cutoff runs remaining evidence", '"queue_remaining": {"comma": 1, "commafinds": 1}' in up, up[-300:])
-check("cutoff runs slot_key shop-serial-0100", "slot_key = 'shop-serial-0100'" in up and "run_date = '2026-12-27'::date" in up)
-check("cutoff idempotent(다음 tick 0)", Q.tick(db, datetime(2026, 12, 27, 5, 1, tzinfo=KST)) == 0)
+check("cutoff v2 no spawn", made == 0 and len(db.plan_inserts) == n_before)
+check("cutoff v2 -> active stays · phase day · no finish",
+      db.state.get("active") is True and db.state.get("phase") == "day" and not db.runs_updates,
+      str(db.state)[:200])
+check("cutoff v2 wait_until +30m", db.state.get("wait_until") == "2026-12-27T05:30:00+09:00",
+      str(db.state.get("wait_until")))
+check("cutoff v2 idempotent (second tick 0, no finish)",
+      Q.tick(db, datetime(2026, 12, 27, 5, 1, tzinfo=KST)) == 0 and not db.runs_updates)
+# 05:00 이후 캐치업 — 30분 뒤 재고 있으면 이어서 다음 편을 만든다
+db.spawned[-1]["run_status"] = "done"
+made = Q.tick(db, datetime(2026, 12, 27, 5, 31, tzinfo=KST))
+check("catchup after cutoff -> next spawn", made == 1 and db.state.get("active") is True, str(db.state)[:200])
+# 5-L) v1 스위치(shop.loop_v2 off) 로 만든 상태("v":1)는 기존 cutoff 종료 그대로
+import copy as _copy5
+db5 = FakeDB(state={"date": DAY, "active": True, "seq": 1, "last_channel": "comma", "wait_until": "",
+                    "cutoff_min": 300, "attempts": {"comma": 1}, "v": 1},
+             spawned=[{"slot_key": "shopq-20261227-01", "seq": 1, "channel": "comma", "run_status": "running",
+                       "note": "", "evidence": {}}])
+made = Q.tick(db5, datetime(2026, 12, 27, 5, 0, tzinfo=KST))
+check("v1 cutoff still finishes (legacy)", made == 0 and db5.state.get("active") is False
+      and db5.state.get("stop_reason") == "cutoff" and "05:00 야간 창 종료" in db5.runs_updates[-1],
+      db5.runs_updates[-1][:200] if db5.runs_updates else "")
 
 # ================================================================ 6) 목표 달성 종료(done)
 _set({"comma": 0, "commafinds": 0}, STOCK)
@@ -430,7 +445,7 @@ db = FakeDB(state={"date": DAY, "active": True, "seq": 4, "last_channel": "comma
 made = Q.tick(db, datetime(2026, 12, 27, 5, 0, tzinfo=KST))
 up = db.runs_updates[-1] if db.runs_updates else ""
 check("cutoff + inflight only -> partial (not done)", made == 0 and "status = 'partial'" in up
-      and "05:00 상한 도달" in up and "진행 중 1편 결과 대기" in up
+      and "05:00 야간 창 종료" in up and "진행 중 1편 결과 대기" in up
       and '"queue_inflight": ["shopq-20261227-04"]' in up and "오늘 목표 달성" not in up, up[:300])
 
 # 14-G) 미달 0 + 진행 중 0(전부 끝났음) → cutoff 시각이어도 done

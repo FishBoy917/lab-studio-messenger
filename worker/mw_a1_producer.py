@@ -2889,6 +2889,117 @@ def _plan_queue_task(db, channel_key: str, channel_name: str, exclude: list | No
 
 
 
+# 2027-01-01 R-1~R-3 — 슬롯 내부 대체 루프(불합격 1건으로 슬롯을 멈추지 않는다 · 같은 슬롯 안에서 다음 상품)
+SLOT_MAX_ITEM_TRIES = 4            # 슬롯 내 아이템 시도 상한(무한루프 0)
+SUBSTITUTE_BREAKER_STREAK = 2      # 같은 사유 연속 2건 → circuit breaker(system_suspect) 로 루프 중단
+SUBSTITUTE_ITEM_CAUSES = ("option_mix_images", "empty_cut", "no_concrete_number", "mark_fail")   # 그 상품 고유 결함
+SUBSTITUTE_RESTOCKABLE_CAUSE = {"option_mix_images": "MULTI_OPTION_MIX"}
+
+
+def _item_delay_sec() -> float:
+    """R-6/R-11 아이템 간 최소 간격(초) — 환경변수 SHOP_ITEM_DELAY_SEC(기본 10 · 테스트는 0 으로 패치)."""
+    try:
+        return max(0.0, float(str(os.environ.get("SHOP_ITEM_DELAY_SEC", "10") or "0").strip()))
+    except ValueError:
+        return 0.0
+
+
+def _reject_code_of(reason: str) -> str:
+    """탈락 사유 → 표준 코드(MULTI_OPTION_MIX 등) — 실패하면 ''."""
+    try:
+        from mw_cabinet import _reject_code
+        return _reject_code(reason)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _substitute_reject_reason(cause: str, result: dict) -> str:
+    """R-2 — 상품 결함 확정 → 재입고 가능 코드가 붙는 탈락 사유(문자열)."""
+    verdict = (result or {}).get("verdict") or {}
+    summary = str(verdict.get("summary") or "").split("—")[0].strip()[:120]
+    if cause == "option_mix_images":
+        return ("옵션 혼입 — " + (summary or "상품 사진 옵션 혼입(MULTI_OPTION_MIX)"))[:300]
+    if cause == "empty_cut":
+        return ("이미지 부족·빈 컷 — " + (summary or "렌더 결과 빈 컷"))[:300]
+    if cause == "no_concrete_number":
+        return ("구체적 수치 없음 — " + (summary or "대본에 구체 수치 없음"))[:300]
+    if cause == "mark_fail":
+        return ("마크 검수 불합격 — " + (summary or "1차 검수 불합격"))[:300]
+    return str(verdict.get("summary") or cause or "상품 결함")[:300]
+
+
+def _produce_cabinet_substitute(db, conf: dict, slot: dict, slot_key: str, run_date: str,
+                                checked_out: set, pre_fields: dict | None = None) -> dict:
+    """R-1 대체 루프 — 캐비넷 상품 1건이 '그 상품 고유 결함'으로 불합격이면 같은 슬롯 안에서 다음 상품으로 계속 시도한다.
+
+    · 결정적(deterministic) 상품 결함: 그 상품만 탈락(재입고 가능 코드) 처리 → 즉시 다음 상품(냉각 0 · 아이템 간 SHOP_ITEM_DELAY_SEC).
+    · 같은 사유 연속 2건 → circuit breaker(system_suspect) 로 루프 중단(재고 소진 방지).
+    · transient → 기존 재시도 규칙(호출부 transient 처리).
+    · SLOT_MAX_ITEM_TRIES(4) 소진 → exhausted True(호출부 blocked_substitute).
+    반환: {"ok", "result", "job", "tries", "breaker", "exhausted", "transient", "cabinet_empty", "edit_retry"}
+    """
+    tries: list = []
+    last_cause = ""
+    streak = 0
+    result: dict = {}
+    job: dict = {}
+    detail = slot.get("detail") or {}
+    publish_track = str(detail.get("publish_track") or "")
+    delay = _item_delay_sec()
+    for n in range(1, SLOT_MAX_ITEM_TRIES + 1):
+        if n == 1 and pre_fields:
+            cab = {"ok": True, "fields": dict(pre_fields)}
+        else:
+            cab = cabinet_checkout(conf["key"], today=str(run_date)[:10] or None,
+                                   exclude_page_ids=sorted(checked_out)) or {}
+        if not cab.get("ok"):
+            reason = str(cab.get("reason") or "cabinet_empty")
+            if reason == "transient":
+                return {"ok": False, "transient": True, "tries": tries, "job": {},
+                        "result": {"ok": False, "reason": "cabinet_transient", "failure_class": "transient"}}
+            return {"ok": False, "cabinet_empty": reason == "cabinet_empty", "tries": tries,
+                    "result": None, "job": {}, "reason": reason}
+        fields = cab.get("fields") or {}
+        pid = str(fields.get("cabinet_page_id") or "").strip()
+        if pid:
+            checked_out.add(pid)   # mark_used 성공 여부와 무관하게 즉시 추가 → 같은 실행 안 재출고 금지
+        job = {"slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
+               "slot_start_min": slot.get("start_min"),
+               "channel": conf["key"], "channel_name": conf["name"],
+               "publish_track": publish_track, "source": "cabinet", **fields}
+        topic = str(job.get("topic") or "")
+        log("INFO", f"A1 캐비넷 출고 제작 {slot_key} · {conf['name']} · {topic[:50]}"
+                    + (f" (대체 시도 {n}/{SLOT_MAX_ITEM_TRIES})" if n > 1 else ""))
+        result = produce_video(db, job) or {}
+        if result.get("ok"):
+            return {"ok": True, "result": result, "job": job, "tries": tries}
+        if result.get("cabinet_edit_retry"):
+            return {"ok": False, "edit_retry": True, "result": result, "job": job, "tries": tries}
+        fclass = str(result.get("failure_class") or "deterministic")
+        cause = str(result.get("fail_cause") or result.get("reason") or "unknown")
+        if fclass == "transient":
+            return {"ok": False, "transient": True, "result": result, "job": job, "tries": tries}
+        item_defect = (cause in SUBSTITUTE_ITEM_CAUSES
+                       or str(result.get("reason") or "") in SUBSTITUTE_ITEM_CAUSES)
+        if (not item_defect) or str(result.get("reason") or "") == "meeting_blocked":
+            # 시스템·지침·자료 문제(예: meeting_blocked) — 아이템 교체로 풀리지 않으므로 루프 중단(아이템 소진 0)
+            return {"ok": False, "system_suspect": True, "result": result, "job": job, "tries": tries}
+        reason_text = _substitute_reject_reason(cause, result)
+        _reject_cabinet_job(job, reason_text)          # 탈락 + 재입고 가능 코드(예: [MULTI_OPTION_MIX])
+        tries.append({"channel": conf["key"], "topic": topic[:120], "cause": cause,
+                      "code": _reject_code_of(reason_text), "reject_reason": reason_text[:200],
+                      "page_id": pid, "try": n})
+        streak = streak + 1 if cause == last_cause else 1
+        last_cause = cause
+        if streak >= SUBSTITUTE_BREAKER_STREAK:
+            return {"ok": False, "breaker": True, "system_suspect": True, "result": result, "job": job,
+                    "tries": tries, "cause": cause, "reason": reason_text}
+        if n < SLOT_MAX_ITEM_TRIES and delay > 0:
+            time.sleep(delay)
+    return {"ok": False, "exhausted": True, "result": result, "job": job, "tries": tries,
+            "cause": str(result.get("fail_cause") or result.get("reason") or "")}
+
+
 def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, targets: list) -> dict:
     """계획 슬롯 1개 → 채널별로 [영상제작] 대기 소재를 하나씩 꺼내 A1 제작(제작회의 게이트 포함)한다."""
     from mw_cabinet import cabinet_mode   # 2026-12-22: CABINET_MODE=1 쇼핑 2채널은 캐비넷 출고 경로
@@ -2899,6 +3010,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
     tried: dict = {}          # channel_key → 이번 실행에서 이미 시도한 task id
     retry_slots: list = []    # 2026-12-28 WQ-2: 편집 문제 → 같은 상품 재제작 슬롯으로 이관된 슬롯 키
     checked_out: set[str] = set()   # 2026-12-22: 같은 실행 안 캐비넷 재출고 금지
+    substitute_exhausted: list = []   # 2027-01-01 R-3: 대체 루프 소진·circuit breaker — '소재 없음+ pause_slot' 대신 blocked_substitute
     for channel_key, count in targets:
         conf = _channel(channel_key)
         for _ in range(max(1, int(count or 1))):
@@ -2907,35 +3019,41 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 _pre_ok = (bool(_d0.get("cabinet_precheckout")) and str(_d0.get("assign_source") or "") == "cabinet"
                            and str(_d0.get("cabinet_page_id") or "").strip() != ""
                            and str(_d0.get("channel") or conf["key"]) == conf["key"])
-                if _pre_ok:
-                    # 2026-12-28 WQ-1: 슬롯 생성 전에 mw_shop_queue 가 실제 출고한 상품 — 재출고하지 않는다
-                    cab = {"ok": True, "fields": {_k: _d0.get(_k) for _k in _CABINET_PRE_KEYS
-                                                  if _d0.get(_k) not in (None, "", [])}}
-                else:
-                    cab = cabinet_checkout(conf["key"], today=str(run_date)[:10] or None,
-                                           exclude_page_ids=sorted(checked_out))
-                if not cab.get("ok"):
-                    reason = cab.get("reason") or "cabinet_empty"
+                _pre_fields = ({_k: _d0.get(_k) for _k in _CABINET_PRE_KEYS
+                                if _d0.get(_k) not in (None, "", [])} if _pre_ok else None)
+                sub = _produce_cabinet_substitute(db, conf, slot, slot_key, run_date, checked_out,
+                                                  pre_fields=_pre_fields)
+                result = sub.get("result") or {}
+                job = sub.get("job") or {}
+                topic = str(job.get("topic") or "")
+                task_id = ""
+                if sub.get("ok") or sub.get("edit_retry"):
+                    pass                              # ↓ 공통 성공·재제작 이관 처리
+                elif sub.get("transient"):
+                    transient.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
+                                      "cause": str(result.get("fail_cause") or result.get("reason") or "cabinet_transient"),
+                                      "failure_class": "transient", "task_id": ""})
+                    continue
+                elif sub.get("system_suspect") and not sub.get("breaker") and result.get("reason") == "meeting_blocked":
+                    pass                              # ↓ 공통 제작회의 차단 처리(회의 반려)
+                elif sub.get("exhausted") or sub.get("breaker"):
+                    substitute_exhausted.append({"channel": conf["key"], "channel_name": conf["name"],
+                                                 "tried": sub.get("tries") or [], "breaker": bool(sub.get("breaker")),
+                                                 "cause": str(sub.get("cause") or result.get("fail_cause") or result.get("reason") or ""),
+                                                 "reasons": [str(x)[:200] for x in ((result.get("meeting") or {}).get("reasons") or [])][:3]})
+                    continue
+                else:                             # 출고 실패(cabinet_empty·transient) 또는 시스템 사유
+                    reason = str(sub.get("reason") or result.get("reason") or "cabinet_empty")
                     item = {"channel": conf["key"], "channel_name": conf["name"],
                             "reason": ("캐비넷 대기 상품 없음" if reason == "cabinet_empty" else reason),
                             "cabinet_empty": reason == "cabinet_empty"}
+                    if sub.get("system_suspect"):
+                        item["system_suspect"] = True
                     if reason == "transient":
                         transient.append({**item, "cause": "cabinet_transient", "failure_class": "transient"})
                     else:
                         skipped.append(item)
-                    break
-                pid = str((cab.get("fields") or {}).get("cabinet_page_id") or "").strip()
-                if pid:
-                    checked_out.add(pid)   # mark_used 성공 여부와 무관하게 즉시 추가 → 같은 실행 안 재출고 금지
-                job = {"slot_key": slot_key, "run_date": run_date, "slot_title": slot.get("title") or "",
-                       "slot_start_min": slot.get("start_min"),
-                       "channel": conf["key"], "channel_name": conf["name"],
-                       "publish_track": str((slot.get("detail") or {}).get("publish_track") or ""),
-                       "source": "cabinet", **cab["fields"]}
-                topic = str(job.get("topic") or "")
-                task_id = ""
-                log("INFO", f"A1 캐비넷 출고 제작 {slot_key} · {conf['name']} · {topic[:50]}")
-                result = produce_video(db, job)
+                    continue
             else:
                 task = _plan_queue_task(db, conf["key"], conf["name"], tried.get(conf["key"]) or [])
                 if not task:
@@ -3040,9 +3158,28 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 "link": "", "evidence": {"cabinet_edit_retry": True, "retry_slots": retry_slots,
                                          "slot_key": slot_key, "produced": 0}}
     excluded_only = bool(skipped) and all(str(x.get("channel") or "") in AUTO_SOURCE_EXCLUDED for x in skipped)
-    if excluded_only and not produced and not transient and not blocked:
+    if excluded_only and not produced and not transient and not blocked and not substitute_exhausted:
         return {"status": "done", "note": "자동 수집 제외 채널 — 정상 건너뜀", "link": "",
                 "evidence": {"auto_source_excluded": True, "slot_key": slot_key, "skipped": skipped}}
+    if substitute_exhausted:
+        # 2027-01-01 R-3 — 대체 소진(또는 circuit breaker) 종료 — '소재 없음 + pause_slot' 반환 폐지
+        s0 = substitute_exhausted[0]
+        tried_items = [t for x in substitute_exhausted for t in (x.get("tried") or [])]
+        breaker = any(x.get("breaker") for x in substitute_exhausted)
+        cause_txt = "; ".join(f"{t.get('topic', '')[:24]}({t.get('cause')})" for t in tried_items[:4])[:240]
+        if breaker:
+            note = (f"⚠️ [대체 루프 중단 — 시스템 의심] {s0.get('channel_name')} — 같은 사유 연속 "
+                    f"{SUBSTITUTE_BREAKER_STREAK}건({s0.get('cause')}) → 재고 소진 방지 중단 · 시도 {len(tried_items)}건 · "
+                    "긴급 확인 필요")
+        else:
+            note = (f"⚠️ [대체 소진] {s0.get('channel_name')} — 시도 {len(tried_items)}건 전부 불합격({cause_txt}) · "
+                    "재고 0 → 뮤즈 긴급 입고 요청 대상")
+        return {"status": "blocked_substitute", "note": note[:1200], "link": "",
+                "evidence": {"substitute_exhausted": True, "system_suspect": bool(breaker),
+                             "tried": tried_items, "next": "urgent_restock", "slot_key": slot_key,
+                             "channel": s0.get("channel"), "channel_name": s0.get("channel_name"),
+                             "fail_cause": s0.get("cause") or "",
+                             "skipped": skipped + blocked + transient}}
     cabinet_empty_only = (bool(skipped) and not produced and not transient and not blocked
                           and all(x.get("cabinet_empty") for x in skipped))
     if cabinet_empty_only:

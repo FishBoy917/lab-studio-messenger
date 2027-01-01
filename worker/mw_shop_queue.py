@@ -27,10 +27,21 @@ from mw_daily_target import CHANNEL_NAMES, SHOP_CHANNELS, shop_shortfall as shor
 
 STATE_KEY = "shop_queue.state"
 SHOP_ORDER = ("comma", "commafinds")
-CUTOFF_MIN = 300          # 05:00 — 이 시각부터 새 편을 만들지 않는다
+CUTOFF_MIN = 300          # 05:00 — 이 시각부터 새 편을 만들지 않는다(v2: 야간 직렬 창 종료 · 종료 아님 → 낮 대기)
 WAIT_MINUTES = 20         # 재고 0 → 재입고 요청 후 재확인 간격(분) · 실패·건너뜀 뒤 재시도 냉각도 같다
-MAX_ATTEMPTS_PER_CHANNEL = 3   # 채널별 하루 시도(슬롯 생성) 상한 — 재고를 안 쓰는 skipped 반복으로 05:00 까지 도는 것을 막는다
+WAIT_MINUTES_DAY = 30     # 2027-01-01 R-5 — 낮(05:00 이후 캐치업) 대기 간격(분)
+MAX_SLOTS_PER_CHANNEL_DAY = 4  # 2027-01-01 R-6 — 채널별 하루 슬롯(=열차·대체 포함) 상한: 목표 2 + 대체 2
+MAX_ATTEMPTS_PER_CHANNEL = 3   # 구(v1) 상한 — v2 부터는 MAX_SLOTS_PER_CHANNEL_DAY(4) 를 쓴다(호환 유지)
 BLINK_YIELD_START_MIN = 210    # 03:30 — 눈깜빡 오전 슬롯(blink-daily-0330) 이 아직 안 끝났으면 새 쇼핑 편을 만들지 않고 양보
+BLINK_YIELD_MAX_MIN = 10       # 2027-01-01 R-6/3-3 — 눈깜빡 양보 상한(분) — 양보가 대체 루프를 굶기지 않게
+STATE_VERSION = 2              # 2027-01-01 R-7 — 대체 루프·열차 상태 개편 버전
+# 2027-01-01 R-5 — 공개 열차 4개(채널별 2편 · 공개 시각 = mw_publish.SHOP_PUBLISH_SLOTS · 마감 = 공개 − 60분)
+TRAIN_SPECS = (
+    {"no": 1, "channel": "comma", "publish_at": "09:30", "deadline": "08:30"},
+    {"no": 2, "channel": "commafinds", "publish_at": "11:30", "deadline": "10:30"},
+    {"no": 3, "channel": "comma", "publish_at": "18:30", "deadline": "17:30"},
+    {"no": 4, "channel": "commafinds", "publish_at": "20:00", "deadline": "19:00"},
+)
 RUN_SLOT_KEY = "shop-serial-0100"
 _PREFIX = "shopq-"
 # 2026-12-28 WQ-1 (대표님 05:45 "출고 되는 상품이 없는데 제작회의 난 작업 슬롯이 배정" — 출고 0건 스킵):
@@ -122,11 +133,13 @@ def _stock_usable(today: str, state: dict | None = None, now=None) -> dict:
     return out
 
 
-def _request_restock(channel: str, today: str, now) -> dict:
-    """재고 0 채널 — 기존 재입고 요청(mw_restock: 같은 날 같은 채널 1회 · 하루 2건 상한)에 맡긴다."""
+def _request_restock(channel: str, today: str, now, urgent: bool = False, deadline: str = "") -> dict:
+    """재고 0 채널 — 기존 재입고 요청(mw_restock: 같은 날 같은 채널 1회 · 하루 2건 상한)에 맡긴다.
+    2027-01-01 R-4: urgent=True — 대체 소진·재고 0 긴급 입고(채널당 하루 2회 · 조용 시간 무시 · pending 이 있으면 again 합침)."""
     try:
         from mw_restock import request_restock
-        return request_restock(channel, source="shop_queue", today=today, now=now) or {}
+        return request_restock(channel, source="shop_queue", today=today, now=now,
+                               urgent=bool(urgent), deadline=str(deadline or "")) or {}
     except Exception as error:  # noqa: BLE001
         log("WARN", f"쇼핑 직렬 큐 재입고 요청 실패 {channel}: {str(error)[:120]}")
         return {}
@@ -175,7 +188,7 @@ def _mark_checkout_empty(state: dict, channel: str, now) -> None:
     state[CHECKOUT_EMPTY_KEY] = m
 
 
-def _pick_and_checkout(db, day: str, last_channel: str, attempts, state: dict, now, checkout_fn=None):
+def _pick_and_checkout(db, day: str, last_channel: str, attempts, state: dict, now, checkout_fn=None, cap: int | None = None):
     """2026-12-28 WQ-1: 라운드로빈 후보 채널을 돌며 '실제 출고(체크아웃)'가 성공한 유효 상품 1건을 잡는다.
     · 출고 성공 → (channel, fields, need, stock, tried) — 이 상품 필드를 담아 그때 슬롯을 만든다.
     · 출고 유효 상품 0건(또는 일시 오류) → 그 채널은 슬롯을 만들지 않고 쿨다운(checkout_empty_until), 다음 후보로 넘어간다.
@@ -189,7 +202,7 @@ def _pick_and_checkout(db, day: str, last_channel: str, attempts, state: dict, n
     tried: list = []
     for i in range(n):
         ch = SHOP_ORDER[(start + i) % n]
-        if int(need.get(ch) or 0) <= 0 or int(att.get(ch) or 0) >= MAX_ATTEMPTS_PER_CHANNEL:
+        if int(need.get(ch) or 0) <= 0 or int(att.get(ch) or 0) >= int(cap or MAX_ATTEMPTS_PER_CHANNEL):
             continue
         if int(stock.get(ch) or 0) <= 0:
             continue
@@ -260,14 +273,29 @@ def arm(db, now, slot=None, checkout_fn=None) -> dict:
     state = {"date": day, "active": True, "seq": 0, "last_channel": "", "wait_until": "",
              "cutoff_min": cutoff, "started_at": now.isoformat(timespec="seconds"),
              "stop_reason": "", "need_at_arm": {}, "stock_at_arm": {}, "attempts": {}}
+    if _loop_v2(db):
+        state.update({"v": STATE_VERSION, "phase": "night", "trains": trains_for_day(),
+                      "rejects": [], "urgent": {}})
+        v2 = True
+    else:
+        state.update({"v": 1})
+        v2 = False
     channel, fields, need, stock, tried = _pick_and_checkout(db, day, "", None, state, now, checkout_fn)
     state["need_at_arm"] = need
     state["stock_at_arm"] = stock
     if not channel:
         # 01:00 시점 재고 부족 — 재입고 요청(뮤즈 수시 요청) 후 20분 간격 재시도(05:00 까지)
         asked = [ch for ch in SHOP_ORDER if int(need.get(ch) or 0) > 0]
+        stock_known = bool(stock)
         for ch in asked:
-            _request_restock(ch, day, now)
+            if v2 and not stock_known:
+                continue              # 재고 미확인(조회 실패) — 재고 0 단정 · 긴급 요청 안 함
+            res = _request_restock(ch, day, now, urgent=v2, deadline=_channel_deadline(state, ch, now) if v2 else "")
+            if v2 and res.get("reason") == "urgent_requested":
+                urg = state.get("urgent") if isinstance(state.get("urgent"), dict) else {}
+                urg[ch] = {"at": now.isoformat(timespec="seconds"), "task_id": str(res.get("task_id") or ""),
+                           "reason": str(res.get("reason") or ""), "seq": 0}
+                state["urgent"] = urg
         state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
         if tried:
             state[CHECKOUT_LAST_KEY] = {"at": now.isoformat(timespec="seconds"), "tried": tried}
@@ -277,11 +305,16 @@ def arm(db, now, slot=None, checkout_fn=None) -> dict:
             why = ", ".join(f"{CHANNEL_NAMES.get(t['channel'], t['channel'])} {t['reason']}" for t in tried)
             return {"status": "done",
                     "note": "쇼핑 직렬 큐 켜짐 — 출고 유효 상품 0건(" + why + ") · 슬롯 미생성 · 재입고 요청 후 "
-                            + f"{WAIT_MINUTES}분 간격 재시도(05:00 상한)",
+                            + f"{WAIT_MINUTES}분 간격 재시도",
                     "link": "", "evidence": {"queue": "waiting_stock", "need": need, "stock": stock, "tried": tried}}
+        if v2 and not stock_known:
+            return {"status": "done",
+                    "note": "쇼핑 직렬 큐 켜짐 — 재고 미확인(조회 실패) · 재고 0 단정 안 함 · "
+                            + f"{WAIT_MINUTES}분 간격 재확인",
+                    "link": "", "evidence": {"queue": "waiting_stock", "stock_unknown": True, "need": need, "stock": stock}}
         return {"status": "done",
                 "note": "쇼핑 직렬 큐 켜짐 — 재고 0(" + ", ".join(CHANNEL_NAMES.get(c, c) for c in asked)
-                        + f") · 재입고 요청 후 {WAIT_MINUTES}분 간격 재시도(05:00 상한)",
+                        + f") · 재입고 요청 후 {WAIT_MINUTES}분 간격 재시도",
                 "link": "", "evidence": {"queue": "waiting_stock", "need": need, "stock": stock}}
     key = _spawn_slot(db, now, day, 1, channel, fields=fields)
     state.update({"seq": 1, "last_channel": channel, "attempts": {channel: 1}})
@@ -327,19 +360,132 @@ def _defer_for_blink(db, day: str, minute: int) -> bool:
     return str(row.get("status") or "") not in ("done", "partial", "skipped", "failed", "missed")
 
 
+def _loop_v2(db) -> bool:
+    """스위치 `shop.loop_v2` — 없으면 ON(대체 루프 v2 기본 · 2027-01-01 R-10). on:false 1줄로 기존 동작 복귀."""
+    try:
+        rows = db.q("select value from public.lab_settings where key = 'shop.loop_v2' limit 1")
+    except Exception:  # noqa: BLE001 — 조회 실패면 기본(ON)
+        return True
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+        value = rows[0].get("value")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = {}
+        if isinstance(value, dict) and "on" in value:
+            return bool(value.get("on"))
+    return True
+
+
+def trains_for_day() -> list:
+    """R-5/R-7 — 오늘의 공개 열차 4개(채널당 2편 · 공개 시각표 = mw_publish.SHOP_PUBLISH_SLOTS · 마감 = 공개 − 60분)."""
+    return [dict(spec, status="waiting", tried=0) for spec in TRAIN_SPECS]
+
+
+def _deadline_dt(day: str, hhmm: str) -> datetime:
+    hh, mm = str(hhmm or "00:00").split(":")
+    y, m, d = (int(x) for x in str(day)[:10].split("-"))
+    return datetime(y, m, d, int(hh), int(mm), tzinfo=KST)
+
+
+def deadline_passed(deadline_hhmm: str, now, day: str | None = None) -> bool:
+    """R-8 ⑬ — 열차 마감(KST hh:mm)이 지났는가. now 는 KST 기준(naive 면 KST 로 본다 · UTC 오판 0)."""
+    now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    now = now.astimezone(KST)
+    day = day or now.date().isoformat()
+    return now >= _deadline_dt(day, deadline_hhmm)
+
+
+def sync_trains(state: dict, need: dict, now) -> list:
+    """열차 상태 동기화 — 채널별 달성 편수(2 − 미달)만큼 앞 열차를 done, 마감 지난 미달 열차는 deadline_missed."""
+    trains = state.get("trains")
+    if not isinstance(trains, list) or not trains:
+        return []
+    missed = []
+    for ch in SHOP_ORDER:
+        ch_trains = [t for t in (trains or []) if t.get("channel") == ch]
+        done_want = max(0, min(len(ch_trains), 2 - int((need or {}).get(ch) or 0)))
+        for i, t in enumerate(ch_trains):
+            if t.get("status") == "done":
+                continue
+            if i < done_want:
+                t["status"] = "done"
+            elif t.get("status") != "deadline_missed" and deadline_passed(t.get("deadline") or "23:59", now):
+                t["status"] = "deadline_missed"
+                missed.append({"no": t.get("no"), "channel": ch, "deadline": t.get("deadline")})
+    return missed
+
+
+def _wait_minutes(now) -> int:
+    """대기 간격 — 야간 20분 · 낮(05:00 이후 캐치업) 30분 (R-5)."""
+    return WAIT_MINUTES if _minute(now) < CUTOFF_MIN else WAIT_MINUTES_DAY
+
+
+def _channel_deadline(state: dict, channel: str, now) -> str:
+    """그 채널에서 아직 못 채운 가장 이른 열차의 마감 hh:mm — 없으면 ''."""
+    for t in (state.get("trains") or []):
+        if t.get("channel") == channel and t.get("status") == "waiting" and not deadline_passed(t.get("deadline") or "23:59", now):
+            return str(t.get("deadline") or "")
+    return ""
+
+
+def _is_transient_result(ev: dict) -> bool:
+    """슬롯 실행 결과가 일시(transient) 실패인가 — 그때만 20분 냉각한다(결정적 불합격은 냉각 0)."""
+    ev = ev if isinstance(ev, dict) else {}
+    if str(ev.get("failure_class") or "") == "transient":
+        return True
+    for item in (ev.get("skipped") or []):
+        if isinstance(item, dict) and str(item.get("failure_class") or "") == "transient":
+            return True
+    return False
+
+
+def _handle_substitute_exhausted(db, state: dict, channel: str, ev: dict, now, day: str) -> dict:
+    """R-3/R-4 — 대체 소진 슬롯 결과 → 긴급 입고 요청(채널당 하루 2회) + 대기. 반환: 재입고 요청 결과."""
+    if channel:
+        state["wait_until"] = (now + timedelta(minutes=_wait_minutes(now))).isoformat(timespec="seconds")
+    rejects = state.get("rejects") if isinstance(state.get("rejects"), list) else []
+    for item in ((ev or {}).get("tried") or [])[:8]:
+        if isinstance(item, dict):
+            rejects.append({"topic": str(item.get("topic") or "")[:80], "cause": str(item.get("cause") or ""),
+                            "code": str(item.get("code") or ""), "at": now.isoformat(timespec="seconds")})
+    state["rejects"] = rejects[-40:]
+    res = {}
+    if channel:
+        deadline = _channel_deadline(state, channel, now)
+        res = _request_restock(channel, day, now, urgent=True, deadline=deadline)
+        urg = state.get("urgent") if isinstance(state.get("urgent"), dict) else {}
+        urg[channel] = {"at": now.isoformat(timespec="seconds"), "deadline": deadline,
+                        "task_id": str(res.get("task_id") or ""), "reason": str(res.get("reason") or ""),
+                        "seq": int(state.get("seq") or 0)}
+        state["urgent"] = urg
+    save_state(db, state)
+    return res or {}
+
+
 def tick(db, now=None, checkout_fn=None) -> int:
     """매 tick 호출(mw_routines.tick) — 앞 편이 끝났으면 다음 편 하나만 만든다. 만든 편 수를 돌려준다.
 
-    ⑴ 05:00 상한은 앞 편이 running 이어도 그 시각에 바로 종료 기록하고 새 편은 만들지 않는다.
-    ⑵ 상태(lab_settings)가 유실·손상돼도 오늘 shopq-* 슬롯이 남아 있으면 DB 에서 상태를 다시 세워 이어 간다.
-    ⑶ 앞 편이 failed/skipped 면 같은 자리에서 20분 냉각 뒤 재시도(채널별 시도 상한 MAX_ATTEMPTS_PER_CHANNEL 회).
+    2027-01-01 R-1~R-7 v2 (상태 `v:2` · 스위치 `shop.loop_v2`):
+      ⑴ 05:00 상한은 '야간 직렬 창 종료' — 종료가 아니라 낮 대기(phase=day)로 전환해 캐치업 슬롯이 이어 간다.
+      ⑵ 열차(T1~T4) 마감(공개−60분)까지 못 채운 열차는 deadline_missed — 남은 열차가 없으면 _finish(deadline_missed)+비상 1회.
+      ⑶ 결정적(deterministic) 불합격은 냉각 0분 — 바로 다음 편을 만든다(transient 만 20분 냉각).
+      ⑷ 재고 0 → urgent 긴급 입고 요청(채널당 하루 2회) + 20분(낮 30분) 뒤 재시도 · active:true 유지(종료 0).
+      ⑸ 재고 조회 실패(미확인)는 '재고 0'으로 단정하지 않는다 — 요청 없이 대기만.
+      ⑹ 채널별 슬롯 상한 MAX_SLOTS_PER_CHANNEL_DAY(4) 소진 → _finish(substitute_exhausted) + 긴급.
     """
     now = now or datetime.now(KST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=KST)
+    now = now.astimezone(KST)
     day = now.date().isoformat()
     minute = _minute(now)
     state = load_state(db)
     if isinstance(state, dict) and state.get("date") == day and state.get("active") is False:
-        return 0                                  # 오늘 정상 종료(목표 달성·상한·시도 상한) — 더 안 만든다
+        return 0                                  # 오늘 정상 종료(목표 달성·열차 마감·대체 소진) — 더 안 만든다
     active = isinstance(state, dict) and state.get("date") == day and bool(state.get("active"))
     spawned = _spawned(db, day)
     if not active:
@@ -351,12 +497,19 @@ def tick(db, now=None, checkout_fn=None) -> int:
                  "last_channel": str(last0.get("channel") or ""), "wait_until": "",
                  "cutoff_min": CUTOFF_MIN, "started_at": now.isoformat(timespec="seconds"),
                  "stop_reason": "", "attempts": _attempt_counts(spawned),
+                 "v": STATE_VERSION, "phase": "night" if minute < CUTOFF_MIN else "day",
+                 "trains": trains_for_day(), "rejects": [], "urgent": {},
                  "recovered_at": now.isoformat(timespec="seconds")}
         save_state(db, state)
         log("WARN", f"쇼핑 직렬 큐 상태 유실 — 오늘 슬롯 {len(spawned)}개로 상태 복구(seq {state['seq']})")
+    v2 = int(state.get("v") or 0) >= STATE_VERSION
     cutoff = int(state.get("cutoff_min") or CUTOFF_MIN)
     seq = int(state.get("seq") or 0)
     attempts = state.get("attempts") if isinstance(state.get("attempts"), dict) else {}
+    if v2 and not isinstance(state.get("trains"), list):
+        state["trains"] = trains_for_day()
+    if v2 and "phase" not in state:
+        state["phase"] = "night" if minute < cutoff else "day"
 
     # ⑴ 상태 저장 실패 등으로 DB 에 더 뒤 편 슬롯이 이미 있으면 그 기준으로 맞춘다(상태→DB 재동기화)
     max_seq = max([int(r.get("seq") or 0) for r in spawned] or [0])
@@ -373,10 +526,18 @@ def tick(db, now=None, checkout_fn=None) -> int:
         attempts = _attempt_counts(spawned)
         state["attempts"] = attempts
 
-    # ⑵ 05:00 상한 — 새 편을 만들지 않고 안전 중단 + 남은 편수 기록(앞 편이 running 이어도 기록)
+    # ⑵ 05:00 — v2: 종료가 아니라 낮 대기(phase=day) 전환(캐치업 슬롯이 이어 간다) · v1: 기존 cutoff 종료
     if minute >= cutoff:
-        _finish(db, now, state, "cutoff", spawned)
-        return 0
+        if not v2:
+            _finish(db, now, state, "cutoff", spawned)
+            return 0
+        if state.get("phase") != "day":
+            state["phase"] = "day"
+            state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES_DAY)).isoformat(timespec="seconds")
+            state["cutoff_at"] = now.isoformat(timespec="seconds")
+            save_state(db, state)
+            log("INFO", f"쇼핑 직렬 큐 야간 창 종료(05:00) — 종료 아님 · 낮 대기 전환(캐치업이 이어 간다 · seq {seq})")
+            return 0
 
     # ⑶ 앞 편이 남아 있으면 기다린다 — 한 번에 제작 1편(직렬)
     if seq >= 1:
@@ -388,14 +549,49 @@ def tick(db, now=None, checkout_fn=None) -> int:
         if st in ("", "running", "retry"):
             return 0
         if st in ("failed", "skipped") and str(state.get("last_result_seq") or "") != str(seq):
-            # 실패·건너뜀 뒤 같은 자리에서 바로 다시 만들지 않는다 — 20분 냉각(시도 상한과 함께)
+            ev = last.get("evidence") if isinstance(last.get("evidence"), dict) else {}
             state["last_result_seq"] = seq
-            state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
-            save_state(db, state)
-            log("INFO", f"쇼핑 직렬 큐 냉각 — {seq}편 {st} · {WAIT_MINUTES}분 뒤 재시도")
+            ch_last = str(last.get("channel") or "")
+            if v2 and ev.get("substitute_exhausted"):
+                res = _handle_substitute_exhausted(db, state, ch_last, ev, now, day)
+                log("INFO", f"쇼핑 직렬 큐 대체 소진 {seq}편({ch_last}) — 긴급 입고 요청 {res.get('reason') or '?'} · "
+                            f"{_wait_minutes(now)}분 뒤 재시도")
+                return 0
+            if v2 and not _is_transient_result(ev) and not ev.get("blocked"):
+                # 결정적 불합격은 냉각 0분 — 같은 tick 에서 바로 다음 편을 만든다(아래 계속)
+                save_state(db, state)
+                log("INFO", f"쇼핑 직렬 큐 {seq}편 {st}(결정적) — 냉각 0분 · 바로 다음 편")
+            else:
+                # 실패·건너뜀(transient) 뒤 같은 자리에서 바로 다시 만들지 않는다 — 20분 냉각
+                state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
+                save_state(db, state)
+                log("INFO", f"쇼핑 직렬 큐 냉각 — {seq}편 {st} · {WAIT_MINUTES}분 뒤 재시도")
+                return 0
+    # ⑷ v2 열차 동기화 · 목표 달성/열차 마감 확인
+    if v2:
+        try:
+            need_now = shortfall(db, day, SHOP_CHANNELS)
+        except Exception as error:  # noqa: BLE001 — 집계 실패면 이번 tick 은 만들지 않는다
+            log("WARN", f"쇼핑 직렬 큐 열차 확인 실패: {str(error)[:120]}")
             return 0
+        before = json.dumps(state.get("trains"), sort_keys=True, ensure_ascii=False)
+        missed = sync_trains(state, need_now, now)
+        if json.dumps(state.get("trains"), sort_keys=True, ensure_ascii=False) != before or missed:
+            save_state(db, state)
+        pending_ch = [ch for ch in SHOP_ORDER if int(need_now.get(ch) or 0) > 0]
+        inflight = [str(r.get("slot_key") or "") for r in spawned
+                    if str(r.get("run_status") or "") in ("", "running", "retry")]
+        if missed and not pending_ch and not inflight:
+            _finish(db, now, state, "done", spawned)
+            return 0
+        if pending_ch and not inflight:
+            waiting_left = [t for t in (state.get("trains") or [])
+                            if t.get("channel") in pending_ch and t.get("status") == "waiting"]
+            if not waiting_left:
+                _finish(db, now, state, "deadline_missed", spawned)
+                return 0
 
-    # ⑷ 대기(재고 0 · 냉각) 중이면 아무 것도 안 함
+    # ⑸ 대기(재고 0 · 냉각) 중이면 아무 것도 안 함
     wait_until = str(state.get("wait_until") or "")
     if wait_until:
         try:
@@ -407,40 +603,61 @@ def tick(db, now=None, checkout_fn=None) -> int:
         except ValueError:
             pass
 
-    # ⑸ 눈깜빡 오전 슬롯(03:30) 우선 양보 — 03:30~05:00 사이에 오늘 blink-daily-0330 이 아직 안 끝났으면
-    #    다음 shopq 편을 만들지 않는다(단일 스레드 tick — plan 루프가 blink 를 먼저 돌린다 · 하루 한 번만 로그)
+    # ⑹ 눈깜빡 오전 슬롯(03:30) 우선 양보 — v2 는 양보 상한 BLINK_YIELD_MAX_MIN(10분)
     if _defer_for_blink(db, day, minute):
-        if str(state.get("yield_blink") or "") != day:
-            state["yield_blink"] = day
-            save_state(db, state)
-            log("INFO", "쇼핑 직렬 큐 양보 — 눈깜빡 오전 슬롯(03:30) 끝날 때까지 다음 편 보류")
-        return 0
+        yielded_at = str(state.get("yield_blink_at") or "")
+        capped = False
+        if v2 and yielded_at:
+            try:
+                y_at = datetime.fromisoformat(yielded_at)
+                if y_at.tzinfo is None:
+                    y_at = y_at.replace(tzinfo=KST)
+                capped = (now - y_at.astimezone(KST)).total_seconds() >= BLINK_YIELD_MAX_MIN * 60
+            except ValueError:
+                capped = False
+        if not capped:
+            if str(state.get("yield_blink") or "") != day:
+                state["yield_blink"] = day
+                state["yield_blink_at"] = now.isoformat(timespec="seconds")
+                save_state(db, state)
+                log("INFO", "쇼핑 직렬 큐 양보 — 눈깜빡 오전 슬롯(03:30) 끝날 때까지 다음 편 보류")
+            return 0
 
     channel, fields, need, stock, tried = _pick_and_checkout(
-        db, day, str(state.get("last_channel") or ""), attempts, state, now, checkout_fn)
+        db, day, str(state.get("last_channel") or ""), attempts, state, now, checkout_fn,
+        cap=MAX_SLOTS_PER_CHANNEL_DAY if v2 else MAX_ATTEMPTS_PER_CHANNEL)
     if not channel:
         if tried:
             # 2026-12-28 WQ-1: 실제 출고(체크아웃) 유효 상품 0건 — 빈 껍데기 슬롯을 만들지 않고 쿨다운 뒤 다시 본다
-            state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
+            state["wait_until"] = (now + timedelta(minutes=_wait_minutes(now) if v2 else WAIT_MINUTES)).isoformat(timespec="seconds")
             state[CHECKOUT_LAST_KEY] = {"at": now.isoformat(timespec="seconds"), "tried": tried}
             save_state(db, state)
             log("INFO", f"쇼핑 직렬 큐 대기 — 출고 유효 상품 0건("
                         + ", ".join(f"{t['channel']} {t['reason']}" for t in tried)
-                        + f") · 슬롯 미생성 · {WAIT_MINUTES}분 뒤 재시도")
+                        + f") · 슬롯 미생성 · {_wait_minutes(now) if v2 else WAIT_MINUTES}분 뒤 재시도")
             return 0
         pending_need = [ch for ch in SHOP_ORDER if int(need.get(ch) or 0) > 0]
         if not pending_need:
             _finish(db, now, state, "done", spawned)
             return 0
-        left = [ch for ch in pending_need if int(attempts.get(ch) or 0) < MAX_ATTEMPTS_PER_CHANNEL]
+        _cap = MAX_SLOTS_PER_CHANNEL_DAY if v2 else MAX_ATTEMPTS_PER_CHANNEL
+        left = [ch for ch in pending_need if int(attempts.get(ch) or 0) < _cap]
         if left:
-            for ch in left:            # 재고 부족 → 재입고 요청(중복 방지는 mw_restock) + 20분 뒤 재시도
-                _request_restock(ch, day, now)
-            state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
+            stock_known = bool(stock)
+            for ch in left:            # 재고 부족 → (v2) 긴급 입고 요청 + 20/30분 뒤 재시도
+                if v2 and not stock_known:
+                    continue           # ⑸ 재고 '미확인'(조회 실패) — 재고 0 으로 단정하지 않는다
+                _request_restock(ch, day, now, urgent=v2, deadline=_channel_deadline(state, ch, now) if v2 else "")
+            state["wait_until"] = (now + timedelta(minutes=_wait_minutes(now) if v2 else WAIT_MINUTES)).isoformat(timespec="seconds")
             save_state(db, state)
-            log("INFO", f"쇼핑 직렬 큐 대기 — 재고 0 · {WAIT_MINUTES}분 뒤 재시도 (need={need}, stock={stock})")
+            if v2 and not stock_known:
+                log("INFO", "쇼핑 직렬 큐 대기 — 재고 미확인(조회 실패) · 재고 0 단정 안 함 · "
+                            f"{_wait_minutes(now)}분 뒤 재확인")
+            else:
+                log("INFO", f"쇼핑 직렬 큐 대기 — 재고 0 · {'긴급 입고 요청' if v2 else '재입고 요청'} · "
+                            f"{_wait_minutes(now) if v2 else WAIT_MINUTES}분 뒤 재시도 (need={need}, stock={stock})")
             return 0
-        _finish(db, now, state, "attempt_cap", spawned)   # 채널별 시도 상한 소진 — 남은 편수 기록
+        _finish(db, now, state, "substitute_exhausted" if v2 else "attempt_cap", spawned)   # 채널별 슬롯 상한 소진
         return 0
 
     seq += 1
@@ -453,7 +670,10 @@ def tick(db, now=None, checkout_fn=None) -> int:
 
 
 def _finish(db, now, state: dict, reason: str, spawned: list) -> None:
-    """큐 종료 — 상태를 끄고 `shop-serial-0100` 실행 기록(schedule_runs)을 최종 결과로 갱신한다."""
+    """큐 종료 — 상태를 끄고 `shop-serial-0100` 실행 기록(schedule_runs)을 최종 결과로 갱신한다.
+
+    2027-01-01 R-3/R-7: "안전 중단" 문구 폐지 — 미달은 대체 소진/열차 마감 미달 + 비상 알림 1회로 기록한다.
+    """
     day = str(state.get("date") or now.date().isoformat())
     counts_failed = False
     try:
@@ -464,38 +684,41 @@ def _finish(db, now, state: dict, reason: str, spawned: list) -> None:
         counts_failed = True
     remaining = {ch: int(v) for ch, v in counts.items() if int(v or 0) > 0}
     produced = sum(1 for r in (spawned or []) if str(r.get("run_status") or "") in ("done", "partial"))
-    # 진행 중(미시작·running·retry) 편이 하나라도 남으면 목표 달성으로 찍지 않는다 — 결과가 failed·skipped 여도
-    #   큐는 이미 끝나 재시도가 없으므로 "오늘 목표 달성" 은 미달 0 + 진행 중 0 둘 다일 때만(v1.3 · 뮤즈 276 필수 2).
+    # 진행 중(미시작·running·retry) 편이 하나라도 남으면 목표 달성으로 찍지 않는다
     inflight = [str(r.get("slot_key") or "") for r in (spawned or [])
                 if str(r.get("run_status") or "") in ("", "running", "retry")]
+    rem_txt = ("남은 " + str(sum(remaining.values())) + "편("
+               + ", ".join(f"{CHANNEL_NAMES.get(c, c)} {n}" for c, n in remaining.items()) + ")") if remaining else ""
     if counts_failed:
         status = "partial"
-        tail = "종료 집계 실패 — 목표 달성 확인 못 함(partial 로 기록) · 다음 회차 01:00 재계산"
+        tail = "종료 집계 실패 — 목표 달성 확인 못 함(partial 로 기록)"
     elif not remaining and not inflight:
         status, tail = "done", "오늘 목표 달성"
     else:
         status = "partial"
         if remaining:
-            rem_txt = ("남은 " + str(sum(remaining.values())) + "편 안전 중단("
-                       + ", ".join(f"{CHANNEL_NAMES.get(c, c)} {n}" for c, n in remaining.items()) + ")")
             if reason == "cutoff":
-                tail = "05:00 상한 도달 — " + rem_txt + " · 다음 회차 01:00 재계산"
+                tail = "05:00 야간 창 종료 — " + rem_txt + " · 다음 회차 01:00 재계산"
             elif reason == "attempt_cap":
-                tail = (f"채널별 시도 상한({MAX_ATTEMPTS_PER_CHANNEL}회) 소진 — " + rem_txt
-                        + " · 다음 회차 01:00 재계산")
+                tail = f"채널별 시도 상한({MAX_ATTEMPTS_PER_CHANNEL}회) 소진 — " + rem_txt
+            elif reason == "substitute_exhausted":
+                tail = (f"채널별 슬롯 상한({MAX_SLOTS_PER_CHANNEL_DAY}회) 소진 · 대체 소진 — " + rem_txt
+                        + " · 뮤즈 긴급 입고 요청 · 비상 알림 1회")
+            elif reason == "deadline_missed":
+                tail = "열차 마감 미달 — " + rem_txt + " · 대체 소진/재고 0 · 비상 알림 1회"
             elif reason == "slot_missing":
-                tail = "직렬 슬롯 행 없음 — " + rem_txt + " · 다음 회차 01:00 재계산"
+                tail = "직렬 슬롯 행 없음 — " + rem_txt
             else:
-                tail = rem_txt + " · 다음 회차 01:00 재계산"
+                tail = rem_txt
         else:
-            tail = ("진행 중 " + str(len(inflight)) + "편 결과 대기(" + ", ".join(inflight) + ")"
-                    " — 실패해도 이어 만들지 않음 · 다음 회차 01:00 재계산")
+            tail = "진행 중 " + str(len(inflight)) + "편 결과 대기(" + ", ".join(inflight) + ")"
             if reason == "cutoff":
-                tail = "05:00 상한 도달 — " + tail
+                tail = "05:00 야간 창 종료 — " + tail
     note = f"쇼핑 직렬 큐 종료({reason}) — 생성 시도 {len(spawned or [])}편(완료 {produced}) · {tail}"
     ev = {"queue_finished": reason, "queue_remaining": remaining, "queue_inflight": inflight,
           "queue_counts_failed": bool(counts_failed),
-          "queue_spawned": [str(r.get("slot_key") or "") for r in (spawned or [])]}
+          "queue_spawned": [str(r.get("slot_key") or "") for r in (spawned or [])],
+          "queue_rejects": (state.get("rejects") or [])[-12:]}
     try:
         db.q("update public.schedule_runs set status = " + lit(status) + ", finished_at = now(), note = "
              + lit(note[:2000]) + ", updated_at = now(), evidence = coalesce(evidence, '{}'::jsonb) || "
@@ -503,6 +726,15 @@ def _finish(db, now, state: dict, reason: str, spawned: list) -> None:
              + " and run_date = " + lit(day) + "::date and attempt = 1")
     except Exception as error:  # noqa: BLE001
         log("WARN", f"쇼핑 직렬 큐 종료 기록 실패: {str(error)[:140]}")
+    if reason == "deadline_missed" and remaining and not state.get("alerted_at"):
+        # P-3 비상 — 열차 마감까지 성공 0 (대체 소진 + 입고 요청 뒤에도) → 채팅 1회(07:00 이전은 조용히 → 09:00 브리핑)
+        state["alerted_at"] = now.isoformat(timespec="seconds")
+        try:
+            from mw_messages import insert_reply
+            insert_reply(db, "ruda",
+                         f"🚨 [쇼핑 열차 마감 미달] {day} — {rem_txt} · 대체 소진/재고 0 · 남은 열차 0 → 비상 확인", None)
+        except Exception as error:  # noqa: BLE001 — 알림 실패가 종료 기록을 막지 않는다
+            log("WARN", f"쇼핑 직렬 큐 비상 알림 실패: {str(error)[:140]}")
     state.update({"active": False, "finished_at": now.isoformat(timespec="seconds"),
                   "stop_reason": reason, "remaining": remaining})
     save_state(db, state)

@@ -52,6 +52,41 @@ SHOP_PUBLISH_LATE_MIN_GAP_MIN = 120   # 늦은 칸은 같은 날 기존 공개 �
 SHOP_PUBLISH_DAILY_CAP = 2            # 채널당 하루 공개 상한(일일 목표 2편과 같은 수)
 
 
+class ShopPublishCapError(RuntimeError):
+    """R-11/R-5 하드 단언 — 채널당 하루 공개 상한(SHOP_PUBLISH_DAILY_CAP)을 넘는 예약 공개 시도."""
+
+
+def shop_publish_cap_guard(channel: str, when: datetime, reserved=()) -> None:
+    """R-11/R-5 — 대체 루프·캐치업이 같이 성공해도 채널당 하루 2편을 넘겨 예약하지 않는다(하드 단언).
+
+    when(KST 공개 시각)의 날짜에 이미 예약된(reserved) 공개가 SHOP_PUBLISH_DAILY_CAP 이상이면 예외.
+    next_shop_publish_at 이 후보 시각을 돌려주기 직전에 반드시 통과한다.
+    """
+    channel = str(channel or "").strip()
+    if channel not in SHOP_PUBLISH_SLOTS:
+        return
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=KST)
+    when = when.astimezone(KST)
+    day = when.date()
+    taken = []
+    for item in (reserved or ()):
+        text = str(item or "").strip()
+        if not text:
+            continue
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=KST)
+        taken.append(dt.astimezone(KST))
+    same_day = [t for t in taken if t.date() == day and to_publish_at_utc(t) != to_publish_at_utc(when)]
+    if len(same_day) >= SHOP_PUBLISH_DAILY_CAP:
+        raise ShopPublishCapError(
+            f"쇼핑 공개 상한 초과 차단 — {channel} {day.isoformat()} 이미 {len(same_day)}편 예약(상한 {SHOP_PUBLISH_DAILY_CAP})")
+
+
 def _minutes(hhmm: str) -> int:
     hh, mm = str(hhmm or "").split(":")
     return int(hh) * 60 + int(mm)
@@ -143,6 +178,10 @@ def next_shop_publish_at(channel: str, now: datetime | None = None, reserved=(),
             if any(t.date() == cand.date()
                    and abs((cand - t).total_seconds()) < SHOP_PUBLISH_MIN_GAP_MIN * 60 for t in taken):
                 continue
+            try:   # R-11 하드 단언 — 그날 이미 상한(2편)이면 이 후보는 버린다(중복 공개 예약 0)
+                shop_publish_cap_guard(channel, cand, reserved)
+            except ShopPublishCapError:
+                continue
             return cand
         # 2026-12-29 SD — 오늘 정규 칸이 다 찼거나 마지막 칸 리드가 지났으면 다음 날로 넘기지 않고 당일 늦은 칸으로 소화
         #   SD v1.1(뮤즈 TASK-386 필수 보완) — 단, 그날 공개 예약이 이미 일일 상한(2편)이면 늦은 칸을 쓰지 않는다
@@ -157,6 +196,10 @@ def next_shop_publish_at(channel: str, now: datetime | None = None, reserved=(),
                     continue
                 if any(t.date() == cand.date()
                        and abs((cand - t).total_seconds()) < SHOP_PUBLISH_LATE_MIN_GAP_MIN * 60 for t in taken):
+                    continue
+                try:   # R-11 하드 단언 — 늦은(보조) 칸도 당일 2편 상한을 넘지 않는다
+                    shop_publish_cap_guard(channel, cand, reserved)
+                except ShopPublishCapError:
                     continue
                 return cand
     return None

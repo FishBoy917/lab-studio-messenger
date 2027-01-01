@@ -30,6 +30,7 @@ RESTOCK_DAILY_CAP = 2         # 하루 전체 요청 상한 (국내 1 + 직구 1
 RETRY_AFTER_MIN = 120         # 노션 TASK 등록이 확인되지 않은 요청을 다시 보내기까지 기다리는 시간(분)
 MAX_ATTEMPTS_PER_DAY = 2      # 같은 날 같은 채널 최대 요청 횟수(첫 요청 + 등록 실패 시 재시도 1회)
 AGAIN_MIN_GAP_MIN = 30        # 실수량 체크 루프(again=True)의 다시 요청 최소 간격(분) — 30분 단위 체크
+URGENT_DAILY_CAP = 2          # 2027-01-01 R-4 — 채널당 하루 긴급 입고 요청 상한(받는 뮤즈 부담 억제)
 TARGET_STOCK_DEFAULT = TARGET_STOCK   # 요청 시 목표 수량 기록용(국내·직구 공통 5건)
 STATE_KEY = "cabinet.restock"
 MARKER = "[CABINET_RESTOCK]"
@@ -68,7 +69,7 @@ def _items(items) -> list:
 
 
 def request_restock(channel, rejected=None, deferred=None, source="", today=None, now=None,
-                    db=None, stock_fn=None, again=False) -> dict:
+                    db=None, stock_fn=None, again=False, urgent=False, deadline="") -> dict:
     """탈락·보류가 난 채널의 대체품 입고를 뮤즈에게 요청한다(조건 미달이면 아무 것도 하지 않는다).
 
     again=False (기본): RCW-1 규칙 — 노션 TASK 등록 성공 시에만 쿨다운·하루 상한에 세고(채널당 하루 1회),
@@ -76,6 +77,9 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
     again=True (2026-12-28 RCW-1 v1.1 — 실수량 체크 루프의 '다시 요청/독려'): 이미 등록된 채널이라도
       전달 대기(pending) 2시간 · 직전 요청 30분(AGAIN_MIN_GAP_MIN)만 지키고 또 보낸다
       (횟수 상한은 부르는 쪽 = mw_restock_watch 의 '회차당 최대 재요청 횟수'가 맡는다).
+    urgent=True (2027-01-01 R-4 — 대체 소진·재고 0 긴급 입고): 같은 날 1회·하루 2건·조용 시간·usable 게이트를
+      무시하고 즉시 등록한다. 단 채널당 하루 URGENT_DAILY_CAP(2)회 상한 · 같은 채널에 pending 긴급 행이 있으면
+      새 행 대신 again(수량·마감 갱신 · 이전 요청 대체) 1회만 보낸다(한 행 합침).
 
     반환: {"requested": bool, "reason": str, "task_id": str, "need": int, "usable": int, "title": str}
     """
@@ -88,7 +92,7 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
     now = now or datetime.now(KST)
     today = today or now.date().isoformat()
     minute_of_day = now.hour * 60 + now.minute
-    if RESTOCK_QUIET_START <= minute_of_day < RESTOCK_QUIET_END:
+    if not urgent and RESTOCK_QUIET_START <= minute_of_day < RESTOCK_QUIET_END:
         return {"requested": False, "reason": "quiet_0800_0930", "usable": None}
 
     rejected = rejected or []
@@ -112,13 +116,23 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
                 waited = (now - asked_at).total_seconds()
             except ValueError:
                 waited = RETRY_AFTER_MIN * 60        # 시각이 깨졌으면 재시도 허용
-        if again:
+        if urgent:
+            # 2027-01-01 R-4 — 긴급은 같은 날 1회·하루 2건·조용 시간·간격 게이트를 모두 무시한다.
+            #   단 채널당 하루 URGENT_DAILY_CAP(2)회 상한 · 같은 채널 pending 긴급 행이 있으면 새 행 대신 again(대체) 1회.
+            _u = state.get("urgent") if same_day and isinstance(state.get("urgent"), dict) else {}
+            _uc = _u.get("counts") if isinstance(_u.get("counts"), dict) else {}
+            if isinstance(pend, dict) and pend.get("urgent"):
+                again = True
+            elif int(_uc.get(channel) or 0) >= URGENT_DAILY_CAP:
+                return {"requested": False, "reason": "urgent_daily_cap", "urgent": True}
+        elif again:
             # 2026-12-28 RCW-1 v1.1 — 실수량 체크 루프의 '다시 요청/독려': 등록 성공·재시도 상한에 막히지 않는다.
             #   단, 전달 대기 2시간 미만 · 직전 요청 40분 미만 · 같은 날 이 채널 다시 요청 8회 이상이면 막는다.
-            if isinstance(pend, dict) and waited < RETRY_AFTER_MIN * 60:
+            #   2027-01-01 R-4 — 긴급(urgent) again 은 이 간격 게이트를 무시한다.
+            if not urgent and isinstance(pend, dict) and waited < RETRY_AFTER_MIN * 60:
                 return {"requested": False, "reason": "cooldown_pending"}
             last_at = (state.get("last_request_at") or {}).get(channel) if same_day else None
-            if last_at:
+            if not urgent and last_at:
                 try:
                     last_dt = datetime.fromisoformat(str(last_at))
                     if last_dt.tzinfo is None:
@@ -143,9 +157,10 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
         stock = (stock_fn or stock_counts)(today)
         ch_stock = ((stock.get("channels") or {}).get(channel) or {})
         usable = int(ch_stock.get("usable") or 0)
-        if usable >= TARGET_STOCK:      # 재고 충분(5건 이상) → 08:00 정기 입고에 맡긴다
+        if not urgent and usable >= TARGET_STOCK:      # 재고 충분(5건 이상) → 08:00 정기 입고에 맡긴다
             return {"requested": False, "reason": "stock_above_threshold", "usable": usable}
-        need = max(1, TARGET_STOCK - usable)
+        # 2027-01-01 R-4: 긴급은 남은 편 + 예비 1 = 최소 2건을 요청한다
+        need = max(2, TARGET_STOCK - usable) if urgent else max(1, TARGET_STOCK - usable)
 
         name = CHANNEL_NAMES[channel]
         rej_all = [it for it in rejected if isinstance(it, dict)]
@@ -168,6 +183,10 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
             f"현재 대기 재고: {usable}건 (기준 {TARGET_STOCK}건) → 대체품 {need}건 입고 요청",
             f"요청 시각: {requested_at}" + (f" · 출처: {source}" if source else ""),
         ]
+        if urgent:
+            lines.insert(1, "긴급 요청 — 오늘 공개 열차가 대체 소진(또는 재고 0)으로 빈칸입니다. 지금 바로 대체품을 입고해 주세요.")
+            if deadline:
+                lines.insert(2, "응답 마감: " + str(deadline) + " (열차 마감 − 60분 이상 전에 입고 완료)")
         if again:
             # 2026-12-28 RCW-1 v1.3 (뮤즈 TASK-341 필수 보완 2) — 다시 요청은 '이전 요청 대체' 표기 + 중복 행은 한 결과로 닫는 규칙
             # v1.4 (뮤즈 TASK-342 필수 보완 1): '직전 task' 참조는 채널별 기록(last_task_ids[채널]·last_ats[채널])만 인용한다.
@@ -218,7 +237,10 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
         lines.append(MARKER + " " + json.dumps(payload, ensure_ascii=False))
         description = "\n".join(lines)
 
-        if again:
+        if urgent:
+            title = (f"[캐비넷 재입고·긴급] {name} — 대체 소진 · 대체품 {need}건 (대기 {usable}건"
+                     + (f" · 마감 {deadline}" if deadline else "") + ")")[:180]
+        elif again:
             title = f"[캐비넷 재입고·재요청] {name} — 대체품 {need}건 (대기 {usable}건 · 이전 요청 대체)"[:180]
         else:
             title = f"[캐비넷 재입고] {name} — 탈락 {len(rej_items)}건·보류 {len(def_items)}건 · 대기 {usable}건"[:180]
@@ -245,8 +267,20 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
                                       "base": {"dom": usable_all["comma"], "ovr": usable_all["commafinds"]},
                                       "target": {"dom": TARGET_STOCK, "ovr": TARGET_STOCK},
                                       "need": need}}
+        # 2027-01-01 R-4 — 긴급 카운터(채널당 하루 2회) · pending 긴급 행이 있으면 again 로 합친다(새 행 0).
+        _urg = state.get("urgent") if same_day and isinstance(state.get("urgent"), dict) else {}
+        _urg_counts = dict(_urg.get("counts") or {}) if isinstance(_urg.get("counts"), dict) else {}
+        _urg_last = dict(_urg.get("last") or {}) if isinstance(_urg.get("last"), dict) else {}
+        _urg_again = bool(urgent and isinstance(pend, dict) and pend.get("urgent"))
+        new_state["urgent"] = {"date": today, "counts": _urg_counts, "last": _urg_last}
+        if urgent:
+            if not _urg_again:
+                _urg_counts[channel] = int(_urg_counts.get(channel) or 0) + 1
+            _urg_last[channel] = {"task_id": task_id, "at": requested_at, "deadline": str(deadline or ""),
+                                  "need": need, "again": _urg_again}
         new_state["pending"][channel] = {"task_id": task_id, "requested_at": requested_at,
-                                         "attempts": attempts_done + 1, "again": bool(again)}
+                                         "attempts": attempts_done + 1, "again": bool(again),
+                                         "urgent": bool(urgent), "deadline": str(deadline or "")}
         new_state["last_request_at"][channel] = requested_at
         new_state["last_task_ids"][channel] = task_id
         new_state["last_ats"][channel] = requested_at
@@ -254,13 +288,14 @@ def request_restock(channel, rejected=None, deferred=None, source="", today=None
             _save_state(db, new_state)
         except Exception as error:  # noqa: BLE001 — 상태 저장 실패해도 요청 자체는 유효
             log("WARN", f"재입고 요청 상태 저장 실패: {str(error)[:120]}")
-        log("INFO", f"캐비넷 재입고 요청 등록 {name}" + (" [다시 요청/독려 · 이전 요청 대체]" if again else "")
+        log("INFO", f"캐비넷 재입고 요청 등록 {name}" + (" [긴급 · 대체 소진]" if urgent else (" [다시 요청/독려 · 이전 요청 대체]" if again else ""))
                     + f" — 탈락 {len(rej_items)}·보류 {len(def_items)} · "
                     f"대기 {usable} → {need}건 요청 (task #{task_id[:8]} · "
-                    + ("again 경로 — 시도 상한 무관" if again else f"시도 {attempts_done + 1}/{MAX_ATTEMPTS_PER_DAY}")
+                    + ("긴급 상한 " + str(_urg_counts.get(channel) or 0) + "/" + str(URGENT_DAILY_CAP) if urgent
+                       else "again 경로 — 시도 상한 무관" if again else f"시도 {attempts_done + 1}/{MAX_ATTEMPTS_PER_DAY}")
                     + ")")
-        return {"requested": True, "reason": "requested", "task_id": task_id, "need": need,
-                "usable": usable, "title": title}
+        return {"requested": True, "reason": "urgent_requested" if urgent else "requested", "task_id": task_id,
+                "need": need, "usable": usable, "title": title, "urgent": bool(urgent), "again": bool(again)}
     except Exception as error:  # noqa: BLE001 — 재입고 요청 실패가 출고를 막지 않는다
         log("WARN", f"캐비넷 재입고 요청 실패 {channel}: {type(error).__name__}: {str(error)[:140]}")
         return {"requested": False, "reason": "error", "detail": str(error)[:200]}
@@ -304,6 +339,7 @@ def mark_registered(task_id, task_no="", now=None, db=None) -> dict:
                      "last_request_at": dict(state.get("last_request_at") or {}) if same_day else {},
                      "last_task_ids": dict(state.get("last_task_ids") or {}) if same_day else {},
                      "last_ats": dict(state.get("last_ats") or {}) if same_day else {},
+                     "urgent": state.get("urgent") if same_day and isinstance(state.get("urgent"), dict) else {},
                      "last_request": state.get("last_request") if isinstance(state.get("last_request"), dict) else {},
                      "last_task_id": task_id, "last_at": at}
         if task_no:

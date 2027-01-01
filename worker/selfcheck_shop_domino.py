@@ -49,8 +49,9 @@ src_q = inspect.getsource(Q)
 check("carried_in_counts · shop_shortfall 정의", "def carried_in_counts(" in src_dt and "def shop_shortfall(" in src_dt)
 check("mw_shop_queue — shop_shortfall 를 shortfall 로 별칭 import",
       "from mw_daily_target import CHANNEL_NAMES, SHOP_CHANNELS, shop_shortfall as shortfall" in src_q)
-check("mw_shop_queue 미달 계산 4곳 모두 shortfall(db, day, SHOP_CHANNELS)",
-      src_q.count("shortfall(db, day, SHOP_CHANNELS)") == 4,
+check("mw_shop_queue 미달 계산 모두 shortfall(db, day, SHOP_CHANNELS) (4곳 + 2027-01-01 v2 열차 확인 1곳)",
+      src_q.count("shortfall(db, day, SHOP_CHANNELS)") >= 4
+      and src_q.count("shop_shortfall(") == 0,
       str(src_q.count("shortfall(db, day, SHOP_CHANNELS)")))
 ci = inspect.getsource(DT.carried_in_counts)
 check("carried_in_counts SQL — KST 날짜 비교 · run_date < 오늘(어제 이전) · status pending/approved",

@@ -392,13 +392,53 @@ def _consecutive_check(db: DB, plan: dict, run_date: str) -> None:
          f"where slot_key = {lit(orig)} and run_date = {lit(run_date)}::date and attempt = 1")
 
 
+# 2027-01-01 R-3/P-4 — `#week` 편성·직렬 큐 슬롯은 '소재 소진'으로 일시 중지(enabled=false)하지 않는다
+# (단, 외부 수집원 마비·인증 만료·정책 차단·치명 오류 예외는 evidence.guard_exception 으로 별도 처리)
+WEEK_PAUSE_PROTECTED_PREFIXES = ("shopq-", "shop-", "blink-", "news-")
+
+
+def _week_pause_protected(plan: dict) -> bool:
+    """#week 편성·직렬 큐 슬롯인가 — 이 슬롯이면 _pause_plan(소재 소진) 금지(P-4)."""
+    plan = plan if isinstance(plan, dict) else {}
+    detail = plan.get("detail") or {}
+    key = str(plan.get("slot_key") or "")
+    if detail.get("serial_queue") or detail.get("emergency"):
+        return True
+    if str(detail.get("handler") or plan.get("handler") or "") == "shop_queue":
+        return True
+    return key.startswith(WEEK_PAUSE_PROTECTED_PREFIXES)
+
+
 def _post_result_rules(db: DB, plan: dict, run_date: str, status: str, evidence: dict) -> None:
-    """제작(reschedule) 슬롯 결과 후처리 — ① 소재 소진 ② 연속 장애일 때만 알림 + 슬롯 일시 중지."""
+    """제작(reschedule) 슬롯 결과 후처리 — ① 대체 소진/시스템 의심 ② 소재 소진 ③ 연속 장애일 때만 알림 + 슬롯 일시 중지."""
     if not _is_produce_plan(plan):
         return
     slot_key = plan.get("slot_key") or ""
     detail = plan.get("detail") or {}
+    if evidence.get("substitute_exhausted") or evidence.get("system_suspect"):
+        # 2027-01-01 R-3 — 대체 소진·circuit breaker: #week 슬롯 일시 중지 금지, 결과만 알림(뮤즈 긴급 입고·확인)
+        tried = [t for t in (evidence.get("tried") or []) if isinstance(t, dict)]
+        causes = ", ".join(sorted({str(t.get("cause") or "") for t in tried if str(t.get("cause") or "")}))[:120]
+        if evidence.get("system_suspect"):
+            msg = (f"⚠️ [대체 루프 중단 — 시스템 의심] {plan.get('title') or slot_key} ({slot_key}) — 같은 사유 연속 2건"
+                   f"({evidence.get('fail_cause') or causes}) · 재고 소진 방지 중단 · 확인 필요")
+        else:
+            msg = (f"⚠️ [대체 소진] {plan.get('title') or slot_key} ({slot_key}) — 시도 {len(tried)}건 전부 불합격"
+                   f"({causes or evidence.get('fail_cause') or '사유 미상'}) · 재고 0 → 뮤즈 긴급 입고 요청 · 다음 시도 대기")
+        _alert(db, msg[:600])
+        db.q(f"update public.schedule_runs set evidence = coalesce(evidence, '{{}}'::jsonb) || "
+             f"'{{\"alerted\": true}}'::jsonb, updated_at = now() "
+             f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+        return
     if evidence.get("no_material") and not evidence.get("auto_source_excluded"):
+        if _week_pause_protected(plan):
+            # P-4 — #week 편성 슬롯은 '소재 소진'으로 끄지 않는다(시간표 빈칸 0) · 자동 대체·긴급 입고로 이어진다
+            _alert(db, f"⚠️ [소재 소진] {plan.get('title') or slot_key} ({slot_key}) — #week 편성 슬롯이라 일시 중지하지 않고 "
+                       f"자동 대체·긴급 입고를 기다립니다.")
+            db.q(f"update public.schedule_runs set evidence = coalesce(evidence, '{{}}'::jsonb) || "
+                 f"'{{\"alerted\": true, \"pause_protected\": true}}'::jsonb, updated_at = now() "
+                 f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
+            return
         orig = str(detail.get("rescheduled_from") or slot_key)
         _alert(db, f"⚠️ [소재 소진] {plan.get('title') or slot_key} ({slot_key}) — [영상제작] 대기 소재가 없어 "
                    f"오늘 공실 보충을 하지 못했습니다. 슬롯을 일시 중지(enabled=false)합니다.")

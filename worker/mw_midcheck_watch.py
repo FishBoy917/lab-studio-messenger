@@ -641,6 +641,14 @@ def tick(db, now=None, status_rows_fn=None, blog_rows_fn=None, alert_fn=None,
         _save_state(db, state)
     except Exception as error:  # noqa: BLE001 — 저장 실패가 이번 판정을 되돌리지 않는다(다음 체크에 다시)
         log("WARN", f"[공통 중간 체크] 상태 저장 실패: {str(error)[:140]}")
+    # 2027-01-01 R-13 — shop_guard 자동 감지·복구 고리(10분 간격 · 스위치 shop.guard · 배포 직후 24h shadow 는 기록만)
+    try:
+        from mw_shop_guard import tick as shop_guard_tick
+        sg = shop_guard_tick(db, now)
+        if isinstance(sg, dict):
+            res["shop_guard"] = sg.get("mode") or sg.get("skipped") or ""
+    except Exception as error:  # noqa: BLE001 — 가드 실패가 중간 체크를 막지 않는다
+        log("WARN", f"[공통 중간 체크] shop_guard 실패: {type(error).__name__}: {str(error)[:120]}")
     if res.get("sent") or res.get("pending") or res.get("overflow"):
         log("INFO", f"[공통 중간 체크] {res.get('items')}건 감시 · 발송 {res.get('sent')} · 보류 {res.get('pending')} "
                     f"· 합침 {res.get('overflow')} · 오늘 {res.get('alerts_today')}건 · 대표님 확인 대기 {res.get('owners')}건")
