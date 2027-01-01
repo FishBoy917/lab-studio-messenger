@@ -730,6 +730,30 @@ check("R-14 7:3 보충 모듈 실패 → called False(비상 알림 직행 · �
 check("R-14 전단지 임계 2시간 상수 · 태평양 표류 0(FLYER_WAIT_MAX_MIN=120)",
       G.FLYER_WAIT_MAX_MIN == 120)
 
+# 2027-01-01 10:01 오탐 3건 회귀 — 07:40 flyer-plan-0740 정상 배정분(assigned_on 만 · queue_entered_at null)은
+# 10:30 flyer-daily-1030 전에는 flyer_wait 가 아니다 (10:01 점검 → 0건). 10:30 + 120분 이후에는 그대로 감지.
+FR_MORNING = [
+    {"id": "m1", "hub_slug": "m1", "status": "draft", "deliver_channel": "threads_a", "assigned_on": DAY,
+     "valid_from": "2026-12-30", "valid_until": "2027-02-14", "queue_entered_at": None,
+     "claimed_at": None, "next_attempt_at": None, "account": "commafinds", "title": "아침 배정 1", "partner": "p1",
+     "mall": "m1", "ongoing": False, "queue_reason": "", "posted_at": None},
+    {"id": "m2", "hub_slug": "m2", "status": "draft", "deliver_channel": "threads_a", "assigned_on": DAY,
+     "valid_from": "2026-12-30", "valid_until": "2027-02-14", "queue_entered_at": None,
+     "claimed_at": None, "next_attempt_at": None, "account": "commafinds", "title": "아침 배정 2", "partner": "p1",
+     "mall": "m1", "ongoing": False, "queue_reason": "", "posted_at": None},
+    {"id": "m3", "hub_slug": "m3", "status": "draft", "deliver_channel": "threads_b", "assigned_on": DAY,
+     "valid_from": "2026-12-30", "valid_until": "2027-04-30", "queue_entered_at": None,
+     "claimed_at": None, "next_attempt_at": None, "account": "comma", "title": "아침 배정 3", "partner": "p1",
+     "mall": "m1", "ongoing": False, "queue_reason": "", "posted_at": None},
+]
+gdbm = SettingsDB(settings={}, flyer_rows=FR_MORNING)
+sigs_morning = G._flyer_signals(gdbm, datetime(2027, 1, 1, 10, 1, tzinfo=KST))[1]
+check("R-14 오탐 0 — 07:40 배정 / 10:01 점검 → flyer_wait 0건",
+      not any(s["code"] == "flyer_wait" for s in sigs_morning), str(sigs_morning))
+check("R-14 오탐 0 — 같은 배정분도 10:30+120분(12:30)이면 flyer_wait(감지 유지)",
+      any(s["code"] == "flyer_wait" and s["flyer_id"] == "m1" and s["minutes"] >= 120
+          for s in G._flyer_signals(gdbm, datetime(2027, 1, 1, 12, 30, tzinfo=KST))[1]))
+
 
 # ======================================================================
 # 8) ⑫ mw_publish — 채널별 하루 2편 공개 상한 하드 단언 · 중복 공개 예약 0
@@ -764,9 +788,11 @@ check("⑬ naive datetime 은 KST 로 본다(UTC 오판 0) · UTC aware 는 KST 
       Q.deadline_passed("08:30", datetime(2027, 1, 1, 8, 31)) is True
       and Q.deadline_passed("08:30", datetime(2026, 12, 31, 23, 31, tzinfo=timezone.utc)) is True
       and Q.deadline_passed("08:30", datetime(2026, 12, 31, 23, 29, tzinfo=timezone.utc)) is False)
-check("⑬ flyer_wait_minutes KST 기준 — 09:40 − 07:40 = 120분 · naive 도 KST 로 120분",
-      G.flyer_wait_minutes({"assigned_on": DAY}, datetime(2027, 1, 1, 9, 40, tzinfo=KST)) == 120
-      and G.flyer_wait_minutes({"assigned_on": DAY}, datetime(2027, 1, 1, 9, 40)) == 120
+check("⑬ flyer_wait_minutes KST 기준 — 10:30 첫 게시부터 120분 · naive 도 KST 로 · 10:01 은 0",
+      G.flyer_wait_minutes({"assigned_on": DAY}, datetime(2027, 1, 1, 12, 30, tzinfo=KST)) == 120
+      and G.flyer_wait_minutes({"assigned_on": DAY}, datetime(2027, 1, 1, 12, 30)) == 120
+      and G.flyer_wait_minutes({"assigned_on": DAY}, datetime(2027, 1, 1, 10, 1, tzinfo=KST)) == 0
+      and G.flyer_wait_minutes({"assigned_on": DAY}, datetime(2027, 1, 1, 10, 31, tzinfo=KST)) == 1
       and G.flyer_wait_minutes({"queue_entered_at": "2027-01-01 07:30:00+09:00"}, datetime(2027, 1, 1, 9, 30, tzinfo=KST)) == 120)
 
 # ======================================================================

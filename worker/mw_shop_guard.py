@@ -36,7 +36,7 @@ DEFAULT_SWITCH = {"v": 1, "on": False, "mode": "shadow"}
 SHADOW_AUTO_ON_HOURS = 24      # 24h shadow → 오탐 없으면 자동 ON
 INTERVAL_MIN = 10              # mw_midcheck_watch 와 같은 10분 간격
 FLYER_WAIT_MAX_MIN = 120       # R-14 — 전단지 장기 대기 임계(2시간)
-FLYER_PLAN_MIN = 460           # 07:40 — assigned_on 만 있을 때 대기 시작으로 보는 계획 시각(분)
+FLYER_FIRST_PUBLISH_MIN = 630  # 10:30 — flyer-daily-1030 첫 게시 슬롯 · 07:40(flyer-plan-0740) 배정분은 그 전에 게시 실행이 없다(오탐 0)
 TASK_BACKLOG_MAX = 10          # R-13 — TASK 적체 > 10
 LOCK_KEY = "shop_queue.lock"
 LOCK_STALE_MIN = 10            # R-13 전역 락 stale 회수(분)
@@ -193,7 +193,13 @@ def _flyer_signals(db, now) -> tuple:
 
 
 def flyer_wait_minutes(row, now=None) -> int:
-    """R-14 장기 대기 판정용 대기 시간(분) — queue_entered_at 우선 → assigned_on(+07:40) → claimed_at → next_attempt_at (KST)."""
+    """R-14 장기 대기 판정용 대기 시간(분) — 실제 대기 시작(queue_entered_at → claimed_at → next_attempt_at)만,
+    없으면 assigned_on 날의 **첫 게시 시각**(flyer-daily-1030 = 10:30 · FLYER_FIRST_PUBLISH_MIN) 부터 센다 (KST).
+
+    2027-01-01 10:01 오탐 3건 — 07:40 flyer-plan-0740 정상 배정분은 10:30 flyer-daily-1030 전에 게시 실행이 없다.
+    assigned_on+07:40 부터 세면 09:40 에 120분을 넘어 매일 정상 배정분이 flyer_wait 로 잡혔다(채널 뒤섞기 위험).
+    → assigned_on 만 있는 행은 10:30 이전이면 0(아직 대기 아님), 10:30 부터 2시간 넘게 미게시일 때만 flyer_wait.
+    """
     now = _as_kst(now)
     row = row if isinstance(row, dict) else {}
     for key in ("queue_entered_at", "claimed_at", "next_attempt_at"):
@@ -204,7 +210,7 @@ def flyer_wait_minutes(row, now=None) -> int:
     if ao:
         try:
             y, m, d = (int(x) for x in ao.split("-"))
-            start = datetime(y, m, d, FLYER_PLAN_MIN // 60, FLYER_PLAN_MIN % 60, tzinfo=KST)
+            start = datetime(y, m, d, FLYER_FIRST_PUBLISH_MIN // 60, FLYER_FIRST_PUBLISH_MIN % 60, tzinfo=KST)
             return max(0, int((now - start).total_seconds() // 60))
         except ValueError:
             return 0
