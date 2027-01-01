@@ -645,7 +645,7 @@ def _gakkeum_cardnews_blocked(job: dict, conf: dict) -> dict | None:
     return _news_compose_blocked(job, "gakkeum_no_cn")
 
 
-CONCRETE_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:원|만원|천원|억원|%|퍼센트|개월|일|년|세|명|회|시간|분|개)")
+CONCRETE_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:원|만원|천원|억원|만\s*원|천\s*원|억\s*원|%|퍼센트|개월|일|년|세|명|회|시간|분|개)")
 
 
 def _has_concrete_number(script: dict) -> bool:
