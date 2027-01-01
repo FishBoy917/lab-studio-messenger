@@ -597,6 +597,26 @@
       "as_of": "2027-01-01",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-02-14"
+    },
+    {
+      "slug": "partner-coupang-travel-deokgu-spa",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "덕구온천 스파월드 성수기 이용권 (~2027.03.01)",
+      "summary": [
+        "대인권 30,900원 (정가 38,000원 · 19% 할인) · 소인권 26,200원",
+        "경북 울진 덕구온천 · 유효기간 2026.12.19~2027.03.01 · 스파월드+대온천장 포함"
+      ],
+      "price_text": "30,900원",
+      "orig_text": "38,000원",
+      "off_text": "19%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jWpYRAgLEy",
+      "image": "hub-img/affiliate/partner-coupang-travel-deokgu-spa-info-card.png",
+      "image_alt": "덕구온천 스파월드 성수기 이용권 (~2027.03.01) 30,900원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-03-01"
     }
   ],
   "group_order": [
