@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_product_pause.py — 2026-12-30 PPAUSE 자체 검증 (일반 상품 제휴 SNS 게시 일시 중지 스위치).
+"""selfcheck_product_pause.py — 2026-12-30 PPAUSE 자체 검증 (일반 상품 제휴 Threads 게시 일시 중지 스위치 · 2027-01-01 PRA).
 
 대표님 지시(2026-12-30 02:56): "상품 제휴건은 일단 sns 게시하지 않고 전단지만 게시"
- — 일반 상품 제휴(내수·직구 유튜브 상품 promo)의 Threads + Instagram 게시만 lab_settings
+ — 일반 상품 제휴(내수·직구 유튜브 상품 promo)의 Threads 게시를 lab_settings
    'sns.product_pause' {"v":1,"paused":true} 로 끈다(전단지·daily/info·유튜브 고정댓글·hub.html 은 그대로).
+ — 2027-01-01 PRA(대표님 "제휴 건이니 인스타 릴스까진 가야 할듯"): 스위치는 Threads 전용 — 쇼핑 2채널 Instagram 릴스는
+   이 스위치와 무관하게 계속 게시한다(tick_instagram_reels 에서 스위치·exclude_product 게이트 제거).
 
 검증(DB·네트워크·실게시 0 — 가짜 db·가짜 http):
  1) mw_settings.product_sns_pause_state/product_sns_paused — paused/active/unknown(깨진 값·DB 오류·db None → 중지 fail-closed) · 캐시 1회
@@ -11,7 +13,7 @@
  3) mw_sns.run_promo — 중지 중 상품 광고 초안 생략(일상 초안은 그대로 · ad_allowed False · product_paused True · 상품 조회 0) · active 면 기존과 같음
  4) mw_sns.process_promo_followups — 중지 중 쇼핑 2채널 [홍보 후속] 건너뜀(초안 0 · task 표시만) · 비쇼핑 채널은 그대로 · active 면 기존과 같음
  5) mw_sns_post — 후보 SQL(draft·pending·approved) 제외 조건은 중지 때만 · _finish_post 최종 가드 · daily 는 그대로 게시 · 전단지 광고는 제외 대상 아님 · --post CLI 가드
- 6) mw_meta_api — reels_candidate_sql(exclude_product=True) 상품 제외 · tick_instagram_reels 중지 중 무게시(후보 SQL + 2차 가드) · 스위치 못 읽으면 중지 · active 면 기존대로 게시
+ 6) mw_meta_api — 2027-01-01 PRA: reels_candidate_sql 에 exclude_product 인자·상품 제외 조건 없음 · tick_instagram_reels 는 중지 중(PAUSE_ON)에도 product 후보를 게시 1건(스위치 조회 0 · 설정 오류 무관) · active·paused:false 와 동일 · Threads 차단 정적 단언
  7) 안전 — 중지 중 외부 게시 호출 0
 실패 → print SELFCHECK FAIL + sys.exit(1), 통과 → SELFCHECK OK N/N
 """
@@ -511,17 +513,13 @@ try:
 except Exception as e:  # noqa: BLE001
     check("run-5 mw_sns_post", False, f"{type(e).__name__}: {e}")
 
-# ================================================================ 6) mw_meta_api — IG 릴스 중지
+# ================================================================ 6) mw_meta_api — 2027-01-01 PRA: IG 릴스는 상품 제휴 중지와 무관(계속 게시)
 try:
     sq0 = M.reels_candidate_sql(None)
-    sq1 = M.reels_candidate_sql(None, exclude_product=True)
-    check("reels_candidate_sql 기본: 상품 제외 조건 없음 · 기존 flyer 제외 유지",
+    check("reels_candidate_sql: 상품 제외 조건 없음 · exclude_product 인자 삭제 · 기존 flyer 제외 유지",
           "nullif(trim(meta->>'content_type')" not in sq0
+          and "exclude_product" not in inspect.signature(M.reels_candidate_sql).parameters
           and "meta->>'content_type','') not in ('flyer','travel')" in sq0)
-    check("reels_candidate_sql exclude_product=True: 상품(content_type 없음 포함) 제외 조건 추가",
-          "coalesce(nullif(trim(meta->>'content_type'),''),'product') <> 'product'" in sq1
-          and sq1.index("<> 'product'") < sq1.index("order by due_at")
-          and "meta->>'content_type','') not in ('flyer','travel')" in sq1)
 
     class ReelsDB:
         def __init__(self, settings=None, reels_rows=None, boom=False):
@@ -589,59 +587,47 @@ try:
         os.environ["INSTAGRAM_TOKEN_ALZZAJIKGU"] = "ig-finds"
         M._http = fake_http
 
-        # (a) 중지 중 + 후보 SQL 이 비어 있음 → 게시 0 · 후보 SQL 에 제품 제외 조건
+        # (a) 중지 중(PAUSE_ON) + product 후보 → 2027-01-01 PRA 로 게시 1건 · 후보 SQL 상품 제외 조건 없음 · 스위치 조회 0
         http_calls.clear()
         MS.clear_cache()
-        db_a = ReelsDB(settings=PAUSE_ON, reels_rows=[])
+        db_a = ReelsDB(settings=PAUSE_ON, reels_rows=[rrow])
         n = M.tick_instagram_reels(db_a, datetime(2027, 2, 14, 16, 5))
-        check("릴스 중지 중: 후보 SQL 에 상품 제외 조건 · 게시 0 · http 0",
-              n == 0 and not http_calls
-              and any("as due_at" in s and "coalesce(nullif(trim(meta->>'content_type'),''),'product') <> 'product'" in s
-                      for s in db_a.sqls)
-              and not any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_a.sqls))
-
-        # (b) 중지 중 + 2차 가드: 후보 SQL 이 상품 행을 돌려줘도(product) 게시 0
-        http_calls.clear()
-        MS.clear_cache()
-        db_b = ReelsDB(settings=PAUSE_ON, reels_rows=[rrow])
-        n = M.tick_instagram_reels(db_b, datetime(2027, 2, 14, 16, 5))
-        check("릴스 중지 중 2차 가드: product 후보 행이 와도 게시 0 · http 0 · 상태 변경 0",
-              n == 0 and not http_calls
-              and not any("sns_reels_claim_at" in s and "returning id::text as id" in s for s in db_b.sqls)
-              and not any("insert into public.sns_logs" in s for s in db_b.sqls))
-
-        # (c) 중지 중 · 스위치 못 읽음 → fail-closed(게시 0 · http 0)
-        http_calls.clear()
-        MS.clear_cache()
-        db_c = ReelsDB(settings=PAUSE_ON, reels_rows=[rrow], boom=True)
-        n = M.tick_instagram_reels(db_c, datetime(2027, 2, 14, 16, 5))
-        check("릴스 스위치 못 읽음: fail-closed — 게시 0 · http 0",
-              n == 0 and not http_calls
-              and any("as due_at" in s and "<> 'product'" in s for s in db_c.sqls))
-
-        # (d) active(스위치 없음) → 기존대로 게시 1건
-        http_calls.clear()
-        MS.clear_cache()
-        db_d = ReelsDB(settings=[], reels_rows=[rrow])
-        n = M.tick_instagram_reels(db_d, datetime(2027, 2, 14, 16, 5))
-        check("릴스 active: 기존대로 게시 1건 · 후보 SQL 에 제외 조건 없음",
+        check("상품 제휴 Threads 중지 중에도 쇼핑 릴스 게시 1건 · 후보 SQL 상품 제외 조건 없음 · 스위치 조회 0",
               n == 1 and len(http_calls) > 0
-              and any("as due_at" in s and "coalesce(nullif(trim(meta->>'content_type'),''),'product') <> 'product'" not in s
-                      for s in db_d.sqls), f"n={n}")
+              and any("as due_at" in s and "nullif(trim(meta->>'content_type')" not in s for s in db_a.sqls)
+              and not any("from public.lab_settings" in s for s in db_a.sqls), f"n={n}")
 
-        # (e) active · paused:false → 게시 1건
+        # (b) 중지 중 · 스위치 조회 오류(boom)여도 릴스는 스위치를 읽지 않는다 → 게시 1건
         http_calls.clear()
         MS.clear_cache()
-        db_e = ReelsDB(settings=PAUSE_OFF, reels_rows=[rrow])
-        n = M.tick_instagram_reels(db_e, datetime(2027, 2, 14, 16, 5))
-        check("릴스 paused:false(재개): 기존대로 게시 1건", n == 1 and len(http_calls) > 0, f"n={n}")
+        db_b = ReelsDB(settings=PAUSE_ON, reels_rows=[rrow], boom=True)
+        n = M.tick_instagram_reels(db_b, datetime(2027, 2, 14, 16, 5))
+        check("중지 중 · 설정 조회 오류여도 릴스 게시 1건(릴스는 스위치 미조회)", n == 1 and len(http_calls) > 0, f"n={n}")
 
-        # (f) 정적 — tick 이 스위치를 읽어 후보 SQL 에 넘긴다
+        # (c) active(스위치 없음) → 게시 1건 — 중지 중과 동일(스위치 무관)
+        http_calls.clear()
+        MS.clear_cache()
+        db_c = ReelsDB(settings=[], reels_rows=[rrow])
+        n = M.tick_instagram_reels(db_c, datetime(2027, 2, 14, 16, 5))
+        check("릴스 active(스위치 없음): 게시 1건", n == 1 and len(http_calls) > 0, f"n={n}")
+
+        # (d) paused:false → 게시 1건
+        http_calls.clear()
+        MS.clear_cache()
+        db_d = ReelsDB(settings=PAUSE_OFF, reels_rows=[rrow])
+        n = M.tick_instagram_reels(db_d, datetime(2027, 2, 14, 16, 5))
+        check("릴스 paused:false: 게시 1건(중지 중과 동일)", n == 1 and len(http_calls) > 0, f"n={n}")
+
+        # (e) 정적 — tick_instagram_reels 는 product_pause 스위치를 보지 않는다(Threads 전용 스위치)
         src_m = inspect.getsource(M.tick_instagram_reels)
-        check("정적 — tick_instagram_reels 가 product_sns_paused 를 읽어 candidate SQL 에 exclude_product 전달",
-              "from mw_settings import product_sns_paused" in src_m
-              and "reels_candidate_sql(since, exclude_product=product_paused)" in src_m
-              and "if product_paused and ctype.lower() in (\"\", \"product\"):" in src_m)
+        check("정적 — tick_instagram_reels 에 product_sns_paused·product_paused·exclude_product 없음",
+              "product_sns_paused" not in src_m and "product_paused" not in src_m
+              and "exclude_product" not in src_m and "reels_candidate_sql(since)" in src_m)
+        src_p = inspect.getsource(P)
+        check("정적 — Threads 상품 제휴 차단은 그대로(mw_sns_post 가 product_paused 를 후보 SQL·가드에 사용)",
+              "product_paused = product_sns_paused_guard(db)" in src_p
+              and "exclude_product=product_paused" in src_p
+              and "if is_product_ad_row(row) and product_sns_paused_guard(db):" in src_p)
     finally:
         M._http = orig_http
         for k, v in env_keep.items():
