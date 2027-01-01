@@ -1641,7 +1641,7 @@ def _news_judge_call(persona: str, prompt: str, mark_key: str) -> tuple[str, str
             except Exception as error:  # noqa: BLE001 - 재판독 예외는 빈손으로 보고 종전 skipped 마감으로 넘긴다
                 log("WARN", f"뉴스 재판독 {retry}/{NEWS_JUDGE_RETRIES} 실패: {str(error)[:120]}")
                 continue
-            log("INFO", f"뉴스 판독 0건 → 재판독 {retry}/{NEWS_JUDGE_RETRIES} — picks {len(_parse_mark_picks(mark_text))}건 ({model})")
+            log("INFO", f"뉴스 판독 0건 — 재판독 {retry}/{NEWS_JUDGE_RETRIES} — picks {len(_parse_mark_picks(mark_text))}건 ({model})")
     return mark_text, model
 
 
