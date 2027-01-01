@@ -12,6 +12,11 @@ import os
 import sys
 from pathlib import Path
 
+try:  # cp949 콘솔·파이프에서도 로그의 '→' 문자로 깨지지 않게 UTF-8 로 출력
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.chdir(HERE)
