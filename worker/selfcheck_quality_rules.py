@@ -48,6 +48,10 @@ check("non-news lighthouse still needs official image", va_plain.get("pass") is 
 # 4) 등대지기 구체 수치 규칙
 check("concrete number ok", P._has_concrete_number({"scenes": [{"text": "기초연금 40만원"}]}) is True)
 check("concrete number missing", P._has_concrete_number({"scenes": [{"text": "어느 정도 지원됩니다"}]}) is False)
+check("concrete number spaced man-won OK", P._has_concrete_number({"scenes": [{"text": "양도세 기본공제 2,500만 원"}]}) is True)
+check("concrete number spaced eok-won OK", P._has_concrete_number({"scenes": [{"text": "집값 30억 원 이하"}]}) is True)
+check("concrete number spaced 202 man-won OK", P._has_concrete_number({"scenes": [{"tts": "월 202만 원"}]}) is True)
+check("concrete number no-digit sentence FAIL", P._has_concrete_number({"scenes": [{"text": "기본공제가 훌쩍 커져요"}]}) is False)
 
 # 5) 1컷 폐기·구체 수치 차단이 producer 에 연결돼 있는지(소스 확인)
 src_p = (HERE / "mw_a1_producer.py").read_text(encoding="utf-8")
