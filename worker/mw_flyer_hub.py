@@ -128,17 +128,25 @@ def product_entry(item: dict) -> dict:
 
 # ---------------------------------------------------------------- 중복 사실(G-08 보강 — hub-partners.json)
 def hub_dup_facts(item: dict, repo_root) -> dict:
-    """hub-partners.json 과의 겹침 — slug · 추적 링크 · 제목(정규화 포함/일치)."""
+    """hub-partners.json 과의 겹침 — slug · 추적 링크 · 제목(정규화 포함/일치).
+    2027-01-01 GJ — 자기 허브 카드(이미 커밋된 같은 행: hub_state='committed' · hub_active)는 중복이 아니다.
+    그 행의 슬러그 항목 1개만 건너뛴다 — 다른 행이 같은 슬러그를 점유하면 DB find_dup_facts(exclude_id)가 그대로 잡는다."""
     out = {"hub_slug_exists": False, "tracking_url_exists": False, "title_overlap": False}
     try:
         data = json.loads((Path(str(repo_root)) / HUB_JSON).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return out
-    slug = str((item or {}).get("hub_slug") or "").strip()
-    track = str((item or {}).get("tracking_url") or "").strip()
-    title = _norm_title((item or {}).get("title"))
+    item = item if isinstance(item, dict) else {}
+    slug = str(item.get("hub_slug") or "").strip()
+    track = str(item.get("tracking_url") or "").strip()
+    title = _norm_title(item.get("title"))
+    own_slug = slug if (slug and str(item.get("hub_state") or "") == "committed"
+                        and item.get("hub_active") is True) else ""
     for p in (data.get("products") or []):
-        if slug and str(p.get("slug") or "") == slug:
+        pslug = str(p.get("slug") or "")
+        if own_slug and pslug == own_slug:
+            continue          # 자기 카드 — 중복 아님(2027-01-01 GJ)
+        if slug and pslug == slug:
             out["hub_slug_exists"] = True
         if track and str(p.get("affiliate_url") or "").strip() == track:
             out["tracking_url_exists"] = True

@@ -219,6 +219,18 @@ check("B7 DB 사실 유지 — dedupe_30d=1 이면 gate 'duplicate:recent_30d' (
 check("B8 hub-partners.json 없는 경로 → hub_dup_facts 모두 False(예외 없음)",
       H.hub_dup_facts(FIX_NEW, Path(tempfile.gettempdir()) / "no-such-hub-dir-xyz")
       == {"hub_slug_exists": False, "tracking_url_exists": False, "title_overlap": False})
+# 2027-01-01 GJ — 자기 허브 카드(이미 커밋된 같은 행)는 중복이 아니다(그랜드 조선 제주 blocked duplicate:hub_slug 자가 오인 복구)
+own_committed = {"hub_slug": "partner-coupang-travel-yangju-snow-festival",
+                 "tracking_url": "https://link.coupang.com/a/jRJlPDIKVU",
+                 "title": "2027 양주눈꽃축제 눈썰매장 입장권",
+                 "hub_state": "committed", "hub_active": True}
+check("B9 자기 허브 카드(hub_state=committed·hub_active) — hub_dup_facts 겹침 0(자기 중복 오인 0)",
+      H.hub_dup_facts(own_committed, REPO_ROOT)
+      == {"hub_slug_exists": False, "tracking_url_exists": False, "title_overlap": False},
+      H.hub_dup_facts(own_committed, REPO_ROOT))
+check("B10 같은 값이라도 아직 커밋 전(hub_state=none)이면 기존 카드 점유 → 겹침 True(차단 유지)",
+      H.hub_dup_facts(dict(own_committed, hub_state="none", hub_active=False), REPO_ROOT)
+      == {"hub_slug_exists": True, "tracking_url_exists": True, "title_overlap": True})
 
 # ====================================================================== C. hub-partners.json · hub.html 파일 편집
 TMP = Path(tempfile.mkdtemp(prefix="flyer2_hub_"))
