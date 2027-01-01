@@ -677,6 +677,26 @@
       "as_of": "2027-01-01",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-02-28"
+    },
+    {
+      "slug": "partner-coupang-travel-daegu-aquarium",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "대구 아쿠아리움 입장권 (~2027.01.31)",
+      "summary": [
+        "청소년·소인 1인 입장권 19,600원 (정가 27,000원 · 27% 할인) · 대인 20,500원",
+        "대구 신세계백화점 대구점 9층 실내 아쿠아리움 · 유효기간 2026.12.29~2027.01.31 · 상품평 2,836개"
+      ],
+      "price_text": "19,600원",
+      "orig_text": "27,000원",
+      "off_text": "27%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jWXVVCpRts",
+      "image": "hub-img/affiliate/partner-coupang-travel-daegu-aquarium-info-card.png",
+      "image_alt": "대구 아쿠아리움 입장권 (~2027.01.31) 19,600원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-01-31"
     }
   ],
   "group_order": [
