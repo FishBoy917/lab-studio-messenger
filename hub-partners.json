@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "updated_at": "2026-12-31",
+  "updated_at": "2027-01-01",
   "title": "제휴 추천",
   "subtitle": "오늘의집 · 텐핑 · 쿠팡트래블 · 애드픽(트립닷컴) · 알리익스프레스에서 지금 챙길 만한 것",
   "disclosures": [
@@ -557,6 +557,26 @@
       "as_of": "2026-12-31",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-04-30"
+    },
+    {
+      "slug": "partner-coupang-travel-yeouido-snow",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "여의도 한강공원 눈썰매장 입장권 (~2027.02.14)",
+      "summary": [
+        "B. 1인입장권 + 놀이기구 1종 선택 10,900원 (정가 12,000원 · 9% 할인)",
+        "서울 여의도 한강공원 · 유효기간 2026.12.31~2027.02.14 · 09:00~17:00"
+      ],
+      "price_text": "10,900원",
+      "orig_text": "12,000원",
+      "off_text": "9%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jWp45s3FKe",
+      "image": "hub-img/affiliate/partner-coupang-travel-yeouido-snow-info-card.png",
+      "image_alt": "여의도 한강공원 눈썰매장 입장권 (~2027.02.14) 10,900원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-02-14"
     }
   ],
   "group_order": [
