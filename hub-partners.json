@@ -577,6 +577,26 @@
       "as_of": "2027-01-01",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-02-14"
+    },
+    {
+      "slug": "partner-coupang-travel-seorak-snow-sled",
+      "platform": "coupang_travel",
+      "platform_label": "쿠팡트래블",
+      "title": "일성온천콘도&리조트 설악눈썰매장 입장권 (~2027.02.14)",
+      "summary": [
+        "눈썰매 입장권 1인권 13,900원 (정가 18,000원 · 23% 할인)",
+        "강원 고성 토성면 · 유효기간 2026.12.30~2027.02.14 · 당일 사용 가능"
+      ],
+      "price_text": "13,900원",
+      "orig_text": "18,000원",
+      "off_text": "23%",
+      "cta": "쿠팡트래블에서 보기",
+      "affiliate_url": "https://link.coupang.com/a/jWqfyXh6uO",
+      "image": "hub-img/affiliate/partner-coupang-travel-seorak-snow-sled-info-card.png",
+      "image_alt": "일성온천콘도&리조트 설악눈썰매장 입장권 (~2027.02.14) 13,900원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-02-14"
     }
   ],
   "group_order": [
