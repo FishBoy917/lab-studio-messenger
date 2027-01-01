@@ -617,6 +617,26 @@
       "as_of": "2027-01-01",
       "group": "🎟️ 전시·여행·숙소",
       "valid_until": "2027-03-01"
+    },
+    {
+      "slug": "partner-adpick-trip-yeosu-oceanhill",
+      "platform": "adpick",
+      "platform_label": "애드픽·트립닷컴",
+      "title": "여수 오션힐호텔 디럭스 더블 (1박 99,707원)",
+      "summary": [
+        "2027.01.16~17 1박 · 145,000원 → 99,707원 (31% 할인)",
+        "전남 여수 돌산 · 46㎡ 퀸침대 · 야외 수영장·헬스장·무료 주차"
+      ],
+      "price_text": "99,707원",
+      "orig_text": "145,000원",
+      "off_text": "31%",
+      "cta": "트립닷컴에서 보기",
+      "affiliate_url": "https://bitl.bz/EviiIJ",
+      "image": "hub-img/affiliate/partner-adpick-trip-yeosu-oceanhill-info-card.png",
+      "image_alt": "여수 오션힐호텔 디럭스 더블 (1박 99,707원) 99,707원 정보 카드",
+      "as_of": "2027-01-01",
+      "group": "🎟️ 전시·여행·숙소",
+      "valid_until": "2027-06-30"
     }
   ],
   "group_order": [
