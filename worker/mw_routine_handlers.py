@@ -1432,6 +1432,10 @@ def _pick_news_balanced(candidates) -> list:
 NEWS_MARK_MAX_TOKENS = 2800
 NEWS_ARTICLE_TEXT_MAX = 1400
 NEWS_ARTICLE_FETCH_MAX = max(1, int(os.environ.get("NEWS_ARTICLE_FETCH_MAX", "12") or 12))  # 2026-12-27 B-3 — 6 → 12 (env 우선)
+NEWS_JUDGE_RETRIES = max(0, int(os.environ.get("NEWS_JUDGE_RETRIES", "2") or 2))
+# 2027-01-01 JR-1 — 마크 판독이 {"picks":[]} 로 빈손이면 같은 프롬프트로 재판독(최대 2회).
+#   12-30·12-31 13:00 판독 0건 원인은 API 오류가 아니라 모델의 확률적 빈손 응답(finishReason=STOP · 원문 12자).
+#   같은 24~28건·같은 프롬프트 재호출 실측 15/15회 1~3건 picks → 1회 재판독으로 회차를 살린다.
 
 
 def _news_handoff_enabled() -> bool:
@@ -1608,6 +1612,39 @@ def _news_target_drop(ch: str, title: str) -> tuple[str, str]:
     return ex, keep
 
 
+def _news_judge_call(persona: str, prompt: str, mark_key: str) -> tuple[str, str]:
+    """마크 판독 호출 + 빈손이면 같은 프롬프트로 최대 NEWS_JUDGE_RETRIES 회 재판독. (본문, 모델 라벨).
+
+    2027-01-01 JR-1 — 모델이 가끔 스스로 {"picks":[]}(finishReason=STOP)를 내면 그 회차가 통째로 skipped 되던 문제.
+    첫 호출·예비 AI 폴백은 종전 그대로 두고, 빈손일 때만 같은 키·같은 프롬프트로 다시 묻는다(그래도 0건이면 skipped).
+    """
+    mark_text, model = "", ""
+    used_key = mark_key      # 빈손을 낸 호출의 키 — 재판독은 그 키로 다시 묻는다(예비 AI 빈손이면 예비 AI 쪽으로 · 2027-01-01 JR-1 v1.1)
+    try:
+        mark_text, model = _llm(persona, prompt, key=mark_key, max_tokens=NEWS_MARK_MAX_TOKENS)
+    except Exception as error:  # noqa: BLE001 - 판독 실패해도 수집 기록은 남긴다
+        mark_text = ""
+        if mark_key:   # 마크 전용 키가 한도(429)면 예비 AI(공용 Gemini 키 → Groq)로 판독
+            try:
+                mark_text, model = _llm(persona, prompt, max_tokens=NEWS_MARK_MAX_TOKENS)
+                used_key = None
+            except Exception as error2:  # noqa: BLE001
+                log("WARN", f"뉴스 긴급 판독 실패(예비 AI): {str(error2)[:160]}")
+        else:
+            log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
+    if mark_text:
+        for retry in range(1, NEWS_JUDGE_RETRIES + 1):
+            if _parse_mark_picks(mark_text):
+                break
+            try:
+                mark_text, model = _llm(persona, prompt, key=used_key, max_tokens=NEWS_MARK_MAX_TOKENS)
+            except Exception as error:  # noqa: BLE001 - 재판독 예외는 빈손으로 보고 종전 skipped 마감으로 넘긴다
+                log("WARN", f"뉴스 재판독 {retry}/{NEWS_JUDGE_RETRIES} 실패: {str(error)[:120]}")
+                continue
+            log("INFO", f"뉴스 판독 0건 → 재판독 {retry}/{NEWS_JUDGE_RETRIES} — picks {len(_parse_mark_picks(mark_text))}건 ({model})")
+    return mark_text, model
+
+
 def handle_news(ctx: dict) -> dict:
     """news-0900·1300·1800 — Google News RSS 로 당일 새 이슈 수집 → [2026-12-24 N3 마크 판독]
     타겟·메타·7일 중복 필터 → 판독(블랙리스트 30개·최근 7일 주제 주입) → 트래픽 확인 → 제작회의 → 1건 대기열 등록.
@@ -1766,18 +1803,8 @@ def handle_news(ctx: dict) -> dict:
             prompt += "\n· 오늘의 한 장 채널 지침: " + _gk_hint
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 판독 지침 주입 실패: {str(error)[:120]}")
-    mark_text, model, mark_key = "", "", gemini_key("mark")
-    try:
-        mark_text, model = _llm(persona, prompt, key=mark_key, max_tokens=NEWS_MARK_MAX_TOKENS)
-    except Exception as error:  # noqa: BLE001 - 판독 실패해도 수집 기록은 남긴다
-        mark_text = ""
-        if mark_key:   # 마크 전용 키가 한도(429)면 예비 AI(공용 Gemini 키 → Groq)로 판독
-            try:
-                mark_text, model = _llm(persona, prompt, max_tokens=NEWS_MARK_MAX_TOKENS)
-            except Exception as error2:  # noqa: BLE001
-                log("WARN", f"뉴스 긴급 판독 실패(예비 AI): {str(error2)[:160]}")
-        else:
-            log("WARN", f"뉴스 긴급 판독 실패: {str(error)[:160]}")
+    mark_key = gemini_key("mark")
+    mark_text, model = _news_judge_call(persona, prompt, mark_key)   # 2027-01-01 JR-1: 빈손이면 같은 프롬프트로 재판독
     parsed, urgent_lines = _parse_mark_picks(mark_text), []
     if not parsed and mark_text and "NONE" not in mark_text.upper():
         # JSON 추출 실패 → 기존 한 줄 형식 폴백 → 그래도 실패면 NONE
