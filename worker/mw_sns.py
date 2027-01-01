@@ -24,11 +24,12 @@
   8) 2026-12-29 SEP — SNS 채널 분리 운영(대표 확정): SNS_PLATFORMS 기준표로 유형별 허용 플랫폼을 정한다
      (product → youtube·instagram·threads·hub · daily/info → instagram·threads·blog · flyer/travel → threads·hub = Instagram 절대 제외).
      sns_instagram_blocked() 를 mw_meta_api 의 Instagram 게시 함수들이 코드 게이트로 막는다(fail-closed). log_flyer_post() 는 전단지 기록.
-  9) 2026-12-30 PPAUSE — 일반 상품 제휴(내수·직구 상품 promo) SNS 게시 일시 중지 스위치(lab_settings 'sns.product_pause').
+  9) 2026-12-30 PPAUSE — 일반 상품 제휴(내수·직구 상품 promo) Threads 게시 일시 중지 스위치(lab_settings 'sns.product_pause').
      켜지면(paused) ⑴ run_promo 는 상품 광고 초안을 만들지 않는다(일상 초안 2건은 그대로 — 7:3 유지)
      ⑵ process_promo_followups 는 상품(쇼핑 2채널) [홍보 후속] 초안을 건너뛴다(task 에 [mw_sns] 건너뜀 표시만).
-     게시 단계 가드·Instagram 릴스 제외는 mw_sns_post · mw_meta_api — 전단지 제휴(flyer/travel) · 일상/정보(daily/info) ·
+     게시 단계 가드는 mw_sns_post — 전단지 제휴(flyer/travel) · 일상/정보(daily/info) ·
      유튜브 쇼츠·고정댓글 · hub.html 등록은 그대로 둔다.
+     2027-01-01 PRA — 이 스위치는 Threads 전용: 쇼핑 2채널 Instagram 릴스는 mw_meta_api 가 스위치와 무관하게 계속 게시한다.
   10) 2026-12-30 FL — 대표님 결정(11:46 KST) 전단지(flyer) Threads 게시 규칙 전환: 첫 댓글 링크 분리 → **첫 줄 대가성 고지 유지 +
      본문 맨 끝 줄 제휴 링크 1개 직접 표시**(글당 링크 최대 1개 · 같은 링크 도토 0 · 첫 댓글 없음).
      compose·게이트는 mw_flyer_publish/mw_flyer_gate, 게시는 mw_meta_api.publish_threads_image/video(allow_body_link=True).
