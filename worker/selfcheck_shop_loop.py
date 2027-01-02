@@ -294,6 +294,10 @@ class QueueDB(SettingsDB):
 
     def q(self, sql):
         s = sql.strip()
+        if "schedule_plan" in s and "shop-serial-0100" in s and "detail" in s:
+            # 2027-01-02 STAB-1 — 목표 조회(기본 테스트는 채널당 2편 = 기존 SHORT 2 기준과 같게)
+            return [{"rows": [{"detail": {"targets": [{"count": 2, "channel": "comma"},
+                                                         {"count": 2, "channel": "commafinds"}]}}]}]
         if s.startswith("insert into public.lab_settings") and "shop_queue.state" in s:
             key, value = _extract_setting(sql)
             if value is not None:
