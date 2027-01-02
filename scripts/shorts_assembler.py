@@ -227,6 +227,7 @@ class Scene:
     hide_channel: bool = False   # 2026-12-24 FT — 자체 뉴스 카드 장면은 상단 채널명 글자를 그리지 않는다(카드 제목과 겹침 방지)
     no_veil: bool = False        # 2026-12-24 CN — 생활 카드뉴스 카드 장면은 자막용 하단 베일을 덮지 않는다(카드 글자 가림 방지)
     card_motion: dict | None = None   # 2026-12-25 C3M — 카드 3채널 2D 모션 메타(elements·panel_h·bg) · 없으면 정적 카드
+    countdown: dict | None = None     # 2027-01-02 OP — 응시 구간 카운트다운 숫자(예 {"from":15,"to":1}) · 1초씩 작은 반투명 흰 글씨 · 상단 우측
     # 채워지는 값
     audio: Path | None = None
     audio_len: float = 0.0
@@ -326,6 +327,7 @@ def load_project(args: argparse.Namespace) -> Project:
             hide_channel=bool(s.get("hide_channel")),
             no_veil=bool(s.get("no_veil")),
             card_motion=(s.get("card_motion") if isinstance(s.get("card_motion"), dict) else None),
+            countdown=(s.get("countdown") if isinstance(s.get("countdown"), dict) else None),
         ))
     if not p.scenes:
         die("scenes 가 비어 있습니다.")
@@ -906,6 +908,38 @@ def build_video_motion(p: Project, scenes: list[Scene], work: Path, out: Path, f
 
 
 # ---------------------------------------------------------------- mux
+def _countdown_filters(cd: dict | None, local_start: float, font_path: str, scene_len: float | None = None) -> str:
+    """2027-01-02 OP — 응시 구간 카운트다운(예 15→1 · 1초씩)을 장면 스트림에 drawtext 로 그린다.
+    · 작고 은은한 반투명 흰 글씨 · 상단 우측(BLINK LAB 반대편 · 우측 여백 120 · y=236)
+    · local_start: 이 장면 스트림의 로컬 0초 → 장면 완전 표시 시작까지의 지연(크로스디졸브 xf).
+    · cd['sync'] 가 참이고 scene_len 이 있으면 숫자 개수를 실제 응시 길이(장면 길이 − local_start)에 맞춘다."""
+    if not isinstance(cd, dict):
+        return ""
+    try:
+        v_from = int(cd.get("from") or 0)
+        v_to = int(cd.get("to") or 0)
+        step = float(cd.get("step") or 1.0)
+        size = int(cd.get("size") or 50)
+        alpha = float(cd.get("alpha") if cd.get("alpha") is not None else 0.42)
+        if cd.get("sync") and scene_len and float(scene_len) > 0:
+            v_from = max(v_to + 1, int(round(float(scene_len) - float(local_start or 0.0))))
+    except (TypeError, ValueError):
+        return ""
+    if v_from <= v_to or step <= 0:
+        return ""
+    ff = str(font_path).replace("\\", "/").replace(":", "\\:")
+    out = []
+    for k in range(v_from - v_to + 1):
+        t0 = local_start + k * step
+        t1 = t0 + step
+        out.append(
+            f",drawtext=fontfile='{ff}':text='{v_from - k}':fontsize={size}:fontcolor=white@{alpha:.2f}"
+            f":shadowcolor=black@0.28:shadowx=2:shadowy=2"
+            f":x=w-text_w-120:y=236:enable='between(t,{t0:.3f},{t1:.3f})'"
+        )
+    return "".join(out)
+
+
 def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
                 fps: int, bgm: str | None, bgm_volume: float, motion: bool = False,
                 motion_zoom: float | None = None, transition: float = 0.0) -> None:
@@ -943,7 +977,8 @@ def build_video(p: Project, scenes: list[Scene], work: Path, out: Path,
         for i, sc in enumerate(scenes):
             xdur = sc.length + (xf if i > 0 else 0.0)
             xin += ["-loop", "1", "-framerate", str(fps), "-t", f"{xdur:.3f}", "-i", str(sc.frame)]
-            xparts.append(f"[{i}:v]scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p,setsar=1,settb=AVTB[v{i}]")
+            _cd = _countdown_filters(sc.countdown, (xf if i > 0 else 0.0), pick_font(None), sc.length) if sc.countdown else ""
+            xparts.append(f"[{i}:v]scale={_SIZE['w']}:{_SIZE['h']},fps={fps},format=yuv420p,setsar=1,settb=AVTB{_cd}[v{i}]")
         xlast = "v0"
         for i, sc in enumerate(scenes):
             if i == 0:
