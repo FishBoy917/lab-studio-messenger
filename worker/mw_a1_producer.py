@@ -1361,6 +1361,12 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
     except Exception as error:  # noqa: BLE001 - 이미지 실패는 렌더를 막지 않는다(그라데이션 폴백)
         log("WARN", f"A1 장면 이미지 준비 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
         images = []
+    try:  # 2027-01-02 QG — 공통 품질 게이트 PRE: gate_enabled()일 때만 장면별 ai_video_ok 기록(기본 OFF 면 호출 0·동작 변화 0)
+        if images:
+            import mw_quality_gate as _qg
+            _qg.annotate_scene_images(images, str(conf.get("key") or ""))
+    except Exception as error:  # noqa: BLE001 - 게이트 오류는 렌더를 막지 않는다
+        log("WARN", f"A1 품질게이트 PRE 판정 실패 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
     _cm_key = str(conf.get("key") or "")
     _cm_on = _cm_key in CARD3_MOTION_CHANNELS and card3_motion_enabled()   # 2026-12-25 C3M
     _cm_backdrop = ""
