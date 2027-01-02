@@ -313,9 +313,10 @@ CHANNEL_CONFIG = {
         "publish": {"times": ("12:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "publish-1200", "slot_title": "눈깜빡 공개"},
         "sns": {"handle": "@눈깜빡", "label": "눈깜빡", "audience": "심심한 사람 누구나(글로벌 착시·시각 실험)"},
-        "fallback_titles": ["Stare at the Center Dot for 15 Seconds",
-                            "15-Second Eye Test — Did It Move?",
-                            "This Picture Is Not What You Think"],
+        # 2027-01-02 ZC — 눈깜빡 제목 A/B 고르기 질문 앞머리(대표님 확정 · 마크·뮤즈 합의): 폴백 제목도 같은 형식(`... or ...?`)
+        "fallback_titles": ["Do the Colors Disappear or Stay?",
+                            "Did It Move or Stay Still?",
+                            "Is the Dot Moving or Still?"],
         "followup_body": ("{title_core}\n\nA new optical illusion you can try in seconds — did your eyes fool you?\n"
                           "👉 https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ"),
         "followup_url": "https://www.youtube.com/channel/UCqHDTgeNBG0yiUHdeBJaFbQ",

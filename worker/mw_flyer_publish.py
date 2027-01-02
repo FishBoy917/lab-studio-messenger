@@ -190,6 +190,54 @@ def _hashtags(item: dict, today=None) -> str:
     return " ".join(tags[:MAX_HASHTAGS])
 
 
+# ---------------------------------------------------------------- 2027-01-02 ZC — 전단지 제목 공식 (대표님 확정 · 마크·뮤즈 합의)
+#   `[시설] [N%할인] [가격대] + 본문 링크 확인📌` — 예: `[대구 아쿠아리움 입장권] 27%할인 1만원대 본문 링크 확인📌 (~2027.01.31)`
+#   · 할인율은 item.discount_pct(실측)만, 가격대는 item.price 에서 계산한다 — 없는 숫자를 지어내지 않는다.
+#   · 벤치마크(민동·강동리조트)의 `고정댓글 확인📌` 는 유튜브 고정댓글이 있는 채널 기준이다. 우리 전단지는
+#     2026-12-30 FL 확정(첫 댓글 폐지 · 본문 맨 끝 제휴 링크 직접 표시)으로 고정댓글이 없으므로
+#     같은 자리 안내 문구를 `본문 링크 확인📌` 로 쓴다(없는 고정댓글을 안내하지 않는다).
+#   · 할인 종료·기간 만료 시 제목을 수정한다(제목 끝 괄호 `(~마감일)` 유지). 제휴 고지는 본문 첫 줄 정본 A ·
+#     고정댓글(첫 댓글)을 다시 쓰는 채널은 고정댓글에도 제휴 고지 문구를 반드시 함께 넣는다.
+FLYER_TITLE_TAIL = "본문 링크 확인📌"
+FLYER_TITLE_FORMULA_RULE = "[시설] [N%할인] [가격대] + " + FLYER_TITLE_TAIL
+_TITLE_TAIL_PAREN_RE = re.compile(r"\s*[(（][^()（）]*(?:~|까지|1박|\d[\d,]*원)[^()（）]*[)）]\s*$")
+
+
+def flyer_price_band(price) -> str:
+    """가격대 문구 — 내림 구간(예: 19600→'1만원대' · 347900→'34만원대' · 9500→'9천원대' · 0→'무료')."""
+    try:
+        value = int(float(price))
+    except (TypeError, ValueError):
+        return ""
+    if value <= 0:
+        return "무료"
+    if value < 10000:
+        return str(max(1, value // 1000)) + "천원대"
+    return str(value // 10000) + "만원대"
+
+
+def flyer_title_formula(item: dict) -> str:
+    """전단지 제목 공식 문자열(순수 함수 · 항목 필드만) — `[시설] N%할인 가격대 본문 링크 확인📌 (~마감)`.
+    제목 끝 괄호(마감일·1박 가격)는 괄호째 뒤로 옮기고, 할인율·가격이 없으면 그 조각을 뺀다."""
+    item = item if isinstance(item, dict) else {}
+    raw = " ".join(str(item.get("title") or "").split())
+    m = _TITLE_TAIL_PAREN_RE.search(raw)
+    tail = (" " + m.group(0).strip()) if m else ""
+    name = (raw[:m.start()] if m else raw).strip()
+    try:
+        pct = int(item.get("discount_pct") or 0)
+    except (TypeError, ValueError):
+        pct = 0
+    parts = (["[" + name + "]"] if name else [])
+    if pct > 0:
+        parts.append(str(pct) + "%할인")
+    band = flyer_price_band(item.get("price"))
+    if band:
+        parts.append(band)
+    parts.append(FLYER_TITLE_TAIL)
+    return (" ".join(parts) + tail).strip()
+
+
 def compose_body(item: dict, today=None) -> str:
     """본문 템플릿(설계서 §5-3 · 2026-12-30 FL) — 첫 줄 정본 A · 한 줄 소개 · ✔ body_facts · 기준일 · #광고 해시태그 ·
     맨 끝 줄 제휴 링크 1개(tracking_url) 직접 표시.

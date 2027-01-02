@@ -142,9 +142,9 @@ check("22 등대 쿼리: 생활경제·세금·공과금 쿼리 추가",
       all(any(k in q for q in _lh_q) for k in ("전기요금", "통신비 감면", "건강보험료", "연말정산", "에너지바우처")), " / ".join(_lh_q))
 check("23 오늘의 한 장 쿼리: 건강 식단·산재 제도·노동 제도·내년 제도 4개 추가",
       all(any(k in q for q in _gk_q) for k in ("건강 식단", "산재 제도", "노동 제도 시행", "내년부터 달라지는 제도")), " / ".join(_gk_q))
-check("24 벡터 쿼리 유지(12개) + 세무 축 4개 추가(세금·원천징수·소득세·프리랜서 → 16개)",
-      len(_vt_q) == 16 and any("배달 수수료" in q for q in _vt_q) and any("배달의민족 쿠팡이츠" in q for q in _vt_q)
-      and all(any(k in q for q in _vt_q) for k in ("세금", "원천징수", "소득세", "프리랜서")), str(len(_vt_q)))
+check("24 벡터 쿼리 유지(12개) + 세무 축 4개 + 장비 축 4개 추가(세금·원천징수·소득세·프리랜서·헬멧·방한·블랙박스·거치대 → 20개)",
+      len(_vt_q) == 20 and any("배달 수수료" in q for q in _vt_q) and any("배달의민족 쿠팡이츠" in q for q in _vt_q)
+      and all(any(k in q for q in _vt_q) for k in ("세금", "원천징수", "소득세", "프리랜서", "헬멧", "방한", "블랙박스", "거치대")), str(len(_vt_q)))
 _kw = R.NEWS_KEYWORDS
 check("25 NEWS_KEYWORDS: 등대 복지·세금 키워드 추가·건강/방산/산재 단독어 제거",
       all(k in _kw for k in ("재산세", "자동차세", "공과금", "환급"))

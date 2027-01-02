@@ -41,8 +41,8 @@ RH = (HERE / "mw_routine_handlers.py").read_text(encoding="utf-8")
 VT_Q = [q for g, q in R.NEWS_QUERIES if g == "벡터"]
 KW = R.NEWS_KEYWORDS
 
-# ---------------------------------------------------------------- 1. 검색어 4개 추가(기존 12개 유지 → 16개)
-check("VK-1 벡터 검색어 = 기존 12개 + 세무 4개 = 16개", len(VT_Q) == 16, str(len(VT_Q)))
+# ---------------------------------------------------------------- 1. 검색어 4개 추가(기존 12개 유지 → 16개 · 2027-01-02 ZC 장비 축 4개 추가 → 20개)
+check("VK-1 벡터 검색어 = 기존 12개 + 세무 4개 + 장비 4개 = 20개", len(VT_Q) == 20, str(len(VT_Q)))
 for _q in ("배달 라이더 세금 when:2d", "배달 라이더 원천징수 when:2d",
            "배달 라이더 소득세 when:2d", "프리랜서 원천징수 when:2d"):
     check(f"VK-2 벡터 검색어 포함: {_q}", ("벡터", _q) in R.NEWS_QUERIES)

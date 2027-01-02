@@ -1163,6 +1163,7 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             "- 첫 장면 text·tts 에는 실제 숫자 15만 쓴다(EP 번호 금지).\n"
             "- 마지막 장면에는 시청자 질문과 'Subscribe' 안내(영어)를 **화면 자막(text)과 음성(tts) 모두에** 넣어라.\n"
             "- 🔥 ENGINE RULE (title + first 2 seconds — hard): the title AND the first 2 seconds of scene 1 (text + tts) must each include at least 2 of: CONDITION (if / when), DURATION (15 seconds), TWIST (your eyes fool you / it is not what you think), RESULT PROMISE (did it move? / see for yourself). No false or exaggerated clickbait — use only the real illusion and the real 15-second stare. Scene 1 text stays ≤24 chars with the number 15; title in English.\n"
+            "- 🎯 TITLE OPENER RULE (A-or-B choice question — hard, 2027-01-02): the title MUST BEGIN with a short A-or-B choice question that uses the word \"or\" in its first words — e.g. \"Do the colors disappear or stay?\", \"Did it move or stay still?\", \"Is the dot moving or still?\". Keep the question about this illusion only (no false or exaggerated clickbait, English only). Title wording only — the 3 scenes, the 15-second countdown and the low-contrast stare screen stay exactly the same.\n"
             "- 제목(\"title\")도 반드시 영어로 쓴다. 한글·한국어 단어를 절대 쓰지 마라.\n"
             + image_rule
         )
