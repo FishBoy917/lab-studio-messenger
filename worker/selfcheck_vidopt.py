@@ -280,6 +280,7 @@ def _measure_scenes(mode: str):
     wd.mkdir()
     _mk_mp3(td / "tts_00.mp3", 1.9)
     _mk_mp3(td / "tts_01.mp3", 2.4)
+    base = [sa.ffprobe_duration(td / "tts_00.mp3"), sa.ffprobe_duration(td / "tts_01.mp3")]
     scenes = [sa.Scene(text="a", tts="a"), sa.Scene(text="b", tts="b"), sa.Scene(text="무음컷", tts="")]
     scenes[0].audio = td / "tts_00.mp3"
     scenes[1].audio = td / "tts_01.mp3"
@@ -302,11 +303,11 @@ def _measure_scenes(mode: str):
             os.environ["ASSEMBLER_MEASURE_SINGLE"] = env
         else:
             os.environ.pop("ASSEMBLER_MEASURE_SINGLE", None)
-    return td, wd, scenes, sil_calls["n"]
+    return td, wd, scenes, sil_calls["n"], base
 
 
-_td_l, _wd_l, _sc_l, _nsil_l = _measure_scenes("legacy")
-_td_s, _wd_s, _sc_s, _nsil_s = _measure_scenes("single")
+_td_l, _wd_l, _sc_l, _nsil_l, _base_l = _measure_scenes("legacy")
+_td_s, _wd_s, _sc_s, _nsil_s, _base_s = _measure_scenes("single")
 try:
     dl = [sa.ffprobe_duration(sc.audio) for sc in _sc_l]
     ds = [sa.ffprobe_duration(sc.audio) for sc in _sc_s]
@@ -316,10 +317,12 @@ try:
     diff_s = [abs(a.start - b.start) for a, b in zip(_sc_l, _sc_s)]
     check("④ 단일 vs 기존 — 씬 시작 누적(start) 차 ≤ 0.05초", all(d <= 0.05 for d in diff_s),
           f"{[round(x, 3) for x in diff_s]}")
-    check("④ 길이(sc.length) 동일 — 오디오 1.9→2.25 · 2.4→2.75 · 무음 3.0",
+    check("④ 길이(sc.length) 동일 — 오디오 장면 = tts 길이+0.35 · 무음 장면 = 3.0 (기존·단일 양쪽)",
           all(abs(a.length - b.length) <= 0.001 for a, b in zip(_sc_l, _sc_s))
-          and abs(_sc_s[0].length - 2.25) < 1e-6 and abs(_sc_s[1].length - 2.75) < 1e-6 and abs(_sc_s[2].length - 3.0) < 1e-6,
-          str([(round(x.length, 3)) for x in _sc_s]))
+          and abs(_sc_s[0].length - (_base_s[0] + 0.35)) <= 0.001
+          and abs(_sc_s[1].length - (_base_s[1] + 0.35)) <= 0.001
+          and abs(_sc_s[2].length - 3.0) <= 0.001,
+          f"base={[round(x, 3) for x in _base_s]} len={[round(x.length, 3) for x in _sc_s]}")
     check("④ 단일 경로는 silence() 호출 0 · 기존 경로는 3회(무음 채움 3장면)", _nsil_s == 0 and _nsil_l == 3,
           f"single={_nsil_s} legacy={_nsil_l}")
     check("④ 단일 경로 산출 파일 aud_00/aud_01/sil_02", _sc_s[0].audio.name == "aud_00.mp3"
@@ -341,6 +344,7 @@ try:
     _wdf.mkdir()
     _mk_mp3(_td_f / "tts_00.mp3", 1.9)
     _mk_mp3(_td_f / "tts_01.mp3", 2.4)
+    _basef = [sa.ffprobe_duration(_td_f / "tts_00.mp3"), sa.ffprobe_duration(_td_f / "tts_01.mp3")]
     _scf = [sa.Scene(text="a", tts="a"), sa.Scene(text="b", tts="b")]
     _scf[0].audio = _td_f / "tts_00.mp3"
     _scf[1].audio = _td_f / "tts_01.mp3"
@@ -364,10 +368,11 @@ try:
             sa.measure(_scf, 0.35, _wdf, 3.0)
     finally:
         sa.subprocess.run = _real_run
-    check("④ 단일 호출 실패 → 기존 silence+concat 경로 폴백(길이 2.25·2.75)",
-          _st["n"] == 1 and abs(_scf[0].length - 2.25) < 1e-6 and abs(_scf[1].length - 2.75) < 1e-6
-          and abs(sa.ffprobe_duration(_scf[0].audio) - 2.25) <= 0.05,
-          f"attempt={_st['n']} len={[round(s.length, 3) for s in _scf]} dur={[round(sa.ffprobe_duration(s.audio), 3) for s in _scf]}")
+    check("④ 단일 호출 실패 → 기존 silence+concat 경로 폴백(길이 = tts+0.35 · 오디오 파일 ≤ 0.05초 오차)",
+          _st["n"] == 1 and abs(_scf[0].length - (_basef[0] + 0.35)) <= 0.001
+          and abs(_scf[1].length - (_basef[1] + 0.35)) <= 0.001
+          and abs(sa.ffprobe_duration(_scf[0].audio) - _scf[0].length) <= 0.05,
+          f"attempt={_st['n']} len={[round(s.length, 3) for s in _scf]} dur={[round(sa.ffprobe_duration(s.audio), 3) for s in _scf]} base={[round(x, 3) for x in _basef]}")
 finally:
     shutil.rmtree(_td_f, ignore_errors=True)
 
@@ -509,4 +514,3 @@ if fails:
         print(" -", f)
     sys.exit(1)
 print(f"SELFCHECK OK {len(checked)}/{len(checked)}")
-
