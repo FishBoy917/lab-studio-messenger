@@ -32,7 +32,9 @@ import mw_mode
 from mw_core import DB, KST, lit, log
 from mw_messages import insert_reply
 
-POLL_SECONDS = max(5, int(os.environ.get("ROUTINE_POLL", "20") or 20))
+# 2027-01-02 STAB-4 — 429 완화: 기본 20초 → 60초 (Supabase Management API 120회/60초 한도 · 20초 tick 이 분당 66회 호출 실측)
+#   · env ROUTINE_POLL 이 있으면 그 값(서버 worker/.env 도 60 으로 동시 변경) · env 없으면 기본 60
+POLL_SECONDS = max(5, int(os.environ.get("ROUTINE_POLL", "60") or 60))
 # 2026-12-22: 루틴 일시 중지는 mw_mode(전산팀 활성 개발 의뢰 건수 기반 자동 개발/운영 모드)가 판단한다.
 #   개발 모드 진입 = 활성 개발 의뢰 ≥1 · 운영 복귀 = 0건 180초 유지 · 수동 고정 = MODE_OVERRIDE=dev|prod
 #   런타임 플래그(mw_mode.routines_paused())라 워커 재기동 없이 즉시 토글된다.
