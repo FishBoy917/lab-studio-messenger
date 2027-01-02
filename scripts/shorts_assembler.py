@@ -58,6 +58,10 @@ except Exception:  # pragma: no cover
 
 W_DEFAULT, H_DEFAULT = 1080, 1920
 _SIZE = {"w": W_DEFAULT, "h": H_DEFAULT}
+# 2027-01-02 FLOW — 클립 씬(구글 플로우 Veo 클립) 고정값: fps 24 · 앞 8.0초만 · 세그먼트 타임아웃 120초
+CLIP_FPS = 24
+CLIP_MAX_SECONDS = 8.0
+CLIP_SEG_TIMEOUT_S = 120.0
 VOICE_FEMALE = "ko-KR-SunHiNeural"
 VOICE_MALE = "ko-KR-InJoonNeural"
 
@@ -215,6 +219,7 @@ class Scene:
     text: str = ""
     tts: str = ""
     image: str | None = None
+    clip: str | None = None       # 2027-01-02 FLOW — AI 클립 mp4(있으면 정지 이미지 대신 클립 씬 + 투명 오버레이 PNG)
     duration: float | None = None
     min_duration: float = 1.5
     badge: str = ""
@@ -311,10 +316,19 @@ def load_project(args: argparse.Namespace) -> Project:
             if not ip.exists():
                 die(f"scenes[{i}].image 파일이 없습니다: {ip}")
             img = str(ip)
+        clip = s.get("clip")
+        if clip:
+            cp = Path(str(clip))
+            if not cp.is_absolute():
+                cp = (base / cp)
+            if not cp.is_file():
+                die(f"scenes[{i}].clip 파일이 없습니다: {cp}")
+            clip = str(cp)
         p.scenes.append(Scene(
             text=str(s.get("text") or ""),
             tts=str(s.get("tts") or ""),
             image=img,
+            clip=clip,
             duration=(float(s["duration"]) if s.get("duration") else None),
             min_duration=float(s.get("min_duration") or 1.5),
             badge=str(s.get("badge") or ""),
@@ -499,6 +513,25 @@ def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tai
     for sc in scenes:
         sc.start = t
         t += sc.length
+
+
+# ---------------------------------------------------------------- 클립 씬 가드(2027-01-02 FLOW)
+def _has_clip_scenes(scenes: list[Scene]) -> bool:
+    return any(bool(getattr(sc, "clip", None)) for sc in scenes or [])
+
+
+def _validate_clip_scenes(scenes: list[Scene]) -> None:
+    """클립 씬 길이 가드 — sc.length ≤ 8.0 하드 가드(넘으면 die) · ffprobe 클립 길이 ≥ sc.length(짧으면 die)."""
+    for i, sc in enumerate(scenes or []):
+        clip = getattr(sc, "clip", None)
+        if not clip:
+            continue
+        if float(sc.length) > CLIP_MAX_SECONDS + 1e-6:
+            die(f"클립 씬 길이 초과 — scenes[{i}] {sc.length:.2f}초 > {CLIP_MAX_SECONDS:.1f}초"
+                " (대본 규칙: 클립 씬 나레이션 6.5초 이내 · 앞 8.0초만 사용 · 루프/슬로우 없음)")
+        dur = ffprobe_duration(Path(str(clip)))
+        if dur + 0.05 < float(sc.length):
+            die(f"클립이 장면보다 짧습니다 — scenes[{i}] 클립 {dur:.2f}초 < 장면 {sc.length:.2f}초: {clip}")
 
 
 # ---------------------------------------------------------------- frames
@@ -741,12 +774,17 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
         for i, sc in enumerate(scenes):
             frame = work / f"frame_{i:02d}.png"
             sd = {"text": sc.text, "tts": sc.tts, "badge": sc.badge, "sub": sc.sub, "head": sc.head, "deal": sc.deal}
-            L.comma_frame(sc.image, i, sd, p.footer or {}, p.cta or {}, font_path).save(frame, "PNG")
+            if sc.clip:      # 2027-01-02 FLOW — 클립 씬은 투명 오버레이 PNG(RGBA 1080×1920)만 그린다(클립이 배경·사진 자리)
+                L.comma_overlay(i, sd, p.footer or {}, p.cta or {}, font_path).save(frame, "PNG")
+            else:
+                L.comma_frame(sc.image, i, sd, p.footer or {}, p.cta or {}, font_path).save(frame, "PNG")
             sc.frame = frame
         return
     accent = hex_rgb(p.accent)
     for i, sc in enumerate(scenes):
-        if sc.image:
+        if sc.clip:          # 클립 씬 — 정지 프레임 대신 투명 오버레이(베일·채널명·자막만)
+            bg = None
+        elif sc.image:
             src = Image.open(sc.image).convert("RGB")
             bg = cover(src, width, height, sc.crop_mode or "pad")
             if src.size[0] < width or src.size[1] < height:
@@ -761,7 +799,14 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
         else:
             bg = gradient_bg(width, height, accent)
 
-        img = bg.convert("RGBA")
+        img = Image.new("RGBA", (width, height), (0, 0, 0, 0)) if bg is None else bg.convert("RGBA")
+        if bg is None and not sc.no_veil:
+            _v = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            _vd = ImageDraw.Draw(_v)
+            for _y in range(height):
+                _a = int(150 * max(0.0, (_y - height * 0.35) / (height * 0.65)))
+                _vd.line([(0, _y), (width, _y)], fill=(0, 0, 0, _a))
+            img = Image.alpha_composite(img, _v)
         d = ImageDraw.Draw(img)
         # 2026-12-20(대표님): 상단 장면 진행 표시바(노란 가로선) 제거 · 상단 채널명은 부드러운 상단 그라데이션 + soft drop shadow로 부각(박스·테두리 없음)
         if channel and not sc.hide_channel:
@@ -783,8 +828,116 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
                                                      p.sub_min_font, p.sub_max_chars):
             die(f"자막 검증 실패 — 장면 {i + 1} 자막이 {p.sub_max_lines}줄·{p.sub_min_font}px·한 줄 {p.sub_max_chars}자 안에 안 들어갑니다: {sc.text[:40]!r}")
         frame = work / f"frame_{i:02d}.png"
-        img.convert("RGB").save(frame, "PNG")
+        img.convert("RGBA" if sc.clip else "RGB").save(frame, "PNG")
         sc.frame = frame
+
+
+# ============================================================ 클립 씬 조립 (2027-01-02 FLOW)
+def _clip_zoom_filter(motion: bool, motion_zoom: float | None, fps: int, w: int, h: int) -> str:
+    if not motion:
+        return ""
+    if motion_zoom:
+        rate = (float(motion_zoom) - 1.0) / max(int(round(CLIP_MAX_SECONDS * fps)) - 1, 1)
+        return (f",zoompan=z='min(1+{rate:.6f}*on,{float(motion_zoom):.3f})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                f":d=1:s={w}x{h}:fps={fps}")
+    return (f",zoompan=z='min(1+0.00035*on,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps={fps}")
+
+
+def _run_segment(cmd: list[str], what: str, timeout: float | None = None) -> None:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{what} 타임아웃 {float(timeout or 0):.0f}초") from None
+    if r.returncode != 0:
+        raise RuntimeError(f"{what} 실패: {(r.stderr or '')[-600:]}")
+
+
+def _clip_segment(sc: Scene, i: int, work: Path, fps: int, w: int, h: int) -> Path:
+    """클립 1컷 → seg_{i}.mp4 — 앞 8.0초만 쓰고 sc.length 로 trim(루프·슬로우 없음) · 투명 오버레이 합성 · 120초 타임아웃."""
+    seg = work / f"seg_{i:02d}.mp4"
+    length = float(sc.length)
+    filt = (f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+            f"setsar=1,fps={fps},trim=duration={length:.3f},setpts=PTS-STARTPTS[base];"
+            f"[1:v]format=rgba[ov];[base][ov]overlay=0:0:format=auto,format=yuv420p[v]")
+    cmd = [need_tool("ffmpeg"), "-y", "-v", "error", "-ss", "0", "-t", f"{min(CLIP_MAX_SECONDS, length):.3f}",
+           "-i", str(sc.clip), "-i", str(sc.frame), "-filter_complex", filt, "-map", "[v]", "-an",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+           "-r", str(fps), "-t", f"{length:.3f}", str(seg)]
+    _run_segment(cmd, f"클립 세그먼트 {i + 1}컷", timeout=CLIP_SEG_TIMEOUT_S)
+    return seg
+
+
+def _clip_fallback_segment(sc: Scene, i: int, work: Path, fps: int, w: int, h: int,
+                           motion: bool, motion_zoom: float | None) -> Path:
+    """클립 세그먼트 실패·타임아웃 → 그 컷만 0원 모션 대체(원본 사진 zoompan + 오버레이 PNG · 같은 코덱·fps)."""
+    seg = work / f"seg_{i:02d}.mp4"
+    length = float(sc.length)
+    zoom = _clip_zoom_filter(motion, motion_zoom, fps, w, h)
+    if sc.image and Path(str(sc.image)).is_file():
+        cmd = [need_tool("ffmpeg"), "-y", "-v", "error",
+               "-loop", "1", "-framerate", str(fps), "-t", f"{length:.3f}", "-i", str(sc.image),
+               "-i", str(sc.frame), "-filter_complex",
+               (f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                f"setsar=1,fps={fps}{zoom}[base];[1:v]format=rgba[ov];"
+                f"[base][ov]overlay=0:0:format=auto,format=yuv420p[v]"),
+               "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+               "-r", str(fps), "-t", f"{length:.3f}", str(seg)]
+    else:
+        cmd = [need_tool("ffmpeg"), "-y", "-v", "error",
+               "-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r={fps}:d={length:.3f}", "-i", str(sc.frame),
+               "-filter_complex", "[0:v]format=rgba[base];[1:v]format=rgba[ov];[base][ov]overlay=0:0:format=auto,format=yuv420p[v]",
+               "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+               "-r", str(fps), "-t", f"{length:.3f}", str(seg)]
+    _run_segment(cmd, f"클립 대체(0원 모션) 세그먼트 {i + 1}컷", timeout=CLIP_SEG_TIMEOUT_S)
+    return seg
+
+
+def _still_segment(frame: Path, length: float, seg: Path, fps: int, w: int, h: int,
+                   motion: bool, motion_zoom: float | None) -> Path:
+    """정지 컷 → 클립과 같은 코덱·fps·해상도 세그먼트(concat -c copy 용)."""
+    vf = f"scale={w}:{h},fps={fps}{_clip_zoom_filter(motion, motion_zoom, fps, w, h)},format=yuv420p"
+    cmd = [need_tool("ffmpeg"), "-y", "-v", "error", "-loop", "1", "-framerate", str(fps),
+           "-t", f"{float(length):.3f}", "-i", str(frame), "-vf", vf, "-an",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", *VIDEO_PROFILE_ARGS,
+           "-r", str(fps), "-t", f"{float(length):.3f}", str(seg)]
+    _run_segment(cmd, f"정지 세그먼트 {seg.stem}", timeout=CLIP_SEG_TIMEOUT_S)
+    return seg
+
+
+def build_video_clips(p: Project, scenes: list[Scene], work: Path, out: Path, fps: int,
+                      bgm: str | None, bgm_volume: float, font_path: str,
+                      width: int, height: int, motion: bool = True) -> None:
+    """클립 씬 혼합 조립 (2027-01-02 FLOW) — 컷마다 개별 세그먼트 선변환 → `-f concat -c copy` → 기존 음성·BGM 경로.
+
+    · fps 24 고정(마크) · 세그먼트 1컷 타임아웃 120초(초과 → 그 컷 0원 모션 대체 · 전체는 기존 420초 안) ·
+      filter_complex concat 금지 · 클립당 trim 은 앞 8.0초(content) → sc.length · 렌더 병렬 금지 유지.
+    """
+    ff = need_tool("ffmpeg")
+    fps = CLIP_FPS
+    segs: list[Path] = []
+    for i, sc in enumerate(scenes):
+        seg = work / f"seg_{i:02d}.mp4"
+        if sc.clip:
+            try:
+                _clip_segment(sc, i, work, fps, width, height)
+            except Exception as err:  # noqa: BLE001 — 그 컷만 0원 모션 대체
+                print(f"[4/5] WARN 클립 세그먼트 실패 → {i + 1}컷 0원 모션 대체: {type(err).__name__}: {str(err)[:200]}",
+                      file=sys.stderr)
+                try:
+                    seg.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                _clip_fallback_segment(sc, i, work, fps, width, height, motion, p.motion_zoom)
+        else:
+            _still_segment(sc.frame, sc.length, seg, fps, width, height, motion, p.motion_zoom)
+        segs.append(seg)
+    slist = work / "seg_list.txt"
+    slist.write_text("".join(f"file '{s.as_posix()}'\n" for s in segs), encoding="utf-8")
+    total = sum(sc.length for sc in scenes)
+    tmp_v = work / "video_only.mp4"
+    run([ff, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(slist), "-c", "copy", str(tmp_v)],
+        "세그먼트 이어붙이기(concat copy)")
+    mux_audio_tracks(scenes, work, out, total, bgm, bgm_volume, tmp_v)
 
 
 # ============================================================ 카드 3채널 2D 모션 (2026-12-25 C3M)
@@ -1088,7 +1241,9 @@ def main(argv: list[str] | None = None) -> int:
     # 2027-01-02 VIDOPT P1 — 자동 길이맞춤: 렌더 뒤 재렌더 대신 여기서 말 속도를 최대 2회 조정(같은 공식·상한 +70%)
     fit_log: list[dict] = []
     fit_rounds = 0
-    if args.fit_min is not None and args.fit_max is not None and float(args.fit_max) > float(args.fit_min):
+    if args.fit_min is not None and args.fit_max is not None and float(args.fit_max) > float(args.fit_min) \
+            and not _has_clip_scenes(p.scenes):
+        # 2027-01-02 FLOW — 클립 씬이 있으면 자동 길이맞춤(P1) 생략(고정 8초 클립과 말 속도 자동조정 충돌)
         _lo, _hi = float(args.fit_min), float(args.fit_max)
         _max_rounds = max(0, min(5, int(args.fit_max_rounds if args.fit_max_rounds is not None else 2)))
         while fit_rounds < _max_rounds:
@@ -1107,13 +1262,18 @@ def main(argv: list[str] | None = None) -> int:
             measure(p.scenes, pad, work, args.scene_duration, tail=p.tail)
             fit_log.append({"round": fit_rounds, "total": round(total, 2), "rate": p.rate})
 
+    _validate_clip_scenes(p.scenes)    # 2027-01-02 FLOW — 클립 씬 8.0초 하드 가드 · ffprobe 길이 ≥ 장면 길이
+
     print("[3/5] 프레임 렌더")
     render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
 
     print("[4/5] 영상 조립 · BGM " + ("있음" if (p.bgm and Path(p.bgm).exists()) else "없음"))
     _cm_on = bool(isinstance(p.card_motion, dict) and p.style != "comma"
                   and any(isinstance(sc.card_motion, dict) for sc in p.scenes))
-    if _cm_on:
+    if _has_clip_scenes(p.scenes):
+        build_video_clips(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, font_path,
+                          args.width, args.height, motion=(args.motion and not args.no_motion))
+    elif _cm_on:
         try:
             build_video_motion(p, p.scenes, work, out, args.fps, p.bgm, p.bgm_volume, font_path,
                                args.width, args.height)
@@ -1145,7 +1305,8 @@ def main(argv: list[str] | None = None) -> int:
     summary = {
         "ok": True, "title": p.title, "out": str(out.resolve()),
         "duration_sec": round(dur, 2), "resolution": f"{args.width}x{args.height}",
-        "fps": args.fps, "scenes": len(p.scenes), "voice": p.voice,
+        "fps": (CLIP_FPS if _has_clip_scenes(p.scenes) else args.fps), "scenes": len(p.scenes), "voice": p.voice,
+        "clip_scenes": sum(1 for sc in p.scenes if sc.clip),
         "rate_final": p.rate, "fit_rounds": fit_rounds, "fit_log": fit_log,
         "bgm": bool(p.bgm and Path(p.bgm).exists()),
         "images": sum(1 for sc in p.scenes if sc.image),
