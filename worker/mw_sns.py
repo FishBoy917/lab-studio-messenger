@@ -1092,6 +1092,12 @@ def run_daily_fill(db, now: datetime | None = None) -> dict:
     now = now.astimezone(KST) if now.tzinfo else now.replace(tzinfo=KST)
     today = now.date().isoformat()
     ev = {"date": today, "accounts": [], "created": []}
+    try:   # 2027-01-02 OSMU — OSMU_MODE=1 이면 하루 1주제 → 4출력으로 위임(기본 0 = 현행 그대로)
+        from mw_osmu import osmu_enabled, run_osmu
+        if osmu_enabled():
+            return run_osmu(db, now)
+    except Exception as error:  # noqa: BLE001 - OSMU 오류가 기존 일상 보충을 막지 않는다
+        log("WARN", f"[OSMU] 위임 오류: {str(error)[:140]}")
     if not daily_fill_enabled(db):
         return {"status": "done", "skipped": True, "reason": "switch_off", "note": "일상 보충 — 스위치 OFF", "evidence": ev}
     for channel in DAILY_FILL_CHANNELS:
@@ -1219,4 +1225,9 @@ def run_background_promo(db, now: datetime | None = None) -> int:
         run_daily_fill(db, now)
     except Exception as error:  # noqa: BLE001
         log("WARN", f"[일상 보충] 실행 오류: {str(error)[:160]}")
+    try:      # 2027-01-02 OSMU — 원자료함 48h '원자료 대기' 1줄 플래그(하루 1회만 조회)
+        from mw_osmu import check_blog_raw_status
+        check_blog_raw_status(db, now)
+    except Exception as error:  # noqa: BLE001
+        log("WARN", f"[OSMU] 원자료함 상태 확인 오류: {str(error)[:140]}")
     return done
