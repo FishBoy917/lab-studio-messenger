@@ -34,7 +34,7 @@ from pathlib import Path
 from mw_core import KST, REPO_ROOT, lit, log, proc_flags
 from mw_channel_config import (AUTO_SOURCE_EXCLUDED, CHANNEL_CONFIG, CHANNEL_SHORT_NAME, DEFAULT_BGM_VOLUME,
                                NAME_TO_KEY, QUALITY_CONCRETE_NUMBER_CHANNELS, SHOP23_CHANNELS, SHOPPING_CHANNELS,
-                               COMMA_FORMAT_CHANNELS, commerce_mode, get_channel, news_visual_mode,
+                               COMMA_FORMAT_CHANNELS, commerce_mode, get_channel, lh_sub_style, news_visual_mode,
                                short_name, script_rules as channel_script_rules, channel_audit_template)
 
 VIDEO_ROOT = Path(os.environ.get("LAB_VIDEO_ROOT") or r"D:\LabStudio\videos")
@@ -1556,6 +1556,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             script_json["sub_max_lines"] = 2
             script_json["sub_min_font"] = 52
             script_json["sub_max_chars"] = 16
+            if lh_sub_style() == "two_tier":    # 2027-01-02 LH v4 — 2단 자막(옵션 · 기본 bar_line 유지 · 대표님 재확정 전 상시 전환 금지)
+                script_json["sub_style"] = "two_tier"
         elif str(conf["key"]) == "vector":
             script_json["sub_max_lines"] = 2
             script_json["sub_max_chars"] = 18
