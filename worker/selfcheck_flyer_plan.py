@@ -3,7 +3,8 @@
 
 DB·네트워크 없음(FakeStore in-memory) · 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 점검:
-  A 배분표 — 평일 최대 8건(월·수·금 naver 1 → 화·목 7건 · 주말 7건 · 평균 7.6)
+  A 배분표 — v1.4 4+4 (2027-01-02 STAB-2): 항상 8건 · Threads 4(threads_a 2 + threads_b 2) + 티스토리 4
+      · 월·수·금은 티스토리 1→네이버 1 대체(Threads 4 + 티스토리 3 + 네이버 1) · pinterest 슬롯 0
   B 자격 — pinterest_eligible(ongoing 아님 · valid_until >= 오늘+4 · 골드박스 제외) · stock_eligible(D-2)
   C 배정 — 채널별 수 · account(threads_a→commafinds · threads_b→comma) · same partner cap 2 · mall cap 1 · threads_b 생활 축 우선
   D 재배정 — 지난 assigned_on 미게시(draft·ready·queued) 배정 해제 · 기한 지나면 expired · 오늘 이미 배정된 슬롯 존중
@@ -109,14 +110,18 @@ TODAY = "2026-12-30"       # 수요일
 
 
 # ====================================================================== A. 배분표
-for day, n, naver in (("2026-12-28", 8, 1), ("2026-12-29", 7, 0), ("2026-12-30", 8, 1), ("2026-12-31", 7, 0),
-                      ("2027-01-01", 8, 1), ("2027-01-02", 7, 0), ("2027-01-03", 7, 0)):
+# 2027-01-02 STAB-2 (v1.4 4+4): 항상 8건 — 월·수·금은 티스토리 1건을 네이버 1건으로 대체(수요일 = Threads 4 + 티스토리 3 + 네이버 1)
+for day, tistory, naver in (("2026-12-28", 3, 1), ("2026-12-29", 4, 0), ("2026-12-30", 3, 1), ("2026-12-31", 4, 0),
+                            ("2027-01-01", 3, 1), ("2027-01-02", 4, 0), ("2027-01-03", 4, 0)):
     sl = PL.slots_for_day(day)
-    check("A1 slots_for_day(%s %s) — 총 %d · threads_a 2 · threads_b 2 · pinterest 2 · tistory 1 · naver %d" %
-          (day, "월화수목금토일"[date.fromisoformat(day).weekday()], n, naver),
-          len(sl) == n and sl.count("threads_a") == 2 and sl.count("threads_b") == 2 and sl.count("pinterest") == 2
-          and sl.count("tistory") == 1 and sl.count("naver") == naver, sl)
-check("A2 NAVER_WEEKDAYS = 월·수·금(주 3회 이하) · BASE_SLOTS 7", PL.NAVER_WEEKDAYS == (1, 3, 5) and len(PL.BASE_SLOTS) == 7)
+    check("A1 slots_for_day(%s %s) — 총 8 · threads_a 2 · threads_b 2 · tistory %d · naver %d · pinterest 0" %
+          (day, "월화수목금토일"[date.fromisoformat(day).weekday()], tistory, naver),
+          len(sl) == 8 and sl.count("threads_a") == 2 and sl.count("threads_b") == 2 and sl.count("pinterest") == 0
+          and sl.count("tistory") == tistory and sl.count("naver") == naver, sl)
+check("A2 NAVER_WEEKDAYS = 월·수·금(주 3회 이하) · BASE_SLOTS 8 = Threads 4 + 티스토리 4 · pinterest 없음",
+      PL.NAVER_WEEKDAYS == (1, 3, 5) and len(PL.BASE_SLOTS) == 8
+      and PL.BASE_SLOTS.count("threads_a") == 2 and PL.BASE_SLOTS.count("threads_b") == 2
+      and PL.BASE_SLOTS.count("tistory") == 4 and "pinterest" not in PL.BASE_SLOTS, PL.BASE_SLOTS)
 
 # ====================================================================== B. 자격
 check("B1 pinterest_eligible — valid_until >= 오늘+4 · 경계(=today+4) 통과 · 그 아래 0",
@@ -152,13 +157,14 @@ st = wire(pool)
 res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 30, 7, 55, tzinfo=PL.KST))
 ev = res["evidence"]
 got = [a["channel"] for a in ev["assigned"]]
-check("C1 수요일 8건 배정 — threads_a 2 · threads_b 2 · pinterest 2 · tistory 1 · naver 1",
-      len(got) == 8 and got.count("threads_a") == 2 and got.count("threads_b") == 2 and got.count("pinterest") == 2
-      and got.count("tistory") == 1 and got.count("naver") == 1, got)
+check("C1 수요일 8건 배정 — threads_a 2 · threads_b 2 · tistory 3 · naver 1 · pinterest 0",
+      len(got) == 8 and got.count("threads_a") == 2 and got.count("threads_b") == 2 and got.count("pinterest") == 0
+      and got.count("tistory") == 3 and got.count("naver") == 1, got)
 asg = st.rows
 today_asg = [r for r in asg.values() if r.get("assigned_on") == TODAY]
-check("C2 assigned_on=오늘 · deliver_channel 기록 · 8건 서로 다른 id",
-      len(today_asg) == 8 and len({r["id"] for r in today_asg}) == 8 and all(r["deliver_channel"] for r in today_asg))
+check("C2 assigned_on=오늘 · deliver_channel 기록 · 8건 서로 다른 id · 같은 날 같은 hub_slug 중복 0",
+      len(today_asg) == 8 and len({r["id"] for r in today_asg}) == 8 and all(r["deliver_channel"] for r in today_asg)
+      and len({str(r.get("hub_slug") or "") for r in today_asg}) == 8, [r.get("hub_slug") for r in today_asg])
 check("C3 account — threads_a → commafinds · threads_b → comma",
       all(r["account"] == "commafinds" for r in today_asg if r["deliver_channel"] == "threads_a")
       and all(r["account"] == "comma" for r in today_asg if r["deliver_channel"] == "threads_b"))
@@ -176,16 +182,28 @@ for r in today_asg:
         mall_counts[m] = mall_counts.get(m, 0) + 1
 check("C6 같은 날 같은 mall 최대 1건", all(v <= 1 for v in mall_counts.values()), mall_counts)
 pin = [r for r in today_asg if r["deliver_channel"] == "pinterest"]
-check("C7 Pinterest 2건 — 전부 자격(valid_until >= 오늘+4 · 골드박스 아님)",
-      len(pin) == 2 and all(PL.pinterest_eligible(r, TODAY) for r in pin))
+check("C7 Pinterest 배정 0 — v1.4 4+4 는 8건 배분에서 pinterest 제외",
+      len(pin) == 0, pin)
 check("C8 note — '전단지 배정' · 배정 8건 · 재고 13건", "전단지 배정" in res["note"] and "배정 8건" in res["note"]
       and ev["stock"]["total"] == 13, res["note"])
+
+# 2027-01-02 STAB-2 — 네이버 배정 행(발행 핸들러 없음) 정리: 다음 전단지 데이에 해제 → 재배정 후보(누적 0)
+rows_n = [row(1, "adpick", assigned_on="2026-12-28", deliver_channel="naver"),
+          row(2, "coupang_travel"), row(3, "ohou"), row(4, "tenping"), row(5, "adpick"),
+          row(6, "coupang_travel"), row(7, "ohou"), row(8, "tenping"), row(9, "adpick"), row(10, "coupang_travel")]
+st = wire(rows_n)
+res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 30, 7, 55, tzinfo=PL.KST))
+check("C13 지난 네이버 배정 행 → 해제·재배정(누적 0) · 오늘 naver 1건은 새 배정",
+      st.rows["f01"]["assigned_on"] == TODAY and st.rows["f01"]["deliver_channel"] != "naver"
+      and len([r for r in st.rows.values() if r.get("assigned_on") == TODAY and r.get("deliver_channel") == "naver"]) == 1
+      and sum(1 for r in st.rows.values() if r.get("deliver_channel") == "naver") == 1,
+      (st.rows["f01"].get("deliver_channel"), st.rows["f01"].get("assigned_on")))
 
 # 화요일 → naver 0 (7건)
 st = wire(pool)
 res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 29, 7, 55, tzinfo=PL.KST))
 got = [a["channel"] for a in res["evidence"]["assigned"]]
-check("C9 화요일 — naver 0 · 7건 배정", len(got) == 7 and "naver" not in got, got)
+check("C9 화요일 — naver 0 · tistory 4 · 8건 배정", len(got) == 8 and "naver" not in got and got.count("tistory") == 4, got)
 
 # 축 상한 2 — 4축 각 2건이면 8건 가능 · 3축뿐이면 6건에서 멈춤
 pool3 = [row(i, "coupang_travel") for i in range(1, 5)] + [row(i, "adpick") for i in range(5, 9)] + [row(i, "ohou") for i in range(9, 12)]
@@ -194,7 +212,7 @@ res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 30, 7, 55,
 got = [a["channel"] for a in res["evidence"]["assigned"]]
 skipped = [s for s in res["evidence"]["skipped"] if s.get("reason") == "no_candidate"]
 check("C10 축 상한 2 — 3축(각 3건)이면 6건만 배정 · 남은 슬롯 no_candidate(억지 배정 0)",
-      len(got) == 6 and len(skipped) == 2, (got, skipped))
+      len(got) == 6 and len(skipped) == 1 and skipped[0].get("channel") == "tistory", (got, skipped))
 
 # Pinterest 자격 — valid_until 이 오늘+3 뿐이면 pinterest 슬롯 비움
 pool_short = [row(i, p, valid_until="2027-01-02") for i, p in enumerate(
@@ -203,8 +221,8 @@ st = wire(pool_short)
 res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 30, 7, 55, tzinfo=PL.KST))
 got = [a["channel"] for a in res["evidence"]["assigned"]]
 skipped = [s for s in res["evidence"]["skipped"] if s.get("reason") == "no_candidate"]
-check("C11 Pinterest 자격 미달(valid_until 오늘+3) — pinterest 슬롯 2개 비움(no_candidate) · 나머지 6건",
-      got.count("pinterest") == 0 and len(got) == 6 and len([s for s in skipped if s["channel"] == "pinterest"]) >= 1,
+check("C11 pinterest 슬롯 없음 — 유효기간이 짧아도(오늘+3) pinterest 배정 0 · 8건 배정",
+      got.count("pinterest") == 0 and len(got) == 8 and not any(s.get("channel") == "pinterest" for s in skipped),
       (got, skipped))
 
 # 골드박스 제목은 pinterest 에 가지 않는다 (긴 기간이어도)
@@ -213,8 +231,8 @@ pool_gold = [row(i, "coupang_travel", valid_until="2027-02-28", title="원마운
 st = wire(pool_gold)
 res = PL.run_plan(None, now=__import__("datetime").datetime(2026, 12, 30, 7, 55, tzinfo=PL.KST))
 pin = [a for a in res["evidence"]["assigned"] if a["channel"] == "pinterest"]
-check("C12 골드박스 제목 상품은 pinterest 배정 0",
-      len(pin) == 0 and any(s.get("channel") == "pinterest" and s.get("reason") == "no_candidate" for s in res["evidence"]["skipped"]),
+check("C12 골드박스 제목 상품도 pinterest 배정 0 (pinterest 슬롯 없음)",
+      len(pin) == 0 and not any(s.get("channel") == "pinterest" for s in res["evidence"]["skipped"]),
       pin)
 
 # ====================================================================== D. 재배정
