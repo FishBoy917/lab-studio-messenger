@@ -466,6 +466,13 @@ def _channel_deadline(state: dict, channel: str, now) -> str:
 def _is_transient_result(ev: dict) -> bool:
     """슬롯 실행 결과가 일시(transient) 실패인가 — 그때만 20분 냉각한다(결정적 불합격은 냉각 0)."""
     ev = ev if isinstance(ev, dict) else {}
+    # 2027-01-02 FLOW — AI 클립 대기(flow_await_clip · failure_class=pending)는 실패가 아니라 '대기'다
+    #   → transient 냉각으로 세지 않고 바로 다음 편으로 넘어간다(같은 job_id 멱등 · 도착 시 poll 이 자동 조립)
+    if (str(ev.get("fail_cause") or "") == "flow_await_clip"
+            or str(ev.get("reason") or "") == "flow_await_clip"
+            or bool(ev.get("flow_await_clip"))
+            or str(ev.get("failure_class") or "") == "pending"):
+        return False
     if str(ev.get("failure_class") or "") == "transient":
         return True
     for item in (ev.get("skipped") or []):
