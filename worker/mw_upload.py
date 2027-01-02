@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 import json
-from mw_channel_config import (CHANNEL_CONFIG, affiliate_disclosure, affiliate_platform, commerce_mode, short_name,
+from mw_channel_config import (CHANNEL_CONFIG, affiliate_disclosure, affiliate_platform, commerce_mode, resolve_hashtags, short_name,
                                nyun_affiliate_conf, nyun_affiliate_enabled, nyun_affiliate_link,
                                nyun_affiliate_tracking_id, nyun_description_disclosure, nyun_longform_conf,
                                nyun_pinned_comment)
@@ -174,8 +174,10 @@ def build_upload_payload(row: dict) -> dict:
         n_clips = len(((row.get("meta") or {}) or {}).get("clips") or []) or 15
         desc_lines = [title, "", str(lf.get("desc_intro") or "").format(n=n_clips)]
     else:
-        hashtags = " ".join(meta["hashtags"])
-        tags = list(meta.get("tags") or meta["hashtags"])
+        # 2027-01-02 YR — 해시태그 연도 자동화: 채널 설정의 연도 토큰('#{년}년')을 KST 현재 연도로 바꿔 싣는다
+        _tags_resolved = resolve_hashtags(meta["hashtags"])
+        hashtags = " ".join(_tags_resolved)
+        tags = list(resolve_hashtags(meta.get("tags") or meta["hashtags"]))
         desc_lines = [title, "", up["tagline"].format(name=meta["name"])]
     if link:
         desc_lines.append(up["link_prefix"] + link)
