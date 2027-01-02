@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """mw_pillow_chart.py — 눈깜빡 체감형 착시 도표 생성기 (Pillow 직접 드로잉, 2026-12-22 v3)
 
-· 체감형 템플릿 14종(15초 응시 → 잔상/착시 체험 → 결과 확인): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) ·
+· 체감형 템플릿 15종(15초 응시 → 잔상/착시 체험 → 결과 확인 · 2027-01-02 troxler_fading 추가): afterimage(보색 잔상) · motion_aftereffect(움직임 잔상) ·
   cafe_wall(카페 월) · hering(헤링) · muller_lyer(뮐러-라이어) · ebbinghaus(에빙하우스) · checker_shadow(체커 그림자) · ponzo(폰조) ·
   hermann_grid(허먼 격자) · scintillating_grid(섬광 격자) · zollner(촐너) · poggendorff(포겐도르프) · kanizsa_triangle(카니자 삼각형) · jastrow(야스트로우)
   (약한 도형 frazer_spiral·necker_cube·penrose_triangle 은 CHARTS 레거시로만 남기고 활성 풀에서 제외)
@@ -19,7 +19,7 @@ import random
 import re
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 W, H = 1080, 1920
 BG = (242, 239, 232)
@@ -624,6 +624,42 @@ def _draw_result_jastrow(params):
     return img
 
 
+# 2027-01-02 신규(15번째 활성 도표) — 트록슬러 페이딩(Troxler's Fading).
+# 기존 활성 14종은 전부 공개 이력이 있어(전 이력 대조) 재탕 금지 원칙상 새 착시로 추가한다.
+
+def _draw_troxler_fading(rng, p):
+    """트록슬러 페이딩 — 회색 배경 가장자리의 흐릿한 색 원 다섯 + 정중앙 응시점.
+    15초 동안 응시점을 계속 보면 시야 가장자리의 색 원들이 흐려지며 사라진다(실제로는 그대로 있다).
+    2027-01-02 v2(대표님 A+ 수정): 응시 도표만 채도·불투명도 15~20% 더 연하게 —
+    desat 0.18(회색 쪽으로 18% 탈색) · alpha 205→164(-20%) · blur 22→32(가우시안 소폭 강화).
+    결과 확인 화면(_draw_result_troxler_fading)은 params['colors'] 원본을 그대로 써서 선명한 색 원 + 흰 테두리 유지."""
+    base = int(p.get("base_gray", 128))
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    alpha = int(p.get("alpha", 205))
+    desat = max(0.0, min(1.0, float(p.get("desat", 0.0))))
+    for (cx, cy, r), col in zip(p["circles"], p["colors"]):
+        g = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2]
+        soft = tuple(int(round(c + (g - c) * desat)) for c in col)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=soft + (alpha,))
+    layer = layer.filter(ImageFilter.GaussianBlur(float(p.get("blur", 22))))
+    img = Image.alpha_composite(Image.new("RGBA", (W, H), (base, base, base, 255)), layer).convert("RGB")
+    d2 = ImageDraw.Draw(img)
+    _fixation(d2, r=int(p.get("fix_r", 22)))
+    return img
+
+
+def _draw_result_troxler_fading(params):
+    """3컷 결과 화면(트록슬러) — 같은 자리의 색 원 다섯이 또렷한 흰 테두리와 함께 그대로 있음 + 십자·점."""
+    base = int(params.get("base_gray", 128))
+    img, d = _new_canvas((base, base, base))
+    for (cx, cy, r), col in zip(params["circles"], params["colors"]):
+        d.ellipse((cx - r - 10, cy - r - 10, cx + r + 10, cy + r + 10), outline=(255, 255, 255), width=10)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=tuple(col))
+    _cross(d, arm=58, width=9, color=(250, 250, 250), dot=(255, 255, 255))
+    return img
+
+
 CHARTS = {
     "ebbinghaus": {
         "defaults": {"center_radius": 90, "left_surround_radius": 100, "left_surround_count": 6,
@@ -748,12 +784,20 @@ CHARTS.update({
         "answer": "위아래 두 곡면 조각은 같은 크기(안쪽 120px·바깥 300px·각도 120도)입니다.",
         "prompt_hint": "jastrow illusion, two identical curved ring sectors stacked one above the other, the lower one looks bigger",
     },
+    "troxler_fading": {
+        "defaults": {"base_gray": 128, "blur": 32, "alpha": 164, "desat": 0.18, "fix_r": 22,
+                     "circles": [[540, 505, 96], [303, 640, 70], [777, 640, 70], [172, 1024, 84], [908, 1024, 84]],
+                     "colors": [[206, 232, 84], [246, 176, 84], [150, 132, 238], [84, 206, 232], [236, 120, 208]]},
+        "draw": _draw_troxler_fading, "result": _draw_result_troxler_fading,
+        "answer": "가장자리의 색 원 다섯은 사라진 것이 아닙니다 — 응시점을 계속 볼 때 변하지 않는 자극을 뇌가 지워 버린 것(트록슬러 페이딩)입니다.",
+        "prompt_hint": "troxler fading illusion, five soft blurred pastel color circles around a sharp red center fixation dot on mid gray background, eye fatigue test",
+    },
 })
 
 ACTIVE_CHARTS = ("afterimage", "motion_aftereffect", "cafe_wall",
                   "hering", "muller_lyer", "ebbinghaus", "checker_shadow", "ponzo",
                   "hermann_grid", "scintillating_grid", "zollner", "poggendorff",
-                  "kanizsa_triangle", "jastrow")
+                  "kanizsa_triangle", "jastrow", "troxler_fading")
 
 CHART_HINTS = (
     ("afterimage", ("afterimage", "after-image", "after image", "잔상", "보색", "flag", "heart", "깃발", "하트")),
@@ -770,6 +814,7 @@ CHART_HINTS = (
     ("poggendorff", ("poggendorff", "포겐도르프", "포겐돌프")),
     ("kanizsa_triangle", ("kanizsa", "카니자", "팩맨")),
     ("jastrow", ("jastrow", "야스트로")),
+    ("troxler_fading", ("troxler", "트록슬러", "트록슬", "fading", "fade", "vanish", "disappear", "사라", "페이딩")),
 )
 
 
@@ -778,7 +823,7 @@ def chart_types() -> list:
 
 
 def pick_chart(topic: str = "", memo: str = "", seed: int = 0, exclude=()) -> str:
-    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 14종만.
+    """주제·메모에서 체감형 도표 종류를 고른다 — 활성 15종만.
     2026-12-24: exclude 는 '전체 공개 이력에서 이미 쓴 종류'를 최신 사용 순(맨 앞=가장 최근)으로 넘긴다.
       · 아직 안 쓴 종류가 있으면 그 안에서만 고른다 — seed 로 `random.Random(seed).randrange` 균등 선택
         (기존 `pool[seed % len(pool)]` 은 해시 seed 가 0, 1, 2… 로 몰리면 늘 맨 앞만 뽑혀 편중됐다).
@@ -1332,21 +1377,25 @@ def generate_news_infographic(title: str, facts: list, source_name: str, source_
             "motion": {"v": 1, "card": "news", "canvas": [W, H], "panel_h": H, "bg": list(th["bg"]), "elements": mel}}
 
 
-# ============================================================ 오늘의 한 장 — 생활 카드뉴스 1080×1350 (2026-12-24 CN)
-LIFE_CARD_W, LIFE_CARD_H = 1080, 1350
+# ============================================================ 오늘의 한 장 — 생활 카드뉴스 1080×1920 (2027-01-02 OP v5 · 9:16 풀프레임)
+LIFE_CARD_W, LIFE_CARD_H = 1080, 1920          # 2027-01-02 OP(v5) — 4:5(1080×1350)+검정 여백 → 9:16 전체 풀 배경
 LIFE_CARD_TOTAL = 7
-LIFE_CARD_TEMPLATE_VERSION = "2026-12-25.v4"   # 2026-12-25 FN — 폰트 Pretendard 교체(C3V 레이아웃 유지)
+LIFE_CARD_TEMPLATE_VERSION = "2027-01-02.v5"   # 2027-01-02 OP — 9:16 풀프레임(검정 여백 0) · 글자 25~35% 확대 · 줄·항목 간격 확보
 LIFE_CARD_HEADER_H = 150                  # 2026-12-25 CT(v2) — 상단 채널 고유 그린 헤더 바 높이
 LIFE_CARD_BG = (247, 246, 241)        # #F7F6F1 (글자 대비 14.34:1)
 LIFE_CARD_INK = (31, 36, 48)          # #1F2430
 LIFE_CARD_ACCENT = (150, 236, 132)    # #96EC84 (기존 가끔 강조색 · 위 글자는 #1F2430 만)
 LIFE_CARD_MUTED = (96, 100, 110)       # 2026-12-24 CN(v1.2) — 보조 글자 대비 #F7F6F1 대비 5.47:1 (옛 (110,114,124) 4.45:1 < 4.5 미달)
-LIFE_CARD_MARGIN = 60
-LIFE_CARD_LIMITS = {"cover_title": (68, 128), "cover_sub": (36, 48), "head": (56, 92),
-                    "bullet": (44, 56), "summary": (44, 56), "cta": (40, 64)}
+LIFE_CARD_MARGIN = 48                  # 2027-01-02 OP(v5) — 좌우 여백 60→48(가용 폭 984 · 최소 40 이상)
+# 2027-01-02 OP(v5) — 글자 한도 기존 대비 25~35% 확대(하한 포함): 128→164 · 92→120 · 56→72 · 64→84
+LIFE_CARD_LIMITS = {"cover_title": (88, 164), "cover_sub": (38, 62), "head": (72, 120),
+                    "bullet": (56, 72), "summary": (56, 72), "cta": (48, 84)}
 LIFE_CARD_TAG = "오늘의 한 장"
 LIFE_CARD_FOOTER = "자체 제작 카드뉴스 · 오늘의 한 장"
 LIFE_CARD_BANNED = ("무료", "0원")
+LIFE_CARD_TAG_SIZE = 64                # 2027-01-02 OP(v5) — 헤더 태그 54→64
+LIFE_CARD_PAGE_SIZE = 56               # 2027-01-02 OP(v5) — 쪽번호 46→56
+LIFE_CARD_FOOTER_SIZE = 38             # 2027-01-02 OP(v5) — 푸터 32→38
 
 
 def _life_card_banned(text: str) -> str:
@@ -1398,11 +1447,12 @@ def _life_fit(draw, text: str, font_fn, max_w: int, high: int, low: int, max_lin
 
 
 def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total: int = LIFE_CARD_TOTAL) -> dict:
-    """오늘의 한 장 카드뉴스 — 1080×1350 카드 1장(kind: cover|body|summary|cta)을 그려 JPEG 로 저장한다.
+    """오늘의 한 장 카드뉴스 — 1080×1920 카드 1장(kind: cover|body|summary|cta)을 그려 JPEG 로 저장한다.
 
     글자는 shorts_assembler 공통 글자 틀(clean_text·wrap_words)만 쓴다(□ 금지·어절 개행).
     2026-12-24 CN(v1.3): 중복 불릿·요약은 확정 규격표(§2-7)가 허용하므로 dedupe_lines 로 줄이지 않는다 — 검증을 통과한 입력은 렌더에서 변형되지 않는다.
     2026-12-25 CT(v2): 상단 채널 고유 그린 헤더 바(오늘의 한 장 · n/7) · 본문 가운데 정렬 + 세로 중앙 배치 · 푸터 가운데 정렬.
+    2027-01-02 OP(v5): 4:5 카드 + 검정 여백을 없애고 9:16 전체(1080×1920)를 연한 아이보리로 채운다 · 글자 25~35% 확대 · 줄·항목 간격 확보.
     색: 배경 #F7F6F1 · 글자 #1F2430 · 강조 #96EC84(강조 위 글자는 #1F2430 만 — 흰 글자 금지).
     자동 축소는 하한까지만 — 하한에서도 줄 수를 넘거나 금지어(무료·0원)가 있으면 ValueError(반려).
     """
@@ -1423,7 +1473,7 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
     W, H, M = LIFE_CARD_W, LIFE_CARD_H, LIFE_CARD_MARGIN
     usable = W - 2 * M
     bg, ink, acc, muted = LIFE_CARD_BG, LIFE_CARD_INK, LIFE_CARD_ACCENT, LIFE_CARD_MUTED
-    img = Image.new("RGB", (W, H), bg)
+    img = Image.new("RGB", (W, H), bg)          # 2027-01-02 OP(v5) — 9:16 전체를 연한 아이보리로 채운다(검정 여백 0)
     d = ImageDraw.Draw(img)
     mel = []      # 2026-12-25 C3M — 2D 모션 요소(그리기 순서 = z-order · rect 는 최종 그림의 글자·판 좌표 그대로 · 그림 자체는 변경 없음)
 
@@ -1448,17 +1498,24 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         d.text(((W - d.textlength(txt, font=font)) / 2, y), txt, font=font, fill=fill)
 
     # 2026-12-25 CT(v2) — 상단 채널 고유 그린 헤더 바(등대지기·벡터처럼 채널명 노출) · 페이지 번호는 헤더 오른쪽
+    # 2027-01-02 OP(v5) — 헤더 글자 확대(태그 54→64 · 쪽번호 46→56)
     d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)
-    d.text((M, 42), LIFE_CARD_TAG, font=F(54), fill=ink)
-    _pg, _pf = f"{int(index)}/{int(total)}", F(46)
+    _tf, _pf = F(LIFE_CARD_TAG_SIZE), F(LIFE_CARD_PAGE_SIZE)
+    _ty = (LIFE_CARD_HEADER_H - LIFE_CARD_TAG_SIZE) // 2
+    d.text((M, _ty), LIFE_CARD_TAG, font=_tf, fill=ink)
+    _pg = f"{int(index)}/{int(total)}"
     _pgx = W - M - d.textlength(_pg, font=_pf)
-    d.text((_pgx, 47), _pg, font=_pf, fill=ink)
+    _pgy = (LIFE_CARD_HEADER_H - LIFE_CARD_PAGE_SIZE) // 2
+    d.text((_pgx, _pgy), _pg, font=_pf, fill=ink)
     mel.append({"role": "header", "rect": [0, 0, W, LIFE_CARD_HEADER_H], "fill": list(bg), "anim": "wipe"})
-    mel.append({"role": "tag", "rect": _mb(M, 42, LIFE_CARD_TAG, F(54)), "fill": list(acc), "anim": "fade_up"})
-    mel.append({"role": "page", "rect": _mb(_pgx, 47, _pg, _pf), "fill": list(acc), "anim": "fade_up"})
+    mel.append({"role": "tag", "rect": _mb(M, _ty, LIFE_CARD_TAG, _tf), "fill": list(acc), "anim": "fade_up"})
+    mel.append({"role": "page", "rect": _mb(_pgx, _pgy, _pg, _pf), "fill": list(acc), "anim": "fade_up"})
 
-    AREA_TOP = LIFE_CARD_HEADER_H + 30
-    AREA_BOTTOM = H - M - 44 - 34      # 하단 푸터(32px) 위
+    FOOTER_SIZE = LIFE_CARD_FOOTER_SIZE
+    FOOTER_Y = H - LIFE_CARD_MARGIN - FOOTER_SIZE - 14      # 하단 푸터
+    AREA_TOP = LIFE_CARD_HEADER_H + 44
+    AREA_BOTTOM = FOOTER_Y - 44                             # 하단 푸터 위
+    AVAIL_H = AREA_BOTTOM - AREA_TOP
 
     if kind == "cover":
         title = clean_text(str(data.get("title") or ""))
@@ -1470,20 +1527,23 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             raise ValueError("cover title 18자 초과: " + title[:24])
         lo, hi = LIFE_CARD_LIMITS["cover_title"]
         tsize, tlines = _life_fit(d, title, F, usable, hi, lo, 2, 12, balanced=True)
-        tstep = int(tsize * 1.24)
+        tstep = int(tsize * 1.30)               # v5 — 줄간 1.24→1.30
+        gap_ts = 72                             # v5 — 제목↔부제 50→72
         ssize, slines = 0, []
         if sub:
             lo2, hi2 = LIFE_CARD_LIMITS["cover_sub"]
             ssize, slines = _life_fit(d, sub, F, usable, hi2, lo2, 1, 26)
-        block_h = tstep * len(tlines) + 50 + (ssize if slines else 0)   # 2026-12-25 C3V — 가로 강조선 제거(여백 50)
-        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        block_h = tstep * len(tlines) + gap_ts + (ssize if slines else 0)
+        if block_h > AVAIL_H:
+            raise ValueError(f"card_overflow — 세로 영역 초과: {block_h}px")
+        y = AREA_TOP + max(0, (AVAIL_H - block_h) // 2)
         _tb = _lines_bb(tlines, y, tstep, F(tsize))
         for ln in tlines:
             _center(ln, y, F(tsize), ink)
             y += tstep
         mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
                     "fill": list(bg), "anim": "fade_up", "text": " ".join(tlines)})
-        y += 50   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
+        y += gap_ts
         if slines:
             _center(slines[0], y, F(ssize), muted)
             mel.append({"role": "sub", "rect": _mb((W - d.textlength(slines[0], font=F(ssize))) / 2, y, slines[0], F(ssize)),
@@ -1511,30 +1571,35 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             if bsize <= blo:
                 raise ValueError(f"card_overflow — 불릿 4줄 초과({blo}px): {lines[0][:20]!r}")
             bsize -= 4
-        hstep, bstep = int(hsize * 1.22), int(bsize * 1.42)
-        block_h = hstep * len(hlines) + 56 + sum(len(w) * bstep + 30 for w in wrapped) - 30   # 2026-12-25 C3V — 가로 강조선 제거(여백 56)
-        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        hstep, bstep = int(hsize * 1.26), int(bsize * 1.48)      # v5 — 줄간 확대(1.22→1.26 · 1.42→1.48)
+        gap_hb, gap_bb = 84, 48                                  # v5 — 제목↔불릿 56→84 · 불릿 사이 30→48
+        block_h = hstep * len(hlines) + gap_hb + sum(len(w) * bstep + gap_bb for w in wrapped) - gap_bb
+        if block_h > AVAIL_H:
+            raise ValueError(f"card_overflow — 세로 영역 초과: {block_h}px")
+        y = AREA_TOP + max(0, (AVAIL_H - block_h) // 2)
         _tb = _lines_bb(hlines, y, hstep, F(hsize))
         for ln in hlines:
             _center(ln, y, F(hsize), ink)
             y += hstep
         mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
                     "fill": list(bg), "anim": "fade_up", "text": " ".join(hlines)})
-        y += 56   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
+        y += gap_hb
         f = F(bsize)
+        _dot = max(22, int(bsize * 0.44))                        # v5 — 점 크기 글자에 비례(72px → 32px)
+        _ddy = int(bsize * 0.26)
         for wi in wrapped:
             tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 불릿 줄 가운데 정렬 · 점은 왼쪽에
             _b_top = y
-            d.ellipse([tx - 56, y + 16, tx - 30, y + 42], fill=acc)
+            d.ellipse([tx - 36 - _dot, y + _ddy, tx - 36, y + _ddy + _dot], fill=acc)
             _bb = None
             for ln in wi:
                 _lb = d.textbbox((tx, y), ln, font=f)
                 _bb = [min(_bb[0], _lb[0]), min(_bb[1], _lb[1]), max(_bb[2], _lb[2]), max(_bb[3], _lb[3])] if _bb else list(_lb)
                 d.text((tx, y), ln, font=f, fill=ink)
                 y += bstep
-            mel.append({"role": "bullet", "rect": [tx - 62, _b_top + 8, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 42) + 6],
+            mel.append({"role": "bullet", "rect": [tx - 42 - _dot, _b_top + _ddy - 6, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + _ddy + _dot) + 6],
                         "fill": list(bg), "anim": "fade_up", "text": " ".join(wi)})
-            y += 30
+            y += gap_bb
         answer = head
 
     elif kind == "summary":
@@ -1542,7 +1607,7 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         _check_banned(*items)
         if len(items) != 3:
             raise ValueError("summary 3줄 필요")
-        hsize = 84
+        hsize = 108                              # v5 — 요약 머리 84→108
         head = "한 장 요약"
         lo, hi = LIFE_CARD_LIMITS["summary"]
         size = hi
@@ -1550,8 +1615,7 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
             f = F(size)
             wrapped = [wrap_words(x, f, usable - 90, d, 20) for x in items]
             # 2026-12-24 CN(v1.2) — 확정 규격표(요약 3줄 × 줄당 ≤20자)를 통과한 입력을 렌더에서 반려하지 않도록 정렬:
-            # ① 먼저 항목당 1줄(총 3줄)로 들어가는 크기까지 축소(44px 하한) ② 44px 에서도 1줄이 안 되면(글꼴 폭 1자=1em 이면
-            # 20자 880px > 줄 폭 870px) 항목당 2줄·총 6줄까지 허용. 그 밖은 기존처럼 반려(card_overflow).
+            # ① 먼저 항목당 1줄(총 3줄)로 들어가는 크기까지 축소(하한) ② 하한에서도 1줄이 안 되면 항목당 2줄·총 6줄까지 허용. 그 밖은 기존처럼 반려(card_overflow).
             _tl = sum(len(w) for w in wrapped)
             if _tl <= 3:
                 break
@@ -1560,31 +1624,37 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
                     break
                 raise ValueError(f"card_overflow — 요약 6줄 초과({lo}px): {items[0][:20]!r}")
             size -= 4
-        hstep, istep = int(hsize * 1.22), int(size * 1.42)
-        block_h = hstep + 56 + sum(len(w) * istep + 34 for w in wrapped) - 34   # 2026-12-25 C3V — 가로 강조선 제거(여백 56)
-        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
+        hstep, istep = int(hsize * 1.26), int(size * 1.48)       # v5 — 줄간 확대
+        gap_hi, gap_ii = 84, 52                                   # v5 — 머리↔항목 56→84 · 항목 사이 34→52
+        block_h = hstep + gap_hi + sum(len(w) * istep + gap_ii for w in wrapped) - gap_ii
+        if block_h > AVAIL_H:
+            raise ValueError(f"card_overflow — 세로 영역 초과: {block_h}px")
+        y = AREA_TOP + max(0, (AVAIL_H - block_h) // 2)
         _hb = _lines_bb([head], y, hstep, F(hsize))
         _center(head, y, F(hsize), ink)
         mel.append({"role": "title", "rect": [int(_hb[0]) - 6, int(_hb[1]) - 6, int(_hb[2]) + 6, int(_hb[3]) + 6],
                     "fill": list(bg), "anim": "fade_up", "text": head})
-        y += hstep + 56   # 2026-12-25 C3V — 공통 가로 강조선 제거(여백으로 구분)
+        y += hstep + gap_hi
         f = F(size)
+        _cd = max(56, int(size * 1.0))          # v5 — 번호 원 지름 56→72
+        _nsz = int(_cd * 0.66)                   # v5 — 번호 글자 38→~48
+        _nf = F(_nsz)
         for n, wi in enumerate(wrapped, 1):
             tx = int((W - max(d.textlength(ln, font=f) for ln in wi)) / 2)      # 2026-12-25 CT(v2) — 가운데 정렬 · 번호 원은 왼쪽에
             _b_top = y
-            d.ellipse([tx - 84, y + 10, tx - 28, y + 66], fill=acc)
+            _cx0, _cy0 = tx - 34 - _cd, y + 10
+            d.ellipse([_cx0, _cy0, _cx0 + _cd, _cy0 + _cd], fill=acc)
             num = str(n)
-            nw = d.textlength(num, font=F(38))
-            d.text((tx - 56 - nw / 2, y + 18), num, font=F(38), fill=ink)
+            d.text((_cx0 + _cd / 2, _cy0 + _cd / 2), num, font=_nf, fill=ink, anchor="mm")
             _bb = None
             for ln in wi:
                 _lb = d.textbbox((tx, y), ln, font=f)
                 _bb = [min(_bb[0], _lb[0]), min(_bb[1], _lb[1]), max(_bb[2], _lb[2]), max(_bb[3], _lb[3])] if _bb else list(_lb)
                 d.text((tx, y), ln, font=f, fill=ink)
                 y += istep
-            mel.append({"role": "bullet", "rect": [tx - 90, _b_top + 4, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 66) + 6],
+            mel.append({"role": "bullet", "rect": [tx - 40 - _cd, _b_top + 4, int(_bb[2]) + 8, max(int(_bb[3]), _b_top + 10 + _cd) + 6],
                         "fill": list(bg), "anim": "fade_up", "text": " ".join(wi)})
-            y += 34
+            y += gap_ii
         answer = items[0]
 
     else:  # cta
@@ -1602,33 +1672,38 @@ def generate_life_card(kind: str, data: dict, out_path, *, index: int = 1, total
         csize, clines = _life_fit(d, line, F, usable, hi, lo, 1, 20)   # 2026-12-24 CN(v1.2) — 마무리 CTA 는 1줄(확정 규격표 '구독' 1개·1줄 ≤20자)
         src = "출처: " + src_name + (" (" + src_date + ")" if src_date else "")
         # 2026-12-24 CN(v1.3) — 출처를 2줄에서 조용히 자르지 않는다(뮤즈 TASK-161): 줄 수만큼 다 그리고, 푸터 자리를 넘으면 반려
-        _src_lines = wrap_words(src, F(36), usable, d)
-        block_h = len(clines) * int(csize * 1.3) + 80 + len(_src_lines) * 46   # 2026-12-25 C3V — 가로 강조선 제거
-        y = AREA_TOP + max(0, (AREA_BOTTOM - AREA_TOP - block_h) // 2)
-        _tb = _lines_bb(clines, y, int(csize * 1.3), F(csize))
+        SRC_SIZE, SRC_STEP = 44, 58               # v5 — 출처 36→44 · 줄칸 46→58
+        _src_lines = wrap_words(src, F(SRC_SIZE), usable, d)
+        cstep = int(csize * 1.34)                 # v5 — CTA 줄간 확대
+        gap_cs = 104                              # v5 — CTA↔출처 80→104
+        block_h = len(clines) * cstep + gap_cs + len(_src_lines) * SRC_STEP
+        if block_h > AVAIL_H:
+            raise ValueError(f"card_overflow — 세로 영역 초과: {block_h}px")
+        y = AREA_TOP + max(0, (AVAIL_H - block_h) // 2)
+        _tb = _lines_bb(clines, y, cstep, F(csize))
         for ln in clines:
             _center(ln, y, F(csize), ink)
-            y += int(csize * 1.3)
+            y += cstep
         mel.append({"role": "title", "rect": [int(_tb[0]) - 6, int(_tb[1]) - 6, int(_tb[2]) + 6, int(_tb[3]) + 6],
                     "fill": list(bg), "anim": "fade_up", "text": " ".join(clines)})
-        y += 80
-        _src_slot = max(0, (AREA_BOTTOM - y) // 46)
+        y += gap_cs
+        _src_slot = max(0, (AREA_BOTTOM - y) // SRC_STEP)
         if len(_src_lines) > _src_slot:
             raise ValueError(f"card_overflow — 출처 {_src_slot}줄 초과: {src[:30]!r}")
         _sb = None
         for k, ln in enumerate(_src_lines):
-            _lb = d.textbbox(((W - d.textlength(ln, font=F(36))) / 2, y + k * 46), ln, font=F(36))
+            _lb = d.textbbox(((W - d.textlength(ln, font=F(SRC_SIZE))) / 2, y + k * SRC_STEP), ln, font=F(SRC_SIZE))
             _sb = [min(_sb[0], _lb[0]), min(_sb[1], _lb[1]), max(_sb[2], _lb[2]), max(_sb[3], _lb[3])] if _sb else list(_lb)
-            _center(ln, y + k * 46, F(36), muted)
+            _center(ln, y + k * SRC_STEP, F(SRC_SIZE), muted)
         if _sb:
             mel.append({"role": "source", "rect": [int(_sb[0]) - 6, int(_sb[1]) - 6, int(_sb[2]) + 6, int(_sb[3]) + 6],
                         "fill": list(bg), "anim": "fade_up", "text": src})
         answer = line
 
-    # 2026-12-25 CT(v2) — 하단 푸터 가운데 정렬(모든 카드 공통)
-    _fx = (W - d.textlength(LIFE_CARD_FOOTER, font=F(32))) / 2
-    _fb = d.textbbox((_fx, H - M - 44), LIFE_CARD_FOOTER, font=F(32))
-    d.text((_fx, H - M - 44), LIFE_CARD_FOOTER, font=F(32), fill=muted)
+    # 2026-12-25 CT(v2) — 하단 푸터 가운데 정렬(모든 카드 공통) · 2027-01-02 OP(v5) 32→38
+    _fx = (W - d.textlength(LIFE_CARD_FOOTER, font=F(FOOTER_SIZE))) / 2
+    _fb = d.textbbox((_fx, FOOTER_Y), LIFE_CARD_FOOTER, font=F(FOOTER_SIZE))
+    d.text((_fx, FOOTER_Y), LIFE_CARD_FOOTER, font=F(FOOTER_SIZE), fill=muted)
     mel.append({"role": "footer", "rect": [int(_fb[0]) - 6, int(_fb[1]) - 6, int(_fb[2]) + 6, min(H, int(_fb[3]) + 6)],
                 "fill": list(bg), "anim": "fade"})
 
