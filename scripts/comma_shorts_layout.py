@@ -6,11 +6,12 @@
   · 배경 = 상품 사진을 화면 가장자리까지 꽉 채워 흐리게 깐 풀블리드 앰비언트(흰 카드·70px 액자·측면 여백 없음)
   · 상품 사진 = YouTube Shorts 그리드(2:3 중앙 크롭 = 1080×1620 · 상·하 150px 잘림) 세이프존(y 150~1770) 안
     'contain' 최대 크기(가로 1080 꽉 · 상품 전체 보임 · 확대 크롭 0) — 위/아래 44px 페더로 블러 배경에 이음
-  · 상단 앰버 배지 캡슐 y=170(그리드 잘림선 150 아래 → 그리드에서 잘림 0) + sub 라인
+  · 상단 앰버 배지 캡슐 y=170(그리드 잘림선 150 아래 → 그리드에서 잘림 0) — 2027-01-02: 캡슐 아래 흐린 작은 sub 줄 제거(배지 캡슐만)
   · 사진 위 오버레이 — head(흰 글씨·검정 외곽선) y=436 · 구간 pill(①deal·②sub·③빨간 경고) (44, 512) · ④ CTA 칩 y=1392
+    (2027-01-02: head 가 그 장면 자막과 같은 말을 반복하면 head 를 그리지 않고 pill 을 head 자리 y=413 으로 올린다 — head_repeats_caption)
   · 하단 = 얇은 반투명 검정 그라데이션 음영 위 큰 2줄 자막(1줄 흰색 · 2줄 앰버 #FFDB3E · 검정 외곽선 + 그림자) — 흰/크림 자막박스 제거
   · 최하단 고정 푸터 1줄(정보 출처 · 채널명) y=1716 — 그리드 세이프존(1770) 안
-주요 함수: comma_bg · split_cues · draw_badge · draw_card · draw_caption_box · draw_footer · comma_frame ·
+주요 함수: comma_bg · split_cues · head_repeats_caption · draw_badge · draw_card · draw_caption_box · draw_footer · comma_frame ·
           layout_check · comma_cues(SRT 2큐 분할)
 연결: shorts_assembler.render_frames(style=comma) · write_srt(comma=True) · mw_a1_producer.render_video(script_json)
       — 좌표의 뿌리는 옛 work/cs04/build.py · work/shorts_kit.py 원조 좌표(배지·pill·칩·푸터 2줄)이고,
@@ -19,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -40,6 +42,7 @@ BADGE_H = 104
 HEAD_Y = 436              # 사진 위 head 문구 중심(anchor mm)
 PILL_X = 44               # 구간 pill 좌측 — 자막 좌우 기준선(CAP_L)과 같은 44
 PILL_Y = 512
+PILL_Y_HEAD = HEAD_Y - 23  # 2027-01-02 — head 를 빼는 컷에서 구간 pill 을 올리는 y(413 · pill 높이 46 의 절반 23 을 빼 head 중심 436 에 맞춤)
 CHIP_Y = 1392             # ④ CTA 칩 상단 · 높이 76
 CAP_BOTTOM = 1700         # 2줄 자막 하단 기준선 — 그리드 세이프존(1770) 안
 CAP_L = 44
@@ -142,6 +145,41 @@ def comma_cues(scene, start, length):
     return [(float(start) + 0.02, mid, lines[0]), (mid, end - 0.05, lines[1])]
 
 
+def _cmp_key(text):
+    """중복 비교 키 — 한글·영숫자만 남기고 소문자(공백·문장부호·기호 무시). 2027-01-02."""
+    return re.sub(r"[^0-9a-z가-힣]", "", str(text or "").lower())
+
+
+def _bigrams(key):
+    """두 글자 묶음 집합 — 짧은 문구의 비슷한 정도를 잴 때 쓴다."""
+    return {key[i:i + 2] for i in range(len(key) - 1)} if len(key) > 1 else set()
+
+
+HEAD_DUP_RATIO = 0.60     # head 두 글자 묶음이 자막 두 글자 묶음에 이미 있는 비율이 이 이상이면 같은 말을 반복한 것으로 본다
+
+
+def head_repeats_caption(head, lines):
+    """head 가 그 장면 자막(lines)의 말을 그대로·비슷하게 반복하면 True — 위·아래 같은 문구를 두 번 그리지 않는다(2027-01-02).
+    ① 공백·문장부호를 뺀 키가 같거나 한쪽이 다른 쪽을 담으면 중복 ② 아니면 head 두 글자 묶음 중 자막 두 줄의 두 글자 묶음 합집합에
+    이미 있는 비율이 HEAD_DUP_RATIO(0.60) 이상이면 중복. 자막이 비었으면 False(비교 대상 없음)."""
+    hk = _cmp_key(head)
+    if not hk:
+        return False
+    keys = [_cmp_key(x) for x in (lines or []) if _cmp_key(x)]
+    if not keys:
+        return False
+    for k in keys:
+        if hk == k or hk in k or k in hk:
+            return True
+    hb = _bigrams(hk)
+    if not hb:
+        return False
+    cap = set()
+    for k in keys:
+        cap |= _bigrams(k)
+    return (len(hb & cap) / len(hb)) >= HEAD_DUP_RATIO
+
+
 def _emoji_path():
     for p in EMOJI_FONTS:
         if os.path.isfile(p):
@@ -171,7 +209,6 @@ def _draw_emoji(img, ch, cx, cy, size=56):
 # 박스 이름 → (기본 글자 크기 px, 최소 하한 px). 이 표 한 곳만 바꾸면 모든 박스에 함께 적용된다.
 FIT_BOX = {
     "badge_label": (46, 22),          # 상단 배지 라벨 — 폭 w-120(-이모지 자리 130)
-    "badge_sub": (32, 22),            # 상단 배지 sub — 폭 w-80
     "head": (52, 22),                 # 사진 위 head — 폭 w-120 (960)
     "pill": (30, 20),                 # 구간 pill · 빨간 아쉬운 점 pill — 우측 여백(1036)까지 - 36
     "chip": (36, 24),                 # ④ CTA 칩 — 폭 w-160 (920)
@@ -223,13 +260,13 @@ def fit_to_box(text, max_w, font_path, box, dr=None, start=None):
     return (fitted if is_list else fitted[0]), size, font
 
 
-def draw_badge(img, label, sub, emoji, font_path):
+def draw_badge(img, label, emoji, font_path):
     """상단 앰버 배지 캡슐 — y=170(그리드 잘림선 150 아래 → 잘림 0) · 높이 104 · radius 34 · fill (13,24,52,240) · 테두리 #FFCE3C 3px.
-    라벨 fit-to-box(FIT_BOX['badge_label'] 46→22px) + (이모지 폰트 있으면) 이모지 56px + sub fit-to-box(32→22px) at y+104+18."""
+    라벨 fit-to-box(FIT_BOX['badge_label'] 46→22px) + (이모지 폰트 있으면) 이모지 56px.
+    2027-01-02: 캡슐 아래 흐린 작은 sub 줄(32px 연회색·밝은 사진 위 가독 0·pill 과 중복) 제거 — sub 인자 삭제."""
     w, h = img.size
     dr = ImageDraw.Draw(img)
     label = clean_text(str(label or "").strip())
-    sub = clean_text(str(sub or "").strip())
     emoji = str(emoji or "").strip()
     has_emoji = bool(emoji) and bool(_emoji_path())
     label, size, f = fit_to_box(label, w - 120 - ((60 + 56 + 14) if has_emoji else 0), font_path, "badge_label", dr)
@@ -250,11 +287,6 @@ def draw_badge(img, label, sub, emoji, font_path):
     dr = ImageDraw.Draw(img)
     tx = bx + pad_l + (es + gap if has_emoji else 0)
     dr.text((tx, by + (bh - int(size * 1.36)) // 2), label, font=f, fill=(255, 255, 255))
-    if sub:
-        sub, ssize, sf = fit_to_box(sub, w - 80, font_path, "badge_sub", dr)
-        sw = dr.textlength(sub, font=sf)
-        dr.text(((w - sw) / 2, by + bh + 18), sub, font=sf, fill=(198, 210, 232),
-                stroke_width=2, stroke_fill=(0, 0, 0))
     return by + bh
 
 
@@ -311,7 +343,8 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
     """풀블리드 상품 사진 + 가독 그라데이션 + 오버레이(head·구간 pill·④ CTA 칩) — 2026-12-30 SZ.
     흰 카드(940×996)·그림자·라운드 액자 제거: 사진은 그리드 세이프존 안 contain 최대 크기(가로 1080 꽉 · 상품 전체 보임 · 확대 크롭 0).
     위·아래 얇은 반투명 검정 그라데이션(배지·head / 자막·푸터 자리만) · head 흰 글씨·검정 외곽선 (540, 436) 중앙 ·
-    pill (44, 512) · ④ CTA 칩 y=1392 중앙. 구간 판정은 idx(0..3): 0=훅(deal pill) · 1=특징(sub pill) · 2=경고(빨간 ! pill) · 3=CTA(칩)."""
+    pill (44, 512) · ④ CTA 칩 y=1392 중앙. 구간 판정은 idx(0..3): 0=훅(deal pill) · 1=특징(sub pill) · 2=경고(빨간 ! pill) · 3=CTA(칩).
+    2027-01-02: head 가 그 장면 자막과 같은 말을 반복하면(head_repeats_caption) head 를 그리지 않고 구간 pill 을 head 자리(PILL_Y_HEAD 413)로 올린다."""
     scene = scene or {}
     cta = cta or {}
     w, h = img.size
@@ -326,8 +359,10 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
     # 얇은 가독 음영 — 위(배지·head)는 옅게, 아래(자막·푸터)는 진하게. 사진은 그대로 보인다.
     _grad(img, [(0, 110), (GRID_SAFE_TOP, 85), (430, 0), (1180, 0), (1500, 150), (1700, 222), (h, 232)])
 
+    lines = split_cues(scene.get("text") or "")
     head = clean_text(str(scene.get("head") or "").strip())
-    if head:
+    head_shown = bool(head) and not head_repeats_caption(head, lines)   # 2027-01-02 — 자막과 같은 말이면 head 를 그리지 않는다
+    if head_shown:
         dr = ImageDraw.Draw(img)
         head, _hsize, f = fit_to_box(head, w - 120, font_path, "head", dr)
         dr.text((w // 2, HEAD_Y), head, font=f, fill=(255, 255, 255), anchor="mm",
@@ -341,11 +376,13 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
         if str(scene.get("sub") or "").strip():
             pill_text = str(scene.get("sub")).strip()
     elif idx == 2:
-        lines = split_cues(scene.get("text") or "")
         warn = str(scene.get("sub") or "").strip() or (lines[1] if len(lines) > 1 else "")
         pill_text, pill_kind = "! " + (warn or "딱 하나 아쉬운 점"), "warn"   # 2026-12-24 FT — ⚠ 는 Malgun Gothic 에서 □ 로 깨짐
-    if pill_text:
-        _draw_pill(img, pill_text, (PILL_X, PILL_Y), font_path, kind=pill_kind)
+    # 2027-01-02 — 구간 pill 도 자막과 같은 말이면 그리지 않는다(예 ③컷 warn pill == 자막 2줄). 붙은 "! " 표식은 뺀 본문으로 비교
+    pill_shown = bool(pill_text) and not head_repeats_caption(pill_text[1:].strip() if pill_text.startswith("!") else pill_text, lines)
+    if pill_shown:
+        # head 를 뺐으면 빈 head 자리가 허전하지 않게 구간 pill 을 head 자리(PILL_Y_HEAD)로 올린다
+        _draw_pill(img, pill_text, (PILL_X, PILL_Y if head_shown else PILL_Y_HEAD), font_path, kind=pill_kind)
 
     if idx == 3:
         chip = clean_text(str(cta.get("chip") or cta.get("label") or "").strip())
@@ -407,39 +444,40 @@ def draw_footer(img, footer, font_path):
 
 def comma_frame(photo_path, idx, scene, footer, cta, font_path):
     """장면 1개 → 쉼표 전용 프레임(RGB 1080×1920). 풀블리드 사진 → 오버레이 → 배지 → 자막 → 푸터 순서로 그린다.
-    badge/sub/head/deal 은 scene 에서 읽고 없으면 기본값."""
+    badge/head/deal 은 scene 에서 읽고 없으면 기본값. 2027-01-02: 배지 캡슐 아래 흐린 sub 줄 제거(draw_badge 인자에서 sub 뺌)."""
     scene = scene or {}
     cta = cta or {}
     lines = split_cues(scene.get("text") or "")
     img = comma_bg(W, H, photo_path).convert("RGBA")
     if idx == 2:
-        badge_label, badge_sub, emoji = "딱 하나 아쉬운 점", str(scene.get("sub") or ""), "⚠️"
+        badge_label, emoji = "딱 하나 아쉬운 점", "⚠️"
     elif idx == 3:
-        badge_label, badge_sub, emoji = str(cta.get("label") or "프로필 링크"), str(cta.get("sub") or ""), "👇"
+        badge_label, emoji = str(cta.get("label") or "프로필 링크"), "👇"
     elif idx == 1:
-        badge_label, badge_sub, emoji = str(scene.get("badge") or "특징"), str(scene.get("sub") or ""), ""
+        badge_label, emoji = str(scene.get("badge") or "특징"), ""
     else:
-        badge_label = str(scene.get("badge") or "가격·개수")
-        badge_sub = str(scene.get("sub") or (lines[0] if lines else ""))
-        emoji = ""
+        badge_label, emoji = str(scene.get("badge") or "가격·개수"), ""
     draw_card(img, photo_path, idx, scene, cta, font_path)
-    draw_badge(img, badge_label, badge_sub, emoji, font_path)
+    draw_badge(img, badge_label, emoji, font_path)
     draw_caption_box(img, lines, font_path)
     draw_footer(img, footer, font_path)
     return img.convert("RGB")
 
 
 def layout_check():
-    """그리드 세이프존(2:3 중앙 크롭 y 150~1770) 안 배치를 수치로 확인(겹침 assert) — 2026-12-30 SZ."""
-    sub_bottom = BADGE_Y + BADGE_H + 18 + 32
+    """그리드 세이프존(2:3 중앙 크롭 y 150~1770) 안 배치를 수치로 확인(겹침 assert) — 2026-12-30 SZ.
+    2027-01-02: 배지 캡슐 아래 sub 줄 제거 → sub_bottom 키 없음 · head 자리로 올린 pill(PILL_Y_HEAD) 겹침 assert 추가."""
+    badge_bottom = BADGE_Y + BADGE_H
     head_top, head_bottom = HEAD_Y - 36, HEAD_Y + 36
     pill_bottom = PILL_Y + 46
+    pill_head_bottom = PILL_Y_HEAD + 46
     chip_bottom = CHIP_Y + 76
     cap_top_min = CAP_BOTTOM - (int(CAP_SIZE * 1.22) * 2)
     footer_bottom = FOOTER_Y + 28
     assert GRID_SAFE_TOP == 150 and GRID_SAFE_BOTTOM == 1770, "그리드 세이프존(2:3 중앙 크롭) 좌표"
     assert BADGE_Y >= GRID_SAFE_TOP, "배지가 그리드 상단 잘림선(150) 위 — 그리드에서 상단 잘림"
-    assert sub_bottom < head_top, "배지 sub 가 head 와 겹침"
+    assert badge_bottom < head_top, "배지 캡슐이 head 와 겹침"
+    assert badge_bottom < PILL_Y_HEAD and pill_head_bottom < CHIP_Y, "head 자리로 올린 pill 이 배지·CTA 칩과 겹침"
     assert head_bottom < PILL_Y, "head 가 pill 과 겹침"
     assert pill_bottom < CHIP_Y, "pill 이 CTA 칩과 겹침"
     assert chip_bottom < cap_top_min, "CTA 칩이 자막과 겹침"
@@ -449,8 +487,8 @@ def layout_check():
     assert 0 < CAP_L and CAP_R <= W - CAP_L, "자막 좌우가 화면 여백(44)을 넘음"
     assert CAP_L == PILL_X, "pill 좌우 기준선이 자막 좌우(CAP_L)와 다름"
     return {"grid_safe_top": GRID_SAFE_TOP, "grid_safe_bottom": GRID_SAFE_BOTTOM, "badge_y": BADGE_Y,
-            "badge_bottom": BADGE_Y + BADGE_H, "sub_bottom": sub_bottom, "head_y": HEAD_Y,
-            "pill_y": PILL_Y, "pill_x": PILL_X, "chip_y": CHIP_Y, "chip_bottom": chip_bottom,
+            "badge_bottom": badge_bottom, "head_y": HEAD_Y,
+            "pill_y": PILL_Y, "pill_y_head": PILL_Y_HEAD, "pill_x": PILL_X, "chip_y": CHIP_Y, "chip_bottom": chip_bottom,
             "cap_top_min": cap_top_min, "cap_bottom": CAP_BOTTOM, "cap_l": CAP_L, "cap_right": CAP_R,
             "cap_size": CAP_SIZE, "cap_min": CAP_MIN, "footer": FOOTER_Y, "footer_bottom": footer_bottom,
             "photo_feather": PHOTO_FEATHER, "photo_w": W, "photo_h": GRID_SAFE_BOTTOM - GRID_SAFE_TOP}
