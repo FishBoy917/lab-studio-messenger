@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""selfcheck_chart_type_duplicate.py — 눈깜빡 착시 도표(chart_type) 교차 편 중복 차단 자체 점검 (2026-12-22 · 2026-12-24 전체 이력·14종)
+"""selfcheck_chart_type_duplicate.py — 눈깜빡 착시 도표(chart_type) 교차 편 중복 차단 자체 점검 (2026-12-22 · 2026-12-24 전체 이력·15종)
 
 DB·네트워크 없이 `python selfcheck_chart_type_duplicate.py` 로 실행한다.
-- pick_chart(exclude=...) — 전체 공개 이력에서 이미 쓴 종류를 빼고 고른다(활성 14종 · 안 쓴 종류 균등 난수 · 전 종 소진 시 LRU)
+- pick_chart(exclude=...) — 전체 공개 이력에서 이미 쓴 종류를 빼고 고른다(활성 15종 · 안 쓴 종류 균등 난수 · 전 종 소진 시 LRU)
 - _recent_chart_types — mp4_reviews meta.chart_type 또는 images[0].credit '(type)' 에서 전 기간 이력을 읽고(limit 없음),
   12-19 이전 공개분 PUBLISHED_LEGACY_CHARTS(ebbinghaus·checker_shadow·cafe_wall)를 맨 뒤에 붙인다
 - _audit_prompt — QM 프롬프트에 이전 공개 이력 착시 종류·금기 목록(qm.forbidden)이 실린다
 - run_production_meeting — 이전에 쓴 chart_type 과 같으면 하드 차단(LLM 호출 전)
 - produce_video — 제작회의 게이트 전에 chart_type 을 확정하고, insert_review meta 에 chart_type 을 남긴다
-- BLINK_CHART_BRIEFS — 활성 14종 전부 영어 대본용 착시 설명이 있다
+- BLINK_CHART_BRIEFS — 활성 15종 전부 영어 대본용 착시 설명이 있다
 통과 → OK · exit 0, 실패 → 실패 항목 출력 · exit 1
 """
 import inspect
@@ -33,44 +33,44 @@ def check(name, ok, detail=""):
         fails.append(str(name) + (f" — {detail}" if detail else ""))
 
 
-# ① pick_chart exclude — 힌트가 쓴 종류와 같아도 다른 종류로 돌린다 (활성 14종)
-ACTIVE14 = ["afterimage", "motion_aftereffect", "cafe_wall", "hering", "muller_lyer",
+# ① pick_chart exclude — 힌트가 쓴 종류와 같아도 다른 종류로 돌린다 (활성 15종)
+ACTIVE15 = ["afterimage", "motion_aftereffect", "cafe_wall", "hering", "muller_lyer",
             "ebbinghaus", "checker_shadow", "ponzo",
             "hermann_grid", "scintillating_grid", "zollner", "poggendorff",
-            "kanizsa_triangle", "jastrow"]
-check("14 active charts", list(PC.chart_types()) == ACTIVE14, str(PC.chart_types()))
+            "kanizsa_triangle", "jastrow", "troxler_fading"]
+check("15 active charts", list(PC.chart_types()) == ACTIVE15, str(PC.chart_types()))
 check("legacy published constant", tuple(PC.PUBLISHED_LEGACY_CHARTS) == ("ebbinghaus", "checker_shadow", "cafe_wall"),
       str(getattr(PC, "PUBLISHED_LEGACY_CHARTS", None)))
-check("legacy constant in active", set(PC.PUBLISHED_LEGACY_CHARTS).issubset(set(ACTIVE14)))
+check("legacy constant in active", set(PC.PUBLISHED_LEGACY_CHARTS).issubset(set(ACTIVE15)))
 check("pick no exclude", PC.pick_chart("보색 잔상 착시 — 하트") == "afterimage")
 check("pick exclude 1 avoids", PC.pick_chart("보색 잔상 착시 — 하트", exclude=["afterimage"]) not in ("afterimage",))
 check("pick exclude 2 avoids", PC.pick_chart("보색 잔상 착시 — 하트", exclude=["afterimage", "motion_aftereffect"])
       not in ("afterimage", "motion_aftereffect"))
-check("pick exclude all LRU", PC.pick_chart("보색 잔상", seed=2, exclude=list(PC.ACTIVE_CHARTS)) == ACTIVE14[-1],
+check("pick exclude all LRU", PC.pick_chart("보색 잔상", seed=2, exclude=list(PC.ACTIVE_CHARTS)) == ACTIVE15[-1],
       str(PC.pick_chart("보색 잔상", seed=2, exclude=list(PC.ACTIVE_CHARTS))))
 check("pick unknown exclude ignored", PC.pick_chart("보색 잔상 착시 — 하트", exclude=["bogus"]) == "afterimage")
-# seed 균등 난수 — 1,400개 seed 가 14종에 고르게 퍼진다(편중 해소)
+# seed 균등 난수 — 1,400개 seed 가 15종에 고르게 퍼진다(편중 해소)
 _picks = [PC.pick_chart("", "", seed=s) for s in range(1400)]
-check("pick covers all 14", set(_picks) == set(ACTIVE14), str(sorted(set(_picks))))
-_cnt = {k: _picks.count(k) for k in ACTIVE14}
+check("pick covers all 15", set(_picks) == set(ACTIVE15), str(sorted(set(_picks))))
+_cnt = {k: _picks.count(k) for k in ACTIVE15}
 check("pick uniform (all >= 60 of 1400)", min(_cnt.values()) >= 60, str(min(_cnt.values())))
 check("pick deterministic same seed", PC.pick_chart("", "", seed=7) == PC.pick_chart("", "", seed=7))
-# 안 쓴 종류가 남아 있으면 최근 5편을 뺀 9종 안에서만 고른다
-_ex5 = ACTIVE14[:5]
+# 안 쓴 종류가 남아 있으면 최근 5편을 뺀 10종 안에서만 고른다
+_ex5 = ACTIVE15[:5]
 _pool5 = [PC.pick_chart("보색 잔상 착시 — 하트", seed=s, exclude=_ex5) for s in range(40)]
-check("pick exclude recent 5 stays out", all(x in ACTIVE14[5:] for x in _pool5), str(sorted(set(_pool5))))
-check("pick exclude 5 hint skipped", PC.pick_chart("보색 잔상 착시 — 하트", exclude=_ex5) in ACTIVE14[5:])
-# 전체 소진(LRU) — 14종을 다 쓰면 가장 오래 안 쓴 것(이력의 맨 끝)부터, 그 다음도 같은 순서로 한 바퀴
+check("pick exclude recent 5 stays out", all(x in ACTIVE15[5:] for x in _pool5), str(sorted(set(_pool5))))
+check("pick exclude 5 hint skipped", PC.pick_chart("보색 잔상 착시 — 하트", exclude=_ex5) in ACTIVE15[5:])
+# 전체 소진(LRU) — 15종을 다 쓰면 가장 오래 안 쓴 것(이력의 맨 끝)부터, 그 다음도 같은 순서로 한 바퀴
 _hist = []
-for _s in range(42):
+for _s in range(45):
     _excl = []
     for _k in reversed(_hist):          # 최신 사용 순(_recent_chart_types 와 같은 규칙)
         if _k not in _excl:
             _excl.append(_k)
     _hist.append(PC.pick_chart("", "", seed=_s * 7919 + 13, exclude=_excl))
-check("first 14 all different", len(set(_hist[:14])) == 14, str(_hist[:14]))
-check("LRU cycle repeats first-14 order", _hist[14:28] == _hist[:14], str(_hist[14:28]))
-check("LRU cycle again", _hist[28:42] == _hist[:14])
+check("first 15 all different", len(set(_hist[:15])) == 15, str(_hist[:15]))
+check("LRU cycle repeats first-15 order", _hist[15:30] == _hist[:15], str(_hist[15:30]))
+check("LRU cycle again", _hist[30:45] == _hist[:15])
 
 
 # ② 전체 이력 chart_type 조회 — DB 오류 시에도 레거시 공개분 3종은 반환, credit 에서도 읽는다, 레거시 공개분 3종은 항상 뒤에 붙는다
@@ -97,12 +97,12 @@ check("recent types sql full history", "channel = 'nyunkkambbak'" in _db.sqls[0]
 check("no RECENT_CHART_LIMIT", not hasattr(P, "RECENT_CHART_LIMIT"), str(getattr(P, "RECENT_CHART_LIMIT", None)))
 check("recent limit default None", inspect.signature(P._recent_chart_types).parameters["limit"].default is None,
       str(inspect.signature(P._recent_chart_types)))
-_rows14 = [{"chart_type": k, "credit": ""} for k in reversed(ACTIVE14)]
-_db14 = _FakeDB(_rows14)
-check("recent types keeps all 14 distinct", P._recent_chart_types(_db14) == list(reversed(ACTIVE14)), str(P._recent_chart_types(_db14)))
-_db14b = _FakeDB(_rows14)
-P._recent_chart_types(_db14b, limit=3)
-check("recent limit 3 sql", "limit 3" in _db14b.sqls[0], _db14b.sqls[0])
+_rows15 = [{"chart_type": k, "credit": ""} for k in reversed(ACTIVE15)]
+_db15 = _FakeDB(_rows15)
+check("recent types keeps all 15 distinct", P._recent_chart_types(_db15) == list(reversed(ACTIVE15)), str(P._recent_chart_types(_db15)))
+_db15b = _FakeDB(_rows15)
+P._recent_chart_types(_db15b, limit=3)
+check("recent limit 3 sql", "limit 3" in _db15b.sqls[0], _db15b.sqls[0])
 check("recent types legacy credit", P._recent_chart_types(_FakeDB([{"chart_type": "", "credit": "AI 도표(afterimage)"}]))
       == ["afterimage", "ebbinghaus", "checker_shadow", "cafe_wall"])
 check("recent types db error keeps legacy", P._recent_chart_types(_BadDB()) == ["ebbinghaus", "checker_shadow", "cafe_wall"])
@@ -143,17 +143,17 @@ finally:
     M._llm_judge = _orig_judge
 
 # ④-b 전 종 소진(LRU 재사용)과 게이트 충돌 해소 — 전 종을 다 쓴 경우에만 선정 1종을 게이트 목록에서 뺀다
-_full14 = list(reversed(ACTIVE14))            # 최신 사용 순(맨 앞=가장 최근)
-_gate_lru, _reused_lru = P._chart_gate_context(_full14, "afterimage")
-check("gate ctx full-used reuse flag", _reused_lru is True and "afterimage" not in _gate_lru and len(_gate_lru) == 13, str(_gate_lru))
-_short13 = [k for k in _full14 if k != "jastrow"]     # jastrow 미사용이 남아 있는 상태
-_gate_short, _reused_short = P._chart_gate_context(_short13, "afterimage")
-check("gate ctx unused remains not reuse", _reused_short is False and _gate_short == _short13, str(_gate_short))
-_gate_new, _reused_new = P._chart_gate_context(_short13, "jastrow")
-check("gate ctx brand-new type untouched", _reused_new is False and _gate_new == _short13)
+_full15 = list(reversed(ACTIVE15))            # 최신 사용 순(맨 앞=가장 최근)
+_gate_lru, _reused_lru = P._chart_gate_context(_full15, "afterimage")
+check("gate ctx full-used reuse flag", _reused_lru is True and "afterimage" not in _gate_lru and len(_gate_lru) == 14, str(_gate_lru))
+_short14 = [k for k in _full15 if k != "jastrow"]     # jastrow 미사용이 남아 있는 상태
+_gate_short, _reused_short = P._chart_gate_context(_short14, "afterimage")
+check("gate ctx unused remains not reuse", _reused_short is False and _gate_short == _short14, str(_gate_short))
+_gate_new, _reused_new = P._chart_gate_context(_short14, "jastrow")
+check("gate ctx brand-new type untouched", _reused_new is False and _gate_new == _short14)
 # 전 종 소진이라도 LRU(가장 오래 안 쓴 것)가 아니면 면제하지 않는다 — 최근에 쓴 종류(rec 맨 앞)를 사전 지정한 경우
-_gate_recent_type, _reused_recent_type = P._chart_gate_context(_full14, _full14[0])
-check("gate ctx non-LRU recent type not exempt", _reused_recent_type is False and _gate_recent_type == _full14, str(_gate_recent_type[:3]))
+_gate_recent_type, _reused_recent_type = P._chart_gate_context(_full15, _full15[0])
+check("gate ctx non-LRU recent type not exempt", _reused_recent_type is False and _gate_recent_type == _full15, str(_gate_recent_type[:3]))
 # 전 종 소진(LRU 재사용) 상태의 제작회의는 통과, 미사용이 남았는데 쓴 종류는 여전히 차단
 _orig_judge2 = M._llm_judge
 try:
@@ -165,12 +165,12 @@ try:
     _reuse_res = M.run_production_meeting(None, _reuse_job, _ny_conf)
     check("meeting passes LRU reuse", _reuse_res.get("result") == "pass"
           and (_reuse_res.get("checks") or {}).get("chart_type", {}).get("reuse") is True, str(_reuse_res.get("result")))
-    _blocked_job = dict(_reuse_job, recent_chart_types=_short13, chart_reuse=False)
+    _blocked_job = dict(_reuse_job, recent_chart_types=_short14, chart_reuse=False)
     _blocked_res = M.run_production_meeting(None, _blocked_job, _ny_conf)
     check("meeting blocks used type with unused left", _blocked_res.get("result") == "blocked"
           and (_blocked_res.get("checks") or {}).get("chart_type", {}).get("pass") is False, str(_blocked_res.get("result")))
     # 전 종 소진이라도 LRU 가 아닌 (사전 지정된 최근 종류) 경우 → 게이트가 그대로 차단
-    _nonlru_job = dict(_reuse_job, chart_type=_full14[0], recent_chart_types=_full14, chart_reuse=False)
+    _nonlru_job = dict(_reuse_job, chart_type=_full15[0], recent_chart_types=_full15, chart_reuse=False)
     _nonlru_res = M.run_production_meeting(None, _nonlru_job, _ny_conf)
     check("meeting blocks non-LRU type after all used", _nonlru_res.get("result") == "blocked"
           and (_nonlru_res.get("checks") or {}).get("chart_type", {}).get("pass") is False, str(_nonlru_res.get("result")))
@@ -195,10 +195,10 @@ check("produce stores gate list", 'job["recent_chart_types"] = _gate_ct' in _src
 check("produce stores reuse flag", 'job["chart_reuse"] = _reused' in _src_produce)
 check("review meta chart_type", '"chart_type": str(job.get("chart_type") or "")' in inspect.getsource(P.insert_review))
 
-# ⑥ 활성 14종 전부 영어 대본용 착시 설명(BLINK_CHART_BRIEFS) 이 있다
-for _k in ACTIVE14:
+# ⑥ 활성 15종 전부 영어 대본용 착시 설명(BLINK_CHART_BRIEFS) 이 있다
+for _k in ACTIVE15:
     check(f"brief {_k}", bool(str(P.BLINK_CHART_BRIEFS.get(_k) or "").strip()))
-check("briefs cover 14", set(ACTIVE14).issubset(set(P.BLINK_CHART_BRIEFS)))
+check("briefs cover 15", set(ACTIVE15).issubset(set(P.BLINK_CHART_BRIEFS)))
 
 if fails:
     print("FAIL")
