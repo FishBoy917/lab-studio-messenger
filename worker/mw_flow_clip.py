@@ -565,13 +565,33 @@ def _pg4_for(job: dict, drop: dict) -> dict | None:
     return None
 
 
+def _latest_drop(job: dict, clip: int) -> dict | None:
+    """그 컷의 최신 drop — 재생성(다른 sha)이면 나중에 떨어진 파일이 이전 것을 대체한다."""
+    found = None
+    for d in (job.get("drops") or []):
+        if isinstance(d, dict) and int(d.get("clip") or 0) == int(clip):
+            found = d
+    return found
+
+
+def _decided_all(job: dict) -> bool:
+    expected = [int(s.get("clip") or 0) for s in (job.get("sources") or []) if isinstance(s, dict)]
+    if not expected:
+        return False
+    for n in expected:
+        drop = _latest_drop(job, n)
+        if not drop or _pg4_for(job, drop) is None:
+            return False
+    return True
+
+
 def _decide(job: dict, expected: list) -> str:
     """컷 결과 → 잡 판정(full/partial_replace/zero_motion/hold) → 상태 이름."""
     import mw_quality_gate as QG
 
     results = []
     for n in expected:
-        drop = next((d for d in (job.get("drops") or []) if isinstance(d, dict) and int(d.get("clip") or 0) == int(n)), None)
+        drop = _latest_drop(job, n)
         rec = _pg4_for(job, drop) if drop else None
         if rec and rec.get("verdict") == "pass":
             results.append({"clip": n, "action": "ready", "gen_type": "ai"})
@@ -593,7 +613,7 @@ def _clips_payload(job: dict, now) -> list:
         if not isinstance(src, dict):
             continue
         n = int(src.get("clip") or 0)
-        drop = next((d for d in (job.get("drops") or []) if isinstance(d, dict) and int(d.get("clip") or 0) == n), None)
+        drop = _latest_drop(job, n)
         rec = _pg4_for(job, drop) if drop else None
         if rec and rec.get("verdict") == "pass":
             out.append({"clip": n, "scene_idx": int(src.get("scene_idx") if src.get("scene_idx") is not None else n - 1),
@@ -796,10 +816,7 @@ def poll(db, now=None, *, policy: dict | None = None, gate_fn=None, resume_fn=No
                         stopped_today = True
                         _notify("⚠️ [플로우 클립] POST-PG4 판정 불가 연속 3클립 — 그날 플로우 조달을 중단합니다(0원 대체).")
                 expected = [int(s.get("clip") or 0) for s in (job.get("sources") or []) if isinstance(s, dict)]
-                decided = bool(expected) and all(
-                    (_pg4_for(job, next((d for d in (job.get("drops") or [])
-                                         if isinstance(d, dict) and int(d.get("clip") or 0) == n), None) or {}) is not None)
-                    for n in expected)
+                decided = _decided_all(job)
                 if decided or deadline_passed:
                     outcome = _decide(job, expected)
                     _set_status(job, outcome, now, note=("deadline" if deadline_passed and not decided else ""))
