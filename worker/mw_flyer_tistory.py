@@ -11,7 +11,7 @@ HTTP 200 확인 → posted 기록(sns_logs status='posted' · flyer_items posted
 (strong.tit_post a.link_cont → commadealnote.tistory.com/N)를 고른다. 불일치·중복·빈 제목 → 빈 문자열(fail-closed).
 
 설계: reports/2026-12-30-전단지-캐비넷-v1.1-2차-설계서-v1.1.md §2 TS-1 · 실측 notes/2026-12-30-tistory-first-flyer-publish.md
-연결: mw_routine_handlers.handle_flyer_tistory → run_tistory(db, now=ctx["now"]) · schedule_plan tistory-1300 (13:00)
+연결: mw_routine_handlers.handle_flyer_tistory → run_tistory(db, now=ctx["now"]) · schedule_plan tistory-1300 (07:55 · 수·일)
       · mw_flyer_gate(G.run_gate · disclosure_a) · mw_flyer_store · mw_flyer_publish(ensure_assets · _dup_facts) · mw_flyer_hub(commit_card)
 
 원칙 (P-14 · P-15 · 2차 v1.1):
@@ -19,7 +19,7 @@ HTTP 200 확인 → posted 기록(sns_logs status='posted' · flyer_items posted
   · 스위치 lab_settings['flyer.tistory_auto'] = {"v":1,"on":true,"mode":"public"|"private"} 일 때만 동작 —
     없음/다름 → skipped(기본 OFF · fail-closed). mode 없음/그 외 → 기본 'public'(공개 발행).
   · 로그인 세션 없음 → fail-closed: 아무것도 게시하지 않고 skipped("로그인 세션 없음").
-  · 하루 1건(오늘 deliver_channel='tistory'·assigned_on=오늘 draft 1건).
+  · 2027-01-02 C-3 — 하루 배정 전건 순차(최대 4건 · 건 사이 2분 · 08:18 타임아웃 · 계정 단위 실패 즉시 중단).
     · 공개(mode='public'): 「공개 발행」 → 실제 URL 확보 + HTTP 200 → sns_logs(posted) → ready→posting→partial →
       허브 카드 커밋(HUB.commit_card → mark_posted) → flyer_items.status='posted' · raw.tistory(public) 기록.
     · 비공개(mode='private'): 비공개 저장 → sns_logs(pending · visibility=private) · flyer_items.status 'ready' 유지 · posted 아님.
@@ -33,11 +33,12 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from mw_core import KST, REPO_ROOT, STATE_DIR, lit, log
@@ -64,6 +65,17 @@ VIS_PRIVATE = "private"
 TITLE_MAX = 100
 SLOT_KEY = "tistory-1300"
 CHANNEL = "commadealnote"
+# 2027-01-02 C-3 — tistory 배정 전건 순차 발행: 최대 4건 · 건 사이 2분(직전 건 시작 기준 부족분만 sleep) ·
+#   슬롯(07:55~08:15 · grace 20분) 안에서 시작한 실행만 08:18 타임아웃(마감 08:25 전) 적용.
+TISTORY_MAX_ITEMS = 4
+TISTORY_GAP_SECONDS = 120
+TISTORY_SLOT_START_MIN = 7 * 60 + 55        # 07:55
+TISTORY_SLOT_GRACE_END_MIN = 8 * 60 + 35    # 07:55~08:15 + grace 20분
+TISTORY_DEADLINE_HOUR_MIN = 8 * 60 + 18     # 08:18
+# 2027-01-02 C-3 v1.1(뮤즈 3) — 계정 단위 실패(세션 만료·레이트리밋·계정 제한 #368·spam·429)는 루프 즉시 중단
+TISTORY_ACCOUNT_FAILURE_RE = re.compile(
+    r"login_required|로그인|세션|session|429|rate[\s_-]?limit|레이트|spam|스팸|#?368|계정\s*제한|temporarily|too\s*many",
+    re.I)
 HOST = "commadealnote.tistory.com"                   # 공개 글 URL 이어야 하는 블로그 호스트 (홈·타 호스트 거부)
 PLATFORM = "tistory"
 PUBLISH_WAIT_S = 30                                          # 공개 발행 클릭 뒤 실제 글 URL 로 넘어갈 때까지 최대 대기(초)
@@ -149,11 +161,12 @@ def armed(db) -> bool:
 
 
 def today_items(db, today: str) -> list:
-    """오늘(KST) tistory 배정 draft 1건 — assigned_on=오늘 · deliver_channel='tistory' · status='draft'."""
+    """오늘(KST) tistory 배정 draft 전건 — assigned_on=오늘 · deliver_channel='tistory' · status='draft' ·
+    2027-01-02 C-3: 최대 TISTORY_MAX_ITEMS(4)건을 오래된 순으로 (예전에는 1건만)."""
     sql = ("select coalesce(json_agg(row_to_json(t)), '[]'::json) as rows from ("
            "select * from public.flyer_items where deliver_channel = 'tistory' "
            "and assigned_on = " + lit(str(today)[:10]) + "::date and status = 'draft' "
-           "order by created_at asc limit 1) t")
+           "order by created_at asc limit " + str(int(TISTORY_MAX_ITEMS)) + ") t")
     return _rows(db, sql)
 
 
@@ -529,80 +542,55 @@ def _record_posted(db, fid: str, item: dict, url: str, sns_id: str, now: datetim
             "raw_ok": okr}
 
 
-# ---------------------------------------------------------------- 1회 실행 (tistory-1300 · 13:00)
-def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=None, publish_func=None) -> dict:
-    """오늘 tistory 배정 draft 1건 → 스위치(공개 기본) → 세션 확인 → (없으면 skipped · 게시 0) → 게이트 → 자산 → 중복/저널 확인
-    → 발행(공개: 「공개 발행」·URL·HTTP 200 → sns_logs posted → ready→posting→partial → 허브 카드 커밋 → posted · raw.tistory
-      / 비공개(mode='private'): 비공개 저장 → sns_logs pending · ready 유지 · posted 아님).
-    공개 발행이 확인되지 않으면 posted 기록 금지(fail-closed). 예외 없이 status 반환."""
-    now = _as_kst(now)
-    today = now.date().isoformat()
-    repo_root = Path(str(repo_root or REPO_ROOT))
-    ev = {"date": today, "flyer_id": "", "slug": "", "session": {}, "stage": "", "gate": {}, "assets": {},
-          "publish": {}, "sns_log_id": "", "armed": None, "mode": "", "card": {}}
-    items = today_items(db, today)
-    if not items:
-        return {"status": "skipped", "note": "티스토리 자동 발행 — 오늘 tistory 배정 0건", "link": "", "evidence": ev}
-    item = items[0]
+# ---------------------------------------------------------------- 2027-01-02 C-3 — 건별 실패 분류 · 1건 처리
+def _account_failure(reason) -> bool:
+    """계정 단위 실패(로그인 세션 만료·레이트리밋·계정 제한 #368·spam·429)인지 — 이 경우 다음 건을 시도하지 않고 루프를 멈춘다."""
+    return bool(TISTORY_ACCOUNT_FAILURE_RE.search(str(reason or "")))
+
+
+def _run_one(db, item: dict, *, now: datetime, repo_root: Path, mode: str, publish_func=None) -> dict:
+    """2027-01-02 C-3 — tistory 배정 1건 처리(게이트 → 자산 → 재게시 방지 → 발행 → 기록).
+    반환 {status: posted|partial|skipped, note, link, account_failure, evidence} — 건 단위 실패는 그 건만 표시하고 다음 건으로 간다."""
+    today = now.date()
     fid = str(item.get("id") or "")
-    ev["flyer_id"] = fid
-    ev["slug"] = str(item.get("hub_slug") or "")
+    ev = {"date": today.isoformat(), "flyer_id": fid, "slug": str(item.get("hub_slug") or ""), "stage": "",
+          "gate": {}, "assets": {}, "publish": {}, "sns_log_id": "", "mode": mode, "card": {}}
 
-    # ⓪ 스위치 (기본 OFF · 없음/다름 → skipped) — mode 없음 → 공개 발행 기본
-    sw = switch(db)
-    ev["armed"] = bool(sw.get("armed"))
-    ev["mode"] = str(sw.get("mode") or "")
-    if not ev["armed"]:
-        note = "티스토리 자동 발행 — 스위치 flyer.tistory_auto 없음(기본 OFF · 첫 실측 뒤 ON)"
-        log("INFO", "[티스토리] " + note[:160])
-        return {"status": "skipped", "note": note, "link": "", "evidence": ev}
-    mode = ev["mode"]
-    if mode not in (VIS_PUBLIC, VIS_PRIVATE):
-        note = "티스토리 자동 발행 — 스위치 mode 값이 'public'/'private' 가 아님 → 건너뜀(공개·비공개 저장 0 · fail-closed)"
-        log("INFO", "[티스토리] " + note[:160])
-        return {"status": "skipped", "note": note, "link": "", "evidence": ev}
-
-    sess = check_func(profile_dir) if check_func else check_session(profile_dir)
-    ev["session"] = sess if isinstance(sess, dict) else {}
-    if not ev["session"].get("ok"):
-        note = "티스토리 자동 발행 — 로그인 세션 없음 · 집 서버 크롬 프로필에서 1회 로그인 필요(외부 게시 0)"
-        log("INFO", "[티스토리] " + note[:160])
-        return {"status": "skipped", "note": note, "link": "", "evidence": ev}
+    def _out(status, note, link="", account_failure=False):
+        return {"status": status, "note": note, "link": link, "account_failure": bool(account_failure), "evidence": ev}
 
     # ① 게이트(G-01~G-12 · draft=None) → save_gate(통과=ready · 실패=blocked)
     from mw_flyer_publish import _dup_facts, ensure_assets
     ev["stage"] = "gate"
     try:
         dup = _dup_facts(db, item, repo_root)
-        report = G.run_gate(item, today=now.date(), dup=dup, draft=None)
+        report = G.run_gate(item, today=today, dup=dup, draft=None)
     except Exception as e:  # noqa: BLE001
-        return {"status": "partial", "note": "티스토리 — 게이트 오류: " + str(e)[:120], "link": "", "evidence": ev}
+        return _out("partial", "티스토리 — 게이트 오류: " + str(e)[:120])
     STORE.save_gate(db, fid, report)
     ev["gate"] = {"ok": bool(report.get("ok")), "reason": str(report.get("blocked_reason") or "")[:120]}
     if not report.get("ok"):
-        return {"status": "skipped", "note": "티스토리 — 게이트 차단: " + str(report.get("blocked_reason") or "gate_failed")[:120],
-                "link": "", "evidence": ev}
+        return _out("skipped", "티스토리 — 게이트 차단: " + str(report.get("blocked_reason") or "gate_failed")[:120])
 
     # ② 카드 PNG·원본 자산 커밋
     ev["stage"] = "assets"
     fresh = STORE.get(db, fid) or item
-    a = ensure_assets(db, fresh, repo_root, today=now.date())
+    a = ensure_assets(db, fresh, repo_root, today=today)
     ev["assets"] = {"ok": bool(a.get("ok")), "skipped": bool(a.get("skipped")), "reason": str(a.get("reason") or "")[:120]}
     if not a.get("ok"):
-        return {"status": "partial", "note": "티스토리 — 자산 준비 실패: " + str(a.get("reason") or "")[:120],
-                "link": "", "evidence": ev}
+        return _out("partial", "티스토리 — 자산 준비 실패: " + str(a.get("reason") or "")[:120])
 
     # ③ 재게시 방지 — sns_logs 기존 기록 · 저널(파일) 확인
     ev["stage"] = "guard"
     if already_saved(db, fid):
-        return {"status": "skipped", "note": "티스토리 — 이미 기록 있음(재게시 안 함)", "link": "", "evidence": ev}
+        return _out("skipped", "티스토리 — 이미 기록 있음(재게시 안 함)")
     jp = _journal_path(fid)
     if jp.exists():
-        return {"status": "skipped", "note": "티스토리 — 저널 존재(재게시 방지 · 수동 확인)", "link": "", "evidence": ev}
+        return _out("skipped", "티스토리 — 저널 존재(재게시 방지 · 수동 확인)")
 
     # ④ 글 초안 → 발행 (저널 먼저 기록)
     fresh = STORE.get(db, fid) or fresh
-    draft = compose_tistory(fresh, today=now.date())
+    draft = compose_tistory(fresh, today=today)
     ev["stage"] = "publish"
     try:
         jp.parent.mkdir(parents=True, exist_ok=True)
@@ -610,7 +598,10 @@ def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=No
                                   "at": now.isoformat(timespec="seconds")}, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
-    res = publish_func(draft, fresh, mode=mode) if publish_func else publish_tistory(draft, fresh, profile_dir=profile_dir, mode=mode)
+    try:
+        res = publish_func(draft, fresh, mode=mode) if publish_func else publish_tistory(draft, fresh, mode=mode)
+    except Exception as e:  # noqa: BLE001 — 한 건 발행 예외가 다음 건을 막지 않는다
+        res = {"ok": False, "url": "", "reason": "exception:" + str(e)[:120]}
     res = res if isinstance(res, dict) else {}
     ev["publish"] = {"ok": bool(res.get("ok")), "url": str(res.get("url") or "")[:300],
                      "reason": str(res.get("reason") or "")[:160], "public": bool(res.get("public")),
@@ -634,8 +625,8 @@ def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=No
                                      ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
-        return {"status": "partial", "note": "티스토리 자동 발행 실패 — " + (reason or "publish_failed")[:120]
-                + ((" · " + seen_url) if seen_url else ""), "link": "", "evidence": ev}
+        return _out("partial", "티스토리 자동 발행 실패 — " + (reason or "publish_failed")[:120]
+                    + ((" · " + seen_url) if seen_url else ""), "", _account_failure(reason))
     try:
         jp.write_text(json.dumps({"flyer_id": fid, "stage": "saved", "mode": mode, "url": url,
                                   "at": now.isoformat(timespec="seconds")}, ensure_ascii=False), encoding="utf-8")
@@ -651,19 +642,18 @@ def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=No
         ev["sns_log_id"] = sns_id
         if not sns_id:
             STORE.set_fields(db, fid, {"last_error": "tistory:sns_log_failed"}, expect_statuses=("ready", "partial"))
-            return {"status": "partial", "note": "티스토리 — 공개 발행됨 · sns_logs 기록 실패(저널 남음 · 수동 확인)",
-                    "link": url, "evidence": ev}
+            return _out("partial", "티스토리 — 공개 발행됨 · sns_logs 기록 실패(저널 남음 · 수동 확인)", url)
         rec = _record_posted(db, fid, fresh, url, sns_id, now)
         ev["card"] = {k: rec.get(k) for k in ("card_ok", "card_posted", "posted", "commit", "reason", "raw_ok")}
         if rec.get("posted"):
             ev["stage"] = "posted"
             note = "티스토리 공개 발행 1건 — posted" + ((" · " + url[:120]) if url else "")
             log("INFO", note[:200])
-            return {"status": "done", "note": note[:1500], "link": url, "evidence": ev}
+            return _out("posted", note[:1500], url)
         ev["stage"] = "partial"
         note = "티스토리 공개 발행됨 — 허브 카드 커밋 대기: " + (rec.get("reason") or "card_failed")[:80]
         log("WARN", note[:200])
-        return {"status": "partial", "note": note[:1500], "link": url, "evidence": ev}
+        return _out("partial", note[:1500], url)
 
     # ⑤-2 비공개 저장(mode='private') — sns_logs pending · visibility private · posted 아님 · 상태 ready 유지
     ev["stage"] = "record"
@@ -671,7 +661,7 @@ def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=No
     ev["sns_log_id"] = sns_id
     if not sns_id:
         STORE.set_fields(db, fid, {"last_error": "tistory:sns_log_failed"}, expect_statuses=("ready", "partial"))
-        return {"status": "partial", "note": "티스토리 — 비공개 저장됨 · sns_logs 기록 실패(저널 남음 · 수동 확인)", "link": url, "evidence": ev}
+        return _out("partial", "티스토리 — 비공개 저장됨 · sns_logs 기록 실패(저널 남음 · 수동 확인)", url)
 
     # ⑥ flyer_items — 상태는 'ready' 유지(posted 아님) · raw.tistory 에 비공개 저장 정보만 기록
     raw = fresh.get("raw") if isinstance(fresh.get("raw"), dict) else {}
@@ -681,7 +671,127 @@ def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=No
     ev["stage"] = "saved_private"
     note = "티스토리 자동 발행 — 비공개 저장 1건(공개 전환 전 · posted 아님)" + ((" · " + url[:120]) if url else "")
     log("INFO", note[:200])
-    return {"status": "done", "note": note[:1500], "link": url, "evidence": ev}
+    return _out("posted", note[:1500], url)
+
+
+# ---------------------------------------------------------------- 1회 실행 (tistory-1300 · 07:55 · 수·일)
+def run_tistory(db, *, now=None, repo_root=None, profile_dir=None, check_func=None, publish_func=None,
+                clock_func=None, sleep_func=None) -> dict:
+    """오늘 tistory 배정 전건 순차 발행(2027-01-02 C-3 · 최대 4건) — 스위치(공개 기본) → 세션 확인(없으면 skipped · 게시 0)
+    → 건마다 게이트 → 자산 → 중복/저널 확인 → 발행(공개: 「공개 발행」·URL·HTTP 200 → sns_logs posted → ready→posting→partial →
+      허브 카드 커밋 → posted · raw.tistory / 비공개(mode='private'): 비공개 저장 → sns_logs pending · ready 유지 · posted 아님).
+    · 건 단위 실패(게이트 차단·발행 오류·예외)는 그 건만 표시하고 다음 건 계속.
+    · 계정 단위 실패(세션 만료·레이트리밋·계정 제한 #368·spam·429)는 루프 즉시 중단 + 경고(partial).
+    · 건 사이 2분 간격 — 직전 건 시작 뒤 2분이 안 됐을 때만 부족분만 sleep(건당 실측 2분10초~2분25초 → 보통 0).
+    · 슬롯(07:55~08:35) 안에서 시작한 실행만 08:18 타임아웃 — 넘으면 남은 건을 건드리지 않고 note 에 '잔여 N건'.
+    공개 발행이 확인되지 않으면 posted 기록 금지(fail-closed). 예외 없이 status 반환."""
+    now = _as_kst(now)
+    today = now.date()
+    today_s = today.isoformat()
+    repo_root = Path(str(repo_root or REPO_ROOT))
+    ev = {"date": today_s, "flyer_id": "", "slug": "", "session": {}, "stage": "", "gate": {}, "assets": {},
+          "publish": {}, "sns_log_id": "", "armed": None, "mode": "", "card": {},
+          "items": [], "posted": 0, "failed": 0, "skipped": 0, "remaining": 0, "aborted": "", "deadline": ""}
+    items = list(today_items(db, today_s) or [])[:int(TISTORY_MAX_ITEMS)]
+    if not items:
+        return {"status": "skipped", "note": "티스토리 자동 발행 — 오늘 tistory 배정 0건", "link": "", "evidence": ev}
+    ev["flyer_id"] = str(items[0].get("id") or "")
+    ev["slug"] = str(items[0].get("hub_slug") or "")
+
+    # ⓪ 스위치 (기본 OFF · 없음/다름 → skipped) — mode 없음 → 공개 발행 기본
+    sw = switch(db)
+    ev["armed"] = bool(sw.get("armed"))
+    ev["mode"] = str(sw.get("mode") or "")
+    if not ev["armed"]:
+        note = "티스토리 자동 발행 — 스위치 flyer.tistory_auto 없음(기본 OFF · 첫 실측 뒤 ON)"
+        log("INFO", "[티스토리] " + note[:160])
+        return {"status": "skipped", "note": note, "link": "", "evidence": ev}
+    mode = ev["mode"]
+    if mode not in (VIS_PUBLIC, VIS_PRIVATE):
+        note = "티스토리 자동 발행 — 스위치 mode 값이 'public'/'private' 가 아님 → 건너뜀(공개·비공개 저장 0 · fail-closed)"
+        log("INFO", "[티스토리] " + note[:160])
+        return {"status": "skipped", "note": note, "link": "", "evidence": ev}
+
+    sess = check_func(profile_dir) if check_func else check_session(profile_dir)
+    ev["session"] = sess if isinstance(sess, dict) else {}
+    if not ev["session"].get("ok"):
+        note = "티스토리 자동 발행 — 로그인 세션 없음 · 집 서버 크롬 프로필에서 1회 로그인 필요(외부 게시 0)"
+        log("INFO", "[티스토리] " + note[:160])
+        return {"status": "skipped", "note": note, "link": "", "evidence": ev}
+
+    # 2027-01-02 C-3 v1.1(뮤즈 1) — 시간 예산: 슬롯 안에서 시작한 실행만 08:18 타임아웃(슬롯 밖 수동 실행은 가드 없음)
+    clock = clock_func or (lambda: datetime.now(KST))
+    sleep = sleep_func or time.sleep
+    start_min = now.hour * 60 + now.minute
+    budget_on = TISTORY_SLOT_START_MIN <= start_min <= TISTORY_SLOT_GRACE_END_MIN
+    deadline = now.replace(hour=8, minute=18, second=0, microsecond=0)
+    ev["deadline"] = deadline.isoformat(timespec="seconds") if budget_on else ""
+
+    results: list[dict] = []
+    remaining, aborted, prev_start = 0, "", None
+    for idx, item in enumerate(items):
+        if budget_on and clock() >= deadline:
+            remaining, aborted = len(items) - idx, "timeout"       # 남은 건은 건드리지 않는다(잔여 N건)
+            break
+        if prev_start is not None:
+            need = TISTORY_GAP_SECONDS - (clock() - prev_start).total_seconds()
+            if need > 0:                                           # 직전 건 시작 뒤 2분 미만 → 부족분만 sleep(보통 0)
+                if budget_on and (clock() + timedelta(seconds=need)) >= deadline:
+                    remaining, aborted = len(items) - idx, "timeout"
+                    break
+                sleep(need)
+        prev_start = clock()
+        try:
+            out = _run_one(db, item, now=now, repo_root=repo_root, mode=mode, publish_func=publish_func)
+        except Exception as e:  # noqa: BLE001 — 건 단위 예외 격리: 이 건만 표시하고 다음 건 계속
+            out = {"status": "partial", "note": "티스토리 — 처리 오류: " + str(e)[:120], "link": "",
+                   "account_failure": _account_failure(e),
+                   "evidence": {"date": today_s, "flyer_id": str(item.get("id") or ""),
+                                "slug": str(item.get("hub_slug") or ""), "stage": "error",
+                                "gate": {}, "assets": {}, "publish": {}, "sns_log_id": "", "mode": mode, "card": {}}}
+        results.append(out)
+        if out.get("account_failure") and idx + 1 < len(items):
+            remaining, aborted = len(items) - idx - 1, "account"      # 계정 단위 실패 → 루프 즉시 중단
+            log("WARN", "티스토리 계정 단위 실패로 루프 중단 — " + str(out.get("note") or "")[:160])
+            try:
+                from mw_messages import insert_reply
+                insert_reply(db, "ruda",
+                             ("⚠️ [티스토리] 계정 단위 실패로 연속 발행 중단 — " + str(out.get("note") or "")[:140]
+                              + f" · 남은 {remaining}건 보류"), None)
+            except Exception:  # noqa: BLE001 — 경고 저장 실패가 결과를 막지 않는다
+                pass
+            break
+
+    for out in results:
+        iev = out.get("evidence") or {}
+        ev["items"].append({"flyer_id": str(iev.get("flyer_id") or ""), "slug": str(iev.get("slug") or ""),
+                            "status": out.get("status"), "stage": str(iev.get("stage") or ""),
+                            "note": str(out.get("note") or "")[:300], "link": str(out.get("link") or ""),
+                            "account_failure": bool(out.get("account_failure"))})
+    ev["posted"] = sum(1 for r_ in results if r_.get("status") == "posted")
+    ev["failed"] = sum(1 for r_ in results if r_.get("status") == "partial")
+    ev["skipped"] = sum(1 for r_ in results if r_.get("status") == "skipped")
+    ev["remaining"] = int(remaining)
+    ev["aborted"] = aborted
+    if len(items) == 1 and len(results) == 1:
+        ev.update(results[0].get("evidence") or {})          # 단건이면 기존 evidence 모양 그대로(회귀)
+    if ev["posted"] == len(results) and results and not remaining:
+        status = "done"
+    elif ev["posted"] > 0 or ev["failed"] > 0 or remaining or aborted:
+        status = "partial"
+    else:
+        status = "skipped"
+    if len(items) == 1 and len(results) == 1 and not remaining:
+        note = str(results[0].get("note") or "")
+    else:
+        parts = [f"티스토리 자동 발행 {len(items)}건 — posted {ev['posted']} · failed {ev['failed']} · skipped {ev['skipped']}"]
+        if remaining:
+            parts.append(f"잔여 {remaining}건" + (" (계정 단위 실패로 중단)" if aborted == "account" else " (08:18 타임아웃)"))
+        for it_ in ev["items"]:
+            parts.append(f"[{it_['status']}] {str(it_['flyer_id'])[:8]} {str(it_['note'])[:120]}")
+        note = " · ".join(parts)
+    link = next((str(r_.get("link") or "") for r_ in results if r_.get("link")), "")
+    return {"status": status, "note": note[:1500], "link": link, "evidence": ev}
 
 
 if __name__ == "__main__":
