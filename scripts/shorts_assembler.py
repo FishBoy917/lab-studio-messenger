@@ -167,6 +167,34 @@ def ffprobe_video_info(path: Path) -> dict:
     return info
 
 
+# ---------------------------------------------------------------- 길이 자동맞춤(P1) · 단일 measure(P2) — 2027-01-02 VIDOPT
+def _env_on(name: str, default: bool = False) -> bool:
+    v = str(os.environ.get(name) or "").strip().lower()
+    return default if not v else (v not in ("0", "false", "off", "no"))
+
+
+def _rate_pct(rate: str) -> int:
+    m = re.search(r"([+-]?\d+)", str(rate or "0"))
+    return int(m.group(1)) if m else 0
+
+
+def _fit_next_pct(cur_pct: int, total: float, lo: float, hi: float) -> int:
+    """범위 밖 길이를 맞출 다음 말 속도(%) — producer 렌더 재시도와 같은 공식·클램프(하한 -20 · 상한 +70)."""
+    tgt = (hi - 1.0) if total > hi else (lo + 1.0)
+    new = int(round((1 + cur_pct / 100.0) * (total / tgt) * 100 - 100))
+    return max(-20, min(70, new))
+
+
+def _reset_measure_state(scenes: list[Scene]) -> None:
+    """자동 길이맞춤 재측정 전 상태 초기화 — 내레이션 없는 장면은 synth 가 다시 만들지 않으므로 이전 measure 결과를 지운다."""
+    for sc in scenes:
+        if not sc.narration:
+            sc.audio = None
+        sc.audio_len = 0.0
+        sc.length = 0.0
+        sc.start = 0.0
+
+
 def run(cmd: list[str], what: str) -> None:
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -351,6 +379,45 @@ def silence(dst: Path, seconds: float) -> None:
          "-c:a", "libmp3lame", "-b:a", "48k", str(dst)], "무음 생성")
 
 
+def _measure_single(scenes: list[Scene], work: Path) -> None:
+    """2027-01-02 VIDOPT P2 — 패딩(무음 채움)이 필요한 장면을 ffmpeg 1회 호출로 만든다(ASSEMBLER_MEASURE_SINGLE=1).
+    오디오 있는 장면 `apad=whole_dur={sc.length}` → work/aud_{i}.mp3 · 무음 장면 anullsrc → work/sil_{i}.mp3.
+    실패하면 예외를 올린다 — measure() 가 기존 silence()+concat 경로로 폴백한다(부분 변경 없음).
+    """
+    ff = need_tool("ffmpeg")
+    jobs = []
+    for i, sc in enumerate(scenes):
+        gap = sc.length - sc.audio_len
+        if gap > 0.02:
+            jobs.append((i, sc.audio, gap, sc.length))
+    if not jobs:
+        return
+    cmd = [ff, "-y", "-v", "error"]
+    parts: list[str] = []
+    outs: list[str] = []
+    for k, (i, audio, gap, length) in enumerate(jobs):
+        if audio:
+            cmd += ["-i", str(audio)]
+            parts.append(f"[{k}:a]apad=whole_dur={length:.3f}[a{i}]")
+            dst = work / f"aud_{i:02d}.mp3"
+        else:
+            cmd += ["-f", "lavfi", "-t", f"{max(gap, 0.05):.3f}", "-i", "anullsrc=r=24000:cl=mono"]
+            parts.append(f"[{k}:a]anull[a{i}]")
+            dst = work / f"sil_{i:02d}.mp3"
+        outs += ["-map", f"[a{i}]", "-c:a", "libmp3lame", "-b:a", "48k", str(dst)]
+    cmd += ["-filter_complex", ";".join(parts)] + outs
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or "").strip()[-300:])
+    for i, audio, gap, _length in jobs:
+        sc = scenes[i]
+        if audio:
+            sc.audio = work / f"aud_{i:02d}.mp3"
+        else:
+            sc.audio = work / f"sil_{i:02d}.mp3"
+            sc.audio_len = gap
+
+
 def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tail: float | None = None) -> None:
     t = 0.0
     for i, sc in enumerate(scenes):
@@ -363,23 +430,33 @@ def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tai
             sc.length = max(sc.min_duration, sc.audio_len + gap_pad) + max(0.0, float(sc.hold or 0.0))
         else:
             sc.length = default_dur
-        # 오디오가 장면보다 짧으면 무음으로 채운다.
-        gap = sc.length - sc.audio_len
-        if gap > 0.02:
-            sil = work / f"sil_{i:02d}.mp3"
-            silence(sil, gap)
-            if sc.audio:
-                joined = work / f"aud_{i:02d}.mp3"
-                lst = work / f"alist_{i:02d}.txt"
-                lst.write_text(
-                    "".join(f"file '{p.as_posix()}'\n" for p in (sc.audio, sil)), encoding="utf-8")
-                run([need_tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0",
-                     "-i", str(lst), "-c:a", "libmp3lame", "-b:a", "48k", str(joined)],
-                    "무음 붙이기")
-                sc.audio = joined
-            else:
-                sc.audio = sil
-                sc.audio_len = gap
+    done = False
+    if _env_on("ASSEMBLER_MEASURE_SINGLE"):
+        try:                          # 2027-01-02 VIDOPT P2 — ffmpeg 1회로 패딩·무음 만들기(실패 시 기존 경로 폴백)
+            _measure_single(scenes, work)
+            done = True
+        except Exception as _p2_err:  # noqa: BLE001
+            print(f"[2/5] WARN measure 단일 호출 실패 → 기존 경로 폴백: {type(_p2_err).__name__}: {str(_p2_err)[:200]}", file=sys.stderr)
+    if not done:
+        for i, sc in enumerate(scenes):
+            # 오디오가 장면보다 짧으면 무음으로 채운다.
+            gap = sc.length - sc.audio_len
+            if gap > 0.02:
+                sil = work / f"sil_{i:02d}.mp3"
+                silence(sil, gap)
+                if sc.audio:
+                    joined = work / f"aud_{i:02d}.mp3"
+                    lst = work / f"alist_{i:02d}.txt"
+                    lst.write_text(
+                        "".join(f"file '{p.as_posix()}'\n" for p in (sc.audio, sil)), encoding="utf-8")
+                    run([need_tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                         "-i", str(lst), "-c:a", "libmp3lame", "-b:a", "48k", str(joined)],
+                        "무음 붙이기")
+                    sc.audio = joined
+                else:
+                    sc.audio = sil
+                    sc.audio_len = gap
+    for sc in scenes:
         sc.start = t
         t += sc.length
 
@@ -888,6 +965,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--width", type=int, default=W_DEFAULT)
     ap.add_argument("--height", type=int, default=H_DEFAULT)
     ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--fit-min", dest="fit_min", type=float, default=None, help="자동 길이맞춤 하한(초) — 없으면 끔(P1)")
+    ap.add_argument("--fit-max", dest="fit_max", type=float, default=None, help="자동 길이맞춤 상한(초) — 없으면 끔(P1)")
+    ap.add_argument("--fit-max-rounds", dest="fit_max_rounds", type=int, default=2, help="자동 길이맞춤 최대 횟수(기본 2)")
     ap.add_argument("--font", default=None, help="한글 폰트 경로(기본: malgunbd.ttf 자동)")
     ap.add_argument("--channel", default=None, help="좌상단 채널 이름(선택)")
     ap.add_argument("--workdir", default=None)
@@ -932,6 +1012,28 @@ def main(argv: list[str] | None = None) -> int:
     pad = p.pad if p.pad is not None else args.pad
     measure(p.scenes, pad, work, args.scene_duration, tail=p.tail)
 
+    # 2027-01-02 VIDOPT P1 — 자동 길이맞춤: 렌더 뒤 재렌더 대신 여기서 말 속도를 최대 2회 조정(같은 공식·상한 +70%)
+    fit_log: list[dict] = []
+    fit_rounds = 0
+    if args.fit_min is not None and args.fit_max is not None and float(args.fit_max) > float(args.fit_min):
+        _lo, _hi = float(args.fit_min), float(args.fit_max)
+        _max_rounds = max(0, min(5, int(args.fit_max_rounds if args.fit_max_rounds is not None else 2)))
+        while fit_rounds < _max_rounds:
+            total = sum(sc.length for sc in p.scenes)
+            if _lo <= total <= _hi:
+                break
+            cur = _rate_pct(p.rate)
+            new = _fit_next_pct(cur, total, _lo, _hi)
+            if new == cur:              # 더 조정해도 달라지지 않으면 중단 → producer 재렌더 백스톱
+                break
+            fit_rounds += 1
+            p.rate = f"{new:+d}%"
+            print(f"[2/5] 길이 자동맞춤 {fit_rounds}/{_max_rounds} · {total:.2f}초 → rate {p.rate}")
+            _reset_measure_state(p.scenes)
+            synth(p.scenes, p.voice, p.rate, p.volume, work, pitch=p.pitch)
+            measure(p.scenes, pad, work, args.scene_duration, tail=p.tail)
+            fit_log.append({"round": fit_rounds, "total": round(total, 2), "rate": p.rate})
+
     print("[3/5] 프레임 렌더")
     render_frames(p, p.scenes, work, font_path, args.width, args.height, args.channel)
 
@@ -971,6 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
         "ok": True, "title": p.title, "out": str(out.resolve()),
         "duration_sec": round(dur, 2), "resolution": f"{args.width}x{args.height}",
         "fps": args.fps, "scenes": len(p.scenes), "voice": p.voice,
+        "rate_final": p.rate, "fit_rounds": fit_rounds, "fit_log": fit_log,
         "bgm": bool(p.bgm and Path(p.bgm).exists()),
         "images": sum(1 for sc in p.scenes if sc.image),
         "font": Path(font_path).name,
