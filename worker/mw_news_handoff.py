@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 
-from mw_channel_config import news_visual_mode
+from mw_channel_config import lh_news_format, news_visual_mode
 
 MARKER = "[MUSE_NEWS]"
 TEMPLATE_VERSION = 5
@@ -295,7 +295,8 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
     card_facts = [str(x).strip() for x in card_facts if str(x).strip()]
 
     mode = news_visual_mode()
-    if mode == "card_only":
+    _lh_v4 = (channel == "lighthouse" and lh_news_format() == "v4")   # 2027-01-02 LH v4 파일럿
+    if mode == "card_only" and not _lh_v4:
         # 2026-12-24 A안 — 카드·인포그래픽 모드: 인물 실사(person) 금지 → 전 장면 card 로 정리.
         #   official 은 인계 source.official_image_url + 장면 image_url 이 둘 다 있을 때만 유지, 아니면 card.
         for sc in scenes:
@@ -328,24 +329,34 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
         if channel == "lighthouse":
             if len(scenes) != 4:
                 return ("skip", f"invalid_result: 등대 장면은 4장면 고정({len(scenes)})")
-            # ①person → ②card/official → ③person → ④person (첫·마지막 person 강제 보정)
-            if str(scenes[0].get("shot") or "") != "person":
-                scenes[0]["shot"] = "person"
-            if str(scenes[1].get("shot") or "") not in ("card", "official"):
-                scenes[1]["shot"] = "card"
-            for idx in (2, 3):
-                if str(scenes[idx].get("shot") or "") != "person":
-                    scenes[idx]["shot"] = "person"
-            if not any(str(s.get("shot")) == "card" for s in scenes):
-                if any(str(s.get("shot")) == "official" for s in scenes):
-                    pass
-                else:
-                    return ("skip", "invalid_result: 등대 카드 장면 없음")
-            if not card_facts:
-                return ("skip", "invalid_result: 등대 card_facts 없음")
-            if len(card_facts) > CARD_FACTS_MAX or any(len(x) > CARD_FACT_MAX_LEN for x in card_facts):
-                return ("skip", f"invalid_result: card_facts 초과({len(card_facts)}줄·28자 상한)")
-            payload["card_facts"] = card_facts
+            if _lh_v4:
+                # 2027-01-02 LH v4 — 1컷 공고문 실물(official · 실물 있을 때만) / 2~4컷 인물(person) · 카드 장면 없음
+                for sc in scenes:
+                    sc["shot"] = "person"
+                if official_img or str(scenes[0].get("image_url") or "").strip():
+                    scenes[0]["shot"] = "official"
+                    if not str(scenes[0].get("image_url") or "").strip():
+                        scenes[0]["image_url"] = official_img
+                payload["card_facts"] = card_facts
+            else:
+                # ①person → ②card/official → ③person → ④person (첫·마지막 person 강제 보정)
+                if str(scenes[0].get("shot") or "") != "person":
+                    scenes[0]["shot"] = "person"
+                if str(scenes[1].get("shot") or "") not in ("card", "official"):
+                    scenes[1]["shot"] = "card"
+                for idx in (2, 3):
+                    if str(scenes[idx].get("shot") or "") != "person":
+                        scenes[idx]["shot"] = "person"
+                if not any(str(s.get("shot")) == "card" for s in scenes):
+                    if any(str(s.get("shot")) == "official" for s in scenes):
+                        pass
+                    else:
+                        return ("skip", "invalid_result: 등대 카드 장면 없음")
+                if not card_facts:
+                    return ("skip", "invalid_result: 등대 card_facts 없음")
+                if len(card_facts) > CARD_FACTS_MAX or any(len(x) > CARD_FACT_MAX_LEN for x in card_facts):
+                    return ("skip", f"invalid_result: card_facts 초과({len(card_facts)}줄·28자 상한)")
+                payload["card_facts"] = card_facts
         else:
             if len(scenes) > 4:
                 return ("skip", f"invalid_result: 벡터 장면은 3~4({len(scenes)})")
@@ -358,13 +369,14 @@ def validate_and_fix(payload, conf, task_row=None, handoff=None):
             payload["track"] = track
 
         # 2026-12-24 N3 — v5: card_facts = 장면 수(등대 4 · 벡터 3~4) · 각 28자 (photo_mixed 포함)
-        if not card_facts:
-            return ("skip", "invalid_result: card_facts 없음")
-        if len(card_facts) > CARD_FACTS_MAX or any(len(x) > CARD_FACT_MAX_LEN for x in card_facts):
-            return ("skip", f"invalid_result: card_facts 초과({len(card_facts)}줄·28자 상한)")
-        if len(card_facts) != len(scenes):
-            return ("skip", f"invalid_result: card_facts 개수({len(card_facts)}) ≠ 장면 수({len(scenes)})")
-        payload["card_facts"] = card_facts
+        if not _lh_v4:
+            if not card_facts:
+                return ("skip", "invalid_result: card_facts 없음")
+            if len(card_facts) > CARD_FACTS_MAX or any(len(x) > CARD_FACT_MAX_LEN for x in card_facts):
+                return ("skip", f"invalid_result: card_facts 초과({len(card_facts)}줄·28자 상한)")
+            if len(card_facts) != len(scenes):
+                return ("skip", f"invalid_result: card_facts 개수({len(card_facts)}) ≠ 장면 수({len(scenes)})")
+            payload["card_facts"] = card_facts
 
         # official 장면은 인계에 official_image_url 이 있을 때만 — 없으면 card 로 자동 변환
         for sc in scenes:
