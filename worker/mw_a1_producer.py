@@ -87,6 +87,18 @@ def _fit_enabled() -> bool:
     """P1(VIDOPT 2027-01-02) — 조립기 자체 길이맞춤 스위치. 기본 OFF · PRODUCE_FIT_RANGE=1 일 때만 --fit-min/--fit-max 를 넘긴다."""
     return _env_flag("PRODUCE_FIT_RANGE", False)
 
+
+def _card3_fps() -> str:
+    """P3(VIDOPT 2027-01-02) — 카드모션 3채널 렌더 fps. env CARD3_FPS(예: 24) · 미설정/이상값이면 빈 문자열 = 현행 30 유지."""
+    raw = str(os.environ.get("CARD3_FPS", "") or "").strip()
+    if not raw:
+        return ""
+    try:
+        v = int(raw)
+    except ValueError:
+        return ""
+    return str(v) if 12 <= v <= 60 else ""
+
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash", "gemini-flash-latest")
 AUDIT_INLINE_MAX_BYTES = 15 * 1024 * 1024      # 2027-01-02 VIDOPT P6 — inline 요청 총량 상한(Gemini 20MB 한도 안전 여유)
@@ -1599,6 +1611,8 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         pass
     elif _fit_enabled():          # 2027-01-02 VIDOPT P1 — 조립기 자체 길이맞춤(기본 OFF · PRODUCE_FIT_RANGE=1)
         cmd += ["--fit-min", str(conf["min_s"]), "--fit-max", str(conf["max_s"])]
+    if str(conf.get("key") or "") in CARD3_MOTION_CHANNELS and _card3_fps():
+        cmd += ["--fps", _card3_fps()]      # 2027-01-02 P3 — 카드모션 3채널 fps 경량화(env CARD3_FPS · 미설정=현행 30)
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     run = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
                          timeout=420, env=env, **proc_flags())
@@ -2818,6 +2832,15 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                     "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
                     "title": (script.get("title") or topic)[:120], "script": script}
     except Exception as error:
+        if getattr(error, "reason", "") == "image_stage_timeout":   # 2027-01-02 P4 — 이미지 단계 상한 초과 → 일시 보류
+            cause = "image_stage_timeout"
+            verdict = {"overall": "fail", "summary": "이미지 단계 시간 상한을 넘어 렌더를 보류했습니다(image_stage_timeout)",
+                       "items": {}, "fatal_defects": [cause], "model": "precheck:" + cause, "duration_probe": 0}
+            log("WARN", f"A1 이미지 단계 상한 초과 — 중단·보류 {video_id[:8]}: {str(error)[:120]}")
+            return {"ok": False, "video_id": video_id, "reason": cause, "verdict": verdict,
+                    "failure_class": "transient", "fail_cause": cause,
+                    "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+                    "title": (script.get("title") or topic)[:120], "script": script}
         verdict = {"overall": "fail", "summary": "장면 이미지 검증 중 오류가 발생했습니다",
                   "items": {}, "fatal_defects": ["image_verify_error"], "model": "precheck:error", "duration_probe": 0}
         log("WARN", f"A1 장면 검증 오류 {video_id[:8]}: {type(error).__name__}: {str(error)[:120]}")
