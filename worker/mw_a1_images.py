@@ -1017,8 +1017,9 @@ def _card3_backdrop_fetch(url: str, headers: dict, timeout: float = 6.0) -> byte
 
 
 def _life_card_pad(card_path: Path, out: Path, bg=(247, 246, 241)) -> bool:
-    """1080×1350 생활 카드를 1080×1920 세로 캔버스 맨 위(상단 채널 헤더가 프레임 꼭대기)에 패드 배치(크롭 없음 · 아래는 카드 배경색 + 하단 낭독 자막 자리).
-    2026-12-25 CT — 세로 중앙(285) 패치 → 상단(0) 배치: 하단 낭독 자막 박스와 카드 본문·푸터가 겹치지 않게 한다."""
+    """생활 카드를 1080×1920 세로 캔버스에 맞춘다.
+    2026-12-25 CT — 4:5(1080×1350) 카드를 상단(0)에 붙여 하단 낭독 자막 박스와 겹치지 않게 했다.
+    2027-01-02 OP(v5) — 카드 자체가 1080×1920 풀프레임(검정 여백 0)이라 그대로 전체 복사된다(좌표·호환 유지)."""
     try:
         with Image.open(card_path) as im:
             card = im.convert("RGB")
@@ -1032,7 +1033,8 @@ def _life_card_pad(card_path: Path, out: Path, bg=(247, 246, 241)) -> bool:
 
 def _ensure_life_card_images(script: dict, conf: dict, video_id: str, topic: str, outdir: Path,
                              manifest_path: Path, log_fn=None) -> list[dict]:
-    """2026-12-24 CN — 오늘의 한 장 카드뉴스 7장: generate_life_card(표지·본문4·요약·마무리) → 1080×1920 패드 scene_0N.jpg.
+    """2026-12-24 CN — 오늘의 한 장 카드뉴스 7장: generate_life_card(표지·본문4·요약·마무리) → 1080×1920 scene_0N.jpg.
+    2027-01-02 OP(v5) — 카드는 1080×1920 풀프레임(연한 아이보리 전체 배경 · 상단 연두 헤더 바)을 그대로 저장한다.
 
     2026-12-24 CN(v1.2): 실패한 장면은 match='mismatch' + 빈 path 로 남기고 여기서 끝낸다 — Commons·Pollinations·
     사진 풀 같은 대체 이미지 소싱은 부르지 않는다(이미지 소싱 0). produce_video 가 cardnews_render_failed(deterministic)
