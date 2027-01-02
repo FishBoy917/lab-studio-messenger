@@ -49,6 +49,11 @@ import mw_sns as SNS
 ACCOUNT = "commafinds"                 # 기본 계정 @alzzajikgu — flyer_items.account CHECK ('commafinds','comma')
 ACCOUNTS = ("commafinds", "comma")     # 2026-12-30 v1.1 — Threads A @alzzajikgu · B @comma.seat
 PUBLISH_PER_ACCOUNT = 2                # 2026-12-30 v1.1 — 계정당 하루 2건(claim RPC 가 계정별 상한 2 재확인)
+# 2027-01-02 C-2 — flyer_daily 시간 예산: 슬롯 07:45~08:25 안에서 시작한 실행은 08:22(마감 08:25 − 3분)을 넘기면
+#   남은 ready 건을 건드리지 않고 partial + "미처리 N건 → flyer_tick 인계" 로 끝낸다(건별 account·stage·elapsed_s 기록).
+DAILY_SLOT_START_MIN = 7 * 60 + 45     # 07:45
+DAILY_SLOT_END_MIN = 8 * 60 + 25       # 08:25
+DAILY_DEADLINE_HOUR_MIN = 8 * 60 + 22  # 08:22
 MAX_BODY = 500                         # Threads 본문 상한
 MAX_HASHTAGS = 3                       # #광고 포함
 PUBLISH_SWITCH_KEY = "flyer.publish_auto"   # lab_settings — {"v":1,"auto":true} 일 때만 자동 게시(없으면 확인 대기)
@@ -544,10 +549,12 @@ def _ready_rows(db, now, limit: int = 10, account: str | None = None) -> list:
 
 
 # ================================================================ flyer_daily (10:30)
-def run_daily(db, *, now=None, repo_root=None) -> dict:
+def run_daily(db, *, now=None, repo_root=None, clock_func=None) -> dict:
     """flyer-daily-1030 — 배정(deliver_channel in threads_a·threads_b)된 draft 만 게이트(G-01~G-12 · dup=DB+hub-partners.json) → ready →
     카드·자산 커밋 → (manual_confirm 스위치 ON 일 때만) G-13 재게이트 → claim(계정별 7:3·계정당 2건) → 게시 → 기록 → 허브 카드 커밋.
     2026-12-30 v1.1 — Threads A @alzzajikgu · B @comma.seat 각각 계정당 최대 2건 · queued(7:3/daily_cap) 나면 그 계정 중단.
+    2027-01-02 C-2 — 슬롯(07:45~08:25) 안에서 시작한 실행은 08:22 시간 예산 가드: 넘으면 남은 건은 건드리지 않고 partial +
+      note "미처리 N건 → flyer_tick 인계"(건별 account·stage·elapsed_s 를 evidence 에 기록). 슬롯 밖 수동 실행은 가드 없음.
     스위치 OFF(기본)면 자산까지 준비하고 게시하지 않는다(ready 유지 · 사람 눈 확인 대기)."""
     now = _as_kst(now)
     today = now.date()
@@ -570,40 +577,75 @@ def run_daily(db, *, now=None, repo_root=None) -> dict:
     # 2) ready → 자산 준비 → (스위치 ON) 계정 A/B 각각 최대 2건 게시
     auto = auto_publish(db)
     ev["confirm_mode"] = not auto
-    for acct in ACCOUNTS:
-        published = 0
-        for row in _ready_rows(db, now, account=acct):
-            if published >= PUBLISH_PER_ACCOUNT:
-                break
-            item = STORE.get(db, row.get("id")) or row
-            # 2026-12-31 DF — 자산 제작 전에 flyer_ad_claim dry 확인(계정 7:3·하루 상한·lease) — 막히면 자산 0건으로 그 계정 중단
-            pv = STORE.claim_preview(db, acct)
-            if not pv.get("ok"):
-                reason = str(pv.get("reason") or pv.get("queue_reason") or "claim_blocked")
-                if reason in STORE.QUEUE_REASONS:
-                    STORE.mark_queued(db, item.get("id"), reason)
-                ev["publish"].append({"ok": False, "stage": "queued" if reason in STORE.QUEUE_REASONS else "claim_failed",
-                                      "reason": reason, "flyer_id": item.get("id"), "assets_skipped": True})
-                break
-            a = ensure_assets(db, item, repo_root, today=today)
-            ev["assets"].append({"flyer_id": item.get("id"), "ok": bool(a.get("ok")),
-                                 "skipped": bool(a.get("skipped")), "reason": str(a.get("reason") or "")[:120]})
-            if not a.get("ok"):
-                if a.get("blocked"):
+    clock = clock_func or (lambda: datetime.now(KST))
+    slot_start_min = now.hour * 60 + now.minute
+    deadline_on = DAILY_SLOT_START_MIN <= slot_start_min <= DAILY_SLOT_END_MIN   # 슬롯 안에서 시작한 실행만 시간 예산 적용
+    deadline = now.replace(hour=8, minute=22, second=0, microsecond=0)
+    ev["deadline"] = deadline.isoformat(timespec="seconds") if deadline_on else ""
+    ev["budget_over"] = False
+    ev["remaining"] = 0
+    ready_map = {acct: _ready_rows(db, now, account=acct) for acct in ACCOUNTS}
+    total_ready = sum(len(v) for v in ready_map.values())
+    attempted = 0
+
+    def _over_budget() -> bool:
+        return bool(deadline_on and clock() >= deadline)
+
+    if _over_budget():
+        ev["budget_over"] = True
+    else:
+        for acct in ACCOUNTS:
+            published = 0
+            for row in ready_map.get(acct) or []:
+                if published >= PUBLISH_PER_ACCOUNT:
+                    break
+                if _over_budget():
+                    ev["budget_over"] = True
+                    break
+                attempted += 1
+                item = STORE.get(db, row.get("id")) or row
+                t0 = time.monotonic()
+                # 2026-12-31 DF — 자산 제작 전에 flyer_ad_claim dry 확인(계정 7:3·하루 상한·lease) — 막히면 자산 0건으로 그 계정 중단
+                pv = STORE.claim_preview(db, acct)
+                if not pv.get("ok"):
+                    reason = str(pv.get("reason") or pv.get("queue_reason") or "claim_blocked")
+                    if reason in STORE.QUEUE_REASONS:
+                        STORE.mark_queued(db, item.get("id"), reason)
+                    ev["publish"].append({"ok": False, "stage": "queued" if reason in STORE.QUEUE_REASONS else "claim_failed",
+                                          "reason": reason, "flyer_id": item.get("id"), "assets_skipped": True,
+                                          "account": acct, "elapsed_s": round(time.monotonic() - t0, 1)})
+                    break
+                a = ensure_assets(db, item, repo_root, today=today)
+                ev["assets"].append({"flyer_id": item.get("id"), "account": acct, "ok": bool(a.get("ok")),
+                                     "skipped": bool(a.get("skipped")), "reason": str(a.get("reason") or "")[:120]})
+                if not a.get("ok"):
+                    if a.get("blocked"):
+                        continue
+                    break
+                if not auto:
+                    continue                  # manual_confirm 대기 — 게시하지 않는다
+                fresh = STORE.get(db, row.get("id")) or item
+                res = publish_ready(db, fresh, now=now, repo_root=repo_root, claimed_by="flyer_daily")
+                entry = {k: res.get(k) for k in ("ok", "stage", "reason", "flyer_id", "posted_url", "first_comment_ok")}
+                entry["account"] = acct
+                entry["elapsed_s"] = round(time.monotonic() - t0, 1)
+                ev["publish"].append(entry)
+                if res.get("ok") and res.get("stage") in ("posted", "partial"):
+                    published += 1            # 계정당 2건까지 계속(claim RPC 가 7:3·상한 2 재확인)
+                    if _over_budget():
+                        ev["budget_over"] = True   # publish_ready 호출 뒤에도 확인 — 넘었으면 다음 건은 건드리지 않는다
+                        break
                     continue
+                break                         # queued(7:3_wait·daily_cap)·실패 → 그 계정 중단
+            if ev["budget_over"]:
                 break
-            if not auto:
-                continue                  # manual_confirm 대기 — 게시하지 않는다
-            fresh = STORE.get(db, row.get("id")) or item
-            res = publish_ready(db, fresh, now=now, repo_root=repo_root, claimed_by="flyer_daily")
-            ev["publish"].append({k: res.get(k) for k in ("ok", "stage", "reason", "flyer_id", "posted_url", "first_comment_ok")})
-            if res.get("ok") and res.get("stage") in ("posted", "partial"):
-                published += 1            # 계정당 2건까지 계속(claim RPC 가 7:3·상한 2 재확인)
-                continue
-            break                         # queued(7:3_wait·daily_cap)·실패 → 그 계정 중단
+    if ev["budget_over"]:
+        ev["remaining"] = max(0, total_ready - attempted)
     note = _note_daily(ev)
+    if ev["budget_over"]:
+        note = (note + f" · 미처리 {ev['remaining']}건 → flyer_tick 인계")[:1500]
     link = next((str(x.get("posted_url") or "") for x in ev["publish"] if x.get("posted_url")), "")
-    return {"status": "done", "note": note[:1500], "link": link, "evidence": ev}
+    return {"status": "partial" if ev["budget_over"] else "done", "note": note[:1500], "link": link, "evidence": ev}
 
 
 def _note_daily(ev: dict) -> str:
@@ -618,7 +660,9 @@ def _note_daily(ev: dict) -> str:
         parts.append("manual_confirm 대기(게시 스위치 OFF)")
     p = ev.get("publish") or []
     if p:
-        parts.append("게시 " + ", ".join(str(x.get("stage") or "") for x in p))
+        parts.append("게시 " + ", ".join(
+            ((str(x.get("account") or "") + ":") if x.get("account") else "") + str(x.get("stage") or "")
+            + (("(" + str(x.get("reason") or "") + ")") if x.get("reason") else "") for x in p))
     if not parts:
         parts.append("처리 0건")
     return "전단지 daily — " + " · ".join(parts)
