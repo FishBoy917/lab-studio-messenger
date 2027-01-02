@@ -418,11 +418,49 @@ def _measure_single(scenes: list[Scene], work: Path) -> None:
             sc.audio_len = gap
 
 
+def _durations_multi(scenes: list[Scene]) -> dict:
+    """2027-01-02 VIDOPT P2 — 오디오 있는 장면들의 길이를 ffmpeg 1회 호출(입력별 Duration 줄)로 읽는다.
+    Windows 에서는 ffprobe 1회 기동이 0.3초씩 들어 7씬이면 2.2초 → 한 번에 읽어 0.3초대로 줄인다.
+    실패·부족하면 빈 dict 를 돌려주어 measure() 가 ffprobe_duration 으로 채워 넣는다(폴백).
+    """
+    items = [(i, sc.audio) for i, sc in enumerate(scenes) if sc.audio]
+    if len(items) < 2:
+        return {}
+    cmd = [need_tool("ffmpeg"), "-hide_banner", "-nostats"]
+    for _, audio in items:
+        cmd += ["-i", str(audio)]
+    cmd += ["-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except Exception:  # noqa: BLE001
+        return {}
+    out: dict = {}
+    cur = None
+    for ln in (r.stderr or "").splitlines():
+        s = ln.strip()
+        if s.startswith("Input #"):
+            m = re.match(r"Input #(\d+)", s)
+            cur = int(m.group(1)) if m else None
+        elif cur is not None and cur < len(items) and s.startswith("Duration:"):
+            mm = re.search(r"Duration: (\d+):(\d+):([\d.]+)", s)
+            if mm:
+                out[items[cur][0]] = int(mm.group(1)) * 3600 + int(mm.group(2)) * 60 + float(mm.group(3))
+            cur = None
+    return out
+
+
 def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tail: float | None = None) -> None:
     t = 0.0
+    _single_on = _env_on("ASSEMBLER_MEASURE_SINGLE")
+    _dur_multi: dict = {}
+    if _single_on:
+        try:                          # P2 — ffprobe 7회 기동 대신 ffmpeg 1회로 길이 읽기(실패 시 ffprobe 폴백)
+            _dur_multi = _durations_multi(scenes)
+        except Exception:  # noqa: BLE001
+            _dur_multi = {}
     for i, sc in enumerate(scenes):
         if sc.audio:
-            sc.audio_len = ffprobe_duration(sc.audio)
+            sc.audio_len = float(_dur_multi.get(i) or ffprobe_duration(sc.audio))
         if sc.duration:
             sc.length = float(sc.duration)
         elif sc.audio:
@@ -431,7 +469,7 @@ def measure(scenes: list[Scene], pad: float, work: Path, default_dur: float, tai
         else:
             sc.length = default_dur
     done = False
-    if _env_on("ASSEMBLER_MEASURE_SINGLE"):
+    if _single_on:
         try:                          # 2027-01-02 VIDOPT P2 — ffmpeg 1회로 패딩·무음 만들기(실패 시 기존 경로 폴백)
             _measure_single(scenes, work)
             done = True
