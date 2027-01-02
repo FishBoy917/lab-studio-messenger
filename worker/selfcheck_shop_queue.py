@@ -55,6 +55,10 @@ class FakeDB:
     def q(self, sql):
         self.sqls.append(sql)
         s = sql.strip()
+        if "schedule_plan" in s and "shop-serial-0100" in s and "detail" in s:
+            # 2027-01-02 STAB-1 — 목표 조회(기본 테스트는 채널당 2편 = 기존 SNEED 와 같은 값)
+            return [{"rows": [{"detail": {"targets": [{"count": 2, "channel": "comma"},
+                                                         {"count": 2, "channel": "commafinds"}]}}]}]
         if "blink-daily-0330" in s and " as status" in s:
             return [{"rows": [self.blink]}] if self.blink is not None else [{"rows": []}]
         if s.startswith("select value from public.lab_settings"):
