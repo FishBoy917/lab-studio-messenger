@@ -186,6 +186,33 @@ check("shop23 failure_class", "failure_class" in inspect.getsource(P.run_shop23_
 src_rt = inspect.getsource(R._run_slot)
 check("run_slot transient branch", "_handle_transient_failure" in src_rt and 'evidence.get("failure_class")' in src_rt)
 
+# ⑯ 2027-01-02 P4 — TRANSIENT_MAX_mismatch_images: 재시도 상한(중단 임계 · 허용 개수 아님) · 기본 3 = 현행
+check("P4 _mismatch_retry_cap 기본(미설정) = 3", R._mismatch_retry_cap() == 3)
+os.environ["TRANSIENT_MAX_mismatch_images"] = "1"
+try:
+    check("P4 TRANSIENT_MAX_mismatch_images=1 → 1", R._mismatch_retry_cap() == 1, str(R._mismatch_retry_cap()))
+    ALERTS.clear()
+    db = FakeDB({})
+    R._handle_transient_failure(db, plan, "2026-12-19", NOW, 1, "mismatch", dict(ev1), "partial")
+    u = last_update(db)
+    check("P4 mismatch 상한1 — 첫 재시도 1회 예약(attempts 1 · 0분)",
+          "set status = 'retry'" in u and '"attempts": 1' in u, u[:200])
+    ALERTS.clear()
+    db = FakeDB({"fail": {"attempts": 1, "cause": "mismatch_images",
+                           "history": [{"at": NOW.isoformat(timespec="seconds"), "cause": "mismatch_images", "note": "m"}]}})
+    R._handle_transient_failure(db, plan, "2026-12-19", NOW, 2, "mismatch", dict(ev1), "partial")
+    u = last_update(db)
+    check("P4 mismatch 상한1 — 2회차(예약번호 2)는 최종 실패(재시도 1회 소진)",
+          "set status = 'failed'" in u and "재시도 1회 소진(mismatch_images)" in u and '"attempts": 1' in u, u[:300])
+    ev_other = {"failure_class": "transient", "fail_cause": "render_error", "handler": "produce"}
+    db = FakeDB({"fail": {"attempts": 1, "history": [{"cause": "render_error"}]}})
+    R._handle_transient_failure(db, plan, "2026-12-19", NOW, 2, "err", dict(ev_other), "partial")
+    u = last_update(db)
+    check("P4 다른 cause 는 환경값 1 이어도 기존 3회 상한 유지",
+          "set status = 'retry'" in u and '"attempts": 2' in u, u[:200])
+finally:
+    os.environ.pop("TRANSIENT_MAX_mismatch_images", None)
+
 if fails:
     print("FAIL")
     for f in fails:
