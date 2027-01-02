@@ -9,6 +9,8 @@ import json
 import os
 import subprocess
 import threading
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -92,6 +94,21 @@ def parse_ts(value: str) -> datetime:
 
 
 # ---------------------------------------------------------------- Supabase SQL
+_DBQ_429_BACKOFF_S = 2.0       # 2027-01-02 P5 — 429 재시도 백오프(초)
+
+
+def dbq_429_retry() -> int:
+    """2027-01-02 P5 — DB.q() 429 재시도 횟수 스위치. env DBQ_429_RETRY(기본 0=현행) · 최대 2회.
+    HTTP 429(요청 과다)일 때만 재시도한다 — DB 장애·인증 오류는 재시도하지 않고 그대로 raise."""
+    raw = str(os.environ.get("DBQ_429_RETRY", "") or "").strip()
+    if not raw:
+        return 0
+    try:
+        return max(0, min(int(raw), 2))
+    except ValueError:
+        return 0
+
+
 class DB:
     def __init__(self, ref: str, token: str):
         self.url = f"https://api.supabase.com/v1/projects/{ref}/database/query"
@@ -99,13 +116,25 @@ class DB:
 
     def q(self, sql: str):
         body = json.dumps({"query": sql}).encode()
-        req = urllib.request.Request(self.url, data=body, method="POST")
-        req.add_header("Authorization", "Bearer " + self.token)
-        req.add_header("Content-Type", "application/json")
-        req.add_header("User-Agent", UA)
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            raw = resp.read()
-        return json.loads(raw.decode("utf-8") or "null")
+        retries = dbq_429_retry()
+        attempt = 0
+        while True:
+            req = urllib.request.Request(self.url, data=body, method="POST")
+            req.add_header("Authorization", "Bearer " + self.token)
+            req.add_header("Content-Type", "application/json")
+            req.add_header("User-Agent", UA)
+            try:
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    raw = resp.read()
+                return json.loads(raw.decode("utf-8") or "null")
+            except urllib.error.HTTPError as error:
+                # 2027-01-02 P5 — HTTP 429(요청 과다)일 때만 백오프 후 재시도(기본 0회 · DBQ_429_RETRY=1)
+                if error.code == 429 and attempt < retries:
+                    attempt += 1
+                    log("WARN", f"DB.q 429 — {_DBQ_429_BACKOFF_S:.0f}초 뒤 재시도({attempt}/{retries})")
+                    time.sleep(_DBQ_429_BACKOFF_S)
+                    continue
+                raise
 
 
 def lit(value) -> str:
