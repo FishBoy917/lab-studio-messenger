@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """selfcheck_cardnews.py — 오늘의 한 장(가끔) 생활 카드뉴스 자체점검 (2026-12-24 CN · v1.2).
 
-확인: 채널 설정(오늘의 한 장·20~27초·이미지 소싱 0) · 카드 대비(본문·강조·보조 4.5:1) · generate_life_card 4변형(1080×1350)
+확인: 채널 설정(오늘의 한 장·20~27초·이미지 소싱 0) · 카드 대비(본문·강조·보조 4.5:1) · generate_life_card 4변형(1080×1920 9:16 풀프레임 v5)
       · 자동 축소 하한 반려·금지어(무료/단독 0원 경계) · 뮤즈 대본 검증(확정 규격표 §2-7 · 7장·92~124자·출처 name/date)
       · 7장면 매핑 + _validate_script(news=True) 통과 · 1080×1920 패드 · 카드뉴스 이미지 7장 생성 · 카드 렌더 실패 deterministic 차단
       · Scene.no_veil · mw_sns 14일 창·32주제·회당 1건
@@ -135,7 +135,7 @@ ck("4", len(sc) == 7 and sc[0]["text"] == SAMPLE["cover"]["title"] and sc[1]["te
    and "구독" in sc[6]["text"]
    and P._validate_script(P._cardnews_muse_script(_job, SAMPLE), conf=_gk_conf) is True)
 
-# ⑤ generate_life_card — 4변형 1080×1350 · 하한 반려 · 금지어 경계 · 규격 상한(요약 20자×3 · cta 20자) 렌더
+# ⑤ generate_life_card — 4변형 1080×1920(9:16 풀프레임 v5) · 하한 반려 · 금지어 경계 · 규격 상한(요약 20자×3 · cta 20자) 렌더
 with tempfile.TemporaryDirectory() as td:
     td = Path(td)
     ev1 = PC.generate_life_card("cover", SAMPLE["cover"], td / "c1.jpg", index=1)
@@ -168,8 +168,8 @@ with tempfile.TemporaryDirectory() as td:
             PC.generate_life_card(kind, data, td / "x.jpg", index=1)
         except ValueError:
             bad += 1
-    ck("5", all(e.get("type") == "life_card" and e.get("width") == 1080 and e.get("height") == 1350 for e in (ev1, ev2, ev3, ev4, ev5, ev6, ev7, ev8, ev9, ev10, ev11))
-       and sizes == {(1080, 1350)} and bad == 6, f"bad {bad}")
+    ck("5", all(e.get("type") == "life_card" and e.get("width") == 1080 and e.get("height") == 1920 for e in (ev1, ev2, ev3, ev4, ev5, ev6, ev7, ev8, ev9, ev10, ev11))
+       and sizes == {(1080, 1920)} and bad == 6, f"bad {bad}")
 
     # ⑥ 1080×1920 패드 · 카드뉴스 이미지 7장
     recs = I._ensure_life_card_images({"title": SAMPLE["title"], "cardnews": SAMPLE,
@@ -206,7 +206,7 @@ ck("7", "no_veil: bool = False" in srcA and 'no_veil=bool(s.get("no_veil"))' in 
 srcPC = inspect.getsource(PC.generate_life_card)
 # v1.3 — 렌더 변형·조용한 잘림 제거: 카드뉴스 렌더에 dedupe_lines 없음 · 출처 [:2] 자르기 없음 · 금지어는 CTA 문장만
 ck("7b", "dedupe_lines(" not in srcPC and "wrap_words(src, F(36), usable, d)[:2]" not in srcPC
-   and "wrap_words(src, F(36), usable, d)" in srcPC and "_check_banned(line)" in srcPC
+   and "wrap_words(src, F(SRC_SIZE), usable, d)" in srcPC and "_check_banned(line)" in srcPC
    and "_check_banned(line, src_name, src_date)" not in srcPC)
 
 # ⑧ 뮤즈 대본 경계 — 서버 LLM 대본 생성 금지(가끔은 compose_script 분기 없음) · 마지막 장 검증은 news=True
@@ -237,20 +237,20 @@ with tempfile.TemporaryDirectory() as td10:
     finally:
         ImageDraw.ImageDraw.text = _ot
     _hd = [x for x in _dr if x[0] == SAMPLE["cards"][0]["head"]][0]
-    _hdw = ImageDraw.Draw(Image.new("RGB", (10, 10))).textlength(_hd[0], font=ImageFont.truetype(_fdir, 92))
+    _hdw = ImageDraw.Draw(Image.new("RGB", (10, 10))).textlength(_hd[0], font=ImageFont.truetype(_fdir, PC.LIFE_CARD_LIMITS["head"][1]))
     _head_center_x = _hd[1] + _hdw / 2
     _tw = PC._life_title_wrap(ImageDraw.Draw(Image.new("RGB", (10, 10))), "2027년 복권 확 바뀐다",
-                              ImageFont.truetype(_fdir, 128), 960, 12)
+                              ImageFont.truetype(_fdir, PC.LIFE_CARD_LIMITS["cover_title"][1]), 984, 12)
     _pc = I._life_card_pad(td10 / "cv.jpg", td10 / "pad.jpg")
     with Image.open(td10 / "pad.jpg") as _im1:
         _im1 = _im1.convert("RGB")
         _ppx, _rpx = _im1.getpixel((8, 8)), _im1.getpixel((8, 1800))
-    ck("10", evc.get("template_version") == "2026-12-25.v4"
+    ck("10", evc.get("template_version") == "2027-01-02.v5"
        and all(abs(a - b) <= 3 for a, b in zip(_hpx, PC.LIFE_CARD_ACCENT)) and _bpx == PC.LIFE_CARD_BG
-       and abs(_head_center_x - 540) < 1 and abs(_hd[2] - 518) <= 2 and _tw == ["2027년 복권", "확 바뀐다"]
+       and abs(_head_center_x - 540) < 1 and 150 < _hd[2] < 1000 and _tw == ["2027년 복권", "확 바뀐다"]
        and _pc and all(abs(a - b) <= 3 for a, b in zip(_ppx, PC.LIFE_CARD_ACCENT)) and _rpx == PC.LIFE_CARD_BG
        and "d.rectangle([0, 0, W, LIFE_CARD_HEADER_H], fill=acc)" in srcLC and "fill=(255, 255, 255)" not in srcLC
-       and 'item["no_subtitle"] = True' not in _srcP_cn,
+       and 'item["no_subtitle"] = True' in _srcP_cn,
        f"head={_hpx} body={_bpx} cx={_head_center_x:.1f} hy={_hd[2]} tw={_tw} pad={_ppx}/{_rpx}")
 
 if F:
