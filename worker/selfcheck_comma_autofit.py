@@ -3,8 +3,8 @@
 
 DB·네트워크 없음. 통과 → SELFCHECK OK n/n · exit 0 / 실패 → FAIL · exit 1
 ⓪ 한글 폰트 확인 — 폰트를 못 찾으면 폰트 의존 점검을 건너뛴 채 OK 가 되지 않도록 FAIL 로 세운다
-① FIT_BOX 하한표 — 모든 박스 7곳(배지 라벨·배지 sub·헤더·pill·칩·자막박스·푸터)이 한 표에 있고 값이 FT-2 합의 하한 그대로다
-   + 카드 박스↔자막박스 좌우 정렬 상수(CAP_L == CARD_X · CAP_R == CARD_X + CARD)
+① FIT_BOX 하한표 — 모든 박스 6곳(배지 라벨·헤더·pill·칩·자막박스·푸터)이 한 표에 있고 값이 FT-2 합의 하한 그대로다
+   (2027-01-02: 상단 배지 아래 흐린 sub 줄 제거로 badge_sub 박스 삭제) · 카드 박스↔자막박스 좌우 정렬 상수(CAP_L == CARD_X · CAP_R == CARD_X + CARD)
 ② fit_to_box — 폭이 남으면 시작 크기 그대로(불필요한 축소 0) · 넘치면 하한까지 줄여 온전히 담는다(문자열 불변)
 ③ 하한에서도 넘칠 때만 어절 경계로 자른다 — 글자 중간 잘림 0 · 결과 폭 ≤ 박스 폭
 ④ 공백 없는 한 어절이 통째로 넘치면 그 어절만 글자로 자른다
@@ -56,11 +56,12 @@ def _boundary_ok(src, out):
 
 
 # ---------------------------------------------------------------- ① FIT_BOX 하한표 + 카드↔자막박스 정렬 상수
-_need = ("badge_label", "badge_sub", "head", "pill", "chip", "caption", "footer")
-check("① FIT_BOX 7박스 등록", all(k in L.FIT_BOX for k in _need) and len(L.FIT_BOX) == len(_need), str(list(L.FIT_BOX)))
+_need = ("badge_label", "head", "pill", "chip", "caption", "footer")
+check("① FIT_BOX 6박스 등록(2027-01-02 badge_sub 삭제)", all(k in L.FIT_BOX for k in _need) and len(L.FIT_BOX) == len(_need)
+      and "badge_sub" not in L.FIT_BOX, str(list(L.FIT_BOX)))
 check("① 모든 박스 시작>하한>0",
       all(isinstance(v, tuple) and len(v) == 2 and v[0] > v[1] > 0 for v in L.FIT_BOX.values()), str(L.FIT_BOX))
-check("① 하한표 값 = FT-2 합의 하한", L.FIT_BOX["badge_label"] == (46, 22) and L.FIT_BOX["badge_sub"] == (32, 22)
+check("① 하한표 값 = FT-2 합의 하한", L.FIT_BOX["badge_label"] == (46, 22)
       and L.FIT_BOX["head"] == (52, 22) and L.FIT_BOX["pill"] == (30, 20) and L.FIT_BOX["chip"] == (36, 24)
       and L.FIT_BOX["caption"] == (L.CAP_SIZE, L.CAP_MIN) == (84, 54) and L.FIT_BOX["footer"] == (24, 18), str(L.FIT_BOX))
 check("① 축소 단계 FIT_STEP=2", L.FIT_STEP == 2)
@@ -120,13 +121,12 @@ if FONT:
 # ---------------------------------------------------------------- ⑤ 실제 렌더 픽셀 경계 · 좌우 정렬
 if FONT:
     _b = Image.new("RGBA", (1080, 1920))
-    L.draw_badge(_b, "가" * 40, "나" * 60, "", FONT)
+    L.draw_badge(_b, "가" * 40, "", FONT)
     _xs = [x for x in range(1080) if _b.getpixel((x, L.BADGE_Y + 52))[3] > 0]   # 2026-12-30 SZ — 배지 캡슐 y=170~274
     check("⑤ 아주 긴 배지 라벨도 캡슐이 화면 안(0~1079)", bool(_xs) and _xs[0] >= 0 and _xs[-1] <= 1079,
           f"{_xs[0] if _xs else None}~{_xs[-1] if _xs else None}")
-    _sx = [x for y in range(L.BADGE_Y + 126, L.BADGE_Y + 156) for x in range(1080) if _b.getpixel((x, y))[3] > 0]
-    check("⑤ 아주 긴 배지 sub 도 화면 안", bool(_sx) and _sx[0] >= 0 and _sx[-1] <= 1079,
-          f"{_sx[0] if _sx else None}~{_sx[-1] if _sx else None}")
+    _sx = [x for y in range(L.BADGE_Y + 112, L.BADGE_Y + 156) for x in range(1080) if _b.getpixel((x, y))[3] > 0]
+    check("⑤ 2027-01-02 배지 캡슐 아래 흐린 sub 줄이 없다(캡슐 아래 픽셀 0)", not _sx, f"{len(_sx)}px")
     with tempfile.TemporaryDirectory() as td:
         _p = Path(td) / "shot.png"
         Image.new("RGB", (1080, 1920), (180, 184, 190)).save(str(_p))
@@ -149,7 +149,7 @@ if FONT:
 _src = inspect.getsource(L)
 check("⑥ 축소 루프는 fit_to_box 안 1곳뿐(박스별 개별 루프 0)", _src.count("while size >") == 1
       and "while size > lo:" in inspect.getsource(L.fit_to_box) and "while ssize >" not in _src)
-check("⑥ fit_to_box 호출 ≥7곳(정의 포함 ≥8)", _src.count("fit_to_box(") >= 8, str(_src.count("fit_to_box(")))
+check("⑥ fit_to_box 호출 ≥6곳(정의 포함 ≥7 — 2027-01-02 badge_sub 삭제)", _src.count("fit_to_box(") >= 7, str(_src.count("fit_to_box(")))
 check("⑥ 하한표 FIT_BOX 정의 1곳", _src.count("FIT_BOX = {") == 1 and "FIT_BOX[box]" in _src)
 for _fn in ("draw_badge", "draw_card", "_draw_pill", "draw_caption_box", "draw_footer"):
     check(f"⑥ {_fn} 이 fit_to_box 를 쓴다", "fit_to_box(" in inspect.getsource(getattr(L, _fn)))
@@ -160,8 +160,9 @@ check("⑥ fallback 절단은 fit_to_box 안에서만", "_fit_cut_words(" in ins
 _lc = L.layout_check()
 check("⑦ layout_check 수치 (2026-12-30 SZ — 그리드 세이프존 150~1770 · 풀블리드 사진 1080×1620)",
       _lc.get("grid_safe_top") == 150 and _lc.get("grid_safe_bottom") == 1770
-      and _lc.get("badge_y") == 170 and _lc.get("badge_bottom") == 274 and _lc.get("sub_bottom") == 324
+      and _lc.get("badge_y") == 170 and _lc.get("badge_bottom") == 274 and "sub_bottom" not in _lc
       and _lc.get("head_y") == 436 and _lc.get("pill_x") == 44 and _lc.get("pill_y") == 512
+      and _lc.get("pill_y_head") == 413
       and _lc.get("chip_y") == 1392 and _lc.get("chip_bottom") == 1468
       and _lc.get("cap_top_min") == 1496 and _lc.get("cap_bottom") == 1700
       and _lc.get("cap_l") == 44 and _lc.get("cap_right") == 1036 and _lc.get("cap_size") == 84 and _lc.get("cap_min") == 54
