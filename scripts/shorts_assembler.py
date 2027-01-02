@@ -264,6 +264,7 @@ class Project:
     sub_max_lines: int = 3       # 2026-12-24 N10 — 자막 최대 줄 수(등대·벡터 2줄)
     sub_min_font: int = 48       # 이 크기 밑으로는 자동 축소하지 않고 검증 실패로 반환
     sub_max_chars: int = 0       # 한 줄 최대 글자 수(0 = 제한 없음 · 등대 16 · 벡터 18)
+    sub_style: str = "bar_line"  # 2027-01-02 LH v4 — bar_line(기본·현행) | two_tier(2단 자막 옵션)
     transition_sec: float = 0.0  # 2026-12-25 CT — 정지 컷 전환 크로스디졸브 길이(초) · 0이면 기존 하드컷
     card_motion: dict | None = None   # 2026-12-25 C3M — 카드 3채널 모션 설정(전환·진행 바·배경 사진·효과음)
     scenes: list[Scene] = field(default_factory=list)
@@ -301,6 +302,7 @@ def load_project(args: argparse.Namespace) -> Project:
         sub_max_lines=int(raw.get("sub_max_lines") or 3),
         sub_min_font=int(raw.get("sub_min_font") or 48),
         sub_max_chars=int(raw.get("sub_max_chars") or 0),
+        sub_style=str(raw.get("sub_style") or "bar_line"),
         transition_sec=float(raw.get("transition_sec") or 0.0),
         card_motion=(raw.get("card_motion") if isinstance(raw.get("card_motion"), dict) else None),
     )
@@ -767,6 +769,105 @@ def draw_text_block(img: Image.Image, text: str, font_path: str, accent: tuple[i
     return True
 
 
+# ============================================================ 2027-01-02 LH v4 — 2단 자막(파일럿 옵션 · LH_SUB_STYLE=two_tier)
+TT_HEAD_Y0, TT_HEAD_Y1 = 180, 320          # 상단 헤드라인 밴드
+TT_HEAD_SIZE_MIN, TT_HEAD_SIZE_MAX, TT_HEAD_MAX_CHARS = 54, 64, 18
+TT_SUB_Y0, TT_SUB_Y1 = 1380, 1620          # 하단 자막 밴드
+TT_SUB_SIZE_MIN, TT_SUB_SIZE_MAX = 72, 84
+TT_SUB_MAX_CHARS, TT_SUB_MAX_LINES = 12, 2
+TT_OUTLINE = 6
+TT_LINE_SPACING = 1.15
+TT_BG_ALPHA = 140                          # 검은 반투명 배경 55%
+TT_BG_PAD = 24
+TT_SIDE_MARGIN = 48                        # 12자×84px 가 들어가는 좌우 여백
+TT_KEYWORD_COLOR = (255, 212, 0, 255)      # #FFD400 — 금액·기한·대상 숫자 정확히 1개
+_TT_KEYWORD_RE = re.compile(r"\d[\d,.]*\s*(?:만\s*원|천\s*원|억\s*원|만원|원|%|퍼센트|세|명|개월|개|일|년|월|분|시간|회)")
+
+
+def two_tier_keyword(text: str) -> str:
+    """2단 자막 노란 키워드 — 금액·기한·대상 숫자 중 첫 1개(없으면 빈 문자열)."""
+    m = _TT_KEYWORD_RE.search(str(text or ""))
+    return m.group(0) if m else ""
+
+
+def _tt_wrap_chars(s: str, max_chars: int) -> list[str]:
+    out: list[str] = []
+    for para in str(s or "").split("\n"):
+        para = para.strip()
+        while len(para) > max_chars:
+            out.append(para[:max_chars])
+            para = para[max_chars:]
+        if para:
+            out.append(para)
+    return out
+
+
+def draw_text_block_two_tier(img: Image.Image, text: str, font_path: str, accent: tuple[int, int, int],
+                             head: str = "") -> bool:
+    """2027-01-02 LH v4 — 2단 자막(파일럿 옵션 · LH_SUB_STYLE=two_tier · 기본 bar_line 유지).
+    상단 헤드라인: y 180~320 · 54~64px · 18자 이내 1줄 (장면 head 가 있을 때만).
+    하단 자막: y 1380~1620 · 72~84px 볼드 · 12자×최대 2줄 · 외곽선 6px · 행간 1.15 · 검은 반투명 배경(55%·패딩 24px)
+    · 노란 키워드 정확히 1개(#FFD400 · 금액·기한·대상 숫자만). 규격을 못 맞추면 False(호출부가 기존처럼 die)."""
+    text = clean_text(text)
+    head = clean_text(head or "")
+    w, h = img.size
+    draw = ImageDraw.Draw(img, "RGBA")
+    max_w = w - TT_SIDE_MARGIN * 2
+    if head.strip():
+        h1 = head.split("\n")[0].strip()
+        if len(h1) > TT_HEAD_MAX_CHARS:
+            return False
+        hsize = TT_HEAD_SIZE_MAX
+        hfont = ImageFont.truetype(font_path, hsize)
+        while hsize > TT_HEAD_SIZE_MIN and draw.textlength(h1, font=hfont) > max_w:
+            hsize -= 2
+            hfont = ImageFont.truetype(font_path, hsize)
+        if hsize < TT_HEAD_SIZE_MIN or draw.textlength(h1, font=hfont) > max_w:
+            return False
+        ty = TT_HEAD_Y0 + (TT_HEAD_Y1 - TT_HEAD_Y0 - hsize) // 2
+        tw = draw.textlength(h1, font=hfont)
+        draw.text(((w - tw) / 2, ty), h1, font=hfont, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+    if not text.strip():
+        return True
+    lines = _tt_wrap_chars(text, TT_SUB_MAX_CHARS)
+    if len(lines) > TT_SUB_MAX_LINES:
+        return False
+    size = TT_SUB_SIZE_MAX
+    font = ImageFont.truetype(font_path, size)
+    while size > TT_SUB_SIZE_MIN and any(draw.textlength(ln, font=font) > max_w for ln in lines):
+        size -= 2
+        font = ImageFont.truetype(font_path, size)
+    if size < TT_SUB_SIZE_MIN or any(draw.textlength(ln, font=font) > max_w for ln in lines):
+        return False
+    line_h = int(round(size * TT_LINE_SPACING))
+    block_h = line_h * len(lines)
+    top = TT_SUB_Y1 - block_h
+    if top < TT_SUB_Y0:
+        return False
+    max_line_w = max(draw.textlength(ln, font=font) for ln in lines)
+    x0 = int((w - max_line_w) / 2 - TT_BG_PAD)
+    x1 = int((w + max_line_w) / 2 + TT_BG_PAD)
+    draw.rounded_rectangle([x0, top - TT_BG_PAD, x1, top + block_h + TT_BG_PAD], radius=18, fill=(0, 0, 0, TT_BG_ALPHA))
+    kw = two_tier_keyword(text)
+    y = top
+    for ln in lines:
+        tw = draw.textlength(ln, font=font)
+        x = (w - tw) / 2
+        if kw and kw in ln:
+            pre, post = ln.split(kw, 1)
+            cx = x
+            for seg, color in ((pre, (255, 255, 255, 255)), (kw, TT_KEYWORD_COLOR), (post, (255, 255, 255, 255))):
+                if not seg:
+                    continue
+                draw.text((cx, y), seg, font=font, fill=color, stroke_width=TT_OUTLINE, stroke_fill=(0, 0, 0, 255))
+                cx += draw.textlength(seg, font=font)
+            kw = ""        # 노란 키워드는 정확히 1개만
+        else:
+            draw.text((x, y), ln, font=font, fill=(255, 255, 255, 255), stroke_width=TT_OUTLINE, stroke_fill=(0, 0, 0, 255))
+        y += line_h
+    return True
+
+
 def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
                   width: int, height: int, channel: str | None) -> None:
     if p.style == "comma":
@@ -824,7 +925,10 @@ def render_frames(p: Project, scenes: list[Scene], work: Path, font_path: str,
             d.text((tx + 1, ty + 2), channel, font=f, fill=(0, 0, 0, 70))
             d.text((tx, ty), channel, font=f, fill=(255, 255, 255, 252))
 
-        if not sc.no_subtitle and not draw_text_block(img, sc.text, font_path, accent, p.sub_max_lines,
+        if p.sub_style == "two_tier":      # 2027-01-02 LH v4 — 2단 자막(옵션 · 기본 bar_line)
+            if not sc.no_subtitle and not draw_text_block_two_tier(img, sc.text, font_path, accent, sc.head):
+                die(f"자막 검증 실패(2단) — 장면 {i + 1} 두 줄 자막이 12자×2줄·72~84px 규격에 안 맞습니다: {sc.text[:40]!r}")
+        elif not sc.no_subtitle and not draw_text_block(img, sc.text, font_path, accent, p.sub_max_lines,
                                                      p.sub_min_font, p.sub_max_chars):
             die(f"자막 검증 실패 — 장면 {i + 1} 자막이 {p.sub_max_lines}줄·{p.sub_min_font}px·한 줄 {p.sub_max_chars}자 안에 안 들어갑니다: {sc.text[:40]!r}")
         frame = work / f"frame_{i:02d}.png"
