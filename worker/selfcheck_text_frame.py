@@ -29,12 +29,12 @@ ck("4", bool(fp) and len(lns) >= 2 and not any(x.endswith("자") or x.endswith("
 with tempfile.TemporaryDirectory() as td:
     td = Path(td)
     b = Image.new("RGBA", (1080, 1920))
-    L.draw_badge(b, "W" * 26, "", "", fp or "x")
+    L.draw_badge(b, "W" * 26, "", fp or "x")   # 2027-01-02 — 상단 흐린 sub 인자 삭제(배지 캡슐만)
     xs = [x for x in range(1080) if b.getpixel((x, L.BADGE_Y + 52))[3] > 0]   # 2026-12-30 SZ — 배지 캡슐 y=170~274
     cap = []; _o = L._draw_pill
     L._draw_pill = lambda img, text, xy, f, kind="tag", size=30: (cap.append(text), _o(img, text, xy, f, kind, size))[1]
     try:
-        L.draw_card(Image.new("RGBA", (1080, 1920)), None, 2, {"text": "딱 하나 아쉬움\n소재 표기 혼재", "sub": "소재 표기 혼재"}, {}, fp or "x")
+        L.draw_card(Image.new("RGBA", (1080, 1920)), None, 2, {"text": "딱 하나 아쉬움\n소재 표기 혼재", "sub": "혼재 주의"}, {}, fp or "x")   # 2027-01-02 — sub 가 자막과 같은 말이면 warn pill 을 안 그치는 가드(pill↔자막 중복 제거)에 걸리지 않는 장면
     finally: L._draw_pill = _o
     ck("5", bool(fp) and bool(xs) and xs[0] >= 0 and xs[-1] <= 1079 and bool(cap) and cap[0].startswith("! ") and "⚠" not in cap[0])
     dr = []; _ot = ImageDraw.ImageDraw.text
@@ -65,7 +65,7 @@ ck("10", P._cut_words("가나다 라마바 사아자차", 8) == "가나다 라�
    and "_frame_verdict_backstop(verdict, conf)" in inspect.getsource(P.audit_video) and Ps.count("_fatal_list(verdict)") >= 2
    and 'item["hide_channel"] = True' in inspect.getsource(P.render_video)
    and "단어 중간에서 자르지 마라" in P.comma_script_rules_text({"topic": "x", "price": 1}, P._channel("comma"))
-   and "hide_channel: bool = False" in inspect.getsource(A) and inspect.getsource(L).count("fit_to_box(") >= 8
+   and "hide_channel: bool = False" in inspect.getsource(A) and inspect.getsource(L).count("fit_to_box(") >= 7
    and "FIT_BOX = {" in inspect.getsource(L) and "while size > 22:" not in inspect.getsource(L))
 if F:
     print("FAIL", F); sys.exit(1)
