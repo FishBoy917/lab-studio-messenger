@@ -82,8 +82,14 @@ def card3_sfx_enabled() -> bool:
     """CARD3_SFX_ENABLED — 효과음(whoosh·pop·ding) 스위치(기본 켜짐 · 0/false/off 면 효과음 없이 TTS·BGM 만)."""
     return _env_flag("CARD3_SFX_ENABLED", True)
 
+
+def _fit_enabled() -> bool:
+    """P1(VIDOPT 2027-01-02) — 조립기 자체 길이맞춤 스위치. 기본 OFF · PRODUCE_FIT_RANGE=1 일 때만 --fit-min/--fit-max 를 넘긴다."""
+    return _env_flag("PRODUCE_FIT_RANGE", False)
+
 GEMINI_TEXT_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 GEMINI_VIDEO_MODELS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash", "gemini-flash-latest")
+AUDIT_INLINE_MAX_BYTES = 15 * 1024 * 1024      # 2027-01-02 VIDOPT P6 — inline 요청 총량 상한(Gemini 20MB 한도 안전 여유)
 
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 
@@ -1344,13 +1350,73 @@ def _pick_bgm(bgm_dir: str, seed: str) -> str | None:
     return str(files[idx])
 
 
+def _fit_from_stdout(stdout: str) -> dict:
+    """P1 — shorts_assembler 마지막 JSON 줄에서 자동 길이맞춤 지표를 읽는다(없으면 rounds 0)."""
+    out = {"rounds": 0, "log": [], "rate_final": ""}
+    for ln in reversed([x.strip() for x in str(stdout or "").splitlines() if x.strip()]):
+        if not ln.startswith("{"):
+            continue
+        try:
+            data = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            try:
+                out["rounds"] = int(data.get("fit_rounds") or 0)
+            except (TypeError, ValueError):
+                out["rounds"] = 0
+            out["log"] = data.get("fit_log") if isinstance(data.get("fit_log"), list) else []
+            out["rate_final"] = str(data.get("rate_final") or "")
+        break
+    return out
+
+
+def _fit_of(render_out) -> dict:
+    """render_video 반환 3번째 값(dict · 옛 stdout 문자열 · mock)을 fit 지표 dict 로 정규화한다."""
+    if isinstance(render_out, str):
+        return _fit_from_stdout(render_out)
+    if isinstance(render_out, dict):
+        try:
+            rounds = int(render_out.get("rounds", render_out.get("fit_rounds", 0)) or 0)
+        except (TypeError, ValueError):
+            rounds = 0
+        log_ = render_out.get("log")
+        if not isinstance(log_, list):
+            log_ = render_out.get("fit_log") if isinstance(render_out.get("fit_log"), list) else []
+        return {"rounds": rounds, "log": log_, "rate_final": str(render_out.get("rate_final") or "")}
+    return {"rounds": 0, "log": [], "rate_final": ""}
+
+
+def _auto_fit_record(fit: dict, duration: float, rate_default: str, script: dict | None) -> dict:
+    """P1 지표 — schedule_runs.evidence.auto_fit. script_chars 는 쇼핑 재렌더율 신호(대본 글자수 보정 실패)로 따로 추적한다."""
+    fit = fit or {}
+    try:
+        rounds = int(fit.get("rounds") or 0)
+    except (TypeError, ValueError):
+        rounds = 0
+    log_ = fit.get("log") if isinstance(fit.get("log"), list) else []
+    initial = 0.0
+    if rounds > 0 and log_ and isinstance(log_[0], dict):
+        try:
+            initial = float(log_[0].get("total") or 0.0)
+        except (TypeError, ValueError):
+            initial = 0.0
+    if initial <= 0:
+        initial = float(duration or 0.0)
+    chars = sum(len(re.sub(r"\s", "", str(s.get("tts") or s.get("text") or "")))
+                for s in ((script or {}).get("scenes") or []) if isinstance(s, dict))
+    return {"rounds": rounds, "initial_sec": round(initial, 2), "final_sec": round(float(duration or 0.0), 2),
+            "final_rate": str(fit.get("rate_final") or rate_default or ""), "script_chars": int(chars)}
+
+
 def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
                  rate_override: str | None = None, pre_images: list | None = None,
-                 job: dict | None = None) -> tuple[Path, Path, str, str, list]:
+                 job: dict | None = None) -> tuple[Path, Path, dict, str, list]:
     """대본 JSON → 01_draft/<id>.json → TTS·FFmpeg → 01_draft/<id>.mp4 → 02_review/<id>.mp4 (+.srt).
 
     2026-12-19: 장면마다 실사/시각 이미지 1장 확보(mw_a1_images) → script_json.scenes[].image 로 전달.
     2026-12-19: pre_images(대표님 제공/편집 실사 컷)가 있으면 자동 소싱 대신 그 사진을 그대로 쓴다.
+    반환 3번째 값은 조립기 마지막 JSON 줄의 자동 길이맞춤 지표 dict(P1) — {rounds, log, rate_final}.
     """
     DRAFT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
@@ -1479,17 +1545,20 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         cmd.append("--no-motion")      # 2026-12-24 N10b — 카드/공식 장면 뉴스는 줌 모션 끔
     if script_json.get("lufs"):
         cmd += ["--lufs", str(script_json["lufs"])]
+    if _fit_enabled():          # 2027-01-02 VIDOPT P1 — 조립기 자체 길이맞춤(기본 OFF · PRODUCE_FIT_RANGE=1)
+        cmd += ["--fit-min", str(conf["min_s"]), "--fit-max", str(conf["max_s"])]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     run = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
                          timeout=420, env=env, **proc_flags())
     if run.returncode != 0 or not draft_mp4.exists():
         raise RuntimeError("shorts_assembler 실패: " + ((run.stderr or run.stdout or "")[-600:]))
+    fit_out = _fit_from_stdout(run.stdout or "")      # P1 지표 — fit 없으면 rounds 0
     review_mp4 = REVIEW_DIR / f"{video_id}.mp4"
     shutil.move(str(draft_mp4), str(review_mp4))
     srt_src = draft_mp4.with_suffix(".srt")
     if srt_src.exists():
         shutil.move(str(srt_src), str(review_mp4.with_suffix(".srt")))
-    return review_mp4, draft_json, (run.stdout or "")[-500:], (bgm or ""), images
+    return review_mp4, draft_json, fit_out, (bgm or ""), images
 
 
 # ====================================================================== Storage
@@ -2054,17 +2123,51 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
         }
     key = _gemini_key()
     prompt = _audit_prompt(job, conf, script, images_meta)
-    uri = _gemini_upload_video(path, key)
     last_err = ""
-    parts: list = [{"file_data": {"mime_type": "video/mp4", "file_uri": uri}}]
+    still_parts: list = []
+    still_b64 = 0
     for i, im in enumerate(images_meta):
         still = _scene_still_b64(Path(str(im.get("path") or "")))
         if still:
-            parts.append({"text": f"실제 장면 이미지(scene_{i + 1:02d}):"})
-            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": still}})
-    parts.append({"text": prompt})
+            still_parts.append({"text": f"실제 장면 이미지(scene_{i + 1:02d}):"})
+            still_parts.append({"inline_data": {"mime_type": "image/jpeg", "data": still}})
+            still_b64 += len(still)
+    # 2027-01-02 VIDOPT P6 — 작은 mp4 는 Files API 업로드·ACTIVE 폴링 생략, inline_data 로 바로 검수(기본 OFF)
+    try:
+        inline_mb = float(_env("AUDIT_INLINE_MAX_MB") or 0)
+    except ValueError:
+        inline_mb = 0.0
+    size = path.stat().st_size if path.exists() else 0
+    parts: list = []
+    if inline_mb > 0 and 0 < size <= inline_mb * 1024 * 1024:
+        req_est = int(size * 4 / 3) + 400 + still_b64 + len(prompt.encode("utf-8"))
+        if req_est <= AUDIT_INLINE_MAX_BYTES:
+            try:
+                v_b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+            except Exception as error:  # noqa: BLE001
+                log("WARN", f"마크 검수 inline 읽기 실패 {path.name}: {type(error).__name__}: {str(error)[:120]}")
+                v_b64 = ""
+            if v_b64:
+                parts = [{"inline_data": {"mime_type": "video/mp4", "data": v_b64}}] + still_parts + [{"text": prompt}]
+                log("INFO", f"마크 검수 inline 전송 {path.name} · mp4 {size / 1048576:.2f}MB · 요청≈{req_est / 1048576:.1f}MB")
+    if not parts:        # 현행 경로 — Files API 업로드 후 file_data
+        uri = _gemini_upload_video(path, key)
+        parts = [{"file_data": {"mime_type": "video/mp4", "file_uri": uri}}] + still_parts + [{"text": prompt}]
 
+    try:
+        deadline_s = float(_env("AUDIT_DEADLINE_S") or 0)
+    except ValueError:
+        deadline_s = 0.0
+    t_audit = time.monotonic()
     for model in GEMINI_VIDEO_MODELS:
+        timeout = 420
+        if deadline_s > 0:
+            remain = deadline_s - (time.monotonic() - t_audit)
+            if remain < 10:
+                last_err = (last_err + " · " if last_err else "") + f"검수 전체 상한 {deadline_s:.0f}초 도달 — 모델 폴백 중단"
+                log("WARN", f"마크 검수 상한 도달 {path.name} · {deadline_s:.0f}초 — 모델 폴백 중단 · {last_err[:140]}")
+                break
+            timeout = min(420.0, remain)
         body = json.dumps({
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096},
@@ -2073,7 +2176,7 @@ def audit_video(path: Path, job: dict, conf: dict, script: dict, duration: float
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
             data=body, headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=420) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             txt = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
             m = re.search(r"\{.*\}", txt, re.S)
@@ -2690,7 +2793,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     job["bgm_used"] = bgm_used
     job["images_meta"] = images
     duration = ffprobe_duration(mp4)
-    log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes")
+    _fit1 = _fit_of(render_out)          # 2027-01-02 VIDOPT P1 — 자동 길이맞춤 지표(기본 OFF 면 rounds 0)
+    _fit_tag = f" · fit {_fit1['rounds']}회 {_fit1['rate_final']}" if _fit1["rounds"] > 0 else ""
+    log("INFO", f"A1 렌더 완료 {video_id[:8]} · {duration:.2f}초 · {mp4.stat().st_size} bytes{_fit_tag}")
+    _fit_final_sec = duration            # 자동 길이맞춤 뒤(첫 렌더) 길이 — 아래 재렌더 백스톱과 구분해 지표로 남긴다
     
     # TTS 캘리브레이션 기록 (정상 길이 범위일 때만)
     if conf["min_s"] <= duration <= conf["max_s"]:
@@ -2743,6 +2849,11 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         duration = ffprobe_duration(mp4)
         log("INFO", f"A1 렌더 재시도 {video_id[:8]} · {duration:.2f}초")
 
+    # 2027-01-02 VIDOPT P1 — 자동 길이맞춤 지표(로그·evidence.auto_fit) · script_chars = 쇼핑 재렌더율 신호
+    _fit_rec = _auto_fit_record(_fit1, _fit_final_sec, str(conf.get("rate") or ""), script)
+    if _fit_rec["rounds"] > 0:
+        log("INFO", f"A1 자동 길이맞춤 {video_id[:8]} · {_fit_rec['rounds']}회 · {_fit_rec['initial_sec']:.2f}초 → {_fit_rec['final_sec']:.2f}초 · rate {_fit_rec['final_rate']} · 글자 {_fit_rec['script_chars']}")
+
     # 2026-12-20 품질 규칙 — 1컷이라도 비면 폐기(QM 대기열 진입 직전): 장면 수·파일·대본 컷 확인
     def _empty_cut_reason() -> str:
         sc_list = script.get("scenes") or []
@@ -2766,7 +2877,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         _retry = _cabinet_edit_retry_or_reject(job, "empty_cut — " + empty_cut)
         return {"ok": False, "video_id": video_id, "reason": "empty_cut", "verdict": verdict,
                 "failure_class": "deterministic", "fail_cause": "edit_issue" if _retry else "empty_cut",
-                "cabinet_edit_retry": bool(_retry),
+                "cabinet_edit_retry": bool(_retry), "auto_fit": _fit_rec,
                 "mp4": str(mp4), "video_url": "", "thumb_url": "", "duration": duration,
                 "job": job, "title": (script.get("title") or topic)[:120], "script": script}
 
@@ -2778,7 +2889,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                    "duration_probe": round(duration or 0, 2)}
         log("WARN", f"A1 이미지 0장 사전 차단 {video_id[:8]} · {conf['name']} · {topic[:40]}")
         return {"ok": False, "video_id": video_id, "reason": "no_images", "verdict": verdict,
-                "failure_class": "transient", "fail_cause": "no_images",
+                "failure_class": "transient", "fail_cause": "no_images", "auto_fit": _fit_rec,
                 "mp4": str(mp4), "video_url": "", "thumb_url": "", "duration": duration,
                 "job": job, "title": (script.get("title") or topic)[:120], "script": script}
 
@@ -2815,7 +2926,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         _retry = _cabinet_edit_retry_or_reject(job, "mark_fail — 마크 검수 " + str(verdict.get("overall") or "fail"))
         return {"ok": False, "video_id": video_id, "reason": "mark_fail", "verdict": verdict,
                 "failure_class": "deterministic", "fail_cause": "edit_issue" if _retry else "mark_fail",
-                "cabinet_edit_retry": bool(_retry),
+                "cabinet_edit_retry": bool(_retry), "auto_fit": _fit_rec,
                 "mp4": str(mp4), "video_url": video_url, "thumb_url": thumb_url, "duration": duration,
                 "job": job, "title": title, "script": script}
 
@@ -2827,7 +2938,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     )
     return {"ok": True, "review_id": review_id, "video_id": video_id, "video_url": video_url,
             "thumb_url": thumb_url, "duration": duration, "verdict": verdict, "title": title,
-            "sha": sha, "file_path": str(mp4), "job": job}
+            "sha": sha, "file_path": str(mp4), "job": job, "auto_fit": _fit_rec}
 
 
 # ====================================================================== 계획 슬롯(01:00·03:00) 다중 채널 제작 (2026-12-19)
@@ -3099,6 +3210,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                     "duration_sec": round(result.get("duration") or 0, 2),
                     "video_url": result.get("video_url") or "",
                     "gate": _meeting_record((result.get("job") or {}).get("meeting") or {}),
+                    "auto_fit": result.get("auto_fit") or {},
                 })
                 continue
             if result.get("reason") == "meeting_blocked":
@@ -3145,7 +3257,8 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
         return {"status": "partial" if (skipped or blocked) else "done", "note": note,
                 "link": first.get("video_url") or "",
                 "evidence": {"produced": len(produced), "reviews": produced, "slot_key": slot_key,
-                             "gate": first.get("gate") or {}, "skipped": skipped + blocked}}
+                             "gate": first.get("gate") or {}, "skipped": skipped + blocked,
+                             "auto_fit": first.get("auto_fit") or {}}}
     if transient:
         t = transient[0]
         return {"status": "partial", "link": "",
@@ -3257,14 +3370,15 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
         item = {"mp4_review_id": result.get("review_id"), "title": result.get("title") or topic,
                 "channel": conf["key"], "channel_name": conf["name"],
                 "duration_sec": round(result.get("duration") or 0, 2),
-                "video_url": result.get("video_url") or "", "publish_track": "shop23"}
+                "video_url": result.get("video_url") or "", "publish_track": "shop23",
+                "auto_fit": result.get("auto_fit") or {}}
         gate = (result.get("job") or {}).get("meeting") or {}
         return {"status": "done",
                 "note": (f"A1 상품 쇼츠 제작 → 마크 1차 검수 pass → 승인 대기(pending) · {item['title'][:60]} · "
                          f"{item['duration_sec']}초 · review #{str(item['mp4_review_id'])[:8]} · 승인 후 23:00 예약 공개"),
                 "link": item["video_url"],
                 "evidence": {"produced": 1, "reviews": [item], "slot_key": slot_key, "publish_track": "shop23",
-                             "gate": _meeting_record(gate)}}
+                             "gate": _meeting_record(gate), "auto_fit": item.get("auto_fit") or {}}}
     if result.get("reason") == "meeting_blocked":
         meeting = result.get("meeting") or {}
         reasons = [str(r)[:200] for r in (meeting.get("reasons") or []) if str(r).strip()][:5]
@@ -3309,7 +3423,7 @@ def run_shop23_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                          "slot_key": slot_key, "mark_failed": True, "publish_track": "shop23",
                          "failure_class": result.get("failure_class") or "deterministic",
                          "fail_cause": result.get("fail_cause") or result.get("reason") or "unknown",
-                         "gate": _meeting_record(gate)}}
+                         "gate": _meeting_record(gate), "auto_fit": result.get("auto_fit") or {}}}
 
 
 # ====================================================================== 핸들러 진입점
@@ -3463,7 +3577,7 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                              "slot_key": slot_key, "mark_failed": True,
                              "failure_class": result.get("failure_class") or "deterministic",
                              "fail_cause": result.get("fail_cause") or result.get("reason") or "unknown",
-                             "gate": _meeting_record(gate)}}
+                             "gate": _meeting_record(gate), "auto_fit": result.get("auto_fit") or {}}}
 
     verdict = result["verdict"]
     gate = (result.get("job") or {}).get("meeting") or {}
@@ -3474,4 +3588,4 @@ def run_production(db, slot: dict, slot_key: str, run_date: str) -> dict:
                          "thumb_url": result.get("thumb_url") or "", "mark_overall": verdict.get("overall"), "mark_model": verdict.get("model"),
                          "duration_sec": round(result["duration"], 2), "channel": result["job"].get("channel"),
                          "slot_key": slot_key, "title": result["title"], "file_path": result["file_path"],
-                         "gate": _meeting_record(gate)}}
+                         "auto_fit": result.get("auto_fit") or {}, "gate": _meeting_record(gate)}}
