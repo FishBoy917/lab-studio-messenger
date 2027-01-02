@@ -921,8 +921,13 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
         "막연한 칭찬·과장·허위 체험담 금지 — 상품 사실(스펙·주의사항·상품명)로 확인되는 고충만 쓰고, 캐비넷 소구 이유(수요 근거·영상 훅)를 그대로 살린다. "
         "첫 장면에는 가격('원')을 쓰지 말고 개수·가격은 ④ 장면(본문 후반)으로 보낸다. 첫 장면은 상품 실물 전체 컷이다.\n"
         "- ② 둘째 장면: 특징·스펙 1~2개를 리뷰어 화법으로. 스펙 표·나열 금지. WHY(내가 이걸 고른 이유) 1문장을 tts 에 자연스럽게 넣는다.\n"
-        "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실의 주의사항·스펙에 있는 것만 쓰고 지어내지 마라. "
-        "옵션 표기(예: '옵션 검정색')는 단점이 아니므로 쓰지 말고, 주의사항이 없으면 '사용 전 확인'처럼 확인 안내 1문장으로 써라.\n"
+        "- ③ 셋째 장면: '⚠️ 딱 하나 아쉬운 점' 1문장만 — 첫 줄 자막은 \"딱 하나 아쉬움\". 단점은 상품 사실(주의사항·스펙·구성품·옵션·상품명)에서 **실제 구매 결정에 걸리는 제약 1가지**만 쓰고 지어내지 마라. "
+        "\"사이즈 꼭 확인\"·\"구매 전 확인\"·\"설치 전 사이즈 확인\" 같은 일반 안내문·당부는 금지다(단점이 아니다). "
+        "예: 봉집형 커튼 \"커튼봉 필요\"(봉집형은 커튼봉에 끼우는 방식) · 태양광 충전 \"햇빛 없는 그늘에선 충전이 멈춤\" · 건전지형 \"건전지 필요\" · 1개 구성 \"1개 구성\". "
+        "예시 문구를 다른 상품에 그대로 복사하지 말고 그 상품의 사실에서만 뽑아 써라. "
+        "구성품에 없다는 단정(\"별도 구매 필요\"·\"미포함\")은 상품 사실의 구성품·주의사항에 그렇다는 확인이 있을 때만 쓰고, 확인되지 않으면 \"커튼봉 필요\"처럼 방식에서 바로 이어지는 필요 조건까지만 쓴다. "
+        "수치·성능·결함은 지어내지 마라. 옵션 표기(예: '옵션 검정색')는 단점이 아니므로 쓰지 말고, 상품 사실에서 제약을 뽑을 수 없을 때만 '사용 전 확인'처럼 확인 안내 1문장으로 둔다. "
+        "③ 의 head·sub 도 단점 문장을 그대로 반복하지 말고 더 짧은 핵심어(예 \"커튼봉 필요\")로 쓴다.\n"
         "- ④ 넷째 장면: 첫 줄에 개수(또는 규격 수치)와 가격(예: \"1개 14,800원\") 또는 절약 금액을 넣고, 둘째 줄에 대상 맞춤 구체 질문"
         "(예 \"옷장에 뭐가 쌓였나요?\")을 넣는다. tts 는 그 질문 뒤에 \"구독과 좋아요 부탁드립니다.\" 로 끝낸다(tts 에도 가격을 말한다).\n"
         f"- CTA 칩 문구는 \"{cta['chip']}\" 이다.\n"
@@ -935,7 +940,8 @@ def comma_script_rules_text(job: dict, conf: dict) -> str:
         "- 🔥 제목·첫 2초 엔진(하드): 제목과 ① 첫 장면의 첫 2초 자막(text)·낭독(tts)에는 조건(…면·…하면·…부터)·기간(…까지·겨울 내내·N년)·반전(…인 줄 알았는데·…가 아니다)·결과 약속(…하면 끝·…절약) 중 최소 2가지를 반드시 넣는다. "
         "과장·거짓·허위 클릭베이트 금지 — 상품 정보(스펙·주의사항)로 확인되는 사실과 구체 숫자·비교·기간만 쓰고, ①의 스펙 나열 금지·가격('원') 금지·제목 가격 금지 규칙은 그대로다.\n"
         "- 각 장면에 표시용 필드를 함께 넣는다: \"badge\"(≤10자: ①·②만 — 예 \"욕실 선반\"), \"sub\"(≤14자: ①·②만), "
-        "\"head\"(≤12자: 카드 상단 큰 문구 — ①은 생활 고충 훅 한 줄, 예 \"녹슨 선반 교체\"), \"deal\"(①만 — 첫 프레임 해결 키워드 짧은 pill, 예 \"못 없이 부착\"; 가격·할인 금액 금지 — ①의 badge·sub·head·deal 어디에도 '원' 가격 금지).\n"
+        "\"head\"(≤12자: 카드 상단 큰 문구 — 그 장면 자막 text 두 줄에 없는 새 말로만 쓴다. ①은 생활 고충 훅을 다른 각도의 핵심어로 바꾼 말, 예 \"녹슨 선반 교체\"; 자막·tts 의 말을 그대로 옮기거나 비슷하게 바꿔 반복하면 안 된다), "
+        "\"deal\"(①만 — 첫 프레임 해결 키워드 짧은 pill, 예 \"못 없이 부착\"; 가격·할인 금액 금지 — ①의 badge·sub·head·deal 어디에도 '원' 가격 금지).\n"
         "- 글자 수를 맞추려고 단어 중간에서 자르지 마라(나쁜 예: 'UGREEN 트리플 슬롯' -> 'UGREEN 트'). "
         "상품명이 길면 브랜드·핵심 명사만 골라 단어 경계에서 줄여 써라(예: \"UGREEN 스탠드\", \"트리플 스탠드\"). 말줄임표(...) 금지.\n"
         "- ③ 구간 badge 는 고정 \"딱 하나 아쉬운 점\", ④ 구간은 CTA 배지로 대체되므로 badge·sub 를 쓰지 않아도 된다.\n"
@@ -966,6 +972,28 @@ def _comma_weak_text(pi: dict) -> str:
         if s:
             return s
     return "사용 전 확인"
+
+
+# 2027-01-02(대표님 ①·② · 뮤즈 TASK-578 필수 보완 3) — 쉼표 ③컷 '딱 하나 아쉬움' 이 일반 안내문이면 LLM 대본을 반려한다.
+# "사이즈 꼭 확인"·"구매 전 확인"·"설치 전 사이즈 확인" 같은 당부는 단점이 아니므로 다시 생성(다음 모델)으로 넘긴다.
+_COMMA_GENERIC_WEAK_RE = re.compile(
+    r"(?:사이즈|크기|치수)\s*(?:꼭\s*)?(?:확인|체크)|"
+    r"(?:구매|주문|설치|사용)\s*전\s*(?:에\s*)?(?:사이즈\s*|크기\s*|치수\s*|꼭\s*)?(?:확인|체크)")
+
+
+def _comma_weak_generic(script: dict) -> bool:
+    """쉼표 대본 ③컷(셋째 장면)이 '사이즈 꼭 확인' 같은 일반 안내문인지 — text 둘째 줄·head·sub·tts 중 하나라도 걸리면 True."""
+    try:
+        scenes = script.get("scenes") if isinstance(script, dict) else None
+        sc = scenes[2] if isinstance(scenes, list) and len(scenes) > 2 and isinstance(scenes[2], dict) else None
+        if not sc:
+            return False
+        lines = [str(x).strip() for x in str(sc.get("text") or "").split("\n") if str(x).strip()]
+        weak = lines[1] if len(lines) > 1 else ""
+        fields = [weak, str(sc.get("head") or ""), str(sc.get("sub") or ""), str(sc.get("tts") or "")]
+        return any(_COMMA_GENERIC_WEAK_RE.search(f) for f in fields if f)
+    except Exception:
+        return False
 
 
 def _comma_hook_clean(hook: str) -> str:
@@ -1229,6 +1257,9 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                     dv = json.loads(mv.group(0)) if mv else None
                     if (isinstance(dv, dict) and _validate_script(dv, english=english, conf=conf)
                             and len(dv.get("scenes") or []) == (4 if _is_comma else len(_cust_v))):
+                        if _is_comma and _comma_weak_generic(dv):   # 2027-01-02 — ③컷이 '사이즈 꼭 확인' 같은 일반 안내문이면 반려(다음 모델)
+                            log("WARN", f"A1 쉼표 ③컷 일반 안내문 반려({vmodel}) → 다음 모델")
+                            continue
                         dv = {"title": str(dv.get("title") or topic)[:90], "scenes": dv["scenes"]}
                         if _has_hangul(dv["title"]):
                             return dv, f"gemini-vision:{vmodel}"
@@ -1246,6 +1277,9 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
                 data = json.loads(m.group(0)) if m else None
                 if _validate_script(data, english=english, conf=conf) and not (
                         conf.get("key") == "nyunkkambbak" and len(data.get("scenes") or []) != 3):
+                    if _is_comma and _comma_weak_generic(data):   # 2027-01-02 — ③컷 일반 안내문 반려(다음 모델)
+                        log("WARN", f"A1 쉼표 ③컷 일반 안내문 반려({model}) → 다음 모델")
+                        continue
                     data = {"title": str(data.get("title") or topic)[:90], "scenes": data["scenes"]}
                     if not english and not _has_hangul(data["title"]):
                         log("WARN", f"A1 대본 제목이 한국어가 아님 → {model} 재시도: {data['title'][:40]!r}")
@@ -1259,11 +1293,15 @@ def compose_script(job: dict, conf: dict, target_sec: int | None = None, extra_h
             data = json.loads(m.group(0)) if m else None
             if _validate_script(data, english=english, conf=conf) and not (
                     conf.get("key") == "nyunkkambbak" and len(data.get("scenes") or []) != 3):
-                title_val = str(data.get("title") or topic)[:90]
-                if not english and not _has_hangul(title_val):
-                    log("WARN", f"A1 대본 제목이 한국어가 아님 → groq 반려: {title_val[:40]!r}")
-                else:
-                    return {"title": title_val, "scenes": data["scenes"]}, "groq"
+                if _is_comma and _comma_weak_generic(data):   # 2027-01-02 — ③컷 일반 안내문이면 groq 대본도 버린다(→ 템플릿 폴백)
+                    log("WARN", "A1 쉼표 ③컷 일반 안내문 반려(groq) → 템플릿 폴백")
+                    data = None
+                if data is not None:
+                    title_val = str(data.get("title") or topic)[:90]
+                    if not english and not _has_hangul(title_val):
+                        log("WARN", f"A1 대본 제목이 한국어가 아님 → groq 반려: {title_val[:40]!r}")
+                    else:
+                        return {"title": title_val, "scenes": data["scenes"]}, "groq"
     except Exception as error:  # noqa: BLE001
         log("WARN", f"A1 대본 LLM 실패 → 템플릿 폴백: {str(error)[:160]}")
     return (_comma_fallback_script(job, conf) if _is_comma else _fallback_script(job, conf, target_sec)), "template"
