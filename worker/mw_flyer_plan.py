@@ -9,8 +9,9 @@
   1) 지난 assigned_on 정리(재배정) — assigned_on < 오늘 이고 미게시(draft·ready·queued)인 행:
        · valid_until < 오늘+2 (또는 상시 아님) → expired(stock_too_soon 폐기)
        · 아니면 배정 해제 → 오늘 재고로 복귀(draft) → 아래에서 다시 배정 (assigned_on 지난 draft 잔류 0)
-  2) 오늘 배분표(평일 최대 8건 · 화·목·주말 7건):
-       threads_a 2 · threads_b 2 · pinterest 2 · tistory 1 · naver 1(월·수·금만 — 주 3회 이하)
+  2) 오늘 배분표(v1.4 · 2027-01-02 STAB-2 · 항상 8건):
+       Threads A 2 · Threads B 2 · 티스토리 4 (월·수·금은 티스토리 1건을 네이버 1건으로 대체 → Threads 4 + 티스토리 3 + 네이버 1)
+       · Pinterest 는 8건 배분에서 제외(기존 pinterest 배정 행·feed.xml 은 그대로 — pinterest_eligible 함수 유지)
   3) 배정 규칙: valid_until 임박 순 → created_at · 같은 날 같은 제휴사(축) 최대 2건 · 같은 mall 최대 1건 ·
        pinterest 자격(ongoing 아님 · valid_until >= 오늘+4 · 골드박스 제외) · threads_b 는 생활 축(오늘의집·텐핑) 우선
        · 2026-12-31 DF — 시작일 전(valid_from > 오늘) 상품은 재고 자격 없음(배정 0 · 폐기 아님)
@@ -31,9 +32,11 @@ import mw_flyer_store as STORE
 ACCOUNTS = STORE.ACCOUNTS                        # ("commafinds", "comma")
 DELIVER_THREADS = STORE.DELIVER_THREADS          # ("threads_a", "threads_b")
 
-# 하루 배분표 — 평일 최대 8건(naver 월·수·금만 → 화·목 7건 · 주말 7건 · 평일 평균 7.6건)
-BASE_SLOTS = ("threads_a", "threads_a", "threads_b", "threads_b", "pinterest", "pinterest", "tistory")
-NAVER_WEEKDAYS = (1, 3, 5)                        # 월·수·금 — 네이버 블로그 전단지 주 2~3회 이하
+# 하루 배분표 — v1.4 (2027-01-02 STAB-2): 항상 8건 = Threads 4(threads_a 2 + threads_b 2) + 티스토리 4
+#   · 월·수·금(NAVER_WEEKDAYS)은 티스토리 1건을 네이버 1건으로 대체(총 8 유지 · 전단지 데이 수요일 = Threads 4 + 티스토리 3 + 네이버 1)
+#   · Pinterest 는 8건 배분에서 제외(v1.4 §15-2) — 기존 pinterest 배정 행·feed 는 유지, 신규 배정 0
+BASE_SLOTS = ("threads_a", "threads_a", "threads_b", "threads_b", "tistory", "tistory", "tistory", "tistory")
+NAVER_WEEKDAYS = (1, 3, 5)                        # 월·수·금 — 티스토리 1건 대신 네이버 1건(주 3회 이하)
 NAVER_SLOT = "naver"
 PINTEREST_LEAD_DAYS = 4                           # Pinterest 배정 자격 — valid_until >= 오늘+4 (RSS 반영 24~48h)
 PARTNER_DAY_CAP = 2                               # 같은 날 같은 제휴사(축) 최대 2건
@@ -59,10 +62,12 @@ def _weekday(today: str) -> int:
 
 
 def slots_for_day(today: str) -> list:
-    """오늘 배분 슬롯 목록(순서 고정) — threads_a 2 · threads_b 2 · pinterest 2 · tistory 1 · naver(월·수·금) 1."""
+    """오늘 배분 슬롯 목록(순서 고정 · 항상 8건) — Threads A 2 · Threads B 2 · 티스토리 4.
+    2027-01-02 STAB-2(v1.4 4+4): 월·수·금은 티스토리 1건을 네이버 1건으로 대체한다(Threads 4 + 티스토리 3 + 네이버 1 = 8).
+    Pinterest 슬롯은 없다(8건 제외 · pinterest_eligible 함수는 기존 행·feed 호환용으로 유지)."""
     slots = list(BASE_SLOTS)
-    if _weekday(today) in NAVER_WEEKDAYS:
-        slots.append(NAVER_SLOT)
+    if _weekday(today) in NAVER_WEEKDAYS and "tistory" in slots:
+        slots[slots.index("tistory")] = NAVER_SLOT
     return slots
 
 
