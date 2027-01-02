@@ -31,6 +31,25 @@ def news_visual_mode() -> str:
     return v if v in NEWS_VISUAL_MODES else DEFAULT_NEWS_VISUAL_MODE
 
 
+# 2027-01-02 LH v4 — 등대지기 새 포맷 스위치(기본 card = 현행 카드 그대로 · v4 에서만 새 포맷)
+LH_NEWS_FORMATS = ("card", "v4")
+DEFAULT_LH_NEWS_FORMAT = "card"
+LH_SUB_STYLES = ("bar_line", "two_tier")
+DEFAULT_LH_SUB_STYLE = "bar_line"
+
+
+def lh_news_format() -> str:
+    """등대지기 뉴스 포맷 스위치 — LH_NEWS_FORMAT=card(기본·현행 카드뉴스) | v4(1컷 공고문 실물+빨간 박스·2~4컷 인물·카드 미호출)."""
+    v = str(os.environ.get("LH_NEWS_FORMAT", DEFAULT_LH_NEWS_FORMAT) or "").strip().lower()
+    return v if v in LH_NEWS_FORMATS else DEFAULT_LH_NEWS_FORMAT
+
+
+def lh_sub_style() -> str:
+    """등대지기 자막 스타일 스위치 — LH_SUB_STYLE=bar_line(기본·현행) | two_tier(2단 자막 · 대표님 재확정 전 기본값 금지)."""
+    v = str(os.environ.get("LH_SUB_STYLE", DEFAULT_LH_SUB_STYLE) or "").strip().lower()
+    return v if v in LH_SUB_STYLES else DEFAULT_LH_SUB_STYLE
+
+
 # 2027-01-02 YR — 해시태그 연도 자동화(#2026년 → #{연도}년): 매년 손으로 고치지 않게 KST 기준 현재 연도를 쓴다.
 #   CHANNEL_CONFIG 안에는 토큰 "#{년}년" 만 두고 조회(resolve_hashtags) 때 실제 연도로 바꾼다.
 #   (워커가 여러 날 떠 있어도 해가 바뀌면 새 연도가 나오게 — 모듈 로드 시 1회 계산하지 않는다)
