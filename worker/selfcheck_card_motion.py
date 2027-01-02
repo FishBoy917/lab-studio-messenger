@@ -113,12 +113,12 @@ for _kind, (_data, _roles) in _life_cases.items():
     _ev = PC.generate_life_card(_kind, _data, TMP / f"life_{_kind}.jpg", index=2 if _kind == "body" else 1, total=7)
     _m = _ev.get("motion") or {}
     _rr = [e.get("role") for e in _m.get("elements") or []]
-    _in2 = all(0 <= e["rect"][0] < e["rect"][2] <= 1080 and 0 <= e["rect"][1] < e["rect"][3] <= 1350 for e in _m.get("elements") or [])
-    if not (_m.get("card") == "life" and _m.get("canvas") == [1080, 1350] and _m.get("panel_h") == 1350
+    _in2 = all(0 <= e["rect"][0] < e["rect"][2] <= 1080 and 0 <= e["rect"][1] < e["rect"][3] <= 1920 for e in _m.get("elements") or [])
+    if not (_m.get("card") == "life" and _m.get("canvas") == [1080, 1920] and _m.get("panel_h") == 1920
             and _rr == _roles and _in2):
         _life_ok = False
         _life_detail.append(f"{_kind}:{_rr}")
-check("① 오늘의 한 장 4변형 모션 메타 — role 순서·canvas 1080×1350·panel_h 1350·좌표 안", _life_ok, "; ".join(_life_detail))
+check("① 오늘의 한 장 4변형 모션 메타 — role 순서·canvas 1080×1920·panel_h 1920(9:16 풀프레임 v5)·좌표 안", _life_ok, "; ".join(_life_detail))
 _life_ev = PC.generate_life_card("body", {"head": "언제부터 오르나", "lines": ["내년 상반기부터 적용", "지역마다 시기 달라요"]},
                                  TMP / "life_b2.jpg", index=2, total=7)
 _le = _life_ev["motion"]["elements"]
@@ -129,7 +129,7 @@ check("① 오늘의 한 장 바탕색 — 헤더=bg · 태그·번호=그린 �
 _src_news = inspect.getsource(PC.generate_news_infographic)
 _src_life = inspect.getsource(PC.generate_life_card)
 check("① 정적 디자인 불변 — 템플릿 v9/v4 · 등대 따뜻한 테마·벡터 노랑 강조 · 풀프레임 뼈대 그리기 줄 그대로 (2026-12-30 LH)",
-      PC.NEWS_TEMPLATE_VERSION == "2026-12-30.v9" and PC.LIFE_CARD_TEMPLATE_VERSION == "2026-12-25.v4"
+      PC.NEWS_TEMPLATE_VERSION == "2026-12-30.v9" and PC.LIFE_CARD_TEMPLATE_VERSION == "2027-01-02.v5"
       and PC.NEWS_CARD_THEMES["lighthouse"]["acc"] == (150, 72, 50) and PC.NEWS_CARD_THEMES["lighthouse"]["bg"] == (250, 246, 238)
       and PC.NEWS_CARD_THEMES["vector"]["acc"] == (255, 202, 46) and PC.NEWS_CARD_THEMES["vector"]["bg"] == (10, 20, 30)
       and PC.LIFE_CARD_ACCENT == (150, 236, 132)
@@ -307,9 +307,18 @@ _FS = [Image.frombytes("RGB", (_W, _H), b) for b in _RNS.frames()]
 _p19, _p20, _p21 = _FS[19].getpixel((50, 305)), _FS[20].getpixel((50, 305)), _FS[21].getpixel((50, 305))
 check("③ 전환 중 자막 — 앞 장면 자막(파랑)은 안 남고 새 자막(빨강)만 페이드인(겹침 글자 0)",
       _p19[2] > 200 and _p20[0] > 150 and _p21[0] > 150 and _p21[0] > _p21[2], f"{_p19} {_p20} {_p21}")
-_bd = _RN._layers(0)["bd"]
+_bd_life = _RN._layers(0)["bd"]
+check("③ 오늘의 한 장 풀프레임(panel_h 1920) — 하단 배경 밴드 없음(검정 여백 0)", _bd_life["kind"] == "none" and _bd_life["band"] is None)
+# 2027-01-02 OP(v5) — 배경 밴드 경로(부분 패널)는 부분 패널 장면으로 검사한다
+_PS = types.SimpleNamespace(text="", tts=_S1.tts, frame=str(_sc1_j), no_subtitle=True,
+                            card_motion={"elements": _ev1["motion"]["elements"], "panel_h": 1500,
+                                         "canvas": [1080, 1920], "bg": list(PC.LIFE_CARD_BG)},
+                            start=0.0, length=4.0, audio=None, image=None)
+_RP = CM.CardMotionRenderer([_PS], fps=_FPS, width=_W, height=_H, config=_cfg, cover_fn=A.cover,
+                            gradient_fn=A.gradient_bg, accent=(150, 72, 50), subtitle_fn=lambda sc: None)
+_bd = _RP._layers(0)["bd"]
 check("③ 배경 폴백 — 사진 없으면 채널 그라데이션 + 은은한 빛 띠", _bd["kind"] == "gradient" and _bd["sheen"] is not None
-      and _bd["band"].size == (_W, _H - int(round(1350 * _ky))))
+      and _bd["band"].size == (_W, _H - int(round(1500 * _ky))))
 _band_mean = sum(_bd["band"].crop((0, 0, _W, 40)).convert("L").tobytes()) / (_W * 40)
 check("③ 그라데이션 배경은 어둡다(자막 흰 글자 가독)", _band_mean < 70, f"{_band_mean:.1f}")
 # 사진 배경: 어두운 오버레이 0.70 + 좌우 드리프트
@@ -320,7 +329,7 @@ for yy in range(1000):
 _ph.save(TMP / "photo.jpg", "JPEG", quality=95)
 _cfg2 = dict(_cfg)
 _cfg2["backdrop"] = {"path": str(TMP / "photo.jpg"), "dim": 0.70, "drift_px": 8}
-_RN2 = CM.CardMotionRenderer(_SCS, fps=_FPS, width=_W, height=_H, config=_cfg2, cover_fn=A.cover,
+_RN2 = CM.CardMotionRenderer([_PS], fps=_FPS, width=_W, height=_H, config=_cfg2, cover_fn=A.cover,
                              gradient_fn=A.gradient_bg, accent=(150, 72, 50), subtitle_fn=lambda sc: None)
 _bd2 = _RN2._layers(0)["bd"]
 check("③ 사진 배경 — kind photo · 밝기 = 원본×0.30(오버레이 0.70)",
@@ -331,18 +340,19 @@ _cb = _RN2._content(0, 4.0)
 check("③ 사진 배경 드리프트 — 장면 시작과 끝의 배경 픽셀이 다르다",
       _ca.getpixel((_W // 2, int(_H * 0.8))) != _cb.getpixel((_W // 2, int(_H * 0.8))))
 # v1.1 (뮤즈 필수 보완 2) — 등장이 끝난 뒤에도 배경 밴드는 장면 시각(local) 위치 그대로 — 완료 순간 끝 위치로 점프하지 않는다
-_done_t = max(r["t0"] + r["dur"] for r in _rv1)
+_rvp = CM.plan_reveals(_ev1["motion"]["elements"], _S1.tts, 4.0, reveal=0.32)
+_done_t = max(r["t0"] + r["dur"] for r in _rvp)
 _L2 = _RN2._layers(0)
 _ph0 = _L2["panel_h"]
 _b_done = _RN2._content(0, _done_t).crop((0, _ph0, _W, _H)).tobytes()
 _b_exp = _RN2._band_at(_L2, _done_t, 4.0).crop((0, _ph0, _W, _H)).tobytes()
 _b_end = _RN2._band_at(_L2, 4.0, 4.0).crop((0, _ph0, _W, _H)).tobytes()
 check("③ 등장 완료 순간 — 배경 밴드가 완료 시각 위치 그대로(끝 위치로 점프 0)", _b_done == _b_exp and _b_exp != _b_end)
-_L1 = _RN._layers(0)
+_L1 = _RP._layers(0)
 _ph1 = _L1["panel_h"]
 check("③ 등장 완료 순간 — 그라데이션 빛 띄도 완료 시각 위치 그대로(중간에 사라지지 않는다)",
-      _RN._content(0, _done_t).crop((0, _ph1, _W, _H)).tobytes() == _RN._band_at(_L1, _done_t, 4.0).crop((0, _ph1, _W, _H)).tobytes()
-      and _RN._band_at(_L1, _done_t, 4.0).tobytes() != _RN._band_at(_L1, 4.0, 4.0).tobytes())
+      _RP._content(0, _done_t).crop((0, _ph1, _W, _H)).tobytes() == _RP._band_at(_L1, _done_t, 4.0).crop((0, _ph1, _W, _H)).tobytes()
+      and _RP._band_at(_L1, _done_t, 4.0).tobytes() != _RP._band_at(_L1, 4.0, 4.0).tobytes())
 # v1.1 (뮤즈 필수 보완 1) — 헤더·출처 판 와이프 중 자식 글자가 먼저 드러나지 않는다(판 단색) — 뉴스 카드로 실측
 _SN = types.SimpleNamespace(text="", tts=_narr, frame=str(TMP / "lh.jpg"), no_subtitle=True,
                             card_motion={"elements": _lh_m["elements"], "panel_h": _lh_m["panel_h"],
@@ -406,7 +416,7 @@ _NEWS_META = {"path": "", "chart": {"motion": {"v": 1, "card": "news", "canvas":
                                                 "bg": [250, 246, 238],
                                                 "elements": [{"role": "header", "rect": [0, 0, 1080, 190],
                                                               "fill": [250, 246, 238], "anim": "wipe"}]}}}
-_LIFE_META = {"path": "", "chart": {"motion": {"v": 1, "card": "life", "canvas": [1080, 1350], "panel_h": 1350,
+_LIFE_META = {"path": "", "chart": {"motion": {"v": 1, "card": "life", "canvas": [1080, 1920], "panel_h": 1920,
                                                 "bg": [247, 246, 241],
                                                 "elements": [{"role": "header", "rect": [0, 0, 1080, 150],
                                                               "fill": [247, 246, 241], "anim": "wipe"}]}}}
@@ -456,9 +466,12 @@ try:
 
     I.ensure_scene_images = lambda *a, **k: [dict(_LIFE_META)]
     _gk = _sim("gakkeum", _life_script)
-    check("⑤ 오늘의 한 장 — 진행 바 그린/잉크 색 · panel_h 1350",
+    check("⑤ 오늘의 한 장 — 진행 바 그린/잉크 색 · panel_h 1920 · instant·전환 0(0.0초 선명) · no_subtitle(중복 자막 끔)",
           (_gk["json"].get("card_motion") or {}).get("progress") == {"h": 12, "track": [120, 189, 106], "fill": [31, 36, 48]}
-          and _gk["json"]["scenes"][0].get("card_motion", {}).get("panel_h") == 1350)
+          and _gk["json"]["scenes"][0].get("card_motion", {}).get("panel_h") == 1920
+          and (_gk["json"].get("card_motion") or {}).get("instant") is True
+          and (_gk["json"].get("card_motion") or {}).get("transition") == 0.0
+          and _gk["json"]["scenes"][0].get("no_subtitle") is True)
 
     I.ensure_scene_images = lambda *a, **k: [dict(_NEWS_META)]
     os.environ["CARD3_MOTION_ENABLED"] = "0"
@@ -474,8 +487,11 @@ try:
 
     _ny_script = {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}, {"text": "c", "tts": "c"}]}
     _ny = _sim("nyunkkambbak", _ny_script)
-    check("⑤ 다른 채널(눈깜빡) — card_motion 없음 · 기존 transition_sec 0.35 그대로",
-          "card_motion" not in _ny["json"] and _ny["json"].get("transition_sec") == 0.35)
+    check("⑤ 다른 채널(눈깜빡) — card_motion 없음 · 기존 transition_sec 0.35 그대로 · 2컷 카운트다운 15→1 기본 주입(1·3컷 없음)",
+          "card_motion" not in _ny["json"] and _ny["json"].get("transition_sec") == 0.35
+          and _ny["json"]["scenes"][1].get("countdown") == {"from": 15, "to": 1, "sync": True}
+          and _ny["json"]["scenes"][0].get("countdown") is None and _ny["json"]["scenes"][2].get("countdown") is None,
+          str([s.get("countdown") for s in _ny["json"]["scenes"]]))
 finally:
     P.DRAFT_DIR, P.REVIEW_DIR, I.ensure_scene_images, P.subprocess.run, P._pick_bgm = _ORIG
     for k, v in _ENV.items():
