@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 
 from mw_core import KST, lit, log
 from mw_daily_target import CHANNEL_NAMES, SHOP_CHANNELS, shop_shortfall as shortfall   # 2026-12-29 SD — 당일 publishAt 상한(전날 지연분) 차감
+from mw_daily_target import shop_targets, shop_targets_info, target_for   # 2027-01-02 STAB-1 쇼핑 1+1 목표 동기화
 
 STATE_KEY = "shop_queue.state"
 SHOP_ORDER = ("comma", "commafinds")
@@ -257,6 +258,8 @@ def arm(db, now, slot=None, checkout_fn=None) -> dict:
     minute = _minute(now)
     detail = (slot or {}).get("detail") or {}
     cutoff = int(detail.get("cutoff_min") or CUTOFF_MIN)
+    tinfo = shop_targets_info(db, slot)   # 2027-01-02 STAB-1 — schedule_plan detail.targets(내수 1 + 직구 1)를 실제로 읽는다
+    targets = tinfo.get("targets") or {}
     prev = load_state(db)
     if isinstance(prev, dict) and prev.get("date") == day and prev.get("active"):
         # 멱등 — 오늘 큐가 이미 살아 있으면(01:00 슬롯 재시도 등) 상태를 덮어쓰지 않는다
@@ -266,15 +269,23 @@ def arm(db, now, slot=None, checkout_fn=None) -> dict:
     if minute >= cutoff:
         return {"status": "skipped", "note": f"쇼핑 직렬 큐 — 이미 {cutoff // 60:02d}:00 상한 지남 · 다음 회차",
                 "link": "", "evidence": {"queue": "late_skip", "minute": minute}}
+    if not tinfo.get("ok"):
+        # 2027-01-02 STAB-1 (뮤즈 필수 보완 1) — 목표 미확인(fail-closed): 기본 2 로 조용히 생성하지 않고 보류 + 재시도
+        log("WARN", f"쇼핑 직렬 큐 목표 미확인({tinfo.get('source')}) — 생성 보류(fail-closed) · 재시도 대기")
+        return {"status": "partial", "note": "쇼핑 직렬 큐 — 목표(detail.targets) 미확인 · 생성 보류(fail-closed)",
+                "link": "", "evidence": {"queue": "targets_unverified", "source": tinfo.get("source"),
+                                         "failure_class": "transient"}}
     need = shortfall(db, day, SHOP_CHANNELS)
     if all(int(need.get(ch) or 0) <= 0 for ch in SHOP_ORDER):
-        return {"status": "skipped", "note": "쇼핑 직렬 큐 — 오늘 목표(채널당 2편) 이미 달성 · 만들 편 없음",
-                "link": "", "evidence": {"queue": "already_met", "need": need}}
+        return {"status": "skipped", "note": "쇼핑 직렬 큐 — 오늘 목표(내수 " + str(targets.get("comma", 2))
+                + " + 직구 " + str(targets.get("commafinds", 2)) + "편) 이미 달성 · 만들 편 없음",
+                "link": "", "evidence": {"queue": "already_met", "need": need, "targets": targets}}
     state = {"date": day, "active": True, "seq": 0, "last_channel": "", "wait_until": "",
              "cutoff_min": cutoff, "started_at": now.isoformat(timespec="seconds"),
-             "stop_reason": "", "need_at_arm": {}, "stock_at_arm": {}, "attempts": {}}
+             "stop_reason": "", "need_at_arm": {}, "stock_at_arm": {}, "attempts": {},
+             "targets": targets, "targets_source": tinfo.get("source"), "targets_ok": True}
     if _loop_v2(db):
-        state.update({"v": STATE_VERSION, "phase": "night", "trains": trains_for_day(),
+        state.update({"v": STATE_VERSION, "phase": "night", "trains": trains_for_day(targets),
                       "rejects": [], "urgent": {}})
         v2 = True
     else:
@@ -378,9 +389,28 @@ def _loop_v2(db) -> bool:
     return True
 
 
-def trains_for_day() -> list:
-    """R-5/R-7 — 오늘의 공개 열차 4개(채널당 2편 · 공개 시각표 = mw_publish.SHOP_PUBLISH_SLOTS · 마감 = 공개 − 60분)."""
-    return [dict(spec, status="waiting", tried=0) for spec in TRAIN_SPECS]
+def trains_for_day(targets=None) -> list:
+    """R-5/R-7 — 오늘의 공개 열차(공개 시각표 = mw_publish.SHOP_PUBLISH_SLOTS · 마감 = 공개 − 60분).
+    2027-01-02 STAB-1: targets(채널별 목표 dict · schedule_plan.detail.targets 1+1)를 주면 채널별 목표 수만큼
+    앞 열차부터 만든다(목표 1 → comma 09:30 · commafinds 11:30 2열차). targets=None 이면 target_for(ch)(2) → 4열차(기존 호환)."""
+    want: dict = {}
+    for ch in SHOP_ORDER:
+        n = 0
+        if isinstance(targets, dict):
+            try:
+                n = int(targets.get(ch) or 0)
+            except (TypeError, ValueError):
+                n = 0
+        if n <= 0:
+            n = int(target_for(ch))
+        want[ch] = max(1, n)
+    out: list = []
+    for spec in TRAIN_SPECS:
+        ch = str(spec.get("channel") or "")
+        if sum(1 for t in out if t.get("channel") == ch) >= int(want.get(ch, 1)):
+            continue
+        out.append(dict(spec, status="waiting", tried=0))
+    return out
 
 
 def _deadline_dt(day: str, hhmm: str) -> datetime:
@@ -407,7 +437,8 @@ def sync_trains(state: dict, need: dict, now) -> list:
     missed = []
     for ch in SHOP_ORDER:
         ch_trains = [t for t in (trains or []) if t.get("channel") == ch]
-        done_want = max(0, min(len(ch_trains), 2 - int((need or {}).get(ch) or 0)))
+        goal = len(ch_trains)   # 2027-01-02 STAB-1 — 그 채널의 오늘 목표 = 그 채널 열차 수(목표 1이면 열차 1개)
+        done_want = max(0, min(len(ch_trains), goal - int((need or {}).get(ch) or 0)))
         for i, t in enumerate(ch_trains):
             if t.get("status") == "done":
                 continue
@@ -488,9 +519,18 @@ def tick(db, now=None, checkout_fn=None) -> int:
         return 0                                  # 오늘 정상 종료(목표 달성·열차 마감·대체 소진) — 더 안 만든다
     active = isinstance(state, dict) and state.get("date") == day and bool(state.get("active"))
     spawned = _spawned(db, day)
+    if not active and not spawned:
+        return 0
+    # 2027-01-02 STAB-1 — 목표(1+1) 확인. tick 조회 실패 시 arm 때 검증된 state.targets 로 대체,
+    #   둘 다 없으면 목표 미확인(fail-closed) — 새 편 생성·phase=day 캐치업을 보류한다(뮤즈 필수 보완 1).
+    tinfo = shop_targets_info(db)
+    t_ok = bool(tinfo.get("ok"))
+    if not t_ok and isinstance(state, dict) and state.get("targets_ok") is True and isinstance(state.get("targets"), dict):
+        targets = state["targets"]
+        t_ok = True
+    else:
+        targets = tinfo.get("targets") or {}
     if not active:
-        if not spawned:
-            return 0
         # 상태 유실·손상 복구 — 오늘 큐가 만든 슬롯이 남아 있으면 마지막 편 기준으로 상태를 되살린다(멱등)
         last0 = sorted(spawned, key=lambda r: int(r.get("seq") or 0))[-1]
         state = {"date": day, "active": True, "seq": int(last0.get("seq") or 0),
@@ -498,7 +538,8 @@ def tick(db, now=None, checkout_fn=None) -> int:
                  "cutoff_min": CUTOFF_MIN, "started_at": now.isoformat(timespec="seconds"),
                  "stop_reason": "", "attempts": _attempt_counts(spawned),
                  "v": STATE_VERSION, "phase": "night" if minute < CUTOFF_MIN else "day",
-                 "trains": trains_for_day(), "rejects": [], "urgent": {},
+                 "targets": targets, "targets_ok": bool(t_ok), "trains": trains_for_day(targets),
+                 "rejects": [], "urgent": {},
                  "recovered_at": now.isoformat(timespec="seconds")}
         save_state(db, state)
         log("WARN", f"쇼핑 직렬 큐 상태 유실 — 오늘 슬롯 {len(spawned)}개로 상태 복구(seq {state['seq']})")
@@ -506,8 +547,13 @@ def tick(db, now=None, checkout_fn=None) -> int:
     cutoff = int(state.get("cutoff_min") or CUTOFF_MIN)
     seq = int(state.get("seq") or 0)
     attempts = state.get("attempts") if isinstance(state.get("attempts"), dict) else {}
+    if v2 and not t_ok:
+        state["wait_until"] = (now + timedelta(minutes=_wait_minutes(now))).isoformat(timespec="seconds")
+        save_state(db, state)
+        log("WARN", f"쇼핑 직렬 큐 목표 미확인({tinfo.get('source')}) — fail-closed · 생성 보류 · {_wait_minutes(now)}분 뒤 재확인")
+        return 0
     if v2 and not isinstance(state.get("trains"), list):
-        state["trains"] = trains_for_day()
+        state["trains"] = trains_for_day(targets)
     if v2 and "phase" not in state:
         state["phase"] = "night" if minute < cutoff else "day"
 
