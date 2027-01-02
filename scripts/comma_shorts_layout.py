@@ -339,12 +339,13 @@ def _draw_pill(img, text, xy, font_path, kind="tag", size=30):
     return x + pw
 
 
-def draw_card(img, scene_img, idx, scene, cta, font_path):
+def draw_card(img, scene_img, idx, scene, cta, font_path, badge_label=""):
     """풀블리드 상품 사진 + 가독 그라데이션 + 오버레이(head·구간 pill·④ CTA 칩) — 2026-12-30 SZ.
     흰 카드(940×996)·그림자·라운드 액자 제거: 사진은 그리드 세이프존 안 contain 최대 크기(가로 1080 꽉 · 상품 전체 보임 · 확대 크롭 0).
     위·아래 얇은 반투명 검정 그라데이션(배지·head / 자막·푸터 자리만) · head 흰 글씨·검정 외곽선 (540, 436) 중앙 ·
     pill (44, 512) · ④ CTA 칩 y=1392 중앙. 구간 판정은 idx(0..3): 0=훅(deal pill) · 1=특징(sub pill) · 2=경고(빨간 ! pill) · 3=CTA(칩).
-    2027-01-02: head 가 그 장면 자막과 같은 말을 반복하면(head_repeats_caption) head 를 그리지 않고 구간 pill 을 head 자리(PILL_Y_HEAD 413)로 올린다."""
+    2027-01-02: head 가 그 장면 자막과 같은 말을 반복하면(head_repeats_caption) head 를 그리지 않고 구간 pill 을 head 자리(PILL_Y_HEAD 413)로 올린다.
+    2027-01-02(v1.1): 비교 대상을 자막 두 줄 + 상단 배지 라벨 + ④ CTA 칩까지 늘린다 — 4컷 head '프로필 링크 허브' == 칩 같은 위·아래 중복 차단."""
     scene = scene or {}
     cta = cta or {}
     w, h = img.size
@@ -360,8 +361,11 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
     _grad(img, [(0, 110), (GRID_SAFE_TOP, 85), (430, 0), (1180, 0), (1500, 150), (1700, 222), (h, 232)])
 
     lines = split_cues(scene.get("text") or "")
+    # 2027-01-02(v1.1) — 위 문구(head·pill)의 중복 비교 대상 = 자막 두 줄 + 상단 배지 라벨 + ④ CTA 칩(4컷 head '프로필 링크 허브' == 칩 차단)
+    chip_ref = clean_text(str(cta.get("chip") or cta.get("label") or "").strip()) if idx == 3 else ""
+    dup_refs = list(lines) + [x for x in (badge_label, chip_ref) if str(x or "").strip()]
     head = clean_text(str(scene.get("head") or "").strip())
-    head_shown = bool(head) and not head_repeats_caption(head, lines)   # 2027-01-02 — 자막과 같은 말이면 head 를 그리지 않는다
+    head_shown = bool(head) and not head_repeats_caption(head, dup_refs)   # 2027-01-02 — 자막·배지·칩과 같은 말이면 head 를 그리지 않는다
     if head_shown:
         dr = ImageDraw.Draw(img)
         head, _hsize, f = fit_to_box(head, w - 120, font_path, "head", dr)
@@ -379,13 +383,13 @@ def draw_card(img, scene_img, idx, scene, cta, font_path):
         warn = str(scene.get("sub") or "").strip() or (lines[1] if len(lines) > 1 else "")
         pill_text, pill_kind = "! " + (warn or "딱 하나 아쉬운 점"), "warn"   # 2026-12-24 FT — ⚠ 는 Malgun Gothic 에서 □ 로 깨짐
     # 2027-01-02 — 구간 pill 도 자막과 같은 말이면 그리지 않는다(예 ③컷 warn pill == 자막 2줄). 붙은 "! " 표식은 뺀 본문으로 비교
-    pill_shown = bool(pill_text) and not head_repeats_caption(pill_text[1:].strip() if pill_text.startswith("!") else pill_text, lines)
+    pill_shown = bool(pill_text) and not head_repeats_caption(pill_text[1:].strip() if pill_text.startswith("!") else pill_text, dup_refs)
     if pill_shown:
         # head 를 뺐으면 빈 head 자리가 허전하지 않게 구간 pill 을 head 자리(PILL_Y_HEAD)로 올린다
         _draw_pill(img, pill_text, (PILL_X, PILL_Y if head_shown else PILL_Y_HEAD), font_path, kind=pill_kind)
 
     if idx == 3:
-        chip = clean_text(str(cta.get("chip") or cta.get("label") or "").strip())
+        chip = chip_ref
         if chip:
             dr = ImageDraw.Draw(img)
             chip, _csize, f = fit_to_box(chip, w - 160, font_path, "chip", dr)
@@ -457,7 +461,7 @@ def comma_frame(photo_path, idx, scene, footer, cta, font_path):
         badge_label, emoji = str(scene.get("badge") or "특징"), ""
     else:
         badge_label, emoji = str(scene.get("badge") or "가격·개수"), ""
-    draw_card(img, photo_path, idx, scene, cta, font_path)
+    draw_card(img, photo_path, idx, scene, cta, font_path, badge_label)
     draw_badge(img, badge_label, emoji, font_path)
     draw_caption_box(img, lines, font_path)
     draw_footer(img, footer, font_path)
