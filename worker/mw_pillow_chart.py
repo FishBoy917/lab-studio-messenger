@@ -1388,7 +1388,7 @@ LIFE_CARD_ACCENT = (150, 236, 132)    # #96EC84 (기존 가끔 강조색 · 위 
 LIFE_CARD_MUTED = (96, 100, 110)       # 2026-12-24 CN(v1.2) — 보조 글자 대비 #F7F6F1 대비 5.47:1 (옛 (110,114,124) 4.45:1 < 4.5 미달)
 LIFE_CARD_MARGIN = 48                  # 2027-01-02 OP(v5) — 좌우 여백 60→48(가용 폭 984 · 최소 40 이상)
 # 2027-01-02 OP(v5) — 글자 한도 기존 대비 25~35% 확대(하한 포함): 128→164 · 92→120 · 56→72 · 64→84
-LIFE_CARD_LIMITS = {"cover_title": (88, 164), "cover_sub": (36, 62), "head": (72, 120),
+LIFE_CARD_LIMITS = {"cover_title": (88, 164), "cover_sub": (34, 62), "head": (72, 120),
                     "bullet": (56, 72), "summary": (56, 72), "cta": (48, 84)}
 LIFE_CARD_TAG = "오늘의 한 장"
 LIFE_CARD_FOOTER = "자체 제작 카드뉴스 · 오늘의 한 장"
