@@ -231,7 +231,8 @@ CHANNEL_CONFIG = {
         "image": {"theme": "delivery rider with scooter and helmet on a Korean city street, real action photo, daylight",
                   "queries": ["delivery scooter", "food delivery motorcycle", "motorcycle helmet", "Seoul street scooter"]},
         "account": "fishboy917", "shop23": True,
-        "publish": {"times": ("10:00",), "weekdays": (1, 4), "promo_slot": "",
+        # 2027-01-02 STAB-3 — 공개 시간표 09/13/18 동기화: 뉴스 슬롯 news-1300(벡터 13:00 · 이슈 있을 때만)
+        "publish": {"times": ("13:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "publish-1000-vector", "slot_title": "벡터 라이더 랩 공개"},
         "sns": {"handle": "@VectorRider3", "label": "벡터 라이더 랩", "audience": "수익·생존·현장 뉴스·공감(3트랙)에 관심 있는 배달 라이더"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
@@ -258,7 +259,8 @@ CHANNEL_CONFIG = {
         "image": {"theme": "warm Korean home with official paper documents and a senior person's hands, realistic photo",
                   "queries": ["senior citizen Korea", "home paperwork documents", "Korean village senior", "pension documents"]},
         "account": "fishboy917", "shop23": True,
-        "publish": {"times": ("12:00",), "weekdays": (2, 5), "promo_slot": "",
+        # 2027-01-02 STAB-3 — 공개 시간표 09/13/18 동기화: 뉴스 슬롯 news-1800(등대지기 18:00 · 이슈 있을 때만)
+        "publish": {"times": ("18:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "publish-1200-lighthouse", "slot_title": "등대지기 공개"},
         "sns": {"handle": "@등대지기-c4m", "label": "등대지기", "audience": "복지·제도 정보가 필요한 40~70대 시니어"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
@@ -277,7 +279,8 @@ CHANNEL_CONFIG = {
         "image": {"theme": "clean Korean life cardnews, neutral paper background, simple flat home and daily-life icons, no text",
                   "queries": ["korean life tips", "daily life infographic", "home living tips", "korean lifestyle card"]},
         "account": "fishboy917", "shop23": False,
-        "publish": {"times": ("10:00", "12:00", "16:00"), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
+        # 2027-01-02 STAB-3 — 공개 시간표 09/13/18 동기화: 뉴스 슬롯 news-0900(오늘의 한 장 09:00 · 이슈 있을 때만)
+        "publish": {"times": ("09:00",), "weekdays": (1, 2, 3, 4, 5, 6, 7), "promo_slot": "",
                     "slot_key": "", "slot_title": ""},
         "sns": {"handle": "@comma.seat", "label": "오늘의 한 장", "audience": "생활·경제 뉴스를 카드 한 장으로 읽는 20~60대"},
         "fallback_titles": [], "followup_body": "", "followup_url": "",
