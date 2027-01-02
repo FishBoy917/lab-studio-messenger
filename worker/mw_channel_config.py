@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import datetime, timedelta, timezone
 
 CHANNEL_ORDER = ("comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak")
 DEFAULT_CHANNEL = "vector"
@@ -28,6 +29,38 @@ def news_visual_mode() -> str:
     import os   # CF-1 의 최상위 os import 와 겹치지 않게 지역 import
     v = str(os.environ.get("NEWS_VISUAL_MODE", DEFAULT_NEWS_VISUAL_MODE) or "").strip().lower()
     return v if v in NEWS_VISUAL_MODES else DEFAULT_NEWS_VISUAL_MODE
+
+
+# 2027-01-02 YR — 해시태그 연도 자동화(#2026년 → #{연도}년): 매년 손으로 고치지 않게 KST 기준 현재 연도를 쓴다.
+#   CHANNEL_CONFIG 안에는 토큰 "#{년}년" 만 두고 조회(resolve_hashtags) 때 실제 연도로 바꾼다.
+#   (워커가 여러 날 떠 있어도 해가 바뀌면 새 연도가 나오게 — 모듈 로드 시 1회 계산하지 않는다)
+_KST = timezone(timedelta(hours=9))
+YEAR_HASHTAG_TOKEN = "#{년}년"
+
+
+def kst_year(now=None) -> int:
+    """KST(UTC+9) 기준 연도. now 를 주면 그 시각 기준(연도 주입 테스트용)."""
+    if now is None:
+        dt = datetime.now(_KST)
+    elif isinstance(now, (int, float)):
+        dt = datetime.fromtimestamp(now, _KST)
+    elif isinstance(now, str):
+        dt = datetime.fromisoformat(now.replace("Z", "+00:00"))
+        dt = dt.replace(tzinfo=_KST) if dt.tzinfo is None else dt.astimezone(_KST)
+    else:
+        dt = now.replace(tzinfo=_KST) if now.tzinfo is None else now.astimezone(_KST)
+    return int(dt.year)
+
+
+def year_hashtag(now=None) -> str:
+    """연도 해시태그 — 예: '#2027년' (KST 기준 · 해가 바뀌면 자동)."""
+    return "#%d년" % kst_year(now)
+
+
+def resolve_hashtags(tags, now=None) -> list:
+    """해시태그 목록의 연도 토큰('#{년}년')을 KST 현재 연도로 바꿔 새 목록으로 돌려준다."""
+    y = year_hashtag(now)
+    return [y if str(t) == YEAR_HASHTAG_TOKEN else str(t) for t in (tags or [])]
 
 # 한국어 채널 공통 문구 템플릿 (현행 코드 문구 그대로)
 KO_UPLOAD = {
@@ -252,7 +285,7 @@ CHANNEL_CONFIG = {
                  "단순한 내용(물 마셔라·날씨 등)·해법 없는 우울한 주제·젊은 층 주제·의료 진단·치료 지시·투자 추천도 탈락."),
         "voice": "ko-KR-SunHiNeural", "rate": "-5%", "accent": "#964832",
         "bgm": "beacon", "min_s": 30, "max_s": 45, "lufs": -16,
-        "hashtags": ["#등대지기", "#시니어정보", "#복지혜택", "#2026년"], "tags": [],
+        "hashtags": ["#등대지기", "#시니어정보", "#복지혜택", YEAR_HASHTAG_TOKEN], "tags": [],
         "upload": KO_UPLOAD, "pinned": KO_PINNED, "comment": KO_COMMENT,
         "visual": {"kind": "official", "label": "정부·지자체 공식 포스터/공고문",
                    "fail_reason": "정부·지자체 공식 포스터/공고문 이미지 미확보"},
