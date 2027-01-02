@@ -236,8 +236,9 @@ try:
     os.environ.pop("NEWS_VISUAL_MODE", None)
     _gk = _sim("gakkeum", {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"}],
                             "cardnews": {"cover": {"title": "x"}}})
-    check("③ 오늘의 한 장 카드뉴스도 자막 켜짐(motion=False 유지)",
-          all(s.get("no_subtitle") is None for s in _gk["json"]["scenes"]) and _gk["json"].get("motion") is False)
+    check("③ 오늘의 한 장 카드뉴스 — 중복 자막 끔(no_subtitle True) · motion=False",
+          all(s.get("no_subtitle") is True for s in _gk["json"]["scenes"]) and _gk["json"].get("motion") is False,
+          str([s.get("no_subtitle") for s in _gk["json"]["scenes"]]))
     _ny = _sim("nyunkkambbak", {"title": "t", "scenes": [{"text": "a", "tts": "a"}, {"text": "b", "tts": "b"},
                                                           {"text": "c", "tts": "c"}]})
     check("④ 눈깜빡 transition_sec=0.35 · motion=False · --no-motion",
