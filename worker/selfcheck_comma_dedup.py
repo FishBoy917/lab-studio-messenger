@@ -157,6 +157,18 @@ if FONT:
         _S0b = {"text": "겨울 햇살은 들이고\n시선은 막으려면 끝", "badge": "쉬폰커튼", "sub": "숨은서브", "deal": "차르르"}
         _db = _capture(lambda: L.comma_frame(str(_p), 0, _S0b, _FT, _CT, FONT))
         check("B8 1컷 상단 배지 sub 를 그리지 않는다(장면 sub 는 데이터로만 남음)", "숨은서브" not in _db, str(_db[:8]))
+
+        # 2027-01-02(v1.1) — 비교 대상에 상단 배지 라벨·④ CTA 칩까지 포함(실전 38404abc 4컷 head '프로필 링크 허브' == 칩 중복 차단)
+        _S4b = {"text": "1개 14,300원\n거실 창문 가렸나요?", "head": "프로필 링크 허브"}
+        _d4b = _capture(lambda: L.comma_frame(str(_p), 3, _S4b, _FT, _CT, FONT))
+        check("B9 4컷 head '프로필 링크 허브' == CTA 칩·배지 '프로필 링크' → head 를 그리지 않는다(위·아래 중복 0)",
+              _d4b.count("프로필 링크 허브") == 1 and "프로필 링크" in _d4b, str(_d4b[:8]))
+        _S4c = {"text": "1개 14,300원\n거실 창문 가렸나요?", "head": "가성비 인테리어"}
+        _d4c = _capture(lambda: L.comma_frame(str(_p), 3, _S4c, _FT, _CT, FONT))
+        check("B10 4컷 head 가 칩·배지와 다른 말이면 그린다", "가성비 인테리어" in _d4c, str(_d4c[:8]))
+        _S0c = {"text": "겨울 햇살은 들이고\n시선은 막으려면 끝", "badge": "쉬폰커튼", "head": "쉬폰커튼"}
+        _d0c = _capture(lambda: L.comma_frame(str(_p), 0, _S0c, _FT, _CT, FONT))
+        check("B11 1컷 head == 배지 라벨 → head 를 그리지 않는다", _d0c.count("쉬폰커튼") == 1, str(_d0c[:8]))
 else:
     for _n in ("B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"):
         check(f"{_n} 폰트 없음 skip", False, "pick_font 실패")
