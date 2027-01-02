@@ -145,7 +145,7 @@ def _job_retry_context(db, job: dict) -> dict:
 def _recent_chart_types(db, limit: int | None = None) -> list[str]:
     """눈깜빡 전체 이력(승인·대기·보류)의 착시 종류(chart_type) — 최신 사용 순(맨 앞=가장 최근), 중복 없이.
 
-    2026-12-24: 최근 5편 제한(RECENT_CHART_LIMIT=5) 폐지 — 기간 제한 없이 전 이력을 본다(8→14종 확장 + 전체 이력 제외).
+    2026-12-24: 최근 5편 제한(RECENT_CHART_LIMIT=5) 폐지 — 기간 제한 없이 전 이력을 본다(8→14→15종 확장 + 전체 이력 제외 · 2027-01-02 troxler_fading).
     · mp4_reviews 의 meta.chart_type 또는 images[0].credit '(type)' 에서 읽는다.
     · 12-19 이전 공개분(EP.01 ebbinghaus · EP.03 checker_shadow · EP.05 cafe_wall)은 mp4_reviews 에 없으므로
       PUBLISHED_LEGACY_CHARTS 를 맨 뒤(가장 오래 쓴 것)에 붙인다 → pick_chart LRU 순환에서 가장 먼저 돌아온다.
@@ -181,7 +181,7 @@ def _recent_chart_types(db, limit: int | None = None) -> list[str]:
 def _chart_gate_context(recent_ct, chart_type) -> tuple[list, bool]:
     """제작회의 ②-c·QM ⑨-b에 넘길 '사용 이력'과 LRU 재사용 여부 — 2026-12-24.
 
-    활성 14종을 전부 쓴 뒤에는 가장 오래 안 쓴 종류를 LRU로 다시 쓴다(pick_chart 의 `reversed(exclude)` 첫 활성 종류).
+    활성 15종을 전부 쓴 뒤에는 가장 오래 안 쓴 종류를 LRU로 다시 쓴다(pick_chart 의 `reversed(exclude)` 첫 활성 종류).
     **전 종을 다 썼고, 선정 종류가 바로 그 LRU(가장 오래 안 쓴 것)일 때만** 그 1종을 게이트 목록에서 빼고 넘긴다
     (선정용 exclude 는 전체 이력을 그대로 쓰고, 게이트에 넘기는 목록만 조정).
     미사용이 남았거나, 전 종 소진이라도 LRU 가 아닌 종류(예: 사전 지정된 최근 종류)가 들어오면
@@ -710,6 +710,7 @@ BLINK_CHART_BRIEFS = {
     "poggendorff": "포겐도르프(Poggendorff) 기하 착시: 2컷 = 세로 막대에 가린 사선(실제로는 똑바로 이어진 한 직선)의 정중앙 점을 15초 응시 — 양쪽 사선이 어긋나 보인다. 3컷 = 막대 위를 지나 한 줄로 이어진 직선 확인 화면 — 'Do those two lines really line up?' 처럼 결과를 확인시키고 질문·Subscribe.",
     "kanizsa_triangle": "카니자 삼각형(Kanizsa Triangle) 착시: 2컷 = 60도씩 잘린 검은 원 세 개의 정중앙 점을 15초 응시 — 가운데 밝은 삼각형이 떠 보인다. 3컷 = 잘린 원 세 개의 테두리와 점선 삼각형만 있는 확인 화면(그려진 삼각형은 없다) — 'Did you see a bright triangle?' 처럼 결과를 확인시키고 질문·Subscribe.",
     "jastrow": "야스트로우(Jastrow) 크기 착시: 2컷 = 같은 크기의 곡면 조각 두 개를 위아래로 이어 놓은 정중앙 점을 15초 응시 — 아래 조각이 더 커 보인다. 3컷 = 두 조각을 같은 자리에 겹쳐 놓은 같은 크기 확인 화면 — 'Which one is bigger?' 처럼 결과를 확인시키고 질문·Subscribe.",
+    "troxler_fading": "트록슬러 페이딩(Troxler's Fading): 2컷 = 회색 배경 가장자리의 흐릿한 색 원 다섯 + 정중앙 빨간 응시점을 15초 응시 — 응시 조건과 개인차에 따라 시야 가장자리의 색 원들이 흐려지며 사라지는 듯 보일 수 있다(실제로는 그대로 있다). 3컷 = 같은 자리 색 원 다섯이 또렷한 흰 테두리로 그대로 보이는 확인 화면 — 'Did the colors really vanish?' 처럼 결과를 확인시키고 질문·Subscribe.",
 }
 
 
@@ -1492,11 +1493,12 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             item["hide_channel"] = True      # 2026-12-24 FT — 카드 헤더가 채널명을 대신한다(영상 채널명이 카드 제목과 겹침 방지)
         if idx in _hold:            # 2026-12-21: 눈깜빡 3컷 최소 길이(1컷 3.2 · 2컷 15초 응시 · 3컷 7.2초)
             item["min_duration"] = _hold[idx]
-        if script.get("cardnews"):  # 2026-12-24 CN — 오늘의 한 장: 4:5 카드를 패드 배치 · 채널명·베일 끔
+        if script.get("cardnews"):  # 2026-12-24 CN — 오늘의 한 장: 9:16 풀 카드 · 채널명·베일 끔
             item["crop_mode"] = "pad"
             item["hide_channel"] = True
             item["no_veil"] = True
-            # 2026-12-25 CT — 카드뉴스도 하단 낭독 자막 박스를 켰다(no_subtitle 제거 · 자막 자리는 카드 본문·푸터 위)
+            # 2027-01-02 OP — 카드 제목과 똑같은 하단 자막 중복 제거(2026-12-25 CT 의 하단 낭독 자막 박스 끄기)
+            item["no_subtitle"] = True
         _cm_meta = (((images[idx] or {}).get("chart") or {}).get("motion")) if idx < len(images) else None   # 2026-12-25 C3M — 카드 2D 모션 요소 메타
         if _cm_on and isinstance(_cm_meta, dict) and _cm_meta.get("elements"):
             item["card_motion"] = {"elements": _cm_meta.get("elements") or [], "panel_h": int(_cm_meta.get("panel_h") or 0),
@@ -1556,12 +1558,20 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
             "backdrop": {"path": _cm_backdrop or "", "dim": CARD3_BACKDROP_DIM, "drift_px": CARD3_BACKDROP_DRIFT_PX},
             "sfx": {"enabled": card3_sfx_enabled()},
         }
+        if _cm_key == "gakkeum":
+            # 2027-01-02 OP — 오늘의 한 장: 0.0s부터 선명(요소 페익드·크로스디졸브 금지) · 상단 진행 바 유지
+            script_json["card_motion"]["transition"] = 0.0
+            script_json["card_motion"]["instant"] = True
         script_json["motion"] = False      # 줌(zoompan) 끔 — 움직임은 카드 모션 렌더러가 만든다(--no-motion 유지)
     if str(conf.get("key")) == "nyunkkambbak":
         # 2026-12-24 NM — 눈깜빡 착시 응시 흔들림 고정: 3컷 모두 줌 모션을 끈다(--no-motion). 응시 구간이 움직이면 착시가 깨진다.
         script_json["motion"] = False
         # 2026-12-25 CT — 눈깜빡 컷 전환(1→2·2→3)은 하드컷 대신 0.35초 크로스디졸브(정지 도표라 흔들림 없음 · --no-motion 유지)
         script_json["transition_sec"] = NYUN_TRANSITION_SEC
+        # 2027-01-02 OP — 응시 구간(2컷) 상단 우측 반투명 카운트다운 15→1 기본 표시(스크립트에 값이 있으면 그대로)
+        for _ci, _csc in enumerate(scenes_out):
+            if _ci == 1 and isinstance(_csc, dict) and not isinstance(_csc.get("countdown"), dict):
+                _csc["countdown"] = {"from": 15, "to": 1, "sync": True}
     _cfmt = (conf.get("comma_format") or {}) if conf["key"] in COMMA_FORMAT_CHANNELS else {}
     if _cfmt:
         script_json["style"] = _cfmt.get("style") or "comma"
@@ -2574,7 +2584,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     video_id = str(uuid.uuid4())
     if conf["key"] == "nyunkkambbak":
         try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
-            # 2026-12-24: 교차 편 중복 금지 — 전체 공개 이력에서 쓴 chart_type 은 빼고 고른다(활성 14종, 전 종 소진 시 LRU 순환, 수정 재제작은 기존대로)
+            # 2026-12-24: 교차 편 중복 금지 — 전체 공개 이력에서 쓴 chart_type 은 빼고 고른다(활성 15종, 전 종 소진 시 LRU 순환, 수정 재제작은 기존대로)
             from mw_pillow_chart import pick_chart
             _recent_ct = _recent_chart_types(db) if int(revision_round or 0) == 0 else []
             if not job.get("chart_type"):
