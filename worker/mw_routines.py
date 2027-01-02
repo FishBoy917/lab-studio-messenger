@@ -52,6 +52,23 @@ RETRY_DELAYS_MIN = (0, 5, 15)
 FAIL_MAX_RETRIES = 3
 DAILY_RETRY_CAP = 50
 
+
+def _mismatch_retry_cap() -> int:
+    """2027-01-02 P4 — mismatch_images(장면 정합성 불일치)일 때의 재시도 상한(중단 임계).
+
+    의미 확정: '허용 개수'가 아니라 '중단 임계'다 — 재시도 예약 번호가 이 값을 넘으면 최종 실패한다.
+    품질 게이트를 낮추는 값이 아니다(불일치를 통과시키지 않는다 · 재시도 횟수만 줄인다).
+    env TRANSIENT_MAX_mismatch_images 미설정 = FAIL_MAX_RETRIES(3) → 현행과 동일 동작.
+    """
+    raw = str(os.environ.get("TRANSIENT_MAX_mismatch_images", "") or "").strip()
+    if not raw:
+        return FAIL_MAX_RETRIES
+    try:
+        v = int(raw)
+    except ValueError:
+        return FAIL_MAX_RETRIES
+    return max(1, min(v, FAIL_MAX_RETRIES))
+
 PLAN_SQL = """
 select coalesce(json_agg(row_to_json(p) order by p.sort_order), '[]'::json) as rows from (
   select slot_key, title, weekdays, start_min, end_min, grace_min, sort_order,
@@ -245,6 +262,7 @@ def _handle_transient_failure(db: DB, plan: dict, run_date: str, now: datetime, 
     slot_key = plan.get("slot_key") or ""
     title = plan.get("title") or slot_key
     cause = str(evidence.get("fail_cause") or "transient")
+    max_retries = _mismatch_retry_cap() if cause == "mismatch_images" else FAIL_MAX_RETRIES   # 2027-01-02 P4
     current = _read_run_evidence(db, slot_key, run_date)          # DB 544 가드: 최신 evidence 재조회
     prev = current.get("fail") if isinstance(current.get("fail"), dict) else {}
     history = list(prev.get("history") or [])
@@ -263,16 +281,17 @@ def _handle_transient_failure(db: DB, plan: dict, run_date: str, now: datetime, 
              f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
         log("WARN", f"자동 재시도 최종 실패 {slot_key} — {why} · cause={cause}")
         _alert(db, f"⛔ [자동복구 실패] {title} ({slot_key}) — {why} · 사유 {cause} · "
-                   f"재시도 {FAIL_MAX_RETRIES}회 소진"
+                   f"재시도 {max_retries}회 소진"
                    + (" · 긴급 편성이라 소재는 pending 유지" if _is_topic_locked(plan) else ""))
         try:
             _consecutive_check(db, plan, run_date)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"연속 장애 체크 오류 {slot_key}: {str(error)[:160]}")
 
-    if retries > FAIL_MAX_RETRIES:
-        _finish_failed("재시도 3회 소진", {"cause": cause, "attempts": FAIL_MAX_RETRIES, "history": history,
-                                           "force_alt": same_twice, "exhausted": True})
+    if retries > max_retries:
+        _finish_failed(f"재시도 {max_retries}회 소진" + ("(mismatch_images)" if max_retries != FAIL_MAX_RETRIES else ""),
+                       {"cause": cause, "attempts": max_retries, "history": history,
+                        "force_alt": same_twice, "exhausted": True})
         return
     if minute >= DEADLINE_MIN:
         _finish_failed("22:30 마감 이후 신규 재시도 없음", {"cause": cause, "attempts": retries - 1, "history": history,
@@ -291,11 +310,11 @@ def _handle_transient_failure(db: DB, plan: dict, run_date: str, now: datetime, 
     ev = {**base_ev, "fail": fail_ev}
     delay_txt = "즉시" if delay == 0 else f"{delay}분 뒤"
     db.q(f"update public.schedule_runs set status = 'retry', finished_at = now(), "
-         f"note = {lit(((note or '') + f' · 자동 재시도 {retries}/{FAIL_MAX_RETRIES} 예약({delay_txt})')[:2000])}, "
+         f"note = {lit(((note or '') + f' · 자동 재시도 {retries}/{max_retries} 예약({delay_txt})')[:2000])}, "
          f"next_retry_at = now() + interval '{int(delay)} minutes', updated_at = now(), "
          f"evidence = coalesce(evidence, '{{}}'::jsonb) || {_jsonb(ev)} "
          f"where slot_key = {lit(slot_key)} and run_date = {lit(run_date)}::date and attempt = 1")
-    log("WARN", f"자동 재시도 예약 {slot_key} — {delay_txt} ({retries}/{FAIL_MAX_RETRIES}) cause={cause} force_alt={same_twice}")
+    log("WARN", f"자동 재시도 예약 {slot_key} — {delay_txt} ({retries}/{max_retries}) cause={cause} force_alt={same_twice}")
 
 
 # ---------------------------------------------------------------- 미완료 슬롯 자동 처리 (2026-12-19)
