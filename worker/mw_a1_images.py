@@ -40,6 +40,44 @@ ASSET_ROOT = VIDEO_ROOT / "03_assets"
 POOL_DIR = VIDEO_ROOT / "assets" / "pool"
 UA = {"User-Agent": "lab-studio-a1/1.0 (fishboy917@gmail.com)"}
 
+
+# 2027-01-02 P4 — 벡터 이미지 루프: 통과 이미지 재사용(영상+장면 해시) · 이미지 단계 10분 상한 (기본 OFF = 현행)
+class ImageStageTimeout(RuntimeError):
+    """이미지 단계 시간 상한(IMAGE_STAGE_MAX_MIN) 초과 — 일시 보류(transient · reason=image_stage_timeout)."""
+    reason = "image_stage_timeout"
+
+
+def image_reuse_key() -> str:
+    """이미지 재사용 키 스위치: video(기본·현행 = 영상 id 폴더) | topic(채널+주제 폴더 · 검증 통과분만 재사용)."""
+    v = str(os.environ.get("IMAGE_REUSE_KEY", "video") or "video").strip().lower()
+    return "topic" if v == "topic" else "video"
+
+
+def image_stage_max_min() -> int:
+    """이미지 단계 시간 상한(분). 기본 0 = OFF(현행). 0보다 크면 초과 시 중단·보류(재시도 1회로 이어짐)."""
+    raw = str(os.environ.get("IMAGE_STAGE_MAX_MIN", "") or "").strip()
+    if not raw:
+        return 0
+    try:
+        return max(0, int(float(raw)))
+    except ValueError:
+        return 0
+
+
+def _topic_reuse_dir(conf: dict, topic: str) -> Path:
+    """주제 재사용 폴더 — 채널+주제(상품) 해시. 다른 주제·다른 상품과 섞이지 않는다."""
+    key = (conf or {}).get("key") or ""
+    h = hashlib.sha1(f"{key}|{str(topic or '')}".encode("utf-8")).hexdigest()[:12]
+    return ASSET_ROOT / ("t_" + h)
+
+
+def _scene_hash(conf: dict, topic: str, sc: dict, i: int, prompt: str) -> str:
+    """영상+장면 해시 — 같은 주제 폴더라도 장면 내용(대본·프롬프트)이 다르면 그 이미지를 재사용하지 않는다."""
+    seed = json.dumps({"ch": (conf or {}).get("key") or "", "topic": str(topic or ""), "i": int(i),
+                       "text": str((sc or {}).get("text") or ""), "tts": str((sc or {}).get("tts") or ""),
+                       "prompt": str(prompt or "")}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
+
 W, H = 1080, 1920
 _CROP_MODE = "pad"
 POLLINATIONS = "https://image.pollinations.ai/prompt/"
@@ -584,6 +622,11 @@ def verify_scene_images(script: dict, images: list[dict], conf: dict | None = No
     # Update manifest if video_id provided
     if video_id:
         outdir = ASSET_ROOT / str(video_id)
+        if image_reuse_key() == "topic":
+            # 2027-01-02 P4 — 주제 재사용 모드: 검증 결과를 주제 폴더 manifest 에 남긴다(검증 통과분만 다음에 재사용)
+            _p0 = next((str((r or {}).get("path") or "") for r in (images or []) if str((r or {}).get("path") or "")), "")
+            if _p0:
+                outdir = Path(_p0).parent
         manifest_path = outdir / "images.json"
         try:
             manifest_path.write_text(
@@ -1095,9 +1138,20 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
     _policy0 = (conf or {}).get("image_policy") or IMAGE_POLICY.get((conf or {}).get("key") or "", {})
     _CROP_MODE = str(_policy0.get("crop_mode") or "pad")   # 2026-12-22 SH-1: custom_source 분기보다 먼저 채널 crop_mode 설정(아래 중복 블록 삭제)
     scenes = script.get("scenes") or []
-    outdir = ASSET_ROOT / str(video_id)
+    _reuse_topic = image_reuse_key() == "topic"
+    # 2027-01-02 P4 — IMAGE_REUSE_KEY=topic: 같은 채널·주제 폴더에서 '검증 통과 + 장면 해시 일치' 이미지만 재사용
+    outdir = _topic_reuse_dir(conf, topic) if _reuse_topic else ASSET_ROOT / str(video_id)
     manifest_path = outdir / "images.json"
-    if not force and manifest_path.exists():
+    _prev_verified: dict = {}
+    if _reuse_topic and not force and manifest_path.exists():
+        try:
+            for _r in (json.loads(manifest_path.read_text(encoding="utf-8")) or []):
+                if isinstance(_r, dict) and str(_r.get("match") or "") == "verified" and str(_r.get("path") or "") \
+                        and Path(str(_r.get("path"))).exists():
+                    _prev_verified[int(_r.get("scene") or 0)] = _r
+        except Exception:  # noqa: BLE001
+            _prev_verified = {}
+    if not force and manifest_path.exists() and not _reuse_topic:
         try:
             saved = json.loads(manifest_path.read_text(encoding="utf-8"))
             if isinstance(saved, list) and len(saved) == len(scenes) and all(
@@ -1249,11 +1303,34 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
     allow_svg = bool(policy.get("allow_svg"))
     allow_pollinations = bool(policy.get("allow_pollinations", True))
     reuse_zoom_ok = bool(policy.get("reuse_zoom_ok"))
+    _stage_cap_min = image_stage_max_min()      # 2027-01-02 P4 — 0 이면 OFF(현행)
+    _stage_t0 = time.time()
     for i, sc in enumerate(scenes):
         out = outdir / f"scene_{i + 1:02d}.jpg"
         prompt = build_prompt(sc, conf, topic, i)
         rec = {"scene": i + 1, "path": "", "source": "none", "prompt": prompt[:240], "credit": ""}
-        if not force and out.exists() and _valid_image(out):
+        _sha = _scene_hash(conf, topic, sc, i, prompt) if _reuse_topic else ""
+        _pv = _prev_verified.get(i + 1) if _reuse_topic else None
+        if _pv is not None and not force and str(_pv.get("scene_sha") or "") == _sha:
+            # 2027-01-02 P4 — 주제 재사용: 검증 통과 + 장면 해시 일치분만 다시 쓴다(Vision 재검증 생략)
+            rec.update({"path": str(_pv.get("path")), "source": "reused", "match": "verified", "pool_verified": True,
+                        "scene_sha": _sha})
+            if _pv.get("credit"):
+                rec["credit"] = _pv.get("credit")
+            _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i + 1} ← reused(topic 검증통과)")
+            results.append(rec)
+            continue
+        if _reuse_topic and _pv is not None and not force:
+            _log(log_fn, "INFO", f"A1 장면 재사용 해시 불일치 — 재생성 {video_id[:8]} #{i + 1}")
+        if _stage_cap_min and (time.time() - _stage_t0) > _stage_cap_min * 60:
+            # 2027-01-02 P4 — 이미지 단계 상한 초과: 다음 장면 이미지 시도 전에 중단 → 일시 보류(transient)
+            _log(log_fn, "WARN", f"A1 이미지 단계 상한 초과 — 중단·보류 {video_id[:8]} #{i + 1} (>{_stage_cap_min}분)")
+            try:
+                manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+            raise ImageStageTimeout(f"image_stage_timeout {video_id[:8]} after {int(time.time() - _stage_t0)}s")
+        if not force and not _reuse_topic and out.exists() and _valid_image(out):
             rec["path"] = str(out)
             rec["source"] = "reused"
             results.append(rec)
@@ -1279,6 +1356,8 @@ def ensure_scene_images(script: dict, conf: dict, video_id: str, topic: str, log
             _log(log_fn, "INFO", f"A1 장면 이미지 {video_id[:8]} #{i + 1} ← {rec['source']}")
         else:
             _log(log_fn, "WARN", f"A1 장면 이미지 실패 {video_id[:8]} #{i + 1} — 그라데이션으로 렌더")
+        if _reuse_topic:
+            rec["scene_sha"] = _sha
         results.append(rec)
     try:
         manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
