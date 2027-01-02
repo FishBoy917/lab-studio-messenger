@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta
 
 from mw_core import KST, lit, log
@@ -30,6 +31,8 @@ STATE_KEY = "shop_queue.state"
 SHOP_ORDER = ("comma", "commafinds")
 CUTOFF_MIN = 300          # 05:00 — 이 시각부터 새 편을 만들지 않는다(v2: 야간 직렬 창 종료 · 종료 아님 → 낮 대기)
 WAIT_MINUTES = 20         # 재고 0 → 재입고 요청 후 재확인 간격(분) · 실패·건너뜀 뒤 재시도 냉각도 같다
+# 2027-01-02 P5 — WQ-1/WQ-2 개정: 실패 냉각은 SHOP_COOLDOWN_SCOPE=channel 이면 채널별(channel_wait),
+#   기본 global 은 현행 그대로 큐 전체 wait_until. 429·쿼터·DB 장애 증거는 scope 무관하게 항상 전역 냉각.
 WAIT_MINUTES_DAY = 30     # 2027-01-01 R-5 — 낮(05:00 이후 캐치업) 대기 간격(분)
 MAX_SLOTS_PER_CHANNEL_DAY = 4  # 2027-01-01 R-6 — 채널별 하루 슬롯(=열차·대체 포함) 상한: 목표 2 + 대체 2
 MAX_ATTEMPTS_PER_CHANNEL = 3   # 구(v1) 상한 — v2 부터는 MAX_SLOTS_PER_CHANNEL_DAY(4) 를 쓴다(호환 유지)
@@ -50,6 +53,10 @@ _PREFIX = "shopq-"
 #   출고 0건으로 끝난 채널은 CHECKOUT_EMPTY_KEY 쿨다운(WAIT_MINUTES) 동안 재고 0으로 본다.
 CHECKOUT_EMPTY_KEY = "checkout_empty_until"
 CHECKOUT_LAST_KEY = "checkout_empty_last"
+# 2027-01-02 P5 — 쇼핑 큐 냉각 범위 스위치(기본 global=현행) · 채널별 냉각 키 · 전역 원인(429·쿼터·DB 장애) 표시
+CHANNEL_WAIT_KEY = "channel_wait"
+_GLOBAL_CAUSE_MARKERS = ("429", "quota", "쿼터", "rate limit", "ratelimit", "too many requests",
+                         "db 장애", "database", "supabase", "connection refused", "connection reset")
 CABINET_FIELDS = ("topic", "memo", "link", "price", "cost", "hook", "valid_until", "cabinet_page_id",
                   "shorts_type", "commerce_mode", "shipping_fee", "delivery_days", "origin",
                   "product_info", "pre_images", "images", "image_kind", "sourcing_evidence", "margin_rate")
@@ -106,6 +113,51 @@ def save_state(db, state: dict) -> None:
 
 def _minute(now) -> int:
     return int(now.hour) * 60 + int(now.minute)
+
+
+def cooldown_scope() -> str:
+    """2027-01-02 P5 — 실패·건너뜀(transient) 뒤 냉각 범위: global(기본·현행 = 큐 전체) | channel(그 채널만).
+
+    기존엔 어느 채널이든 transient 실패면 큐 전체 wait_until(20분)이었다 → channel 이면 그 채널만
+    channel_wait(WAIT_MINUTES) 동안 건너뛰고 다른 채널은 같은 tick 에서 계속 간다.
+    429·쿼터·DB 장애(전역 원인) 증거가 있으면 scope 와 무관하게 기존 전역 wait_until 을 유지한다.
+    """
+    v = str(os.environ.get("SHOP_COOLDOWN_SCOPE", "global") or "global").strip().lower()
+    return "channel" if v == "channel" else "global"
+
+
+def _global_failure_evidence(ev: dict) -> str:
+    """P5 — evidence 안에 429·쿼터·DB 장애 같은 '전역 원인' 문구가 있으면 그 문구, 없으면 ''."""
+    try:
+        blob = json.dumps(ev or {}, ensure_ascii=False).lower()
+    except (TypeError, ValueError):
+        blob = str(ev or "").lower()
+    for marker in _GLOBAL_CAUSE_MARKERS:
+        if marker in blob:
+            return marker
+    return ""
+
+
+def _channel_wait_active(state: dict, channel: str, now) -> bool:
+    """P5 — channel_wait[채널] 시각이 아직 지나지 않았으면 True(그 채널만 건너뛴다)."""
+    m = state.get(CHANNEL_WAIT_KEY) if isinstance(state, dict) else None
+    until = str((m or {}).get(channel) or "") if isinstance(m, dict) else ""
+    if not until:
+        return False
+    try:
+        u = datetime.fromisoformat(until)
+    except ValueError:
+        return False
+    if u.tzinfo is None:
+        u = u.replace(tzinfo=KST)
+    return now < u.astimezone(KST)
+
+
+def _mark_channel_wait(state: dict, channel: str, now) -> None:
+    """P5 — 채널별 냉각 표시(channel_wait[채널] = now + WAIT_MINUTES)."""
+    m = state.get(CHANNEL_WAIT_KEY) if isinstance(state.get(CHANNEL_WAIT_KEY), dict) else {}
+    m[channel] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
+    state[CHANNEL_WAIT_KEY] = m
 
 
 def _stock_usable(today: str, state: dict | None = None, now=None) -> dict:
@@ -204,6 +256,8 @@ def _pick_and_checkout(db, day: str, last_channel: str, attempts, state: dict, n
     for i in range(n):
         ch = SHOP_ORDER[(start + i) % n]
         if int(need.get(ch) or 0) <= 0 or int(att.get(ch) or 0) >= int(cap or MAX_ATTEMPTS_PER_CHANNEL):
+            continue
+        if _channel_wait_active(state, ch, now):     # 2027-01-02 P5 — 채널별 냉각 중인 채널은 건너뛰고 다른 채널로
             continue
         if int(stock.get(ch) or 0) <= 0:
             continue
@@ -616,10 +670,19 @@ def tick(db, now=None, checkout_fn=None) -> int:
                 log("INFO", f"쇼핑 직렬 큐 {seq}편 {st}(결정적) — 냉각 0분 · 바로 다음 편")
             else:
                 # 실패·건너뜀(transient) 뒤 같은 자리에서 바로 다시 만들지 않는다 — 20분 냉각
-                state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
-                save_state(db, state)
-                log("INFO", f"쇼핑 직렬 큐 냉각 — {seq}편 {st} · {WAIT_MINUTES}분 뒤 재시도")
-                return 0
+                # 2027-01-02 P5 — SHOP_COOLDOWN_SCOPE=channel 이면 그 채널만 냉각(다른 채널은 같은 tick 에서 계속).
+                #   429·쿼터·DB 장애 같은 전역 원인 증거·blocked 는 scope 무관하게 기존 전역 냉각 유지.
+                _gmark = _global_failure_evidence(ev) if cooldown_scope() == "channel" else ""
+                if cooldown_scope() == "channel" and ch_last and not _gmark and not ev.get("blocked"):
+                    _mark_channel_wait(state, ch_last, now)
+                    save_state(db, state)
+                    log("INFO", f"쇼핑 직렬 큐 채널 냉각 — {seq}편 {ch_last} {st} · {WAIT_MINUTES}분 뒤 재시도(다른 채널 계속)")
+                else:
+                    state["wait_until"] = (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds")
+                    save_state(db, state)
+                    log("INFO", f"쇼핑 직렬 큐 냉각 — {seq}편 {st} · {WAIT_MINUTES}분 뒤 재시도"
+                                + (f" (전역 원인 증거: {_gmark})" if _gmark else ""))
+                    return 0
     # ⑷ v2 열차 동기화 · 목표 달성/열차 마감 확인
     if v2:
         try:
