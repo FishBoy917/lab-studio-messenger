@@ -13,8 +13,10 @@
         (2026-12-30 NE-1: 뉴스 3슬롯은 실행이 skipped(state rest)여도 §1 이 §2 보다 먼저 — 무조건 표시! news-backfill-1830 은 종전대로 숨김)
    §2 무조건 숨김 (절대 노출 금지): discarded(폐기) · skipped(건너뜀) · auto_hold(보류) · 죽은 영상의 완료 칩
       · 중복 완료 기록 칩(detail.role='mp4_done' — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만! source_slot_key 가 있거나 같은 날 제작 칸이 있으면 숨김 · 원본 제작 칸이 없는 독립 mp4_done 만 표시)
-      · shop-serial-0100(묶음) · news-backfill-1830(OFF) · 일상 게시물(7) 스케줄
+      · shop-serial-0100(묶음 — 그날 shopq-* 가 하나도 없을 때만 표시) · news-backfill-1830(OFF) · 일상 게시물(7) 스케줄
    §3 채널명 통일(내수·직구·눈깜빡·등대·벡터·한장) · #N 은 살아 있는 유효 편에만
+   §4 2027-01-02 SCHED-CLEAN (마크 확인 · 뮤즈 TASK-571 조건부 합의): 전단지(제휴)는 수·일 전단지 데이에만 표시 — 매일 도는
+      전단지 안전망(만료 00:10 · 청소 04:20 · tick 12/15/18/20:30)은 월~토 화면에서 숨긴다(DB·실행·기록 불변)
    ===================================================================== */
 import { supabase } from './core.js';
 import { openDrawer, closeDrawer } from '../drawer.js';
@@ -46,10 +48,11 @@ const KIND_LABEL = { slot: '업무', rest: '여유', publish: '공개·홍보', 
 /* ---------- 영상제작 전용 필터 (2026-12-19 · 대표 지시 #56635 · 모아 #6af0edbd · 마크 #28fa703f 합의) ----------
    이 탭은 '영상제작 스케줄 관리 전용'이다. schedule_plan/schedule_runs 행은 서버 worker/mw_routines.py 가
    그대로 읽어 실행하므로 DB 는 한 줄도 건드리지 않고, 화면 표시만 아래 카테고리(화이트리스트)로 거른다.
-   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개·홍보(dyn-pub-* · dyn-promo-* 동적 슬롯) · 업로드(mp4-wait-* 검수 통과 대기) · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재)
-   - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽·제휴 등 비제작 루틴 */
+   - 표시: 제작 · 긴급제작(emg-*) · 정리 · 공개·홍보(dyn-pub-* · dyn-promo-* 동적 슬롯) · 업로드(mp4-wait-* 검수 통과 대기) · 여유(rest + 빈 슬롯 긴급 편성) · 뉴스(영상 소재) · 제휴(전단지 — 수·일 전단지 데이에만 · 2027-01-02 SCHED-CLEAN)
+   - 숨김: layer='life' 개인 일정, kind='always' 상시 감시, 대시보드·브리핑·트래픽 등 비제작 루틴 */
    // 2026-12-22: '업로드'(검수 통과 mp4-wait-*)·'홍보'(dyn-promo-*) 표시 누락 보완
-const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '업로드', '뉴스']);
+   // 2027-01-02 SCHED-CLEAN(마크·뮤즈 TASK-571 안 B+C): '제휴' 추가 — 수·일 전단지 슬롯 표시 · 라벨 '🎬 영상·전단지'
+const VIDEO_CATEGORIES = new Set(['제작', '긴급제작', '정리', '공개', '홍보', '업로드', '뉴스', '제휴']);
 function isZeroPublish(r) { return !!r && r.kind === 'publish' && Number(r.end_min != null ? r.end_min : r.start_min) === Number(r.start_min); }
 function isOpenForEmergency(items) { return items.length > 0 && items.every(function (it) { return isZeroPublish(it.row); }); }
 function isVideoRow(r) {
@@ -60,6 +63,8 @@ function isVideoRow(r) {
   // 2026-12-29 WC-1(고정 계약 §1): 04:00 영상 정리(night-ledger-0400)는 정규 운영 슬롯 — 무조건 표시(WK-5 숨김 해제 · 대표님 05:38 "영상정리 슬롯이 없네요")
   if (r.slot_key === 'news-backfill-1830') return false;   // 2026-12-29 WC-1(고정 계약 §2): 비쇼핑 미달 보충(OFF) — #week 무조건 숨김
   if (r.category === '일상') return false;   // 2026-12-29 WC-1(고정 계약 §2): 일상 게시물(7) 스케줄 — #week 비표시(대표님 지시)
+  // 2027-01-02 SCHED-CLEAN(뮤즈 TASK-571 안 B): 전단지(제휴)는 수·일 전단지 데이에만 표시 — 월~토는 안전망(만료·청소·tick)도 숨긴다(DB·실행·기록 불변). weekday 1=월 … 7=일
+  if (r.category === '제휴' && Number(r.weekday) !== 3 && Number(r.weekday) !== 7) return false;
   // 2026-12-28 WK-2: #week 는 결과만 — 재제작·교체 등 '과정' 슬롯(emg-* · [재제작]/[교체])은 화면에서 숨긴다(DB·실행·기록은 유지)
   if (String(r.slot_key || '').startsWith('emg-')) return false;
   if (/^\[(재제작|교체)\]/.test(String(r.title || ''))) return false;
@@ -564,7 +569,7 @@ function itemsForAlways(dateStr) {
   return (state.rpcByDate.get(dateStr) || []).filter((r) => r.start_min == null).map(toItem);
 }
 /* 2026-12-29 WC-1(고정 계약 §1·§2): 그리드·모바일에서 숨기는 칸(드로어에만 표시)
-   · §2 무조건 숨김: isDeadChip(폐기·건너뜀·보류·죽은 검수 완료 칩) · shop-serial-0100(개별 내수#N·직구#N 이 이미 보임)
+   · §2 무조건 숨김: isDeadChip(폐기·건너뜀·보류·죽은 검수 완료 칩) · shop-serial-0100(그날 shopq-* 개별 칸이 이미 보일 때만 — 2027-01-02 SCHED-CLEAN)
      · 중복 완료 기록 칩(mp4_done) — 2026-12-29 WD-1: 한 편당 제작 칸 1칩만 (isDoneRecordShadowed)
    · §1 무조건 표시: 살아 있는 유효 편 · 유효 영상에 붙은 홍보 · 04:00 영상 정리 · 09/13/18시 뉴스 · 원본 제작 칸이 없는 독립 mp4_done 칩 */
 /* 2026-12-29 WD-1(고정 계약 §2 · 대표님 08:53 "3개 중 2개만 남기기로 전부터 지시했는데"):
@@ -589,10 +594,16 @@ function isDoneRecordShadowed(it) {
   }
   return false;
 }
+// 2027-01-02 SCHED-CLEAN: 그 날짜에 개별 쇼핑 칸(shopq-*)이 하나라도 있는지 — 있을 때만 묶음(shop-serial-0100)을 숨긴다.
+//   shopq-* 는 당일 01:00 shop_queue.arm() 뒤에만 생기므로, 없으면(01-05·01-07·01-09 등) 묶음 칸을 표시한다.
+function hasShopqOnDate(dateStr) {
+  const ds = String(dateStr || '').slice(0, 10);
+  return (state.rpcByDate.get(ds) || []).some((o) => String((o && o.slot_key) || '').startsWith('shopq-'));
+}
 function isGridHiddenChip(it) {
   const r = (it && it.row) || {};
   if (isDeadChip(it)) return true;
-  if (r.slot_key === 'shop-serial-0100') return true;
+  if (r.slot_key === 'shop-serial-0100' && hasShopqOnDate(r.run_date)) return true;
   if (isDoneRecordSlot(it) && isDoneRecordShadowed(it)) return true;
   return false;
 }
@@ -667,7 +678,7 @@ function renderHeader() {
   if (rateEl) rateEl.textContent = '🟢 ' + done + ' · 🔴 ' + missed + ' · 완료율 ' + rate;
   const scopeEl = $('week-scope');
   if (scopeEl) {
-    scopeEl.textContent = '🎬 영상제작 전용';
+    scopeEl.textContent = '🎬 영상·전단지';
     scopeEl.title = WEEK_LEGEND + (state.hiddenCount > 0 ? ' · 개인 일정·상시 감시·인프라 ' + state.hiddenCount + '건 숨김' : '');
   }
   const legendEl = $('week-legend');

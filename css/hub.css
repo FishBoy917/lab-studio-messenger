@@ -284,3 +284,19 @@ button { font: inherit; color: inherit; }
   .partner-group .grid.commerce-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .partner-group-title .st-count { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+
+/* 2027-01-02 OFFICIAL-CHANNEL — 공식 채널 링크(js/hub.js OFFICIAL_CHANNELS 배열 렌더 · 3D 입체 버튼: 아래 두꺼운 변 + 누르면 내려앉음) */
+.official-channels { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+.official-channels[hidden] { display: none; }
+.official-channel-btn {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 11px 14px 12px; border-radius: 14px; border: 1px solid var(--line); border-bottom-width: 3px;
+  background: var(--card); color: var(--fg); font-size: 14.5px; font-weight: 800; line-height: 1.3;
+  text-decoration: none; box-shadow: 0 2px 0 rgba(20, 20, 20, .06);
+  transition: transform .06s ease, border-color .12s ease, background .12s ease;
+}
+.official-channel-btn:active { transform: translateY(2px); border-bottom-width: 1px; box-shadow: none; }
+.official-channel-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.official-channel-btn .oc-icon { font-size: 20px; line-height: 1; }
+.official-channel-btn .oc-label { flex: 1; text-align: left; }
+.official-channel-btn .oc-arrow { color: var(--muted); font-size: 18px; }

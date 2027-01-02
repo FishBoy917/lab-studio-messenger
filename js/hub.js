@@ -16,6 +16,10 @@ const CHANNELS = {
   nyunkkambbak: { name: "눈깜빡", handle: "", tagline: "글로벌 재미템 · 알리 제휴", emoji: "👀", color: "#c9a000" },
 };
 const PLATFORM_LABEL = { coupang: "쿠팡", aliexpress: "알리", other: "구매처" };
+// 2027-01-02 OFFICIAL-CHANNEL: 공식 채널 링크 — 플랫폼이 늘면 이 배열에 1줄만 추가한다(id · icon · label · url). 렌더는 renderOfficialChannels.
+const OFFICIAL_CHANNELS = [
+  { id: "kakao", icon: "💬", label: "카카오톡 채널 · 쉼표 특가노트 소식 받기", url: "https://pf.kakao.com/_xlxgQkX" },
+];
 
 // 2026-12-30 — hub-partners.json 그룹 ↔ 채널. (그룹명은 hub-partners.json 의 group 값과 글자 그대로 같아야 한다)
 const PARTNER_GROUP_BY_CHANNEL = { vector: "🛵 라이더 용품", nyunkkambbak: "👁️ 눈깜빡 · 글로벌 재미템" };
@@ -89,6 +93,15 @@ function partnerItems(ch) {
   return PARTNERS.filter((p) => p && p.group === g);
 }
 
+// 2027-01-02 HUB-SRC: 유입 구분자 — ?src={platform}-{YYYYMMDD} 범용(예: kakao-20270103 · 플랫폼별 분기 없음).
+//   영문·숫자·-·_ 1~40자만 통과, 그 외는 빈 값(서버 record_flyer_event 가 null 로 저장).
+function hubSrcParam() {
+  try {
+    const v = String(new URLSearchParams(location.search).get("src") || "").trim();
+    return /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : "";
+  } catch (e) { return ""; }
+}
+
 // 카드 클릭 비콘(hub_click) — hub-partners.js 와 같은 공개(anon) RPC · 실패해도 이동을 막지 않는다.
 function partnerBeacon(slug, kind) {
   if (!slug) return;
@@ -96,7 +109,7 @@ function partnerBeacon(slug, kind) {
     fetch(PARTNER_BEACON_URL, {
       method: "POST", keepalive: true,
       headers: { "Content-Type": "application/json", apikey: PARTNER_BEACON_KEY, Authorization: "Bearer " + PARTNER_BEACON_KEY },
-      body: JSON.stringify({ p_slug: slug, p_kind: kind }),
+      body: JSON.stringify({ p_slug: slug, p_kind: kind, p_src: hubSrcParam() }),
     }).catch(() => {});
   } catch (e) { /* 비콘 실패는 화면·이동에 영향 없음 */ }
 }
@@ -173,6 +186,18 @@ function renderLanding() {
     </button>`;
   }).join("");
   cards.querySelectorAll("[data-ch]").forEach((el) => el.addEventListener("click", () => go({ ch: el.dataset.ch })));
+}
+
+// 2027-01-02 OFFICIAL-CHANNEL: 공식 채널 링크 렌더 — OFFICIAL_CHANNELS 배열만 읽는다(플랫폼 추가 = 배열 1줄).
+function renderOfficialChannels() {
+  const el = $("officialChannels");
+  if (!el) return;
+  el.innerHTML = OFFICIAL_CHANNELS.map((c) =>
+    `<a class="official-channel-btn" data-channel="${esc(c.id)}" href="${esc(c.url)}" target="_blank" rel="noopener">` +
+    `<span class="oc-icon" aria-hidden="true">${esc(c.icon || "📣")}</span>` +
+    `<span class="oc-label">${esc(c.label)}</span>` +
+    `<span class="oc-arrow" aria-hidden="true">›</span></a>`).join("");
+  el.hidden = !OFFICIAL_CHANNELS.length;
 }
 
 function renderStore(ch) {
@@ -334,6 +359,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetai
 window.addEventListener("popstate", () => { openedFromPush = false; render(); });
 
 async function init() {
+  renderOfficialChannels();
   try {
     const [products, partners] = await Promise.all([loadData(), loadPartners()]);
     PRODUCTS = products;

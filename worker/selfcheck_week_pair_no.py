@@ -110,14 +110,23 @@ check("WC-1 §2 isDeadChip 정의 — skipped(state rest·run skipped) · 승인
       and "if (runSt === 'skipped') return true;" in wk
       and "return sts.some((st) => st === 'pending' || st === 'hold' || st === 'discarded');" in wk
       and "if (sts.includes('approved')) return false;" in wk)
-check("WC-1 §1·§2 + WD-1 isGridHiddenChip — isDeadChip → shop-serial-0100(무조건) → 중복 완료 기록(mp4_done) 숨김 → false",
-      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isDeadChip(it)) return true;\n  if (r.slot_key === 'shop-serial-0100') return true;\n  if (isDoneRecordSlot(it) && isDoneRecordShadowed(it)) return true;\n  return false;\n}" in wk,
+check("WC-1 §1·§2 + WD-1 isGridHiddenChip — isDeadChip → shop-serial-0100(그날 shopq-* 있을 때만) → 중복 완료 기록(mp4_done) 숨김 → false",
+      "function isGridHiddenChip(it) {\n  const r = (it && it.row) || {};\n  if (isDeadChip(it)) return true;\n  if (r.slot_key === 'shop-serial-0100' && hasShopqOnDate(r.run_date)) return true;\n  if (isDoneRecordSlot(it) && isDoneRecordShadowed(it)) return true;\n  return false;\n}" in wk,
       wk.split("function isGridHiddenChip(it) {", 1)[-1][:260])
-check("WC-1 §2 shop-serial-0100 무조건 숨김 — hasShopProductCell 잔존 0 · isDeadChip·gridItems",
+check("WC-1 §2 + SCHED-CLEAN shop-serial-0100 — hasShopProductCell 잔존 0 · hasShopqOnDate 조건부 숨김 · isDeadChip·gridItems",
       "hasShopProductCell" not in wk
+      and "function hasShopqOnDate(dateStr) {" in wk
+      and "startsWith('shopq-')" in wk
       and "function isDeadChip(it) {" in wk
       and "function isGridHiddenChip(it) {" in wk
       and "function gridItems(items) { return (items || []).filter((it) => !isGridHiddenChip(it)); }" in wk)
+# 2027-01-02 SCHED-CLEAN (마크 확인 · 뮤즈 TASK-571 안 B+C): 전단지(제휴)는 수·일 전단지 데이에만 표시 · 라벨 '🎬 영상·전단지'
+check("SCHED-CLEAN VIDEO_CATEGORIES 에 '제휴' 추가",
+      "'제휴'" in wk.split("const VIDEO_CATEGORIES = new Set(", 1)[1].split(");", 1)[0])
+check("SCHED-CLEAN isVideoRow 제휴 weekday 필터 — 수(3)·일(7)만 표시",
+      "if (r.category === '제휴' && Number(r.weekday) !== 3 && Number(r.weekday) !== 7) return false;" in wk)
+check("SCHED-CLEAN #week 범례 라벨 '🎬 영상·전단지'",
+      "scopeEl.textContent = '🎬 영상·전단지';" in wk)
 # 2026-12-29 WD-1(고정 계약 §2 개정 · 대표님 08:53 "3개 중 2개만 남기기로 전부터 지시했는데"):
 #   한 편당 제작 칸 1칩만 — 중복 완료 기록 칩(detail.role='mp4_done')은 살아 있어도 숨김.
 #   · source_slot_key 가 있는 mp4_done 은 100% 숨김 · source_slot_key 가 없어도 같은 날 제작 칸(제작·긴급제작 · 살아 있음)과
@@ -500,11 +509,14 @@ def contract_video_row(r):
         return False
     if r.get("category") == "일상":
         return False
+    # 2027-01-02 SCHED-CLEAN(뮤즈 TASK-571 안 B): 전단지(제휴)는 수(3)·일(7) 전단지 데이에만 표시
+    if r.get("category") == "제휴" and int(r.get("weekday") or 0) not in (3, 7):
+        return False
     if str(r.get("slot_key") or "").startswith("emg-"):
         return False
     if re.match(r"^\[(재제작|교체)\]", str(r.get("title") or "")):
         return False
-    return r.get("category") in ("제작", "긴급제작", "정리", "공개", "홍보", "업로드", "뉴스")
+    return r.get("category") in ("제작", "긴급제작", "정리", "공개", "홍보", "업로드", "뉴스", "제휴")
 
 
 CORE_NEWS = ("news-0900", "news-1300", "news-1800")
@@ -517,7 +529,7 @@ def contract_hidden_chip(row, review_ids, review_status):
         return False
     if str(row.get("state") or "") == "rest" or str(row.get("run_status") or "") == "skipped":
         return True
-    if row.get("slot_key") == "shop-serial-0100":
+    if row.get("slot_key") == "shop-serial-0100" and row.get("has_shopq"):
         return True
     ids = [str(x) for x in review_ids if x]
     if ids:
@@ -555,7 +567,17 @@ check("계약 §2 건너뜀(수건 01:00 · skipped) 칩 숨김", contract_hidde
 check("계약 §2 auto_hold(pending) 칩 숨김", contract_hidden_chip(*_r1229["r_auto_hold"]))
 check("계약 §2 보류(hold) 칩 숨김", contract_hidden_chip(*_r1229["r_hold"]))
 check("계약 §2 폐기 영상의 홍보 칩 숨김", contract_hidden_chip(*_r1229["r_dead_promo"]))
-check("계약 §2 shop-serial-0100 묶음 칸 무조건 숨김", contract_hidden_chip(*_r1229["r_serial"]))
+check("SCHED-CLEAN shop-serial-0100 묶음 칸 — 그날 shopq-* 가 있으면 숨김(has_shopq=True)",
+      contract_hidden_chip(dict(_r1229["r_serial"][0], has_shopq=True), [], {}))
+check("SCHED-CLEAN shop-serial-0100 묶음 칸 — 그날 shopq-* 가 없으면 표시(미래 날짜 — has_shopq 없음)",
+      not contract_hidden_chip(*_r1229["r_serial"]))
+check("SCHED-CLEAN 제휴(전단지) 수·일(weekday 3·7) isVideoRow 통과 — 예: flyer-daily-1030(일)·flyer-plan-0740(수)",
+      contract_video_row({"slot_key": "flyer-daily-1030", "category": "제휴", "layer": "work", "kind": "slot", "weekday": 7})
+      and contract_video_row({"slot_key": "flyer-plan-0740", "category": "제휴", "layer": "work", "kind": "slot", "weekday": 3}))
+check("SCHED-CLEAN 제휴(전단지) 안전망은 월~토(weekday 1·4·6) 화면 숨김",
+      not contract_video_row({"slot_key": "flyer-tick-1200", "category": "제휴", "layer": "work", "kind": "slot", "weekday": 1})
+      and not contract_video_row({"slot_key": "flyer-tick-1800", "category": "제휴", "layer": "work", "kind": "slot", "weekday": 4})
+      and not contract_video_row({"slot_key": "flyer-cleanup-0420", "category": "제휴", "layer": "work", "kind": "slot", "weekday": 6}))
 check("계약 §2 news-backfill-1830 은 isVideoRow 에서 숨김",
       not contract_video_row({"slot_key": "news-backfill-1830", "category": "뉴스", "layer": "work", "kind": "slot"}))
 check("계약 §2 일상 게시물(7) 일상 카테고리 숨김",

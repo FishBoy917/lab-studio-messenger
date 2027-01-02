@@ -9,13 +9,22 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const FLYER_BEACON_URL = "https://odqxvjmllpmpbqgrdeyv.supabase.co/rest/v1/rpc/record_flyer_event";
 const FLYER_BEACON_KEY = "sb_publishable_C-tvYUG7dEcsb9mD3qygqA_0g58WkJk";
 
+// 2027-01-02 HUB-SRC: 유입 구분자 — ?src={platform}-{YYYYMMDD} 범용(예: kakao-20270103 · 플랫폼별 분기 없음).
+//   영문·숫자·-·_ 1~40자만 통과, 그 외는 빈 값(서버 record_flyer_event 가 null 로 저장).
+function hubSrcParam() {
+  try {
+    const v = String(new URLSearchParams(location.search).get("src") || "").trim();
+    return /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : "";
+  } catch (e) { return ""; }
+}
+
 function flyerBeacon(slug, kind) {
   if (!slug) return;
   try {
     fetch(FLYER_BEACON_URL, {
       method: "POST", keepalive: true,
       headers: { "Content-Type": "application/json", apikey: FLYER_BEACON_KEY, Authorization: "Bearer " + FLYER_BEACON_KEY },
-      body: JSON.stringify({ p_slug: slug, p_kind: kind }),
+      body: JSON.stringify({ p_slug: slug, p_kind: kind, p_src: hubSrcParam() }),
     }).catch(() => {});
   } catch (e) { /* 비콘 실패는 화면·이동에 영향 없음 */ }
 }

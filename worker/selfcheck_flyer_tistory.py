@@ -406,7 +406,7 @@ check("C9 PI-1 — ?p 없으면 기존 동작 · ?p 판정은 hub-partners.json 
       and "insertAdjacentHTML(\"afterbegin\", flyerExpiredNoticeHtml())" in js
       and "flyerExpiredNoticeHtml(pSlug" not in js
       and "innerHTML = `${pSlug" not in js and "innerHTML = pSlug" not in js)
-check("C10 PI-2 hub.html — hub-partners.js?v=3 (캐시 무효)", 'js/hub-partners.js?v=3' in hub and 'js/hub-partners.js?v=2' not in hub)
+check("C10 PI-2 hub.html — hub-partners.js 캐시 무효(v4 · 2027-01-02 HUB-SRC)", 'js/hub-partners.js?v=4' in hub and 'js/hub-partners.js?v=2' not in hub)
 
 src = (HERE / "mw_flyer_tistory.py").read_text(encoding="utf-8")
 check("C11 TS-1 정적 — 비공식 API 0(/manage/post.json 없음) · 클라우드 브라우저 0 · 프록시 0",
