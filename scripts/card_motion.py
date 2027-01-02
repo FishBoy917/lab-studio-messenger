@@ -173,6 +173,8 @@ class CardMotionRenderer:
         self.xf = min(self.xf, 0.6)
         self.slide = int(self.cfg.get("slide_px") if self.cfg.get("slide_px") is not None else SLIDE_PX)
         self.reveal = float(self.cfg.get("reveal") if self.cfg.get("reveal") is not None else REVEAL_SEC)
+        # 2027-01-02 OP — instant: 장면 첫 프레임부터 완성 프레임(요소 페이드·와이프 없음). 오늘의 한 장 썸네일 선명 노출용
+        self.instant = bool(self.cfg.get("instant"))
         self.total = sum(float(sc.length) for sc in self.scenes)
         self._cache: dict = {}
         self._subs: dict = {}
@@ -329,7 +331,8 @@ class CardMotionRenderer:
         # v1.1 — 등장이 끝났어도 배경 밴드(사진 드리프트 · 빛 띄)는 지금 시각(local) 기준으로 매 프레임 합성한다.
         #   (완성 프레임을 장면 끝 위치로 캐시해 두면 마지막 요소 완성 순간 배경이 점프한다 — 뮤즈 TASK-228 필수 보완 2)
         img = self._band_at(L, local, length)
-        done = all(local >= e["t0"] + e["dur"] for e in L["elems"])
+        # 2027-01-02 OP — instant 면 등장 애니메이션 없이 항상 완성 패널(0.0s부터 선명)
+        done = self.instant or all(local >= e["t0"] + e["dur"] for e in L["elems"])
         img.paste(L["panel"] if done else L["erased"], (0, 0))
         for e in ([] if done else L["elems"]):
             p = (local - e["t0"]) / max(1e-6, e["dur"])
