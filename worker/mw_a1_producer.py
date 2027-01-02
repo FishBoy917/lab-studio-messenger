@@ -1594,7 +1594,10 @@ def render_video(script: dict, conf: dict, video_id: str, channel_label: str,
         cmd.append("--no-motion")      # 2026-12-24 N10b — 카드/공식 장면 뉴스는 줌 모션 끔
     if script_json.get("lufs"):
         cmd += ["--lufs", str(script_json["lufs"])]
-    if _fit_enabled():          # 2027-01-02 VIDOPT P1 — 조립기 자체 길이맞춤(기본 OFF · PRODUCE_FIT_RANGE=1)
+    _has_clip = any(isinstance(s.get("clip"), str) and str(s.get("clip")).strip() for s in scenes_out)
+    if _has_clip:               # 2027-01-02 FLOW — 클립 씬이 있는 렌더에선 P1(--fit-min/--fit-max) 생략(고정 8초 클립과 충돌)
+        pass
+    elif _fit_enabled():          # 2027-01-02 VIDOPT P1 — 조립기 자체 길이맞춤(기본 OFF · PRODUCE_FIT_RANGE=1)
         cmd += ["--fit-min", str(conf["min_s"]), "--fit-max", str(conf["max_s"])]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     run = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
@@ -2548,25 +2551,35 @@ def _reserve_cabinet_edit_retry(db, job: dict, slot_key: str = "") -> dict:
 def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = "",
                   revision_note: str = "", comment: str = "", extra_hint: str = "",
                   bypass_meeting: bool = False, meeting: dict | None = None,
-                  prev_script: dict | None = None) -> dict:
+                  prev_script: dict | None = None, flow_resume: dict | None = None) -> dict:
     """job 1건 → [제작회의 게이트] → 대본 → 렌더 → Storage → 마크 검수 → (pass) mp4_reviews pending.
 
     2026-12-19(#56661): 렌더링 전에 제작회의 게이트(mw_a1_meeting)를 거친다 — 기준 미달이면
     {"ok": False, "reason": "meeting_blocked", "meeting": {...}} 로 렌더 없이 돌아간다.
     수정 요청(revision_round>0)·bypass_meeting 은 이미 통과한 소재의 재제작이라 게이트를 생략한다.
+    2027-01-02 FLOW: flow_resume(snapshot) 재진입 — 저장 대본·이미지로 LLM 재호출 0 · 같은 video_id ·
+      클립 씬은 fr['clips'] 의 pass(ai) 클립만 script.scenes[i]['clip'] 으로 넣는다.
     """
     conf = _channel(job.get("channel") or "vector")
     channel_name = job.get("channel_name") or conf["name"]
     job = {**job, "channel": conf["key"], "channel_name": channel_name, "comment": comment or job.get("comment") or ""}
-    if int(revision_round or 0) > 0:   # 2026-12-24 RV — 수정 재제작 컨텍스트를 job 에 실어 대본 프롬프트·마크 QM 이 함께 쓴다
+    fr = flow_resume if isinstance(flow_resume, dict) else None
+    fr_snap = fr.get("snapshot") if isinstance((fr or {}).get("snapshot"), dict) else None
+    if fr_snap:
+        job = {**fr_snap.get("job", {}), **{k: v for k, v in job.items() if v not in (None, "", [], {})}}
+        job["flow_resume"] = True
+        job["channel"] = conf["key"]
+        job["channel_name"] = channel_name
+        bypass_meeting = True
+    if fr_snap is None and int(revision_round or 0) > 0:   # 2026-12-24 RV — 수정 재제작 컨텍스트를 job 에 실어 대본 프롬프트·마크 QM 이 함께 쓴다
         _revision_ctx_set(job, revision_round, revision_note, comment, prev_script)
-    else:   # 2026-12-24 RV — 신규 제작: 입력 job 에 남은 재제작 키가 있으면 제거(프롬프트·QM 무변경 보장)
+    elif fr_snap is None:   # 2026-12-24 RV — 신규 제작: 입력 job 에 남은 재제작 키가 있으면 제거(프롬프트·QM 무변경 보장)
         _revision_ctx_clear(job)
     topic = job.get("topic") or job.get("title") or job.get("slot_title") or "새 영상"
 
     # 2026-12-22: 캐비넷 상품은 제작 시작 시점에 '사용완료' 표시(실패 시 0.5초 간격 1회 재시도, 둘 다 실패면 WARN만)
     pid = str(job.get("cabinet_page_id") or "").strip()
-    if pid and int(revision_round or 0) == 0:
+    if pid and int(revision_round or 0) == 0 and fr_snap is None:
         last_err = None
         for _try in range(2):
             try:
@@ -2581,7 +2594,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
         if last_err is not None:
             log("WARN", f"캐비넷 사용완료 표시 실패(재시도 포함) {pid}: {str(last_err)[:140]}")
 
-    video_id = str(uuid.uuid4())
+    video_id = str(fr_snap.get("video_id") or uuid.uuid4()) if fr_snap else str(uuid.uuid4())
     if conf["key"] == "nyunkkambbak":
         try:  # 2026-12-21: 착시 종류를 대본보다 먼저 확정(대본·3컷 결과 화면이 같은 체험을 가리키게)
             # 2026-12-24: 교차 편 중복 금지 — 전체 공개 이력에서 쓴 chart_type 은 빼고 고른다(활성 15종, 전 종 소진 시 LRU 순환, 수정 재제작은 기존대로)
@@ -2686,7 +2699,10 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     _gkb = _gakkeum_cardnews_blocked(job, conf)
     if _gkb is not None:
         return {**_gkb, "channel": conf["key"], "topic": topic}
-    if job.get("news_issue"):
+    if fr_snap:      # 2027-01-02 FLOW — 재개: 저장 snapshot 대본 그대로(LLM 재호출 0)
+        script = json.loads(json.dumps(fr_snap.get("script") or {}, ensure_ascii=False))
+        script_src = "flow_resume"
+    elif job.get("news_issue"):
         # 2026-12-24 N7 — 뉴스는 뮤즈 대본만(script_src="muse"). compose_script(서버 대체 대본) 호출 금지.
         script, script_src = _news_muse_script(job, job.get("muse_prepared") or {}), "muse"
         if not script.get("scenes") or not _validate_script(script, conf=conf, news=True):
@@ -2755,7 +2771,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                                                 f"전체 tts 글자 수(공백 제외)가 {_vt_chars}자다. 20~25초(절대 35초 초과 금지)에 맞게 공백 제외 108~124자로 다시 맞춰라.")
             script = _carry_script_meta(_prev_script, _apply_mandatory_line(script, mandatory_line))
             job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
-    if custom_pre and len(script.get("scenes") or []) != len(custom_pre):
+    if custom_pre and not fr_snap and len(script.get("scenes") or []) != len(custom_pre):
         # 사진 4장 ↔ 장면 수를 맞춘다(가이드로도 4장면을 요청하지만 어긋나면 한 번 더).
         h = (f"장면을 정확히 {len(custom_pre)}개로 구성하라. 사진 순서: "
              + ", ".join(Path(p).stem for p in custom_pre))
@@ -2772,13 +2788,21 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     job["script_meta"] = {"source": script_src, "scenes": len(script.get("scenes") or [])}
 
     # 장면 정합성 사전 검증 (custom_pre 가 있으면 자동 소싱 대신 그 사진을 그대로 쓰고, 비전 검증은 건너뛴다)
+    # 2027-01-02 FLOW — 재개(fr_snap)는 저장 snapshot 의 검증 완료 pre_images 를 그대로 쓴다(재소싱·재검증 0)
     try:
         from mw_a1_images import ensure_scene_images, verify_scene_images
-        pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log,
-                                         pre_images=custom_pre or None, alt=force_alt)
-        pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
-        bad = [r for r in (pre_images or []) if str(r.get("match") or "") not in ("verified", "custom_ok")]
-        if bad or not pre_images:
+        if fr_snap is not None:
+            pre_images = json.loads(json.dumps(fr_snap.get("pre_images") or [], ensure_ascii=False))
+            _saved_pre = [str(x) for x in (fr_snap.get("custom_pre") or []) if str(x or "").strip()]
+            if _saved_pre:
+                custom_pre = _saved_pre
+            bad = []
+        else:
+            pre_images = ensure_scene_images(script, conf, video_id, str(script.get("title") or ""), log_fn=log,
+                                             pre_images=custom_pre or None, alt=force_alt)
+            pre_images = verify_scene_images(script, pre_images, conf, video_id, log_fn=log)
+            bad = [r for r in (pre_images or []) if str(r.get("match") or "") not in ("verified", "custom_ok")]
+        if (bad or not pre_images) and fr_snap is None:
             if str(conf.get("key") or "") == "gakkeum" and isinstance(script.get("cardnews"), dict):
                 # 2026-12-24 CN(v1.2) — 카드뉴스 카드 렌더 실패는 대체 이미지 소싱·재시도 없이 deterministic 차단
                 return {**_cardnews_render_blocked(job, bad or pre_images or []), "channel": conf["key"], "topic": topic}
@@ -2804,7 +2828,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
 
     try:
         from mw_a1_images import check_scene_duplicates
-        dups = [] if custom_pre else check_scene_duplicates(pre_images, reuse_zoom_ok=bool((conf.get("image_policy") or {}).get("reuse_zoom_ok")))
+        dups = [] if (custom_pre or fr_snap is not None) else check_scene_duplicates(pre_images, reuse_zoom_ok=bool((conf.get("image_policy") or {}).get("reuse_zoom_ok")))
         if dups:
             cause = "duplicate_scene_images"
             verdict = {"overall": "fail",
@@ -2823,7 +2847,7 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     # 사진이 서로 다른 옵션(색상·용량·사이즈·모델·브랜드)이면 렌더·TTS 비용을 쓰기 전에 차단한다.
     try:
         from mw_a1_images import check_option_consistency
-        opt_chk = check_option_consistency(script, pre_images, conf, video_id, log_fn=log)
+        opt_chk = {} if fr_snap is not None else check_option_consistency(script, pre_images, conf, video_id, log_fn=log)
         if opt_chk.get("checked") and not opt_chk.get("ok"):
             cause = "option_mix_images"
             verdict = {"overall": "fail",
@@ -2836,6 +2860,24 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
                     "title": (script.get("title") or topic)[:120], "script": script}
     except Exception as error:  # noqa: BLE001
         log("WARN", f"A1 옵션 일관성 검사 오류 {video_id[:8]}: {str(error)[:120]}")
+
+    # 2027-01-02 FLOW — 쇼핑 2채널 0·1번 컷 AI 클립 계획(FLOW_CLIP_ENABLED=0 이면 호출 0) · 재개면 저장된 pass 클립만
+    _flow_clips: dict = {}
+    if fr_snap is not None:
+        for _c in (fr.get("clips") or []):
+            if isinstance(_c, dict) and str(_c.get("gen_type") or "") == "ai" and str(_c.get("path") or ""):
+                _flow_clips[int(_c.get("scene_idx") if _c.get("scene_idx") is not None else 0)] = str(_c["path"])
+    elif conf["key"] in COMMA_FORMAT_CHANNELS:
+        _fp = _flow_plan_shopping(db, job, conf, script, pre_images, custom_pre, video_id)
+        if _fp.get("await"):
+            return _fp["result"]
+        _flow_clips = _fp.get("clips") or {}
+    if _flow_clips:
+        _sc_list = script.get("scenes") or []
+        for _i, _cp in _flow_clips.items():
+            if 0 <= int(_i) < len(_sc_list) and Path(str(_cp)).is_file():
+                _sc_list[int(_i)]["clip"] = str(_cp)
+        log("INFO", f"A1 FLOW 클립 씬 {len(_flow_clips)}컷 {video_id[:8]} → {sorted(_flow_clips.keys())}")
 
     mp4, draft_json, render_out, bgm_used, images = render_video(script, conf, video_id, conf.get("label") or channel_name,
                                                                   pre_images=custom_pre or None, job=job)
@@ -2988,6 +3030,146 @@ def produce_video(db, job: dict, *, revision_round: int = 0, parent_id: str = ""
     return {"ok": True, "review_id": review_id, "video_id": video_id, "video_url": video_url,
             "thumb_url": thumb_url, "duration": duration, "verdict": verdict, "title": title,
             "sha": sha, "file_path": str(mp4), "job": job, "auto_fit": _fit_rec}
+
+
+# ====================================================================== 구글 플로우 클립 연결 (2027-01-02 FLOW)
+FLOW_CLIP_SCENES = (0, 1)      # 쇼핑 2채널 AI 후보 — 0번(훅)·1번(특징)만 · 2·3번은 기존 실물 컷 그대로
+
+
+def _flow_plan_shopping(db, job: dict, conf: dict, script: dict, pre_images: list, custom_pre: list,
+                        video_id: str) -> dict:
+    """쇼핑 2채널 0·1번 컷 AI 클립 계획 → flow.queue 등록. FLOW_CLIP_ENABLED=0 이면 {}(호출 0).
+
+    반환: {"clips": {scene_idx: mp4}} (이미 pass 기록 있는 drop) | {"await": True, "result": {...}} | {"clips": {}}
+    """
+    try:
+        import mw_flow_clip as FC
+        if not FC.enabled():
+            return {"clips": {}}
+        scenes = script.get("scenes") or []
+        if not scenes or not pre_images:
+            return {"clips": {}}
+        import mw_quality_gate as QG
+        plan_src = []
+        for idx in FLOW_CLIP_SCENES:
+            if idx >= len(scenes) or idx >= len(pre_images):
+                continue
+            row = pre_images[idx] if isinstance(pre_images[idx], dict) else {}
+            # 업로드 소재는 가공 전 원본 상품 사진(custom_pre) 우선 — 장면용 크롭·패드본(pre_images.path)은 폴백
+            path = str(custom_pre[idx]).strip() if idx < len(custom_pre) and str(custom_pre[idx] or "").strip() else ""
+            if not path or not Path(path).is_file():
+                path = str(row.get("path") or "").strip()
+            if not path or not Path(path).is_file():
+                continue
+            try:
+                pre = QG.pre_img_gate(path, channel=str(conf.get("key") or ""))
+            except Exception as error:  # noqa: BLE001 — PRE 오류 → 그 컷은 실물 유지(0원)
+                log("WARN", f"A1 FLOW PRE 오류 {video_id[:8]} #{idx + 1}: {type(error).__name__}: {str(error)[:120]}")
+                continue
+            if str(pre.get("decision") or "") != "ai_video" or pre.get("skipped") is True:
+                continue
+            plan_src.append((idx, path))
+        if not plan_src:
+            return {"clips": {}}
+        now = datetime.now(KST)
+        deadlines = FC.shopping_deadlines(str(conf.get("key") or ""), now=now, job=job)
+        snapshot = {"job": job, "script": script, "pre_images": pre_images, "custom_pre": custom_pre,
+                    "video_id": video_id,
+                    "checked": {"price": job.get("price"), "valid_until": job.get("valid_until"),
+                                "in_stock": bool(job.get("in_stock", True))}}
+        prepared = FC.prepare(db, kind="shopping", channel=str(conf.get("key") or ""),
+                              target={"video_id": video_id, "scene_idxs": [i for i, _ in plan_src],
+                                      "title": str(script.get("title") or ""),
+                                      "slot_key": str(job.get("slot_key") or ""),
+                                      "publish_at": deadlines.get("publish_at") or ""},
+                              sources=[{"clip": n, "scene_idx": idx, "orig": path}
+                                       for n, (idx, path) in enumerate(plan_src, 1)],
+                              prompts=FC.flow_prompts("shopping", [i for i, _ in plan_src]),
+                              snapshot=snapshot, deadline_generate=deadlines["deadline_generate"],
+                              deadline_final=deadlines["deadline_final"], now=now)
+        if not prepared.get("ok"):
+            log("WARN", f"A1 FLOW 준비 실패 {video_id[:8]}: {prepared.get('reason')}")
+            return {"clips": {}}
+        jobrec = prepared.get("job") or {}
+        ready = FC.pass_clips(jobrec)
+        if ready:
+            return {"clips": ready}
+        log("INFO", f"A1 FLOW 대기(await_clip) {video_id[:8]} · job {prepared.get('job_id')} · {len(plan_src)}클립")
+        return {"await": True, "result": {
+            "ok": False, "video_id": video_id, "reason": "flow_await_clip", "failure_class": "pending",
+            "fail_cause": "flow_await_clip", "flow_job_id": str(prepared.get("job_id") or ""),
+            "mp4": "", "video_url": "", "thumb_url": "", "duration": 0, "job": job,
+            "title": str(script.get("title") or "")[:120], "script": script}}
+    except Exception as error:  # noqa: BLE001 — FLOW 오류는 렌더를 막지 않는다(0원 경로 그대로)
+        log("WARN", f"A1 FLOW 계획 오류 {video_id[:8]}: {type(error).__name__}: {str(error)[:140]}")
+        return {"clips": {}}
+
+
+def flow_recheck_snapshot(db, snapshot: dict, *, today: str | None = None, fetch=None) -> dict:
+    """재개 시 가격·품절·유효기간 재확인(뮤즈 P2) — 통과만 ok. 변동·확인 불가 = fail(0원 폴백)."""
+    checked = snapshot.get("checked") if isinstance(snapshot, dict) else {}
+    checked = checked if isinstance(checked, dict) else {}
+    job = snapshot.get("job") if isinstance(snapshot, dict) else {}
+    job = job if isinstance(job, dict) else {}
+    day = str(today or datetime.now(KST).date().isoformat())[:10]
+    vu = str(checked.get("valid_until") or job.get("valid_until") or "")[:10]
+    if vu and vu < day:
+        return {"ok": False, "reason": "valid_until_expired", "valid_until": vu, "checked_on": day}
+    if checked.get("in_stock") is False:
+        return {"ok": False, "reason": "out_of_stock_snapshot", "checked_on": day}
+    if callable(fetch):
+        try:
+            res = fetch(job) or {}
+        except Exception as error:  # noqa: BLE001
+            return {"ok": False, "reason": "recheck_error: " + type(error).__name__, "checked_on": day}
+        verdict = str(res.get("verdict") or "")
+        if verdict == "ok" or res.get("ok") is True:
+            return {"ok": True, "reason": "recheck_ok", "verdict": verdict, "checked_on": day}
+        return {"ok": False, "reason": "recheck_" + (verdict or "failed"), "verdict": verdict,
+                "detail": str(res.get("reason") or "")[:160], "checked_on": day}
+    try:
+        from mw_cabinet import recheck_price_stock
+        if not str(job.get("link") or "").strip():
+            return {"ok": True, "reason": "recheck_no_link_skip", "checked_on": day}
+        res = recheck_price_stock(job) or {}
+        verdict = str(res.get("verdict") or "")
+        if res.get("ok") is True or verdict == "ok":
+            return {"ok": True, "reason": "recheck_ok", "verdict": verdict, "checked_on": day}
+        return {"ok": False, "reason": "recheck_" + (verdict or "failed"), "verdict": verdict,
+                "detail": str(res.get("reason") or "")[:160], "checked_on": day}
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "reason": "recheck_error: " + type(error).__name__, "checked_on": day}
+
+
+def resume_flow_job(db, flow_job: dict, clips: list | None = None) -> dict:
+    """flow.queue 잡 1건 → 저장 snapshot 으로 produce_video 재진입(mw_flow_clip.poll 이 호출).
+
+    2027-01-02 FLOW — LLM 재호출 0(저장 대본) · 같은 video_id · 같은 insert_review 경로 · 멱등(poll 은 assembling 재처리 금지).
+    가격·품절·유효기간 재확인(뮤즈 P2): 변동·확인 불가 → 클립을 쓰지 않고 0원 폴백으로 렌더한다.
+    """
+    snap = flow_job.get("snapshot") if isinstance(flow_job.get("snapshot"), dict) else {}
+    if not snap or str(flow_job.get("kind") or "") != "shopping":
+        return {"ok": False, "status": "fallback_zero", "reason": "snapshot_missing"}
+    job = dict(snap.get("job") or {})
+    job_id = str(flow_job.get("job_id") or "")
+    use_clips = list(clips if clips is not None else (flow_job.get("clip_results") or []))
+    recheck = flow_recheck_snapshot(db, snap)
+    if not recheck.get("ok"):
+        log("WARN", f"A1 FLOW 재개 재확인 불가({recheck.get('reason')}) {job_id} → 0원 폴백(클립 미사용)")
+        use_clips = []
+    rec = {"job_id": job_id, "video_id": str(snap.get("video_id") or ""), "snapshot": snap,
+           "clips": [c for c in use_clips if isinstance(c, dict)], "recheck": recheck}
+    try:
+        res = produce_video(db, job, flow_resume=rec) or {}
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "status": "fallback_zero",
+                "reason": f"resume_error: {type(error).__name__}: {str(error)[:160]}"}
+    ok = bool(res.get("ok"))
+    return {"ok": ok, "status": "done" if ok else "fallback_zero",
+            "reason": str(res.get("reason") or res.get("fail_cause") or ""),
+            "review_id": str(res.get("review_id") or ""), "video_id": str(res.get("video_id") or job_id),
+            "title": str(res.get("title") or ""), "duration": float(res.get("duration") or 0),
+            "note": ("재확인 변동 → 0원 폴백" if not recheck.get("ok") else "")}
 
 
 # ====================================================================== 계획 슬롯(01:00·03:00) 다중 채널 제작 (2026-12-19)
@@ -3146,6 +3328,8 @@ def _produce_cabinet_substitute(db, conf: dict, slot: dict, slot_key: str, run_d
             return {"ok": True, "result": result, "job": job, "tries": tries}
         if result.get("cabinet_edit_retry"):
             return {"ok": False, "edit_retry": True, "result": result, "job": job, "tries": tries}
+        if str(result.get("reason") or "") == "flow_await_clip":      # 2027-01-02 FLOW — AI 클립 대기(실패 아님 · 다음 편)
+            return {"ok": False, "await_clip": True, "result": result, "job": job, "tries": tries}
         fclass = str(result.get("failure_class") or "deterministic")
         cause = str(result.get("fail_cause") or result.get("reason") or "unknown")
         if fclass == "transient":
@@ -3182,6 +3366,7 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
     retry_slots: list = []    # 2026-12-28 WQ-2: 편집 문제 → 같은 상품 재제작 슬롯으로 이관된 슬롯 키
     checked_out: set[str] = set()   # 2026-12-22: 같은 실행 안 캐비넷 재출고 금지
     substitute_exhausted: list = []   # 2027-01-01 R-3: 대체 루프 소진·circuit breaker — '소재 없음+ pause_slot' 대신 blocked_substitute
+    pending: list = []                # 2027-01-02 FLOW — AI 클립 대기(flow_await_clip · 실패 아님 · transient 냉각 아님)
     for channel_key, count in targets:
         conf = _channel(channel_key)
         for _ in range(max(1, int(count or 1))):
@@ -3249,6 +3434,12 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 if str(_retry_res.get("slot_key") or ""):
                     retry_slots.append(str(_retry_res.get("slot_key")))
                 continue
+            if sub.get("await_clip") or str(result.get("reason") or "") == "flow_await_clip":
+                pending.append({"channel": conf["key"], "channel_name": conf["name"], "topic": topic[:120],
+                                "job_id": str(result.get("flow_job_id") or ""),
+                                "video_id": str(result.get("video_id") or ""),
+                                "cause": "flow_await_clip", "failure_class": "pending"})
+                continue
             if result.get("ok"):
                 if task_id:
                     db.q(f"update public.tasks set status = 'completed', updated_at = now() "
@@ -3308,6 +3499,15 @@ def _run_planned_production(db, slot: dict, slot_key: str, run_date: str, target
                 "evidence": {"produced": len(produced), "reviews": produced, "slot_key": slot_key,
                              "gate": first.get("gate") or {}, "skipped": skipped + blocked,
                              "auto_fit": first.get("auto_fit") or {}}}
+    if pending and not produced and not transient and not blocked and not substitute_exhausted:
+        # 2027-01-02 FLOW — AI 클립 도착 대기(await_clip): 실패·소재 소진 아님 · transient 냉각 0 · 같은 job_id 멱등
+        p0 = pending[0]
+        return {"status": "partial",
+                "note": f"AI 클립 대기(flow_await_clip) — {p0.get('channel_name') or ''} · {str(p0.get('topic') or '')[:50]} · "
+                        f"job {p0.get('job_id') or ''} (도착 시 자동 조립 · 미통과 컷은 0원 모션)",
+                "link": "",
+                "evidence": {"flow_await_clip": True, "failure_class": "pending", "fail_cause": "flow_await_clip",
+                             "awaiting": pending, "produced": 0, "slot_key": slot_key, "skipped": skipped}}
     if transient:
         t = transient[0]
         return {"status": "partial", "link": "",
