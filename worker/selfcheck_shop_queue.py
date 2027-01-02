@@ -649,6 +649,65 @@ try:
 finally:
     os.environ.pop("CABINET_MODE", None)
 
+# ================================================================ 17) 2027-01-02 P5 — SHOP_COOLDOWN_SCOPE=channel · 429 전역 냉각 유지
+check("17 P5 SHOP_COOLDOWN_SCOPE 기본(미설정) = global", Q.cooldown_scope() == "global")
+_scope_before = os.environ.get("SHOP_COOLDOWN_SCOPE")
+os.environ["SHOP_COOLDOWN_SCOPE"] = "channel"
+try:
+    check("17 P5 SHOP_COOLDOWN_SCOPE=channel", Q.cooldown_scope() == "channel")
+    # 17-A) channel 모드 — comma transient skipped → comma 만 20분 channel_wait · 같은 tick 에서 commafinds 로 이어 간다
+    _set(SNEED, STOCK)
+    db = FakeDB(state={"date": DAY, "active": True, "seq": 1, "last_channel": "comma", "wait_until": "",
+                       "cutoff_min": 300, "attempts": {"comma": 1}},
+                spawned=[{"slot_key": "shopq-20261227-01", "seq": 1, "channel": "comma", "run_status": "skipped",
+                          "note": "", "evidence": {"failure_class": "transient"}}])
+    made = Q.tick(db, datetime(2026, 12, 27, 1, 10, tzinfo=KST))
+    check("17-A channel 냉각 — comma 만 channel_wait · 전역 wait_until 0 · 같은 tick 에 commafinds 스폰",
+          made == 1 and db.spawned[-1]["channel"] == "commafinds"
+          and (db.state.get("channel_wait") or {}).get("comma") == "2026-12-27T01:30:00+09:00"
+          and not db.state.get("wait_until"), str(db.state)[:260])
+    # 17-B) channel_wait 중인 comma 는 건너뛰고 다른 채널(commafinds)로 가고, 만료 뒤에는 comma 로 돌아온다
+    _set(SNEED, STOCK)
+    db2 = FakeDB(state={"date": DAY, "active": True, "seq": 2, "last_channel": "commafinds", "wait_until": "",
+                        "cutoff_min": 300, "attempts": {"comma": 1, "commafinds": 1},
+                        "channel_wait": {"comma": "2026-12-27T01:30:00+09:00"}},
+                 spawned=[{"slot_key": "shopq-20261227-01", "seq": 1, "channel": "comma", "run_status": "skipped",
+                           "note": "", "evidence": {"failure_class": "transient"}},
+                          {"slot_key": "shopq-20261227-02", "seq": 2, "channel": "commafinds", "run_status": "done",
+                           "note": "", "evidence": {}}])
+    made2 = Q.tick(db2, datetime(2026, 12, 27, 1, 20, tzinfo=KST))
+    check("17-B channel_wait 진행 중인 comma 는 건너뛰고 commafinds 선택",
+          made2 == 1 and db2.spawned[-1]["channel"] == "commafinds" and db2.spawned[-1]["seq"] == 3,
+          str(db2.state)[:240])
+    db2b = FakeDB(state={"date": DAY, "active": True, "seq": 3, "last_channel": "commafinds", "wait_until": "",
+                         "cutoff_min": 300, "attempts": {"comma": 1, "commafinds": 2},
+                         "channel_wait": {"comma": "2026-12-27T01:30:00+09:00"}},
+                  spawned=[{"slot_key": "shopq-20261227-01", "seq": 1, "channel": "comma", "run_status": "skipped",
+                            "note": "", "evidence": {"failure_class": "transient"}},
+                           {"slot_key": "shopq-20261227-02", "seq": 2, "channel": "commafinds", "run_status": "done",
+                            "note": "", "evidence": {}},
+                           {"slot_key": "shopq-20261227-03", "seq": 3, "channel": "commafinds", "run_status": "done",
+                            "note": "", "evidence": {}}])
+    made3 = Q.tick(db2b, datetime(2026, 12, 27, 1, 31, tzinfo=KST))
+    check("17-B channel_wait 만료(01:31) → comma 다시 스폰",
+          made3 == 1 and db2b.spawned[-1]["channel"] == "comma" and db2b.spawned[-1]["seq"] == 4,
+          str(db2b.state)[:240])
+    # 17-C) evidence 에 429 → scope=channel 이어도 전역 wait_until 유지·스폰 0
+    _set(SNEED, STOCK)
+    db3 = FakeDB(state={"date": DAY, "active": True, "seq": 1, "last_channel": "comma", "wait_until": "",
+                        "cutoff_min": 300, "attempts": {"comma": 1}},
+                 spawned=[{"slot_key": "shopq-20261227-01", "seq": 1, "channel": "comma", "run_status": "failed",
+                           "note": "", "evidence": {"failure_class": "transient", "error": "HTTP 429 Too Many Requests"}}])
+    made4 = Q.tick(db3, datetime(2026, 12, 27, 1, 10, tzinfo=KST))
+    check("17-C 429 증거 → 전역 wait_until 유지 · channel_wait 0 · 스폰 0",
+          made4 == 0 and db3.state.get("wait_until") == "2026-12-27T01:30:00+09:00"
+          and not db3.state.get("channel_wait") and len(db3.plan_inserts) == 0, str(db3.state)[:240])
+finally:
+    if _scope_before is None:
+        os.environ.pop("SHOP_COOLDOWN_SCOPE", None)
+    else:
+        os.environ["SHOP_COOLDOWN_SCOPE"] = _scope_before
+
 if fails:
     print("FAIL")
     for f in fails:
