@@ -37,8 +37,14 @@ check("extra_lead_min", getattr(P, "EXTRA_LEAD_MIN", None) == 30, str(getattr(P,
 try:
     check("next_publish_at nyun", P.next_publish_at("nyunkkambbak", now=FIX) == datetime(2026, 12, 20, 12, 0, tzinfo=KST),
           str(P.next_publish_at("nyunkkambbak", now=FIX)))
-    check("next_publish_at gakkeum", P.next_publish_at("gakkeum", now=FIX) is None,
+    # 2027-01-02 STAB-3 — 공개 시간표 09/13/18 동기화: 오늘의 한 장도 09:00 정규 공개 시각(12-19 17:55 → 다음 날 09:00)
+    check("next_publish_at gakkeum 09:00", P.next_publish_at("gakkeum", now=FIX) == datetime(2026, 12, 20, 9, 0, tzinfo=KST),
           str(P.next_publish_at("gakkeum", now=FIX)))
+    check("next_publish_at vector 13:00", P.next_publish_at("vector", now=FIX) == datetime(2026, 12, 20, 13, 0, tzinfo=KST),
+          str(P.next_publish_at("vector", now=FIX)))
+    check("next_publish_at lighthouse 18:00", P.next_publish_at("lighthouse", now=FIX) == datetime(2026, 12, 20, 18, 0, tzinfo=KST),
+          str(P.next_publish_at("lighthouse", now=FIX)))
+    check("NO_REGULAR_SCHEDULE 비었음", tuple(P.NO_REGULAR_SCHEDULE) == (), str(P.NO_REGULAR_SCHEDULE))
     check("next_extra_publish_at", P.next_extra_publish_at(now=FIX) == datetime(2026, 12, 19, 18, 25, tzinfo=KST),
           str(P.next_extra_publish_at(now=FIX)))
     check("is_extra emg", P.is_extra_schedule({"slot_key": "emg-20261219-1800"}) is True)
