@@ -339,6 +339,19 @@ def _draw_pill(img, text, xy, font_path, kind="tag", size=30):
     return x + pw
 
 
+def _badge_of(idx, scene, cta):
+    """구간별 상단 배지 (label, emoji) — comma_frame·comma_overlay 공용(2027-01-02 FLOW)."""
+    scene = scene or {}
+    cta = cta or {}
+    if idx == 2:
+        return "딱 하나 아쉬운 점", "⚠️"
+    if idx == 3:
+        return str(cta.get("label") or "프로필 링크"), "👇"
+    if idx == 1:
+        return str(scene.get("badge") or "특징"), ""
+    return str(scene.get("badge") or "가격·개수"), ""
+
+
 def draw_card(img, scene_img, idx, scene, cta, font_path, badge_label=""):
     """풀블리드 상품 사진 + 가독 그라데이션 + 오버레이(head·구간 pill·④ CTA 칩) — 2026-12-30 SZ.
     흰 카드(940×996)·그림자·라운드 액자 제거: 사진은 그리드 세이프존 안 contain 최대 크기(가로 1080 꽉 · 상품 전체 보임 · 확대 크롭 0).
@@ -357,7 +370,15 @@ def draw_card(img, scene_img, idx, scene, cta, font_path, badge_label=""):
         window = None
     if window is not None:
         img.alpha_composite(window)
-    # 얇은 가독 음영 — 위(배지·head)는 옅게, 아래(자막·푸터)는 진하게. 사진은 그대로 보인다.
+    return _draw_overlays(img, idx, scene, cta, font_path, badge_label)
+
+
+def _draw_overlays(img, idx, scene, cta, font_path, badge_label=""):
+    """사진 없이 그리는 오버레이 — 가독 그라데이션 + head·구간 pill·④ CTA 칩(투명 캔버스 위에도 그대로 그린다 · 2027-01-02 FLOW 클립 씬)."""
+    scene = scene or {}
+    cta = cta or {}
+    w, h = img.size
+    # 얇은 가독 음영 — 위(배지·head)는 옅게, 아래(자막·푸터)는 진하게. 사진·클립은 그대로 보인다.
     _grad(img, [(0, 110), (GRID_SAFE_TOP, 85), (430, 0), (1180, 0), (1500, 150), (1700, 222), (h, 232)])
 
     lines = split_cues(scene.get("text") or "")
@@ -453,19 +474,28 @@ def comma_frame(photo_path, idx, scene, footer, cta, font_path):
     cta = cta or {}
     lines = split_cues(scene.get("text") or "")
     img = comma_bg(W, H, photo_path).convert("RGBA")
-    if idx == 2:
-        badge_label, emoji = "딱 하나 아쉬운 점", "⚠️"
-    elif idx == 3:
-        badge_label, emoji = str(cta.get("label") or "프로필 링크"), "👇"
-    elif idx == 1:
-        badge_label, emoji = str(scene.get("badge") or "특징"), ""
-    else:
-        badge_label, emoji = str(scene.get("badge") or "가격·개수"), ""
+    badge_label, emoji = _badge_of(idx, scene, cta)
     draw_card(img, photo_path, idx, scene, cta, font_path, badge_label)
     draw_badge(img, badge_label, emoji, font_path)
     draw_caption_box(img, lines, font_path)
     draw_footer(img, footer, font_path)
     return img.convert("RGB")
+
+
+def comma_overlay(idx, scene, footer, cta, font_path):
+    """클립 씬용 투명 오버레이 PNG(RGBA 1080×1920) — 2027-01-02 FLOW.
+    클립 영상 위에 얹을 글자·필·그라데이션만: 가독 그라데이션 + head·구간 pill·④ CTA 칩 + 배지 + 2줄 자막 + 푸터.
+    사진 배경·풀블리드 앰비언트·상품 창은 그리지 않는다(클립이 그 자리를 대신한다). 기본 동작(comma_frame)은 그대로."""
+    scene = scene or {}
+    cta = cta or {}
+    lines = split_cues(scene.get("text") or "")
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    badge_label, emoji = _badge_of(idx, scene, cta)
+    _draw_overlays(img, idx, scene, cta, font_path, badge_label)
+    draw_badge(img, badge_label, emoji, font_path)
+    draw_caption_box(img, lines, font_path)
+    draw_footer(img, footer, font_path)
+    return img
 
 
 def layout_check():
