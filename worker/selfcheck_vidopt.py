@@ -317,10 +317,10 @@ try:
     diff_s = [abs(a.start - b.start) for a, b in zip(_sc_l, _sc_s)]
     check("④ 단일 vs 기존 — 씬 시작 누적(start) 차 ≤ 0.05초", all(d <= 0.05 for d in diff_s),
           f"{[round(x, 3) for x in diff_s]}")
-    check("④ 길이(sc.length) 동일 — 오디오 장면 = tts 길이+0.35 · 무음 장면 = 3.0 (기존·단일 양쪽)",
-          all(abs(a.length - b.length) <= 0.001 for a, b in zip(_sc_l, _sc_s))
-          and abs(_sc_s[0].length - (_base_s[0] + 0.35)) <= 0.001
-          and abs(_sc_s[1].length - (_base_s[1] + 0.35)) <= 0.001
+    check("④ 길이(sc.length) 동일 — 오디오 장면 = tts 길이+0.35 · 무음 장면 = 3.0 (기존·단일 양쪽, ffmpeg Duration 2자리 반올림 허용 0.02)",
+          all(abs(a.length - b.length) <= 0.02 for a, b in zip(_sc_l, _sc_s))
+          and abs(_sc_s[0].length - (_base_s[0] + 0.35)) <= 0.02
+          and abs(_sc_s[1].length - (_base_s[1] + 0.35)) <= 0.02
           and abs(_sc_s[2].length - 3.0) <= 0.001,
           f"base={[round(x, 3) for x in _base_s]} len={[round(x.length, 3) for x in _sc_s]}")
     check("④ 단일 경로는 silence() 호출 0 · 기존 경로는 3회(무음 채움 3장면)", _nsil_s == 0 and _nsil_l == 3,
@@ -336,6 +336,21 @@ try:
 finally:
     shutil.rmtree(_td_l, ignore_errors=True)
     shutil.rmtree(_td_s, ignore_errors=True)
+
+# 단일 경로는 ffprobe 7회 대신 ffmpeg 1회로 길이 읽기(_durations_multi) — 실패 시 ffprobe 폴백
+_td_m = Path(tempfile.mkdtemp(prefix="vidopt_p2m_"))
+try:
+    _mk_mp3(_td_m / "tts_00.mp3", 1.9)
+    _mk_mp3(_td_m / "tts_01.mp3", 2.4)
+    _scm = [sa.Scene(text="a", tts="a"), sa.Scene(text="b", tts="b"), sa.Scene(text="무음", tts="")]
+    _scm[0].audio = _td_m / "tts_00.mp3"
+    _scm[1].audio = _td_m / "tts_01.mp3"
+    _dm = sa._durations_multi(_scm)
+    _ref = [sa.ffprobe_duration(_scm[0].audio), sa.ffprobe_duration(_scm[1].audio)]
+    check("④ _durations_multi — ffmpeg 1회로 읽은 길이가 ffprobe 와 ≤ 0.02초 · 무음 장면 제외",
+          set(_dm.keys()) == {0, 1} and all(abs(_dm[i] - _ref[i]) <= 0.02 for i in (0, 1)), f"{_dm} vs {_ref}")
+finally:
+    shutil.rmtree(_td_m, ignore_errors=True)
 
 # 단일 ffmpeg 실패 → 기존 경로 폴백(부분 변경 없음)
 _td_f = Path(tempfile.mkdtemp(prefix="vidopt_p2f_"))
@@ -369,8 +384,8 @@ try:
     finally:
         sa.subprocess.run = _real_run
     check("④ 단일 호출 실패 → 기존 silence+concat 경로 폴백(길이 = tts+0.35 · 오디오 파일 ≤ 0.05초 오차)",
-          _st["n"] == 1 and abs(_scf[0].length - (_basef[0] + 0.35)) <= 0.001
-          and abs(_scf[1].length - (_basef[1] + 0.35)) <= 0.001
+          _st["n"] == 1 and abs(_scf[0].length - (_basef[0] + 0.35)) <= 0.02
+          and abs(_scf[1].length - (_basef[1] + 0.35)) <= 0.02
           and abs(sa.ffprobe_duration(_scf[0].audio) - _scf[0].length) <= 0.05,
           f"attempt={_st['n']} len={[round(s.length, 3) for s in _scf]} dur={[round(sa.ffprobe_duration(s.audio), 3) for s in _scf]} base={[round(x, 3) for x in _basef]}")
 finally:
