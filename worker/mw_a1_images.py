@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
-from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME, IMAGE_POLICY, news_visual_mode
+from mw_channel_config import CHANNEL_QUERIES, CHANNEL_THEME, IMAGE_POLICY, lh_news_format, news_visual_mode
 
 try:
     from PIL import Image, ImageFilter, ImageOps, ImageStat
@@ -738,10 +738,11 @@ def check_option_consistency(script: dict, images: list, conf: dict | None = Non
 NEWS_POOL_CREDIT_PREFIX = "AI 생성 이미지(가상 인물) · "
 
 
-def _pool_apply(channel: str, wanted_tag: str, out: Path, used_tags: set, log_fn=None) -> dict | None:
+def _pool_apply(channel: str, wanted_tag: str, out: Path, used_tags: set, log_fn=None, force: bool = False) -> dict | None:
     """자동 승인 사진 풀에서 1장 — pool_tag(또는 LRU 회전) → out 으로 저장. 없으면 인라인 보충 1회. 실패 None.
-    2026-12-24 A안: NEWS_VISUAL_MODE=card_only(기본)면 인물 사진 풀을 쓰지 않는다(즉시 None)."""
-    if news_visual_mode() != "photo_mixed":
+    2026-12-24 A안: NEWS_VISUAL_MODE=card_only(기본)면 인물 사진 풀을 쓰지 않는다(즉시 None).
+    2027-01-02 LH v4: force=True 는 등대 v4 파일럿(LH_NEWS_FORMAT=v4)에서만 — card_only 여도 사진 풀을 쓴다."""
+    if news_visual_mode() != "photo_mixed" and not force:
         return None
     try:
         from mw_photo_pool import pick as _ppick, mark_used as _pused, ensure_one as _pensure
@@ -857,6 +858,105 @@ def _news_scene_card_facts(sc, card_facts, i: int, used: set | None = None) -> l
     return [f[:56] for f in facts[:3]]
 
 
+# 2027-01-02 LH v4 — 등대지기 새 포맷(파일럿 · LH_NEWS_FORMAT=v4 에서만) · 인물 컷 Pollinations 편당 최대 2장
+LH_V4_POLLINATIONS_MAX = 2
+
+
+def _lh_v4_official_box(out: Path, src_name: str, src_date: str) -> bool:
+    """v4 1컷 공고문 실물 — 빨간 강조 박스 오버레이 + 화면 아래 출처·날짜 표기(개인정보 가림은 공급 측 책임)."""
+    if Image is None:
+        return False
+    try:
+        from PIL import ImageDraw, ImageFont
+        im = Image.open(out).convert("RGB")
+        w, h = im.size
+        d = ImageDraw.Draw(im, "RGBA")
+        bw = max(10, int(w * 0.016))
+        d.rectangle([int(w * 0.06), int(h * 0.16), int(w * 0.94), int(h * 0.62)],
+                    outline=(220, 30, 30, 255), width=bw)
+        band_h = max(56, int(h * 0.055))
+        y0 = int(h * 0.92) - band_h
+        d.rectangle([0, y0, w, y0 + band_h], fill=(0, 0, 0, 140))
+        label = ("출처: " + (src_name or "").strip() + " · " + (src_date or "").strip()).strip(" ·")
+        font = None
+        for fp in (str(Path(__file__).resolve().parent.parent / "assets" / "fonts" / "Pretendard-Bold.otf"),
+                   r"C:\Windows\Fonts\Pretendard-Bold.otf", r"C:\Windows\Fonts\malgunbd.ttf"):
+            if Path(fp).is_file():
+                try:
+                    font = ImageFont.truetype(fp, int(band_h * 0.46))
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+        if font is None:
+            font = ImageFont.load_default()
+        tw = d.textlength(label, font=font)
+        d.text(((w - tw) / 2, y0 + band_h * 0.22), label, font=font, fill=(255, 255, 255, 255))
+        im.save(out, "JPEG", quality=92, optimize=True)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ensure_lh_v4_images(script: dict, conf: dict, video_id: str, topic: str, outdir: Path,
+                         manifest_path: Path, log_fn=None) -> list[dict]:
+    """2027-01-02 LH v4 — 등대지기 새 포맷(파일럿 · LH_NEWS_FORMAT=v4 에서만).
+
+    1컷: 공고문·보도자료 실물 1장 + 빨간 강조 박스 + 출처·날짜 표기(공고 편 · 실물 없으면 1컷도 인물).
+    2~4컷: 풀화면 인물 표정·생활 변화 — 자동 승인 사진 풀 우선 · Pollinations 편당 최대 2장.
+    카드(generate_news_infographic)로 몰래 대체하지 않는다 — 이미지가 없으면 match 를 비워 호출부가 보류하게 둔다.
+    """
+    shots = script.get("scene_shots") or []
+    scenes = script.get("scenes") or []
+    news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else {}
+    src_name = str(news_src.get("name") or "")
+    src_date = str(news_src.get("date") or "")
+    outdir.mkdir(parents=True, exist_ok=True)
+    results, used_tags = [], set()
+    pol_state = {"n": 0}
+    sh0 = shots[0] if shots and isinstance(shots[0], dict) else {}
+    official_url = str(sh0.get("image_url") or "").strip()
+    if not official_url and str((sh0 or {}).get("shot") or "") == "official":
+        official_url = str(news_src.get("official_image_url") or "").strip()
+    for i, sc in enumerate(scenes):
+        out = outdir / f"scene_{i + 1:02d}.jpg"
+        rec = {"scene": i + 1, "path": "", "source": "", "prompt": build_prompt(sc, conf, str(topic or ""), i)[:240],
+               "credit": "", "match": "", "shot": ""}
+        if i == 0 and official_url:
+            if _official_image_download(official_url, out):
+                _lh_v4_official_box(out, src_name, src_date)
+                rec.update({"path": str(out), "source": "official", "match": "verified", "shot": "official",
+                            "credit": str(sh0.get("image_credit") or "") or ("공식 이미지 — " + src_name)})
+                _log(log_fn, "INFO", f"A1 LH v4 1컷 공고문 실물 + 빨간 박스 {video_id[:8]}")
+            else:
+                _log(log_fn, "WARN", f"A1 LH v4 공고문 실물 내려받기 실패 {video_id[:8]} — 1컷도 인물로")
+            if rec["path"]:
+                results.append(rec)
+                continue
+        rec["shot"] = "person"
+        got = _pool_apply("lighthouse", "", out, used_tags, log_fn, force=True)
+        if got:
+            rec.update(got)
+            _log(log_fn, "INFO", f"A1 LH v4 인물 컷 {video_id[:8]} #{i + 1} ← pool {got.get('pool_tag')}")
+        else:
+            ok = False
+            if pol_state["n"] < LH_V4_POLLINATIONS_MAX:
+                seed = int(hashlib.sha1(f"{video_id}-{i}".encode("utf-8")).hexdigest()[:8], 16) % 1_000_000
+                ok = _from_pollinations(build_prompt(sc, conf, str(topic or ""), i), seed, out)
+                if ok:
+                    pol_state["n"] += 1
+                    rec.update({"path": str(out), "source": "pollinations", "match": ""})
+                    _log(log_fn, "INFO", f"A1 LH v4 인물 컷 {video_id[:8]} #{i + 1} ← pollinations ({pol_state['n']}/{LH_V4_POLLINATIONS_MAX})")
+            if not ok:
+                rec.update({"source": "pool", "match": "pool_empty"})
+                _log(log_fn, "WARN", f"A1 LH v4 파일럿 보류 {video_id[:8]} #{i + 1} — 인물 이미지 없음(사진 풀 0 · Pollinations 한도 {LH_V4_POLLINATIONS_MAX}장) · 카드 대체 안 함")
+        results.append(rec)
+    try:
+        manifest_path.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    return results
+
+
 def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: str, outdir: Path,
                               manifest_path: Path, log_fn=None) -> list[dict]:
     """뉴스 2채널 장면 이미지 — scene_shots[].shot 별 분기(등대 ①person→②card/official→③person→④person · 벡터 첫 컷 person).
@@ -868,6 +968,9 @@ def _ensure_news_scene_images(script: dict, conf: dict, video_id: str, topic: st
     """
     channel = str((conf or {}).get("key") or "")
     card_only = news_visual_mode() == "card_only"
+    if channel == "lighthouse" and lh_news_format() == "v4":
+        # 2027-01-02 LH v4 — 등대지기 새 포맷 파일럿: 카드(generate_news_infographic) 미호출
+        return _ensure_lh_v4_images(script, conf, video_id, topic, outdir, manifest_path, log_fn)
     shots = script.get("scene_shots") or []
     scenes = script.get("scenes") or []
     news_src = script.get("news_source") if isinstance(script.get("news_source"), dict) else {}
