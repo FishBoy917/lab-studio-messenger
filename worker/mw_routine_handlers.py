@@ -958,6 +958,9 @@ NEWS_MAX_PER_RUN_DEFAULT = 1
 NEWS_MAX_CHANNELS_PER_RUN_DEFAULT = 2   # 2026-12-30 ND-4: 회차당 최대 인계 채널 수(채널별 1건) — settings news.max_channels_per_run
 NEWS_MP4_LOOKBACK_DAYS = 14           # 2026-12-30 ND-2: mp4_reviews 주제 중복 대조 기간(비공개 퇴출 영상 포함)
 NEWS_TOPIC_ACTIVE_STATUSES = ("queued", "passed", "uploaded")   # 2026-12-30 ND-3: 인계·회의 직전 중복 대조 대상 상태
+# 2027-01-02 C-1: 뉴스 슬롯 1:1 고정(detail.channel 허용 집합) · 월요일 중대 이슈 예외(urgency==1 + 공식 출처)
+NEWS_SLOT_CHANNELS = ("gakkeum", "vector", "lighthouse")
+NEWS_DEFERRED_MONDAY = "deferred_monday"
 YT_DAILY_UNIT_CAP = 9000
 YT_SEARCH_UNITS = 100
 YT_LIST_UNITS = 1
@@ -1065,6 +1068,8 @@ def _save_news_topics(state: dict) -> None:
 def _news_duplicate(topic_state: dict, title: str, channel: str) -> dict | None:
     """최근 7일 주제 또는 블랙리스트와 같은 사건이면 그 항목, 아니면 None."""
     for t in topic_state.get("topics") or []:
+        if str(t.get("status") or "") == NEWS_DEFERRED_MONDAY:
+            continue   # 2027-01-02 C-1: 월요일 후보 기록(deferred_monday)은 만료 — 중복 대조 제외(자동 제작 대상 아님)
         ch = str(t.get("channel") or "")
         if ch and ch not in (channel, "common") and "gakkeum" not in (channel, ch):
             continue
@@ -1171,6 +1176,38 @@ def _news_record_topic(topic_state: dict, title: str, channel: str, status: str,
     })
     if status in ("passed", "queued"):
         topic_state.setdefault("blacklist", []).append(title[:120])
+
+
+def _news_monday_urgent_ok(cand: dict) -> bool:
+    """2027-01-02 C-1(뮤즈 4) — 월요일 예외 통과 조건: urgency==1(중대 이슈) + 공식 출처(official_url) 확인.
+    판독 한 줄(urgency)만으로는 인플레이션 위험이 있어 공식 기관·정부·협회 링크(official_url)가 http(s) 주소일 때만 통과한다."""
+    try:
+        urgent = int(cand.get("urgency") or 0)
+    except (TypeError, ValueError):
+        urgent = 0
+    src = cand.get("source") if isinstance(cand.get("source"), dict) else {}
+    official = str(src.get("official_url") or cand.get("official_link") or "").strip()
+    return urgent == 1 and official.lower().startswith(("http://", "https://"))
+
+
+def _news_record_deferred_monday(topic_state: dict, title: str, channel: str, run_date: str) -> bool:
+    """2027-01-02 C-1(뮤즈 4) — 월요일 중대 이슈 아님 후보를 deferred_monday 로 기록(후보 기록만).
+    dedup 키 = (topic_hash, channel) — 같은 후보가 3슬롯에서 중복 기록되지 않는다.
+    만료: 기록일 당일 후보로만 남고 다음 날(화요일) 자동 제작 대상이 아니다(queued·passed·uploaded 아님 · 중복 대조 제외)."""
+    title = str(title or "").strip()[:200]
+    if not title:
+        return False
+    key = _hash(_norm_news_title(title))
+    for t in topic_state.setdefault("topics", []):
+        if t.get("channel") == channel and (str(t.get("topic_hash") or "") == key
+                                            or _news_topic_similar(title, str(t.get("title") or ""))):
+            return False
+    topic_state["topics"].append({
+        "channel": channel, "title": title, "norm": _norm_news_title(title)[:200],
+        "tokens": sorted(_news_tokens(title))[:20], "date": run_date, "status": NEWS_DEFERRED_MONDAY,
+        "strikes": 0, "topic_hash": key, "expires_on": run_date,
+    })
+    return True
 
 
 def _parse_news_line(line: str) -> dict | None:
@@ -1667,11 +1704,21 @@ def handle_news(ctx: dict) -> dict:
     _slot_detail = (ctx.get("slot") or {}).get("detail") or {}
     only_channels = [str(c) for c in (_slot_detail.get("only_channels") or []) if str(c).strip()]
     backfill = bool(_slot_detail.get("backfill"))
+    # 2027-01-02 C-1 — 뉴스 1:1 고정: 슬롯 detail.channel(오늘의 한 장·벡터·등대지기) 하나만 수집·판독·인계한다.
+    slot_channel = str(_slot_detail.get("channel") or "").strip().lower()
+    issue_only = bool(_slot_detail.get("issue_only"))
+    if slot_channel and slot_channel not in NEWS_SLOT_CHANNELS:
+        # 2027-01-02 C-1 v1.1(뮤즈 4): 오타·미등록 채널을 '이슈 없음' skipped 로 위장하지 않는다 — 오류(failed)로 남긴다.
+        log("ERROR", f"뉴스 슬롯 channel 설정 오류: {slot_channel!r} — 허용 {list(NEWS_SLOT_CHANNELS)}")
+        raise ValueError(f"뉴스 슬롯 detail.channel 설정 오류: {slot_channel!r} — 허용 {list(NEWS_SLOT_CHANNELS)}")
+    is_monday = now.isoweekday() == 1
     base_cut = now - timedelta(hours=NEWS_CUTOFF_MAX_HOURS)
     last_run_at = _news_last_run()
     cutoff = max(base_cut, last_run_at) if last_run_at else base_cut
     fresh = {}
     for group, query in NEWS_QUERIES:
+        if slot_channel and NEWS_GROUP_CHANNEL.get(group) != slot_channel:
+            continue   # 2027-01-02 C-1 — 슬롯 채널 1:1 고정: 다른 채널 그룹 기사는 수집하지 않는다
         url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(query)
                + "&hl=ko&gl=KR&ceid=KR:ko")
         for item in _rss_items(url):
@@ -1810,6 +1857,9 @@ def handle_news(ctx: dict) -> dict:
             prompt += "\n· 오늘의 한 장 채널 지침: " + _gk_hint
     except Exception as error:  # noqa: BLE001
         log("WARN", f"뉴스 판독 지침 주입 실패: {str(error)[:120]}")
+    if is_monday:
+        prompt += ("\n· 오늘은 월요일 — 월요일 제작은 중대 이슈(전 국민 대상 제도 변경·재난·급변)만 고른다. "
+                   "해당하면 urgency 1, 아니면 2 이상으로 적는다.\n")
     mark_key = gemini_key("mark")
     mark_text, model = _news_judge_call(persona, prompt, mark_key)   # 2027-01-01 JR-1: 빈손이면 같은 프롬프트로 재판독
     parsed, urgent_lines = _parse_mark_picks(mark_text), []
@@ -1851,6 +1901,8 @@ def handle_news(ctx: dict) -> dict:
         max_per_run, max_channels, enabled_map = NEWS_MAX_PER_RUN_DEFAULT, NEWS_MAX_CHANNELS_PER_RUN_DEFAULT, None
     if backfill or only_channels:
         max_channels = 1   # 18:30 미달 보충(newsbf-*)은 채널 1개씩 — 기존 동작 유지
+    if slot_channel:
+        max_channels = 1   # 2027-01-02 C-1 — 슬롯 채널 1:1 고정(채널별 1건 · 회차당 1건)
     if isinstance(enabled_map, dict):
         parsed = [p for p in parsed if enabled_map.get(p["channel"], True)]
     # 2026-12-26 정상 운영 — 일일 목표(2편) 가드: 오늘 이미 목표를 채운 채널(생성+진행 중)은 후보에서 뺀다.
@@ -1866,6 +1918,36 @@ def handle_news(ctx: dict) -> dict:
         log("WARN", f"뉴스 일일 목표 가드 실패 — 가드 없이 진행: {str(_dt_err)[:120]}")
     if only_channels:
         parsed = [p for p in parsed if p.get("channel") in only_channels]
+    if slot_channel:
+        parsed = [p for p in parsed if p.get("channel") == slot_channel]   # 2027-01-02 C-1 — 슬롯 채널 외 판독은 버린다
+    deferred_monday: list[dict] = []
+    if is_monday:
+        # 2027-01-02 C-1 — 월요일 예외: urgency==1(중대 이슈) + 공식 출처 확인 후보만 통과 · 나머지는 후보만 기록(deferred_monday)
+        _urgent_ok = []
+        for cand in parsed:
+            if _news_monday_urgent_ok(cand):
+                _urgent_ok.append(cand)
+            elif _news_record_deferred_monday(topic_state, cand.get("topic") or "", cand.get("channel") or "", run_date):
+                deferred_monday.append({"channel": cand.get("channel"), "topic": str(cand.get("topic") or "")[:120],
+                                        "urgency": cand.get("urgency")})
+        parsed = _urgent_ok
+        if not parsed:
+            _save_news_topics(topic_state)
+            try:
+                from mw_news_topics_db import sync_topic_state as _sync_news_topics_db
+                _sync_news_topics_db(db, topic_state)
+            except Exception as _tdb_err:  # noqa: BLE001 — DB 기록 실패가 마감을 막지 않는다
+                log("WARN", f"news_topics DB 동기화 실패: {str(_tdb_err)[:120]}")
+            if fresh:
+                _save_json(last_run_path, {"last_run_at": now.isoformat()})
+            note = ("월요일 — 중대 이슈 없음 · 후보만 기록"
+                    f" (판독 {len(urgent_lines)}건 · deferred_monday {len(deferred_monday)}건)")
+            log("INFO", f"월요일 중대 이슈 없음 — {ctx.get('slot_key') or ''} skipped · {note}")
+            return {"status": "skipped", "note": note[:1500], "link": "",
+                    "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
+                                 "meeting": [], "selected": "", "selected_all": [], "fallback": "",
+                                 "model": model, "items": items, "slot_channel": slot_channel,
+                                 "issue_only": issue_only, "deferred_monday": deferred_monday[:10]}}
     selected, selected_list, meeting_results, offered = None, [], [], {}
     for cand in parsed:
         ch = cand["channel"]
@@ -2033,7 +2115,7 @@ def handle_news(ctx: dict) -> dict:
             insert_reply(db, "ruda",
                          "📰 [뉴스 이슈] " + " / ".join(f"{q['conf']['name']} — {q['topic'][:60]}" for q in queued_list)[:300]
                          + f" → 뮤즈 인계 (제작회의 통과 · 60분 마감) · 차단 {blocked}건", None)
-        else:
+        elif not issue_only:   # 2027-01-02 C-1 — issue_only 슬롯은 통과 0건이면 무음(알림 없음)
             tail = f" — 선정: {selected_list[0]['topic'][:60]}" if selected_list else ""
             fb = f" · 인계 {used_fallback}" if used_fallback else ""
             insert_reply(db, "ruda",
@@ -2048,7 +2130,9 @@ def handle_news(ctx: dict) -> dict:
     if used_fallback == "flag_off":
         note = (note + " · flag_off — 뉴스 핸드오프 스위치 꺼짐(NEWS_HANDOFF_ENABLED=0) — 건너뜀")[:1500]
     elif not passed:
-        note = (note + " · 뮤즈 인계 0건 — 건너뜀")[:1500]
+        note = (note + (" · 이슈 없음 — 무음 스킵" if issue_only else " · 뮤즈 인계 0건 — 건너뜀"))[:1500]
+    if issue_only and not passed:
+        log("INFO", f"뉴스 이슈 없음 — {ctx.get('slot_key') or ''} skipped (정상 스킵)")
     return {"status": "done" if passed else "skipped", "note": note, "link": "",
             "evidence": {"new": len(fresh), "dropped": dropped[:12], "urgent": urgent_lines,
                          "meeting": meeting_results,
@@ -2057,6 +2141,8 @@ def handle_news(ctx: dict) -> dict:
                          "fallback": used_fallback, "model": model, "items": items,
                          "handoff_task_id": handoff_task_ids[0] if handoff_task_ids else "",
                          "handoff_task_ids": handoff_task_ids,
+                         "slot_channel": slot_channel, "issue_only": issue_only,
+                         "deferred_monday": deferred_monday[:10],
                          "guidance_injected": bool(news_guidance)}}
 
 
@@ -2489,7 +2575,7 @@ def handle_flyer_pinterest(ctx: dict) -> dict:
 
 
 def handle_flyer_tistory(ctx: dict) -> dict:
-    """2026-12-30 v1.1 2차 RH-1 — tistory-1300. 티스토리 1건(집 서버 로컬 Chrome · 비공개 저장 · 세션 없으면 skipped)."""
+    """2026-12-30 v1.1 2차 RH-1 — tistory-1300. 티스토리 배정 전건 순차(2027-01-02 C-3 · 집 서버 로컬 Chrome · 세션 없으면 skipped)."""
     from mw_flyer_tistory import run_tistory
     return run_tistory(ctx["db"], now=ctx["now"])
 
