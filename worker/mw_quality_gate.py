@@ -46,11 +46,17 @@ from PIL import Image
 
 GATE_VERSION = "qg-v1"
 PRE_PROMPT_VERSION = "pre-v1"
+PRE_SHOP_PROMPT_VERSION = "pre-shop-v1"   # 2027-01-02 FLOW — 쇼핑 2채널 전용 PRE 세분화(QG_PRE_SHOP=1 일 때만)
 POST_PG4_PROMPT_VERSION = "pg4-v1"
+POST_PG4_V2_PROMPT_VERSION = "pg4-v2"     # 2027-01-02 FLOW — ⑦ product_detail 추가(쇼핑 클립 · check_set="pg4-v2")
 
 # 기존 GEMINI_VIDEO_MODELS 와 같은 체인(1순위 → 429/오류 시 다음 모델)
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 POST_CHECK_KEYS = ("new_logo", "text_damage", "structure_change", "person_deformity", "crop_cut", "color_jump")
+POST_CHECK_KEYS_V2 = POST_CHECK_KEYS + ("product_detail",)
+POST_CHECK_SETS = {"pg4-v1": POST_CHECK_KEYS, "pg4-v2": POST_CHECK_KEYS_V2}
+SHOP_CHANNELS = ("comma", "commafinds")
+PRE_SHOP_FLAG = "QG_PRE_SHOP"
 DEFAULT_FRAMES = (1.0, 4.0, 7.0)
 DEFAULT_API_BASE = "https://generativelanguage.googleapis.com"
 FLAG_NAME = "QUALITY_GATE_ENABLED"
@@ -79,6 +85,24 @@ DEFAULT_POLICY = {
     "transport": None,            # 시험용 주입: (url, payload, headers, timeout) -> dict
     "sleep": None,                # 시험용 주입: sleep(seconds)
 }
+
+# 2027-01-02 FLOW — 쇼핑 전용 PRE(pre-shop-v1): 상품 자체 라벨(on_product=true)은 통과 · 배경 글자·사람 클로즈업·판정 불가는 motion_only
+PRE_SHOP_PROMPT = (
+    "너는 쇼핑 상품 사진의 AI 영상 생성 전 소재 검사 담당자다. 이 사진 1장에서 AI 영상 생성기(이미지→영상)가 "
+    "글자를 다시 그리다 망가뜨릴 수 있는 '읽히는 글자'를 찾아 전사하고, 그 글자가 상품 자체에 인쇄된 라벨·로고인지 "
+    "배경의 간판·배너·워터마크인지 구분만 한다. 판정·추천은 하지 않는다.\n"
+    "사진 안에서 사람이 읽을 수 있는 글자를 모두 찾아 각각:\n"
+    "- str: 사진에서 읽히는 글자 그대로(읽을 수 없으면 빈 문자열)\n"
+    "- readable: 사람이 읽을 수 있으면 true, 흐릿하거나 잘려 못 읽으면 false\n"
+    "- kind: product_label | sign | pool_floor | banner | logo | watermark 중 하나\n"
+    "- on_product: 그 글자가 상품(제품) 자체의 라벨·인쇄·각인·패키지 문구면 true, 배경 간판·배너·워터마크·바닥 글자면 false\n"
+    "- bbox: [x0,y0,x1,y1] 0~1000 정규화 좌표(좌상단 원점)\n"
+    "사람 얼굴이 화면을 크게 차지하는 클로즈업이면 person_closeup 을 true 로 둔다.\n"
+    "사진에 실제로 보이는 글자만 적는다 — 무늬·빛 반사·물결처럼 글자로 읽히지 않는 것은 text_items 에 넣지 않는다.\n"
+    "반드시 JSON 하나만 답하라(설명문 금지): "
+    '{"has_text":true|false,"text_items":[{"str":"","readable":true,"kind":"product_label","on_product":true,"bbox":[0,0,0,0]}],'
+    '"person_closeup":false,"notes":""}'
+)
 
 PRE_PROMPT = (
     "너는 AI 영상 생성 전 소재 검사 담당자다. 이 사진 1장에서 AI 영상 생성기(이미지→영상)가 글자를 다시 그리다 "
@@ -114,6 +138,30 @@ POST_PROMPT = (
     '"overall":"pass|fail","fail_count":0,"notes":""}'
 )
 
+# 2027-01-02 FLOW — POST-PG4 v2(⑦ product_detail): 쇼핑 클립은 '상품 자체 고정'이 핵심 → 로고·라벨·지퍼·단추·패턴·질감 왜곡 검사 추가
+POST_PROMPT_V2 = (
+    "너는 AI 영상 생성기(Veo)로 만든 클립의 프레임 품질 검수자다. 이미지 1은 생성기에 넣은 '입력 원본'(정답), "
+    "이미지 2~4는 생성된 8초 클립의 1·4·7초 프레임, 이미지 5는 1초 프레임 하단 30% 전체 폭 확대 크롭(작은 글자·가짜 로고 확인용)이다. "
+    "이 클립은 원본 사진의 피사체(상품 또는 장소)를 천천히 비추는 영상이므로, 카메라 이동에 따른 시점·구도·사람 위치·빛·물결의 자연스러운 변화는 위반이 아니다. "
+    "원본과 대조해 아래 7가지를 각각 판정하라. "
+    "① new_logo: 원본에 없던 새 로고·상표·워터마크 글자가 화면(특히 모서리·하단)에 새로 생겼는가 "
+    "② text_damage: 원본에 있던 글자(상품 라벨·인쇄 포함)가 번지거나 뒤집히거나 다른 글자로 바뀌었는가 — 원본에 있던 간판 주변의 색·장식 변화는 제외 "
+    "③ structure_change: 피사체(상품 또는 장소의 주요 시설)가 통째로 추가·삭제되거나 다른 물건·다른 시설로 교체되었는가 "
+    "— 같은 장소·시설의 미세한 배치·모양·조명·사람 위치·수면 변화는 위반 아님 "
+    "④ person_deformity: 사람·얼굴·손가락·발이 기형인가 "
+    "⑤ crop_cut: 피사체(상품 또는 장소 전체)가 과도하게 잘려 화면에서 빠졌나 "
+    "⑥ color_jump: 프레임 간 밤↔낮 색감·밝기 단절이 큰가 "
+    "⑦ product_detail: 상품(제품) 클립이면 로고·라벨 글자·지퍼·단추·패턴·질감이 원본과 달라졌는가 — 장소(리조트·워터파크 등)를 비추는 클립이면 원본의 주요 시설(건물·풀·슬라이드)이 그대로 있는지만 보고, 조명·물결·사람·질감 차이는 위반으로 보지 않는다. "
+    "중요: ③·⑦ 은 같은 물건·같은 장소인지만 본다. 카메라 각도·조명·시간대·사람·물결·부분 가림으로 달라 보이는 것은 위반이 아니다(예: 밤 항공샷 워터파크에서 조명·수면·사람 위치가 달라 보여도 같은 풀·슬라이드·건물이 있으면 ③⑦ 모두 pass). "
+    "위반이 하나라도 있으면 그 항목의 pass 를 false 로 하고 fail_count 에는 pass=false 항목 수를 적는다. "
+    "evidence 는 한국어로 짧게 적는다. 반드시 JSON 하나만(설명문 금지): "
+    '{"checks":{"new_logo":{"pass":true,"evidence":""},"text_damage":{"pass":true,"evidence":""},'
+    '"structure_change":{"pass":true,"evidence":""},"person_deformity":{"pass":true,"evidence":""},'
+    '"crop_cut":{"pass":true,"evidence":""},"color_jump":{"pass":true,"evidence":""},'
+    '"product_detail":{"pass":true,"evidence":""}},'
+    '"overall":"pass|fail","fail_count":0,"notes":""}'
+)
+
 
 class GateHttpError(RuntimeError):
     """HTTP/네트워크 오류 — code 0 은 타임아웃·네트워크."""
@@ -136,6 +184,21 @@ def gate_enabled(policy: dict | None = None) -> bool:
             return value
         return str(value).strip().lower() in TRUTHY
     return str(os.environ.get(FLAG_NAME, "0") or "0").strip().lower() in TRUTHY
+
+
+def pre_shop_enabled(policy: dict | None = None) -> bool:
+    """QG_PRE_SHOP 기본 0(OFF). 1|true|on 이면 쇼핑 2채널 후보 컷에만 pre-shop-v1(pre_img_gate shop=True)."""
+    if isinstance(policy, dict) and policy.get("pre_shop") is not None:
+        value = policy.get("pre_shop")
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in TRUTHY
+    return str(os.environ.get(PRE_SHOP_FLAG, "0") or "0").strip().lower() in TRUTHY
+
+
+def shop_check_set(channel: str = "") -> str:
+    """쇼핑 2채널이면 pg4-v2(7종 · ⑦ product_detail), 그 외 pg4-v1(6종)."""
+    return "pg4-v2" if str(channel or "") in SHOP_CHANNELS else "pg4-v1"
 
 
 def _load_policy(policy: dict | None = None) -> dict:
@@ -418,26 +481,60 @@ def _parse_pre_payload(data) -> tuple[list, bool] | None:
     return items, person_closeup
 
 
-def pre_img_gate(image_path, *, channel: str = "", policy: dict | None = None) -> dict:
+def _parse_pre_payload_shop(data):
+    """pre-shop-v1 JSON 검증 — text_items(list · 각 항목 on_product 선택) · person_closeup(bool) 필수."""
+    if not isinstance(data, dict):
+        return None
+    raw_items = data.get("text_items")
+    if not isinstance(raw_items, list):
+        return None
+    person_closeup = data.get("person_closeup")
+    if not isinstance(person_closeup, bool):
+        return None
+    items = []
+    for it in raw_items:
+        if not isinstance(it, dict):
+            return None
+        text = it.get("str")
+        on_product = it.get("on_product")
+        if not isinstance(on_product, bool):
+            on_product = None          # 판정 불가 → 읽히는 글자면 motion_only(fail-safe)
+        items.append({
+            "str": "" if text is None else str(text),
+            "readable": it.get("readable"),
+            "kind": "" if it.get("kind") is None else str(it.get("kind")),
+            "on_product": on_product,
+            "bbox": _norm_bbox(it.get("bbox")),
+        })
+    return items, person_closeup
+
+
+def pre_img_gate(image_path, *, channel: str = "", policy: dict | None = None, shop: bool | None = None) -> dict:
     """PRE-IMG-GATE — 생성 전 원본 사진 1장.
 
-    decision = "motion_only" ⟺ 읽히는 text_items ≥1 또는 person_closeup is True → 0원 모션 우회.
+    (기본 pre-v1) decision = "motion_only" ⟺ 읽히는 text_items ≥1 또는 person_closeup is True → 0원 모션 우회.
+    (pre-shop-v1 · QG_PRE_SHOP=1 이고 쇼핑 2채널일 때만) 읽히는 글자가 모두 상품 자체 라벨(on_product=true)이면 ai_video,
+      배경 간판·배너·워터마크(on_product is not True) 1개 이상·person_closeup·판정 불가 → motion_only.
     판정 불가(429·5xx·타임아웃·JSON/스키마 오류) → verdict "unavailable", decision "motion_only"(fail-safe).
     """
     pol = _load_policy(policy)
     base = {"channel": str(channel or ""), "image_path": str(image_path)}
+    use_shop = bool(pre_shop_enabled(pol) and str(channel or "") in SHOP_CHANNELS) if shop is None else bool(shop)
     if not gate_enabled(pol):
-        return _pre_result(base, decision="ai_video", verdict="pass", reason="gate_off", skipped=True)
+        return _pre_result(base, decision="ai_video", verdict="pass", reason="gate_off", skipped=True,
+                           meta={"prompt_version": (PRE_SHOP_PROMPT_VERSION if use_shop else PRE_PROMPT_VERSION)})
     try:
         raw, sha = _preprocess_image(image_path, max_long_side=int(pol["max_long_side"]),
                                      jpeg_quality=int(pol["jpeg_quality"]))
     except Exception as error:  # noqa: BLE001
         return _pre_result(base, decision="motion_only", verdict="unavailable",
-                           reason=f"unavailable: image_error {type(error).__name__}: {str(error)[:120]}")
-    parts = [_img_part(raw), {"text": PRE_PROMPT}]
-    res = _gemini_call(parts, pol, validator=_parse_pre_payload)
+                           reason=f"unavailable: image_error {type(error).__name__}: {str(error)[:120]}",
+                           meta={"prompt_version": (PRE_SHOP_PROMPT_VERSION if use_shop else PRE_PROMPT_VERSION)})
+    parts = [_img_part(raw), {"text": (PRE_SHOP_PROMPT if use_shop else PRE_PROMPT)}]
+    res = _gemini_call(parts, pol, validator=(_parse_pre_payload_shop if use_shop else _parse_pre_payload))
     meta = {"model": res["model"], "tokens": res["tokens"], "elapsed_s": res["elapsed_s"],
-            "retries": res["retries"], "input_sha256": sha}
+            "retries": res["retries"], "input_sha256": sha,
+            "prompt_version": (PRE_SHOP_PROMPT_VERSION if use_shop else PRE_PROMPT_VERSION)}
     if not res["ok"]:
         return _pre_result(base, decision="motion_only", verdict="unavailable",
                            reason="unavailable: " + (res["error"] or "call_failed"), meta=meta)
@@ -448,17 +545,34 @@ def pre_img_gate(image_path, *, channel: str = "", policy: dict | None = None) -
         if str(it.get("str") or "").strip() and it.get("readable") is not False
     ]
     area_pct, max_h_pct = _bbox_metrics(readable_items)
-    decision = "motion_only" if (readable_items or person_closeup is True) else "ai_video"
-    if readable_items:
-        verdict = "block"
-        sample = ", ".join(f"{str(it.get('str'))[:24]}({it.get('kind') or 'text'})" for it in readable_items[:4])
-        reason = "readable_text: " + sample
-    elif person_closeup is True:
-        verdict = "block"
-        reason = "person_closeup"
+    if use_shop:
+        off_product = [it for it in readable_items if it.get("on_product") is not True]
+        decision = "motion_only" if (person_closeup is True or off_product) else "ai_video"
+        if off_product:
+            verdict = "block"
+            sample = ", ".join(f"{str(it.get('str'))[:24]}({it.get('kind') or 'text'})" for it in off_product[:4])
+            reason = "off_product_text: " + sample
+        elif person_closeup is True:
+            verdict = "block"
+            reason = "person_closeup"
+        elif readable_items:
+            verdict = "pass"
+            reason = "on_product_label_only"
+        else:
+            verdict = "pass"
+            reason = "no_readable_text"
     else:
-        verdict = "pass"
-        reason = "no_readable_text"
+        decision = "motion_only" if (readable_items or person_closeup is True) else "ai_video"
+        if readable_items:
+            verdict = "block"
+            sample = ", ".join(f"{str(it.get('str'))[:24]}({it.get('kind') or 'text'})" for it in readable_items[:4])
+            reason = "readable_text: " + sample
+        elif person_closeup is True:
+            verdict = "block"
+            reason = "person_closeup"
+        else:
+            verdict = "pass"
+            reason = "no_readable_text"
     return _pre_result(base, decision=decision, verdict=verdict, reason=reason, items=readable_items,
                        text_area_pct=area_pct, max_text_h_pct=max_h_pct, person_closeup=person_closeup, meta=meta)
 
@@ -491,8 +605,9 @@ def _post_result(base: dict, *, verdict: str, action: str, gen_type: str, checks
     return out
 
 
-def _parse_post_payload(data):
-    """POST JSON 검증 — 6종 각각 {pass: bool, evidence} · fail_count int 필수. 아니면 None(→ unavailable)."""
+def _parse_post_payload(data, keys=None):
+    """POST JSON 검증 — check_set 항목(기본 6종 · pg4-v2 7종) 각각 {pass: bool, evidence} · fail_count int 필수. 아니면 None(→ unavailable)."""
+    keys = tuple(keys or POST_CHECK_KEYS)
     if not isinstance(data, dict):
         return None
     raw_checks = data.get("checks")
@@ -502,7 +617,7 @@ def _parse_post_payload(data):
     if isinstance(fail_count, bool) or not isinstance(fail_count, int):
         return None
     checks = {}
-    for key in POST_CHECK_KEYS:
+    for key in keys:
         item = raw_checks.get(key)
         if not isinstance(item, dict):
             return None
@@ -538,19 +653,27 @@ def _crop_bottom_strip(frame_path, out_path: Path, *, ratio: float = 0.30, upsca
     return raw, hashlib.sha256(raw).hexdigest(), size, crop_size
 
 
-def post_pg4_gate(clip_path, ref_image, *, frames=None, policy: dict | None = None) -> dict:
+def post_pg4_gate(clip_path, ref_image, *, frames=None, policy: dict | None = None, check_set: str | None = None) -> dict:
     """POST-PG4-GATE — 생성 후 클립 검수(5장 1회 호출).
 
     입력: ref_image(생성기에 넣은 9:16 가공본) + frames(1·4·7초) + 1초 프레임 하단 전체 스트립 크롭.
+    check_set: "pg4-v1"(기본 · 6종) | "pg4-v2"(7종 · ⑦ product_detail — 쇼핑 클립). policy['check_set'] 로도 지정.
     verdict/action: pass → ready(ai) · fail → replace_clip_motion(post_motion_fallback)
                     unavailable → hold(fail-closed). 위반 1건 이상(조건부 포함) = fail.
     """
     pol = _load_policy(policy)
     frame_times = tuple(float(t) for t in (frames if frames is not None else pol.get("frames") or DEFAULT_FRAMES))
+    cs = str(check_set or (policy if isinstance(policy, dict) else {}).get("check_set") or "pg4-v1").strip()
+    if cs not in POST_CHECK_SETS:
+        cs = "pg4-v1"
+    keys = POST_CHECK_SETS[cs]
+    prompt = POST_PROMPT_V2 if cs == "pg4-v2" else POST_PROMPT
+    prompt_version = POST_PG4_V2_PROMPT_VERSION if cs == "pg4-v2" else POST_PG4_PROMPT_VERSION
+    extra_meta = {"prompt_version": prompt_version, "check_set": cs, "check_keys": list(keys)}
     base = {"clip_path": str(clip_path), "ref_image": str(ref_image), "frames_s": list(frame_times)}
     if not gate_enabled(pol):
         return _post_result(base, verdict="skipped", action="ready", gen_type="",
-                            reason="gate_off", skipped=True)
+                            reason="gate_off", skipped=True, meta=extra_meta)
     work_dir = pol.get("keep_dir")
     if work_dir:
         Path(work_dir).mkdir(parents=True, exist_ok=True)
@@ -581,32 +704,34 @@ def post_pg4_gate(clip_path, ref_image, *, frames=None, policy: dict | None = No
             hasher.update(raw)
             parts.append(_img_part(raw))
         input_sha = hasher.hexdigest()
-        parts.append({"text": POST_PROMPT})
+        parts.append({"text": prompt})
         meta["input_sha256"] = input_sha
     except Exception as error:  # noqa: BLE001 — 프레임 추출·이미지 오류 → 판정 불가(hold)
         return _post_result(base, verdict="unavailable", action="hold", gen_type="",
-                            reason=f"unavailable: input_error {type(error).__name__}: {str(error)[:140]}", meta=meta)
+                            reason=f"unavailable: input_error {type(error).__name__}: {str(error)[:140]}",
+                            meta={**meta, **extra_meta})
 
-    res = _gemini_call(parts, pol, validator=_parse_post_payload)
+    res = _gemini_call(parts, pol, validator=lambda d: _parse_post_payload(d, keys))
     meta.update({"model": res["model"], "tokens": res["tokens"], "elapsed_s": res["elapsed_s"],
-                 "retries": res["retries"], "input_sha256": input_sha})
+                 "retries": res["retries"], "input_sha256": input_sha, **extra_meta})
     if not res["ok"]:
         return _post_result(base, verdict="unavailable", action="hold", gen_type="",
                             reason="unavailable: " + (res["error"] or "call_failed"), meta=meta,
                             extra={"raw_excerpt": (res["text"] or "")[:240]})
     checks, model_fail_count, overall_model, notes_model = res["validated"]
-    computed_fail = sum(1 for key in POST_CHECK_KEYS if checks[key]["pass"] is False)
+    computed_fail = sum(1 for key in keys if checks[key]["pass"] is False)
     if computed_fail == 0 and model_fail_count == 0:
         verdict, action, gen_type = "pass", "ready", "ai"
         fail_count = 0
-        reason = "all_6_checks_pass"
+        reason = f"all_{len(keys)}_checks_pass"
     else:
         verdict, action, gen_type = "fail", "replace_clip_motion", "post_motion_fallback"
         fail_count = computed_fail if computed_fail > 0 else model_fail_count
-        failed_keys = [key for key in POST_CHECK_KEYS if checks[key]["pass"] is False]
+        failed_keys = [key for key in keys if checks[key]["pass"] is False]
         reason = "violation: " + ",".join(failed_keys) if failed_keys else "violation: fail_count>0"
     extra = {"overall_model": overall_model, "notes_model": notes_model,
-             "fail_count_mismatch": bool(computed_fail != model_fail_count)}
+             "fail_count_mismatch": bool(computed_fail != model_fail_count),
+             "check_set": cs, "check_keys": list(keys)}
     return _post_result(base, verdict=verdict, action=action, gen_type=gen_type, checks=checks,
                         fail_count=fail_count, meta=meta, reason=reason, extra=extra)
 
