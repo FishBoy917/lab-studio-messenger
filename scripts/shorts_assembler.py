@@ -1007,6 +1007,12 @@ def mux_audio_tracks(scenes: list[Scene], work: Path, out: Path, total: float, b
     tmp_v.unlink(missing_ok=True)
 
 
+def card3_preset() -> str:
+    """2027-01-02 P3 — 카드모션 인코딩 프리셋 경량화: env CARD3_PRESET(superfast 등) · 미설정/이상값 = veryfast(현행)."""
+    v = str(os.environ.get("CARD3_PRESET", "") or "").strip().lower()
+    return v if v in ("ultrafast", "superfast", "veryfast", "faster", "fast") else "veryfast"
+
+
 def build_video_motion(p: Project, scenes: list[Scene], work: Path, out: Path, fps: int,
                        bgm: str | None, bgm_volume: float, font_path: str,
                        width: int, height: int) -> None:
@@ -1034,9 +1040,10 @@ def build_video_motion(p: Project, scenes: list[Scene], work: Path, out: Path, f
                                      cover_fn=cover, gradient_fn=gradient_bg, accent=accent,
                                      subtitle_fn=_sub)
     tmp_v = work / "video_only.mp4"
+    _preset = card3_preset()          # 2027-01-02 P3 — 카드모션 인코딩 프리셋 경량화(env CARD3_PRESET · 기본 veryfast)
     cmd = [ff, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{width}x{height}", "-r", str(fps), "-i", "-",
-           "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", _preset, "-crf", "20",
            *VIDEO_PROFILE_ARGS, "-t", f"{total:.3f}", str(tmp_v)]
     err_log = work / "ffmpeg_motion_err.log"
     with open(err_log, "wb") as _ef:      # stderr 는 파이프 대신 파일 — 긴 출력에도 stdin 쓰기가 막히지 않는다(Windows·8GB 안전)
