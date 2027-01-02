@@ -522,6 +522,252 @@ finally:
     P.urllib.request.urlopen, P._scene_still_b64 = _ORIG_D
     shutil.rmtree(_td_d, ignore_errors=True)
 
+# ====================================================================== ⑥ P3/P5/P4 (배치 2 · 기본 OFF)
+# ⑥-1 P3 — 카드모션 프리셋(CARD3_PRESET) · fps(CARD3_FPS)
+_sa_src = Path(sa.__file__).read_text(encoding="utf-8")
+check("⑥ P3 card3_preset 기본(환경 미설정) = veryfast", sa.card3_preset() == "veryfast", sa.card3_preset())
+with mock.patch.dict(os.environ, {"CARD3_PRESET": "superfast"}):
+    check("⑥ P3 CARD3_PRESET=superfast → superfast", sa.card3_preset() == "superfast", sa.card3_preset())
+with mock.patch.dict(os.environ, {"CARD3_PRESET": "bogus"}):
+    check("⑥ P3 CARD3_PRESET 이상값 → veryfast", sa.card3_preset() == "veryfast", sa.card3_preset())
+check("⑥ P3 build_video_motion 이 card3_preset() 결과를 -preset 으로 쓴다(하드코딩 아님)",
+      "_preset = card3_preset()" in _sa_src and '"-preset", _preset' in _sa_src)
+os.environ.pop("CARD3_FPS", None)
+check("⑥ P3 _card3_fps 기본(미설정) = ''", P._card3_fps() == "")
+with mock.patch.dict(os.environ, {"CARD3_FPS": "24"}):
+    check("⑥ P3 _card3_fps 24 = '24'", P._card3_fps() == "24", P._card3_fps())
+for _bad in ("abc", "5", "999", ""):
+    with mock.patch.dict(os.environ, {"CARD3_FPS": _bad}):
+        check(f"⑥ P3 _card3_fps({_bad!r}) = ''", P._card3_fps() == "", P._card3_fps())
+
+_TMP_F = Path(tempfile.mkdtemp(prefix="vidopt_fps_"))
+_ORIG_F = (P.DRAFT_DIR, P.REVIEW_DIR, P._pick_bgm, P.subprocess.run)
+try:
+    import mw_a1_images as _IF
+    _ORIG_IF = (_IF.ensure_scene_images, _IF.card3_backdrop)
+    P.DRAFT_DIR = _TMP_F / "01_draft"
+    P.REVIEW_DIR = _TMP_F / "02_review"
+    P.DRAFT_DIR.mkdir(parents=True, exist_ok=True)
+    P.REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    _IF.ensure_scene_images = lambda *a, **k: []
+    _IF.card3_backdrop = lambda *a, **k: ""
+    P._pick_bgm = lambda *a, **k: None
+
+    class _RunF:
+        returncode = 0
+        stderr = ""
+        stdout = ""
+
+    _seenF = {}
+
+    def _fake_runF(cmd, **kw):
+        _seenF["cmd"] = list(cmd)
+        Path(cmd[cmd.index("--out") + 1]).write_bytes(b"\x00")
+        return _RunF()
+
+    P.subprocess.run = _fake_runF
+    _conf_lh = C.get_channel("lighthouse")
+    _conf_cm = C.get_channel("comma")
+    _sc_f = {"title": "t", "scenes": [{"text": "a", "tts": "a"}]}
+    os.environ.pop("CARD3_FPS", None)
+    with mock.patch.dict(os.environ, {"PRODUCE_FIT_RANGE": "0"}):
+        P.render_video(_sc_f, _conf_lh, "fps0", _conf_lh["label"])
+    check("⑥ P3 CARD3_FPS 미설정 → cmd 에 --fps 없음(현행 30 유지)", "--fps" not in _seenF["cmd"], str(_seenF["cmd"][-6:]))
+    with mock.patch.dict(os.environ, {"CARD3_FPS": "24", "PRODUCE_FIT_RANGE": "0"}):
+        P.render_video(_sc_f, _conf_lh, "fps24", _conf_lh["label"])
+    _cf = _seenF["cmd"]
+    check("⑥ P3 CARD3_FPS=24 → 카드모션 채널(등대지기) cmd 에 --fps 24",
+          "--fps" in _cf and _cf[_cf.index("--fps") + 1] == "24", str(_cf[-8:]))
+    with mock.patch.dict(os.environ, {"CARD3_FPS": "24", "PRODUCE_FIT_RANGE": "0"}):
+        P.render_video(_sc_f, _conf_cm, "fps24c", _conf_cm["label"])
+    check("⑥ P3 카드모션 아닌 채널(쉼표의자리)은 CARD3_FPS=24 여도 --fps 없음", "--fps" not in _seenF["cmd"])
+finally:
+    P.DRAFT_DIR, P.REVIEW_DIR, P._pick_bgm, P.subprocess.run = _ORIG_F
+    _IF.ensure_scene_images, _IF.card3_backdrop = _ORIG_IF
+    shutil.rmtree(_TMP_F, ignore_errors=True)
+
+# ⑥-2 P5 — DB.q 429 재시도(DBQ_429_RETRY 기본 0)
+import mw_core as _MC  # noqa: E402
+import urllib.error as _UE  # noqa: E402
+
+
+class _Resp429:
+    def __init__(self, body):
+        self._b = body
+
+    def read(self):
+        return self._b
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+check("⑥ P5 DBQ_429_RETRY 기본(미설정) = 0 · '2' = 2 · '9' 상한 2 · 이상값 0",
+      _MC.dbq_429_retry() == 0)
+for _k, _v in (("1", 1), ("2", 2), ("9", 2), ("x", 0)):
+    with mock.patch.dict(os.environ, {"DBQ_429_RETRY": _k}):
+        check(f"⑥ P5 dbq_429_retry({_k!r}) = {_v}", _MC.dbq_429_retry() == _v, str(_MC.dbq_429_retry()))
+_calls429, _slept429 = [], []
+
+
+def _fake_open_429(req, timeout=None):
+    _calls429.append(1)
+    if len(_calls429) <= 2:
+        raise _UE.HTTPError("u", 429, "Too Many Requests", {}, None)
+    return _Resp429(b'[{"ok": 1}]')
+
+
+with mock.patch.object(_MC.urllib.request, "urlopen", _fake_open_429), \
+        mock.patch.object(_MC.time, "sleep", lambda s: _slept429.append(s)), \
+        mock.patch.dict(os.environ, {"DBQ_429_RETRY": "2"}):
+    _out429 = _MC.DB("ref", "tok").q("select 1")
+check("⑥ P5 DB.q 429 2회 후 200 → 성공(재시도 2 · 백오프 2초×2)",
+      _out429 == [{"ok": 1}] and len(_calls429) == 3 and _slept429 == [2.0, 2.0], f"calls={len(_calls429)} slept={_slept429}")
+_calls429.clear()
+_slept429.clear()
+
+
+def _always_429(req, timeout=None):
+    _calls429.append(1)
+    raise _UE.HTTPError("u", 429, "Too Many Requests", {}, None)
+
+
+with mock.patch.object(_MC.urllib.request, "urlopen", _always_429), \
+        mock.patch.object(_MC.time, "sleep", lambda s: _slept429.append(s)), \
+        mock.patch.dict(os.environ, {"DBQ_429_RETRY": "2"}):
+    try:
+        _MC.DB("ref", "tok").q("select 1")
+        _raised429 = None
+    except Exception as _e:  # noqa: BLE001
+        _raised429 = _e
+check("⑥ P5 DB.q 3회 연속 429 → 3번 시도 뒤 raise(무한 재시도 0)",
+      _raised429 is not None and len(_calls429) == 3, f"calls={len(_calls429)} err={_raised429}")
+_calls429.clear()
+
+
+def _fail500(req, timeout=None):
+    _calls429.append(1)
+    raise _UE.HTTPError("u", 500, "boom", {}, None)
+
+
+with mock.patch.object(_MC.urllib.request, "urlopen", _fail500), \
+        mock.patch.object(_MC.time, "sleep", lambda s: _slept429.append(s)), \
+        mock.patch.dict(os.environ, {"DBQ_429_RETRY": "2"}):
+    try:
+        _MC.DB("ref", "tok").q("select 1")
+        _raised500 = None
+    except Exception as _e:  # noqa: BLE001
+        _raised500 = _e
+check("⑥ P5 DB.q 429 아님(500)은 재시도 0 · 바로 raise", _raised500 is not None and len(_calls429) == 1, str(len(_calls429)))
+_calls429.clear()
+with mock.patch.object(_MC.urllib.request, "urlopen", _always_429), \
+        mock.patch.object(_MC.time, "sleep", lambda s: _slept429.append(s)):
+    os.environ.pop("DBQ_429_RETRY", None)
+    try:
+        _MC.DB("ref", "tok").q("select 1")
+        _raised0 = None
+    except Exception as _e:  # noqa: BLE001
+        _raised0 = _e
+check("⑥ P5 DBQ_429_RETRY 미설정(0) → 429 도 재시도 없이 raise(현행 그대로)",
+      _raised0 is not None and len(_calls429) == 1, str(len(_calls429)))
+
+# ⑥-3 P4 — topic 재사용(영상+장면 해시) · IMAGE_STAGE_MAX_MIN
+import mw_a1_images as I  # noqa: E402
+check("⑥ P4 image_reuse_key 기본(미설정) = video", I.image_reuse_key() == "video")
+with mock.patch.dict(os.environ, {"IMAGE_REUSE_KEY": "topic"}):
+    check("⑥ P4 IMAGE_REUSE_KEY=topic", I.image_reuse_key() == "topic")
+check("⑥ P4 image_stage_max_min 기본(미설정) = 0(OFF)", I.image_stage_max_min() == 0)
+with mock.patch.dict(os.environ, {"IMAGE_STAGE_MAX_MIN": "10"}):
+    check("⑥ P4 IMAGE_STAGE_MAX_MIN=10", I.image_stage_max_min() == 10)
+check("⑥ P4 주제 폴더 해시 — 다른 주제는 다른 폴더", I._topic_reuse_dir({"key": "vector"}, "A") != I._topic_reuse_dir({"key": "vector"}, "B")
+      and I._topic_reuse_dir({"key": "vector"}, "A").name.startswith("t_"))
+check("⑥ P4 장면 해시 — 다른 장면 글이면 다른 해시",
+      I._scene_hash({"key": "vector"}, "A", {"text": "x", "tts": "x"}, 0, "p")
+      != I._scene_hash({"key": "vector"}, "A", {"text": "y", "tts": "y"}, 0, "p"))
+check("⑥ P4 producer 가 image_stage_timeout 을 transient 로 처리한다(배선)",
+      'getattr(error, "reason", "") == "image_stage_timeout"' in _psrc and '"fail_cause": cause' in _psrc)
+
+_TMP_P4 = Path(tempfile.mkdtemp(prefix="vidopt_p4_"))
+_ORIG_P4 = (I.ASSET_ROOT, I._from_commons, I._from_pollinations, I._from_pool, I.time)
+try:
+    from PIL import Image as _PILImage
+    I.ASSET_ROOT = _TMP_P4
+    _calls4 = []
+
+    def _stub_commons(queries, out, **k):
+        _calls4.append(str(out))
+        _PILImage.new("RGB", (64, 96), (120, 140, 160)).save(str(out), "JPEG")
+        return {"source": "commons", "credit": "테스트 사진"}
+
+    I._from_commons = _stub_commons
+    I._from_pollinations = lambda *a, **k: False
+    I._from_pool = lambda *a, **k: None
+    _conf4 = C.get_channel("vector")
+    _sc4 = {"title": "벡터 주제", "scenes": [
+        {"text": "첫 장면", "tts": "첫 장면"},
+        {"text": "둘째 장면", "tts": "둘째 장면"},
+        {"text": "셋째 장면", "tts": "셋째 장면"}]}
+    _tp4 = "테스트 주제 상품"
+    _tdir = I._topic_reuse_dir(_conf4, _tp4)
+    _tdir.mkdir(parents=True, exist_ok=True)
+    _p1, _p2, _p3 = (_tdir / f"scene_0{i}.jpg" for i in (1, 2, 3))
+    for _p in (_p1, _p2, _p3):
+        _PILImage.new("RGB", (64, 96), (10, 20, 30)).save(str(_p), "JPEG")
+    _b1 = I.build_prompt(_sc4["scenes"][0], _conf4, _tp4, 0)
+    _b2 = I.build_prompt(_sc4["scenes"][1], _conf4, _tp4, 1)
+    _b3 = I.build_prompt(_sc4["scenes"][2], _conf4, _tp4, 2)
+    _sha1 = I._scene_hash(_conf4, _tp4, _sc4["scenes"][0], 0, _b1)
+    _sha2 = I._scene_hash(_conf4, _tp4, _sc4["scenes"][1], 1, _b2)
+    _sha3 = I._scene_hash(_conf4, _tp4, _sc4["scenes"][2], 2, _b3)
+    _manifest4 = [
+        {"scene": 1, "path": str(_p1), "source": "commons", "match": "verified", "scene_sha": _sha1, "credit": "테스트1"},
+        {"scene": 2, "path": str(_p2), "source": "commons", "match": "mismatch", "scene_sha": _sha2, "credit": "테스트2"},
+        {"scene": 3, "path": str(_p3), "source": "commons", "match": "verified", "scene_sha": "deadbeefdeadbeef", "credit": "테스트3"},
+    ]
+    (_tdir / "images.json").write_text(json.dumps(_manifest4, ensure_ascii=False), encoding="utf-8")
+    with mock.patch.dict(os.environ, {"IMAGE_REUSE_KEY": "topic"}):
+        _res4 = I.ensure_scene_images(_sc4, _conf4, "vidp4", _tp4)
+    check("⑥ P4 topic 재사용 — 검증 통과+해시 일치(1번)만 reused · 불일치(2)·해시 다른 검증(3)은 재생성",
+          _res4[0].get("source") == "reused" and _res4[0].get("match") == "verified"
+          and _res4[1].get("source") == "commons" and _res4[2].get("source") == "commons"
+          and len(_calls4) == 2 and str(_p2) in _calls4 and str(_p3) in _calls4,
+          f"src={[r.get('source') for r in _res4]} calls={_calls4}")
+    check("⑥ P4 재생성 장면에는 현재 scene_sha 가 기록된다",
+          _res4[1].get("scene_sha") == _sha2 and _res4[2].get("scene_sha") == _sha3
+          and _res4[0].get("scene_sha") == _sha1)
+    _calls4.clear()
+    class _T4:
+        def __init__(self, seq):
+            self.seq, self.i = list(seq), 0
+
+        def time(self):
+            v = self.seq[min(self.i, len(self.seq) - 1)]
+            self.i += 1
+            return v
+
+    with mock.patch.dict(os.environ, {"IMAGE_REUSE_KEY": "video", "IMAGE_STAGE_MAX_MIN": "10"}), \
+            mock.patch.object(I, "time", _T4([0.0, 5.0, 700.0])):
+        try:
+            I.ensure_scene_images(_sc4, _conf4, "vidp4t", "타임아웃 주제")
+            _raised4 = None
+        except Exception as _e:  # noqa: BLE001
+            _raised4 = _e
+    check("⑥ P4 IMAGE_STAGE_MAX_MIN=10 — 10분 초과 시 다음 씬 전에 중단(ImageStageTimeout · reason=image_stage_timeout)",
+          _raised4 is not None and type(_raised4).__name__ == "ImageStageTimeout"
+          and getattr(_raised4, "reason", "") == "image_stage_timeout", repr(_raised4))
+    _calls4.clear()
+    with mock.patch.dict(os.environ, {"IMAGE_REUSE_KEY": "video", "IMAGE_STAGE_MAX_MIN": "0"}):
+        _res4v = I.ensure_scene_images(_sc4, _conf4, "vidp4v", "타임아웃 주제")
+    check("⑥ P4 기본(video·상한 0=OFF) → 영상 id 폴더에 현행대로 생성",
+          len(_res4v) == 3 and len(_calls4) == 3
+          and (_TMP_P4 / "vidp4v" / "images.json").exists())
+finally:
+    I.ASSET_ROOT, I._from_commons, I._from_pollinations, I._from_pool, I.time = _ORIG_P4
+    shutil.rmtree(_TMP_P4, ignore_errors=True)
+
 # ====================================================================== 결과
 if fails:
     print("FAIL")
