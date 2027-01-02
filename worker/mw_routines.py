@@ -729,6 +729,14 @@ def tick(db: DB, now: datetime | None = None) -> int:
             _reschedule_missed(db, plans, runs, now, run_date)
         except Exception as error:  # noqa: BLE001
             log("WARN", f"공실 자동 이관 스캔 오류: {str(error)[:200]}")
+
+    # 2027-01-02 FLOW — 구글 플로우 클립 큐 poll 1회(drop 감지 → POST-PG4 → 자동 조립·게시).
+    #   FLOW_CLIP_ENABLED=0(기본) 이면 poll 이 DB·파일 접근 0 · 즉시 return(부하 0).
+    try:
+        from mw_flow_clip import poll as poll_flow_clips
+        poll_flow_clips(db, now)
+    except Exception as error:  # noqa: BLE001 - poll 오류가 다른 루틴을 막지 않는다
+        log("WARN", f"[플로우 클립] poll 오류: {str(error)[:200]}")
     return ran
 
 
