@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """mw_daily_target.py — 채널 일일 목표 편수(2편/일) · 오늘 생성 편수 · 미달 계산 (2026-12-26 정상 운영).
 
+2027-01-02 STAB-1 — 쇼핑 1+1 목표 동기화:
+  · 쇼핑 2채널(comma·commafinds) 목표는 schedule_plan `shop-serial-0100` detail.targets(내수 1 + 직구 1)를
+    실제로 읽는다(shop_targets · target_map). 조회 실패·행 없음·형식 오류면 기본 DAILY_TARGETS(2) 로 되돌아간다.
+  · 비쇼핑 4채널은 기존 2편 그대로(무변경). target_for(ch) 를 인자 없이 부르면 지금과 같이 2.
+
 대표님 지시(2026-12-26 10:55·10:59·11:01·11:03 KST) — 정상 운영 주간 시간표 전환:
   · 하루 목표 = 채널당 2편 (하루 업로드 상한 AUTO_CHANNEL_DAILY_MAX 2편과 같은 수)
     ※ 이 2편 목표를 6채널에 균일 적용하는 것은 루다 설계 제안(대표님 승인 요청 · 의뢰서 §1-5).
@@ -33,11 +38,94 @@ CHANNEL_NAMES = {"lighthouse": "등대지기", "vector": "벡터 라이더 랩",
                  "nyunkkambbak": "눈깜빡", "comma": "쉼표의자리", "commafinds": "쉼표 직구템"}
 # 오늘 만들어진 1회성 슬롯 중 '아직 리뷰가 없는 것'을 진행 중으로 세는 접두어
 INFLIGHT_SLOT_PREFIXES = ("muse-news-", "shopq-", "newsbf-", "blinkbf-")
+# 2027-01-02 STAB-1 — 쇼핑 2채널 목표의 소스(schedule_plan.detail.targets · 내수 1 + 직구 1)
+SHOP_SLOT_KEY = "shop-serial-0100"
 
 
-def target_for(channel: str) -> int:
-    """채널 일일 목표 편수 — 기본 2편(업로드 상한 2편과 같은 수)."""
-    return int(DAILY_TARGETS.get(str(channel or "").strip(), DAILY_TARGET_DEFAULT))
+def targets_from_detail(detail) -> dict:
+    """schedule_plan.detail(또는 detail.targets) → {channel: count}. 형식 밖·count 0 이하·오타는 버린다."""
+    if not isinstance(detail, dict):
+        return {}
+    raw = detail.get("targets") if "targets" in detail else detail
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    out: dict = {}
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            ch = str(item.get("channel") or "").strip()
+            try:
+                n = int(item.get("count") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if ch and n > 0:
+                out[ch] = n
+    return out
+
+
+def shop_targets_info(db, slot=None) -> dict:
+    """2027-01-02 STAB-1 — 쇼핑 2채널 오늘 목표와 출처.
+    우선순위: slot.detail.targets(러너가 넘긴 슬롯) → DB schedule_plan `shop-serial-0100`.detail.targets.
+    반환 {"targets": {comma, commafinds}, "source": "slot"|"db"|"missing"|"error"|"none", "ok": bool}.
+    ok=False(목표 미확인)이면 호출부가 생성 보류(fail-closed)한다 — 기본값 2 로 조용히 되돌아가면 4편 초과 생성이 재발한다(뮤즈 필수 보완 1).
+    targets 자체는 기본 DAILY_TARGETS(2) 를 유지해 호출부 호환을 지킨다."""
+    base = {ch: int(DAILY_TARGETS.get(ch, DAILY_TARGET_DEFAULT)) for ch in SHOP_CHANNELS}
+    if isinstance(slot, dict):
+        got = targets_from_detail(slot.get("detail") if isinstance(slot.get("detail"), dict) else slot)
+        got = {ch: int(n) for ch, n in (got or {}).items() if ch in base and int(n or 0) > 0}
+        if got:
+            return {"targets": {**base, **got}, "source": "slot", "ok": True}
+    if db is None:
+        return {"targets": base, "source": "none", "ok": False}
+    try:
+        rows = _rows(db, "select coalesce(json_agg(row_to_json(x)), '[]'::json) as rows from ("
+                         " select coalesce(detail, '{}'::jsonb) as detail from public.schedule_plan"
+                         " where slot_key = " + lit(SHOP_SLOT_KEY) + " limit 1) x")
+    except Exception as error:  # noqa: BLE001 — 조회 실패는 목표 미확인(ok=False) — 호출부 fail-closed
+        log("WARN", f"쇼핑 목표 조회 실패 — 목표 미확인(fail-closed 대상): {str(error)[:120]}")
+        return {"targets": base, "source": "error", "ok": False}
+    got = targets_from_detail(rows[0].get("detail")) if (rows and isinstance(rows[0], dict)) else {}
+    got = {ch: int(n) for ch, n in (got or {}).items() if ch in base and int(n or 0) > 0}
+    if got:
+        return {"targets": {**base, **got}, "source": "db", "ok": True}
+    return {"targets": base, "source": "missing", "ok": False}
+
+
+def shop_targets(db, slot=None) -> dict:
+    """2027-01-02 STAB-1 — 쇼핑 2채널 오늘 목표 {channel: n} (값만 — 출처·ok 는 shop_targets_info)."""
+    return shop_targets_info(db, slot).get("targets") or {
+        ch: int(DAILY_TARGETS.get(ch, DAILY_TARGET_DEFAULT)) for ch in SHOP_CHANNELS}
+
+
+def target_map(db, slot=None) -> dict:
+    """채널별 오늘 목표 — DAILY_TARGETS(전 채널 2) + 쇼핑 2채널은 schedule_plan.detail.targets 반영(ok 일 때만)."""
+    out: dict = {str(k): int(v) for k, v in DAILY_TARGETS.items()}
+    if db is not None:
+        try:
+            info = shop_targets_info(db, slot)
+            if info.get("ok"):
+                out.update(info.get("targets") or {})
+        except Exception:  # noqa: BLE001 — 방어(기본값 유지)
+            pass
+    return out
+
+
+def target_for(channel: str, targets=None) -> int:
+    """채널 일일 목표 편수 — 기본 2편(업로드 상한 2편과 같은 수).
+    targets(채널별 목표 dict · target_map)를 주면 그 값을 쓴다(값이 없거나 0 이하이면 기존 DAILY_TARGETS)."""
+    ch = str(channel or "").strip()
+    if isinstance(targets, dict) and ch in targets:
+        try:
+            n = int(targets.get(ch) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            return n
+    return int(DAILY_TARGETS.get(ch, DAILY_TARGET_DEFAULT))
 
 
 def _rows(db, sql: str) -> list:
@@ -172,15 +260,17 @@ def inflight_counts(db, run_date: str, exclude_slot_key: str = "") -> dict:
 
 def daily_status(db, run_date: str, channels=None, exclude_slot_key: str = "") -> dict:
     """채널별 {made, inflight, total, target, short} — channels 를 주면 그 채널만(순서 유지).
-    exclude_slot_key 를 주면 지금 실행 중인 그 슬롯(예: newsbf-...-1)은 진행 중에서 뺀다(자기 자신 제외)."""
+    exclude_slot_key 를 주면 지금 실행 중인 그 슬롯(예: newsbf-...-1)은 진행 중에서 뺀다(자기 자신 제외).
+    2027-01-02 STAB-1: 쇼핑 채널이 포함되면 목표를 schedule_plan.detail.targets(1+1) 에서 읽는다."""
     chans = list(channels if channels is not None else DAILY_TARGETS.keys())
     made = made_counts(db, run_date)
     infl = inflight_counts(db, run_date, exclude_slot_key)
+    tmap = target_map(db) if any(ch in SHOP_CHANNELS for ch in chans) else None
     out: dict = {}
     for ch in chans:
         m = int(made.get(ch) or 0)
         f = int(infl.get(ch) or 0)
-        t = target_for(ch)
+        t = target_for(ch, tmap) if tmap is not None else target_for(ch)
         out[ch] = {"made": m, "inflight": f, "total": m + f, "target": t, "short": max(0, t - (m + f))}
     return out
 
@@ -197,5 +287,8 @@ def shortfall_channels(db, run_date: str, channels=None, exclude_slot_key: str =
 
 
 def reached(db, channel: str, run_date: str) -> bool:
-    """오늘 이미 목표(2편)를 채웠나 — mp4_reviews 생성분만(진행 중 제외 · 실행 중인 슬롯 자신은 세지 않는다)."""
-    return int(made_counts(db, run_date).get(str(channel or "").strip(), 0)) >= target_for(channel)
+    """오늘 이미 목표를 채웠나 — mp4_reviews 생성분만(진행 중 제외 · 실행 중인 슬롯 자신은 세지 않는다).
+    2027-01-02 STAB-1: 쇼핑 채널은 schedule_plan.detail.targets 목표(1+1) 기준."""
+    ch = str(channel or "").strip()
+    tmap = target_map(db) if ch in SHOP_CHANNELS else None
+    return int(made_counts(db, run_date).get(ch, 0)) >= target_for(ch, tmap)
