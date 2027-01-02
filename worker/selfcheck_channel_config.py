@@ -59,6 +59,12 @@ for _ch in ("comma", "commafinds"):
 for _ch in ("shop23_lighthouse", "shop23_vector"):
     GOLD["pinned_upload"][_ch] = GOLD["pinned_upload"][_ch].replace(
         "프로필 링크(life.market)", "프로필 링크(허브)")
+# 2027-01-02 YR — 해시태그 연도 자동화(#2026년 → #{연도}년): GOLD 픽스처 2곳(lighthouse·shop23_lighthouse)도
+#   실행 시점의 KST 연도로 맞춘다(리터럴 #2026년 고정 금지). 연도 주입 테스트는 아래 ⑦.
+_YR = C.year_hashtag()
+for _ch in ("lighthouse", "shop23_lighthouse"):
+    GOLD["payload"][_ch]["description"] = GOLD["payload"][_ch]["description"].replace("#2026년", _YR)
+    GOLD["payload"][_ch]["tags"] = [(_YR if _t == "#2026년" else _t) for _t in GOLD["payload"][_ch]["tags"]]
 HANGUL = re.compile(r"[\uac00-\ud7a3\u3130-\u318f]")
 CH = ["comma", "commafinds", "vector", "lighthouse", "gakkeum", "nyunkkambbak"]
 fails = []
@@ -294,6 +300,23 @@ check("fallback_topics", all(C.FALLBACK_TOPICS.get(k) for k in ("vector", "light
 check("quality_meta_keywords", "채널 성장" in C.QUALITY_META_KEYWORDS and C.QUALITY_CONCRETE_NUMBER_CHANNELS == ("lighthouse",))
 check("auto_source_excluded", C.AUTO_SOURCE_EXCLUDED == ("gakkeum",))
 check("sourcing_top_n", C.SOURCING_TOP_N == 5)
+
+# ⑦ 2027-01-02 YR — 해시태그 연도 자동화: KST 기준 '#{연도}년' (연도 주입 테스트 2027·2028·연말 경계)
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+check("year_hashtag_now", C.year_hashtag() == "#%d년" % _dt.now(C._KST).year)
+check("year_hashtag_2027", C.year_hashtag(_dt(2027, 1, 2, 17, 0, tzinfo=C._KST)) == "#2027년")
+check("year_hashtag_2028", C.year_hashtag(_dt(2028, 3, 1, 0, 0, tzinfo=C._KST)) == "#2028년")
+check("year_hashtag_kst_boundary", C.year_hashtag(_dt(2027, 12, 31, 15, 30, tzinfo=_tz.utc)) == "#2028년")
+check("lighthouse_hashtag_token", C.CHANNEL_CONFIG["lighthouse"]["hashtags"][-1] == C.YEAR_HASHTAG_TOKEN
+      and not any("2026년" in str(_t) for _t in C.CHANNEL_CONFIG["lighthouse"]["hashtags"]))
+for _yr in (2027, 2028):
+    _now = _dt(_yr, 1, 2, 12, 0, tzinfo=C._KST)
+    _exp = "#%d년" % _yr
+    _tags = C.resolve_hashtags(C.CHANNEL_CONFIG["lighthouse"]["hashtags"], now=_now)
+    check(f"resolve_hashtags_{_yr}", len(_tags) == 4 and _tags[-1] == _exp)
+check("payload_year_now", C.year_hashtag() in mw_upload.build_upload_payload(sample_row("lighthouse"))["snippet"]["description"]
+      and "#2026년" not in mw_upload.build_upload_payload(sample_row("lighthouse"))["snippet"]["description"])
+check("payload_shop23_year_now", C.year_hashtag() in mw_upload.build_upload_payload(sample_row("lighthouse", True))["snippet"]["description"])
 
 if fails:
     print("FAIL")
